@@ -469,12 +469,76 @@ class TranscriptView(context: Context) : ScrollView(context) {
         tv.setPadding(dp(18), dp(10), dp(18), dp(160))
         tv.setOnTouchListener { _, ev ->
             lastTouch = SystemClock.uptimeMillis()
-            // A finger on the page beats a glide that is still running.
-            if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) glide?.cancel()
+            when (ev.actionMasked) {
+                // A finger on the page beats a glide that is still running.
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    glide?.cancel()
+                    startHold(ev.x, ev.y)
+                }
+                android.view.MotionEvent.ACTION_MOVE ->
+                    if (holdAt >= 0 && (kotlin.math.abs(ev.x - holdX) > dp(14) || kotlin.math.abs(ev.y - holdY) > dp(14))) cancelHold()
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> cancelHold()
+            }
             tapDetector.onTouchEvent(ev)
             false
         }
         addView(tv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
+
+    // ---------- hold a picture ----------
+
+    private var holdAt = -1
+    private var holdUrl: String? = null
+    private var holdX = 0f
+    private var holdY = 0f
+
+    private val holdTimer = Runnable {
+        val at = holdAt
+        val url = holdUrl
+        holdAt = -1
+        holdUrl = null
+        if (at < 0) return@Runnable
+        // The finger is on a picture, not on the words: nothing gets picked and no handles show.
+        tv.cancelLongPress()
+        (tv.text as? Spannable)?.let { Selection.removeSelection(it) }
+        tv.clearFocus()
+        tv.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        onImageLongPress?.invoke(at, url)
+    }
+
+    /** Starts the timer when the finger goes down on a picture that is on the page. */
+    private fun startHold(x: Float, y: Float) {
+        if (onImageLongPress == null) return
+        val t = tv.text as? Spannable ?: return
+        val off = tv.getOffsetForPosition(x, y)
+        var at = -1
+        var url: String? = null
+        for (d in intArrayOf(0, -1, 1)) {
+            val o = off + d
+            if (o < 0 || o + 1 > t.length) continue
+            val span = t.getSpans(o, o + 1, ImageBlock::class.java).firstOrNull { it.loaded } ?: continue
+            at = t.getSpanStart(span)
+            url = span.url
+            break
+        }
+        if (at < 0) return
+        holdAt = at
+        holdUrl = url
+        holdX = x
+        holdY = y
+        removeCallbacks(holdTimer)
+        postDelayed(holdTimer, 380)
+    }
+
+    private fun cancelHold() {
+        removeCallbacks(holdTimer)
+        holdAt = -1
+        holdUrl = null
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelHold()
+        super.onDetachedFromWindow()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -483,6 +547,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
 
     private var lastStyles: List<Styled> = emptyList()
     private var lastImages: Map<Int, android.graphics.Bitmap?> = emptyMap()
+    private var lastImageUrls: Map<Int, String> = emptyMap()
 
     /**
      * Shows [newDoc]. [styles] marks headings, links, quotes and the like. [images] holds a picture for each
@@ -493,6 +558,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         styles: List<Styled> = emptyList(),
         images: Map<Int, android.graphics.Bitmap?> = emptyMap(),
         imageWidth: Int = 0,
+        imageUrls: Map<Int, String> = emptyMap(),
     ) {
         val docChanged = newDoc !== doc
         val onlyPictures = !docChanged && s == style && styles === lastStyles && images !== lastImages && imageWidth == lastImageWidth
@@ -501,22 +567,24 @@ class TranscriptView(context: Context) : ScrollView(context) {
         if (onlyPictures) {
             // Pictures above the top line change the page's height. Keep that line where it was on screen.
             val keep = doc?.let { d -> firstVisibleWord().takeIf { scrollY > 0 && it in d.words.indices }?.let { w -> lineTopOf(d, w)?.let { y -> w to y - scrollY } } }
-            if (updatePictures(images)) {
+            if (updatePictures(images, imageUrls)) {
                 lastImages = images
+                lastImageUrls = imageUrls
                 keep?.let { (w, gap) -> doc?.let { d -> lineTopOf(d, w)?.let { y -> scrollTo(0, (y - gap).coerceAtLeast(0)) } } }
                 return
             }
         }
-        val styleChanged = s != style || styles !== lastStyles || images !== lastImages || imageWidth != lastImageWidth
+        val styleChanged = s != style || styles !== lastStyles || images !== lastImages || imageWidth != lastImageWidth || imageUrls != lastImageUrls
         lastImageWidth = imageWidth
         doc = newDoc
         style = s
         lastStyles = styles
         lastImages = images
+        lastImageUrls = imageUrls
         if (docChanged || styleChanged) {
             val keepY = scrollY
             val sp = SpannableStringBuilder(newDoc.text)
-            if (styles.isNotEmpty()) ArticleSpans.apply(sp, styles, images, imageWidth, s, resources.displayMetrics.density)
+            if (styles.isNotEmpty()) ArticleSpans.apply(sp, styles, images, imageWidth, s, resources.displayMetrics.density, imageUrls)
             else for (r in newDoc.headings) {
                 sp.setSpan(StyleSpan(Typeface.BOLD), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 sp.setSpan(RelativeSizeSpan(1.18f), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -559,7 +627,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
     private var lastImageWidth = 0
 
     /** Swaps in the pictures that changed. False when the text is not ready for it, so it is built again. */
-    private fun updatePictures(images: Map<Int, android.graphics.Bitmap?>): Boolean {
+    private fun updatePictures(images: Map<Int, android.graphics.Bitmap?>, urls: Map<Int, String>): Boolean {
         val t = tv.text as? Spannable ?: return false
         val old = lastImages
         val density = resources.displayMetrics.density
@@ -568,7 +636,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
             if (i < 0 || i >= t.length) return false
             t.getSpans(i, i + 1, ImageBlock::class.java).forEach { t.removeSpan(it) }
             t.getSpans(i, i + 1, HiddenSpan::class.java).forEach { t.removeSpan(it) }
-            if (images.containsKey(i)) t.setSpan(ImageBlock(images[i], lastImageWidth, density), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (images.containsKey(i)) t.setSpan(ImageBlock(images[i], lastImageWidth, density, urls[i]), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             else t.setSpan(HiddenSpan(), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         return true
@@ -602,6 +670,10 @@ class TranscriptView(context: Context) : ScrollView(context) {
 
     /** Set to offer "Listen from here" on picked words. Gets where the first picked word starts in the text. */
     var onListenFrom: ((Int) -> Unit)? = null
+
+    /** Called when a picture is held down. Gets where the picture sits in the text and its address. Return true
+     * to say it was handled, so the words under the finger are not picked. */
+    var onImageLongPress: ((at: Int, url: String?) -> Boolean)? = null
 
     /** Called when a word is tapped. Return true to say it was handled, so the view does not seek. */
     var onTapWord: (Int) -> Boolean = { false }
@@ -1064,7 +1136,7 @@ private class SpaceAbove(private val total: Int, private val blank: Int = total)
 private object ArticleSpans {
     fun apply(
         sp: SpannableStringBuilder, styles: List<Styled>, images: Map<Int, android.graphics.Bitmap?>,
-        imageWidth: Int, s: ReaderStyle, density: Float,
+        imageWidth: Int, s: ReaderStyle, density: Float, urls: Map<Int, String> = emptyMap(),
     ) {
         val n = sp.length
         fun set(span: Any, a: Int, b: Int) { if (a in 0 until b && b <= n) sp.setSpan(span, a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
@@ -1102,7 +1174,7 @@ private object ArticleSpans {
         // A picture place with no entry failed to load: it takes no room at all.
         var i = sp.indexOf(Styled.IMAGE_CHAR)
         while (i >= 0) {
-            if (images.containsKey(i)) set(ImageBlock(images[i], imageWidth, density), i, i + 1)
+            if (images.containsKey(i)) set(ImageBlock(images[i], imageWidth, density, urls[i]), i, i + 1)
             else set(HiddenSpan(), i, i + 1)
             i = sp.indexOf(Styled.IMAGE_CHAR, i + 1)
         }
@@ -1157,7 +1229,16 @@ private class QuoteBar(private val color: Int, private val density: Float, priva
 }
 
 /** A picture in the text, as wide as the page allows. A grey box holds its place while it loads. */
-private class ImageBlock(private val bmp: android.graphics.Bitmap?, private val maxW: Int, private val density: Float) : ReplacementSpan() {
+private class ImageBlock(
+    private val bmp: android.graphics.Bitmap?,
+    private val maxW: Int,
+    private val density: Float,
+    /** Where the picture came from, so it can be saved or shared by name. */
+    val url: String? = null,
+) : ReplacementSpan() {
+    /** True once the picture has its pixels, so a hold on it opens the picture menu. */
+    val loaded: Boolean get() = bmp != null
+
     private val w: Int get() = maxW.coerceAtLeast((120 * density).toInt())
     private val drawW: Int get() = if (bmp == null || bmp.width == 0) w else minOf(w, bmp.width * 3)
     private val h: Int get() = if (bmp == null || bmp.width == 0) (180 * density).toInt()
