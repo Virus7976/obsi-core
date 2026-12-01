@@ -23,7 +23,7 @@ import java.util.zip.ZipOutputStream
  */
 object SharedBackup {
     /** Folders that only hold downloads or things built again by themselves. */
-    private val skipDirs = setOf("offline", "offline-files", "speech", "bibles", "audio", "online", "text-index", "cache", "pdf-pictures")
+    private val skipDirs = setOf("offline", "offline-files", "speech", "bibles", "audio", "online", "text-index", "cache", "pdf-pictures", "listen")
     private const val MAX_FILE = 40L * 1024 * 1024
     private const val MANIFEST = "obsi-backup.txt"
 
@@ -32,7 +32,8 @@ object SharedBackup {
 
     // ---------- one app's own part ----------
 
-    private fun files(context: Context): List<Pair<String, File>> {
+    /** This app's files that go in a backup, by their name in the zip. */
+    internal fun files(context: Context): List<Pair<String, File>> {
         val root = context.filesDir
         val out = ArrayList<Pair<String, File>>()
         fun walk(dir: File, rel: String) {
@@ -135,10 +136,14 @@ object SharedBackup {
                     }
                     if (any) apps += app
                 }
-                // This app's part goes through a pipe too, so every part is handled the same way.
-                val own = java.io.ByteArrayOutputStream()
-                exportOwn(context, own)
-                add(Brand.app, own.toByteArray().inputStream())
+                // This app's part goes straight in, file by file, so a big library never sits in memory.
+                this@SharedBackup.files(context).forEach { (name, f) ->
+                    z.putNextEntry(ZipEntry(Brand.app.name + "/" + name).apply { time = f.lastModified() })
+                    bytes += f.inputStream().use { it.copyTo(z) }
+                    z.closeEntry()
+                    files++
+                }
+                if (files > 0) apps += Brand.app
                 Brand.others.filter { it.installed(context) }.forEach { other ->
                     runCatching { context.contentResolver.openInputStream(door(other, "backup"))?.use { add(other, it) } }
                 }

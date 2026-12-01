@@ -296,6 +296,7 @@ fun SettingsScreen(
             // ---------- look ----------
             if (show("look", SettingsKeys.look)) item { Group("Look") {
                 app.IconPicker()
+                SwitchRow("Centre on wide screens", "On a tablet or a phone on its side, the app stays a comfortable width.", s.centreWide) { v -> set { it.copy(centreWide = v) } }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     androidx.compose.foundation.lazy.LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -87,7 +87,7 @@ object AutoBackup {
     fun later(app: Application) {
         Thread {
             runCatching { Thread.sleep(20_000) }
-            runCatching { if (due(app)) save(app) }
+            runCatching { if (due(app)) save(app) }.onFailure { android.util.Log.w("ObsiBackup", "automatic backup failed", it) }
         }.apply { isDaemon = true; name = "obsi-auto-backup" }.start()
     }
 
@@ -103,10 +103,9 @@ object AutoBackup {
     fun save(context: Context): String? {
         val s = settings(context) ?: return null
         val dir = VaultNotes.folder(context, s, folder(s), true) ?: return null
-        val bytes = zip(context)
         val name = "${Brand.app.title} backup ${java.time.LocalDate.now()}.zip"
         val f = dir.findFile(name) ?: dir.createFile("application/octet-stream", name) ?: return null
-        context.contentResolver.openOutputStream(f.uri, "wt")!!.use { it.write(bytes) }
+        context.contentResolver.openOutputStream(f.uri, "wt")!!.use { zip(context, it) }
         prefs(context).edit().putLong("autoBackupAt", System.currentTimeMillis()).apply()
         // The newest KEEP stay; older ones go to the vault's trash.
         val mine = dir.listFiles().filter { it.isFile && it.name.orEmpty().startsWith("${Brand.app.title} backup ") && it.name.orEmpty().endsWith(".zip") }
@@ -123,28 +122,20 @@ object AutoBackup {
             .maxByOrNull { it.name.orEmpty() }?.uri
     }
 
-    /** This app's files as a backup zip, with secrets taken out. */
-    internal fun zip(context: Context): ByteArray {
-        val own = ByteArrayOutputStream()
-        app.obsi.core.share.SharedBackup.exportOwn(context, own)
-        val out = ByteArrayOutputStream()
+    /** Writes this app's files as a backup zip into [out], file by file, with secrets taken out. */
+    internal fun zip(context: Context, out: java.io.OutputStream) {
         ZipOutputStream(out).use { z ->
-            java.util.zip.ZipInputStream(own.toByteArray().inputStream()).use { inner ->
-                while (true) {
-                    val e = inner.nextEntry ?: break
-                    if (e.name.substringAfterLast('/') in SKIP) continue
-                    var data = inner.readBytes()
-                    if (e.name.endsWith(".json")) data = scrub(String(data, Charsets.UTF_8)).toByteArray(Charsets.UTF_8)
-                    z.putNextEntry(ZipEntry(Brand.app.name + "/" + e.name).apply { time = e.time })
-                    z.write(data)
-                    z.closeEntry()
-                }
+            app.obsi.core.share.SharedBackup.files(context).forEach { (name, f) ->
+                if (name.substringAfterLast('/') in SKIP) return@forEach
+                z.putNextEntry(ZipEntry(Brand.app.name + "/" + name).apply { time = f.lastModified() })
+                if (name.endsWith(".json")) z.write(scrub(f.readText()).toByteArray(Charsets.UTF_8))
+                else f.inputStream().use { it.copyTo(z) }
+                z.closeEntry()
             }
             z.putNextEntry(ZipEntry("obsi-backup.txt"))
             z.write("Obsi backup\nmade ${java.time.LocalDateTime.now()}\nby ${Brand.app.title} (automatic, no keys)\napps ${Brand.app.name}\n".toByteArray())
             z.closeEntry()
         }
-        return out.toByteArray()
     }
 
     /** Files that hold only keys. */

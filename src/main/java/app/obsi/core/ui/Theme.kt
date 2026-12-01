@@ -35,6 +35,10 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
 import app.obsi.core.R
 import app.obsi.core.data.AppSettings
 
@@ -330,7 +334,28 @@ fun MarginaliaTheme(settings: AppSettings, content: @Composable () -> Unit) {
             motionScheme = if (settings.motion == "calm") MotionScheme.standard() else MotionScheme.expressive(),
             shapes = shapes,
             typography = typography(uiFont),
-            content = content,
+            content = { WideFrame(settings.centreWide, content) },
         )
+    }
+}
+
+/** The widest the app gets on a tablet, a folding phone or a phone on its side. */
+val WideMax = 840.dp
+
+/**
+ * On a wide screen the app sits in a centred column, the way a phone app looks on a tablet done well,
+ * instead of stretching lines and buttons across the whole screen. Off when [on] is false.
+ */
+@Composable
+fun WideFrame(on: Boolean, content: @Composable () -> Unit) {
+    if (!on) { content(); return }
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLowest),
+        contentAlignment = androidx.compose.ui.Alignment.TopCenter,
+    ) {
+        if (maxWidth <= WideMax + 48.dp) content()
+        else androidx.compose.foundation.layout.Box(
+            androidx.compose.ui.Modifier.fillMaxHeight().widthIn(max = WideMax).background(androidx.compose.material3.MaterialTheme.colorScheme.surface),
+        ) { content() }
     }
 }

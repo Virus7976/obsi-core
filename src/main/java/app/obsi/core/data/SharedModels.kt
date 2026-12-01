@@ -214,6 +214,8 @@ data class AppSettings(
     val autoBackup: Boolean = true,
     /** Keep the library the same on every device, through files in the vault (Obsi/<App>/Sync). */
     val deviceSync: Boolean = true,
+    /** On a tablet or a wide screen, keep the app in a centred column instead of stretching it. */
+    val centreWide: Boolean = true,
     /** True once the first-run walk-through was finished or skipped. */
     val onboarded: Boolean = false,
     val recentTags: List<String> = emptyList(),
