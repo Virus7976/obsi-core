@@ -138,6 +138,12 @@ class Playlists(context: Context) : JsonFileStore<List<Playlist>>(File(context.f
 
     fun get(id: String): Playlist? = _state.value.firstOrNull { it.id == id }
 
+    /** Puts in the whole list at once (another device's changes). */
+    fun replaceAll(list: List<Playlist>) {
+        _state.value = list
+        persist(list)
+    }
+
     fun put(p: Playlist) {
         _state.update { list -> listOf(p) + list.filterNot { it.id == p.id } }
         persist(_state.value)

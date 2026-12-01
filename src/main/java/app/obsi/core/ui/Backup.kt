@@ -124,6 +124,27 @@ fun BackupPanel(modifier: Modifier = Modifier) {
             }
         }
 
+        // ----- The same library on every device -----
+        if (host != null && s != null) {
+            var syncAt by remember { mutableStateOf(app.obsi.core.share.DeviceSync.lastAt(context)) }
+            ListRow(
+                "Same library on all your devices",
+                if (!app.obsi.core.obsidian.VaultNotes.hasVault(s)) "Pick your vault folder first, in Settings › Obsidian."
+                else "Through " + app.obsi.core.obsidian.ObsiFolder.of(s, "Sync") + " in your vault. Turn it on in each device." +
+                    (if (syncAt > 0) " Last: " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(syncAt)) + "." else ""),
+                onClick = { host.settings.update { it.copy(deviceSync = !it.deviceSync) } },
+            ) { androidx.compose.material3.Switch(checked = s.deviceSync, onCheckedChange = { v -> host.settings.update { it.copy(deviceSync = v) } }) }
+            if (s.deviceSync && app.obsi.core.obsidian.VaultNotes.hasVault(s)) TextButton(enabled = busy == null, onClick = {
+                busy = "Syncing…"
+                scope.launch {
+                    val n = runCatching { app.obsi.core.share.DeviceSync.syncAll(context) }.getOrDefault(0)
+                    syncAt = app.obsi.core.share.DeviceSync.lastAt(context)
+                    message = if (n == 0) "Up to date." else "$n changes from your other devices."
+                    busy = null
+                }
+            }) { Text("Sync now") }
+        }
+
         busy?.let { b ->
             Column {
                 Text(b, style = MaterialTheme.typography.bodySmall)

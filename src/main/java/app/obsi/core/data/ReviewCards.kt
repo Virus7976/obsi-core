@@ -32,6 +32,12 @@ open class ReviewCards(context: Context) : JsonFileStore<List<ReviewCard>>(File(
 
     private fun save() = persist(_state.value.values.toList())
 
+    /** Puts in every card at once (another device's changes). */
+    fun replaceAll(list: List<ReviewCard>) {
+        _state.value = list.associateBy { it.id }
+        save()
+    }
+
     private fun put(card: ReviewCard) {
         _state.update { it + (card.id to card) }
         save()

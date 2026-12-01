@@ -432,7 +432,7 @@ fun SettingsScreen(
             } }
 
             if (show("weekly", "weekly note week periodic notes calendar journals templater template summary obsidian")) item { Group("Weekly note") { WeeklyPanel() } }
-            if (show("backup", "backup restore save file new phone export import move")) item { Group("Backup") { BackupPanel() } }
+            if (show("backup", "backup restore save file new phone export import move automatic daily sync device tablet same library")) item { Group("Backup") { BackupPanel() } }
             if (show("ai", "ai service key model openrouter openai anthropic claude gemini groq mistral deepseek ollama grok transcript meaning find tags")) item { Group("AI service") { AiPanel() } }
             if (show("updates", SettingsKeys.updates)) item { UpdateGroup(s, ::set) }
 

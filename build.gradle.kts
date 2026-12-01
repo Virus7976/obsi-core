@@ -57,6 +57,7 @@ dependencies {
     api("io.coil-kt.coil3:coil-network-okhttp:3.3.0")
     api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    api("androidx.lifecycle:lifecycle-process:2.9.4")
     // AI on the phone: Gemini Nano where the phone has it, else a downloaded model file.
     implementation("com.google.mlkit:genai-prompt:1.0.0-beta5")
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")

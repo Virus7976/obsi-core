@@ -212,6 +212,8 @@ data class AppSettings(
     val obsiFolder: String = "Obsi",
     /** Save a backup of this app into the vault once a day (Obsi/<App>/Backup, newest 7 kept, no keys). */
     val autoBackup: Boolean = true,
+    /** Keep the library the same on every device, through files in the vault (Obsi/<App>/Sync). */
+    val deviceSync: Boolean = true,
     /** True once the first-run walk-through was finished or skipped. */
     val onboarded: Boolean = false,
     val recentTags: List<String> = emptyList(),
