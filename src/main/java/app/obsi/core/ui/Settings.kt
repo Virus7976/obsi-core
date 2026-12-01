@@ -107,6 +107,7 @@ import app.obsi.core.data.OmniKind
 import app.obsi.core.data.VaultScanner
 import app.obsi.core.obsidian.Sender
 import app.obsi.core.obsidian.ObsiFolder
+import app.obsi.core.CrashLog
 import app.obsi.core.obsidian.VaultTemplate
 import app.obsi.core.update.AdbInstaller
 import app.obsi.core.update.ShizukuInstaller
@@ -911,6 +912,19 @@ private fun UpdateGroup(s: app.obsi.core.data.AppSettings, set: ((app.obsi.core.
     var advanced by remember { mutableStateOf(false) }
     Group("Updates") {
         Text("Version ${up.currentVersion}", style = MaterialTheme.typography.titleSmall)
+        // The last crash, when there was one, so it can be sent and fixed.
+        val crashCtx = androidx.compose.ui.platform.LocalContext.current
+        var crashAt by remember { mutableStateOf(CrashLog.at(crashCtx)) }
+        if (crashAt > 0) {
+            Text(
+                "The app closed by itself on " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(crashAt)) + ".",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { CrashLog.send(crashCtx) }, shapes = ButtonDefaults.shapes()) { Text("Send last crash") }
+                TextButton(onClick = { CrashLog.clear(crashCtx); crashAt = 0L }) { Text("Clear") }
+            }
+        }
         when (val u = state) {
             is app.obsi.core.update.UpdateState.Idle, is app.obsi.core.update.UpdateState.UpToDate -> {
                 Text(

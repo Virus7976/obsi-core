@@ -210,6 +210,8 @@ data class AppSettings(
     val vaultFolders: Map<String, String> = emptyMap(),
     /** The one folder in the vault for all Obsi apps. Each app has its own folder inside it. */
     val obsiFolder: String = "Obsi",
+    /** Save a backup of this app into the vault once a day (Obsi/<App>/Backup, newest 7 kept, no keys). */
+    val autoBackup: Boolean = true,
     /** True once the first-run walk-through was finished or skipped. */
     val onboarded: Boolean = false,
     val recentTags: List<String> = emptyList(),
