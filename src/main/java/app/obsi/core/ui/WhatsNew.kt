@@ -66,7 +66,10 @@ object ReleaseNotes {
         val lines = text.replace("\r", "").lines()
         val first = lines.firstOrNull { it.isNotBlank() }.orEmpty()
         val title = if (first.startsWith("# ")) first.removePrefix("# ").trim() else "${Brand.name} $version"
-        val body = (if (first.startsWith("# ")) lines.dropWhile { it.isBlank() }.drop(1) else lines).joinToString("\n").trim()
+        // The sheet shows words only. A picture in the notes is left to the release page.
+        val body = (if (first.startsWith("# ")) lines.dropWhile { it.isBlank() }.drop(1) else lines)
+            .filterNot { it.trim().startsWith("![") }
+            .joinToString("\n").trim()
         return Note(version, title, body)
     }
 
