@@ -31,9 +31,9 @@ object Export {
     enum class Field(val label: String) {
         Title("Title"), Summary("How many, and today's date"),
         Author("Author"), Link("Web address"),
-        Note("Your note"), Colour("Colour"), Place("Where it is"), Tags("Tags"), Made("Date made"),
+        Note("Your note"), Colour("Colour"), Page("Page number"), Place("Where it is"), Tags("Tags"), Made("Date made"),
         Site("Site"), Kind("Kind"), Added("Date added"), State("Done or how far"), Lists("Lists"), Count("Number of highlights"),
-        PageNumbers("Page numbers"),
+        PageNumbers("Page numbers at the bottom"),
     }
 
     /** A group of fields. A group turns all its fields on or off at once. */
@@ -45,15 +45,15 @@ object Export {
     val HighlightGroups = listOf(
         Group("Top of the file", listOf(Field.Title, Field.Summary), withTop),
         Group("Each article or book", listOf(Field.Author, Field.Link)),
-        Group("Each highlight", listOf(Field.Note, Field.Colour, Field.Place, Field.Tags, Field.Made)),
-        Group("Pages", listOf(Field.PageNumbers), setOf(Format.Pdf)),
+        Group("Each highlight", listOf(Field.Note, Field.Colour, Field.Page, Field.Place, Field.Tags, Field.Made)),
+        Group("Each page", listOf(Field.PageNumbers), setOf(Format.Pdf)),
     )
 
     /** What can go in a list file, by part. */
     val RowGroups = listOf(
         Group("Top of the file", listOf(Field.Title, Field.Summary), withTop),
         Group("Each item", listOf(Field.Author, Field.Link, Field.Site, Field.Kind, Field.Added, Field.State, Field.Tags, Field.Lists, Field.Count)),
-        Group("Pages", listOf(Field.PageNumbers), setOf(Format.Pdf)),
+        Group("Each page", listOf(Field.PageNumbers), setOf(Format.Pdf)),
     )
 
     /** Everything on. */
@@ -75,13 +75,17 @@ object Export {
         data class Item(val text: String, val detail: String = "", val done: Boolean? = null) : Block()
     }
 
-    /** A book, article or video and its highlights. [place] says where a highlight is, for people. */
+    /**
+     * A book, article or video and its highlights. [place] says where a highlight is, for people.
+     * [page] is the page a highlight is on, or null when there are no pages (a video).
+     */
     class Source(
         val title: String,
         val author: String = "",
         val url: String = "",
         val highlights: List<Highlight>,
         val place: (Highlight) -> String = { "" },
+        val page: (Highlight) -> Int? = { null },
     )
 
     /** One item in a list export: an article, book or video, and what is known about it. */
@@ -124,6 +128,7 @@ object Export {
 
     private fun meta(s: Source, h: Highlight, f: Set<Field>, withColour: Boolean, longDate: Boolean = false) = listOfNotNull(
         colorName(h).takeIf { withColour && Field.Colour in f },
+        s.page(h)?.let { "p. $it" }.takeIf { Field.Page in f },
         s.place(h).takeIf { Field.Place in f },
         h.tags.joinToString(" ") { "#$it" }.takeIf { Field.Tags in f },
         date(h.createdAt).let { if (longDate) it else it.take(10) }.takeIf { Field.Made in f },
@@ -170,6 +175,7 @@ object Export {
                     ("Highlight" to { _: Source, h: Highlight -> h.text }),
                     ("Note" to { _: Source, h: Highlight -> h.note }).takeIf { Field.Note in f },
                     ("Colour" to { _: Source, h: Highlight -> colorName(h) }).takeIf { Field.Colour in f },
+                    ("Page" to { s: Source, h: Highlight -> s.page(h)?.toString().orEmpty() }).takeIf { Field.Page in f },
                     ("Place" to { s: Source, h: Highlight -> s.place(h) }).takeIf { Field.Place in f },
                     ("Tags" to { _: Source, h: Highlight -> h.tags.joinToString(" ") }).takeIf { Field.Tags in f },
                     ("Made" to { _: Source, h: Highlight -> date(h.createdAt) }).takeIf { Field.Made in f },
@@ -186,6 +192,7 @@ object Export {
                             put("text", JsonPrimitive(h.text))
                             if (Field.Note in f) put("note", JsonPrimitive(h.note))
                             if (Field.Colour in f) put("color", JsonPrimitive(colorName(h)))
+                            if (Field.Page in f) s.page(h)?.let { put("page", JsonPrimitive(it)) }
                             if (Field.Place in f) put("place", JsonPrimitive(s.place(h)))
                             if (Field.Tags in f) put("tags", JsonArray(h.tags.map { JsonPrimitive(it) }))
                             if (Field.Made in f) put("created", JsonPrimitive(date(h.createdAt)))

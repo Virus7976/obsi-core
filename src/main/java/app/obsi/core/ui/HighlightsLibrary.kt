@@ -104,6 +104,8 @@ fun HighlightsLibrary(
     videos: List<HighlightSource>,
     /** Where the highlight is in its source: a time, or a place in the text. */
     place: (HighlightSource, Highlight) -> String,
+    /** The page a highlight is on, for exports. Null when its source has no pages. */
+    page: (HighlightSource, Highlight) -> Int? = { _, _ -> null },
     onOpen: (sourceId: String, h: Highlight) -> Unit,
     onRemove: (sourceId: String, h: Highlight) -> Unit,
     onRestore: (sourceId: String, h: Highlight) -> Unit,
@@ -190,7 +192,7 @@ fun HighlightsLibrary(
     if (exporting) {
         fun sources(list: List<Entry>) = list.groupBy { it.video.id }.values.map { es ->
             val v = es.first().video
-            app.obsi.core.data.Export.Source(v.title, v.author, highlights = es.map { it.h }, place = { h -> place(v, h) })
+            app.obsi.core.data.Export.Source(v.title, v.author, highlights = es.map { it.h }, place = { h -> place(v, h) }, page = { h -> page(v, h) })
         }
         val choices = buildList {
             if (shown.size != all.size) add(ExportChoice("shown", "These highlights", "Highlights", count = shown.size, highlights = { sources(shown) }))

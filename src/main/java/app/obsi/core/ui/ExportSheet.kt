@@ -87,14 +87,20 @@ class ExportChoice(
     /** The parts that can be left out, for [format]. */
     fun groups(format: Export.Format): List<Export.Group> = when {
         custom(format) -> emptyList()
-        highlights != null -> Export.HighlightGroups
+        // "Page number" only where there are pages: a book or a PDF, not a video.
+        highlights != null -> if (hasPages) Export.HighlightGroups
+            else Export.HighlightGroups.map { g -> Export.Group(g.label, g.fields - Export.Field.Page, g.formats) }
         rows != null -> Export.RowGroups
         else -> emptyList()
     }.filter { it.formats == null || format in it.formats }
 
+    private val hasPages by lazy {
+        runCatching { highlights?.invoke()?.any { s -> s.highlights.firstOrNull()?.let(s.page) != null } == true }.getOrDefault(false)
+    }
+
     /** Only the highlights in [colors]; all of them when it is empty. Sources left with none drop out. */
     private fun colored(list: List<Export.Source>, colors: Set<Int>) = if (colors.isEmpty()) list else list.map { s ->
-        Export.Source(s.title, s.author, s.url, s.highlights.filter { it.color in colors }, s.place)
+        Export.Source(s.title, s.author, s.url, s.highlights.filter { it.color in colors }, s.place, s.page)
     }.filter { it.highlights.isNotEmpty() }
 
     /** Kept apart for highlights and for lists, so each remembers its own picks. */

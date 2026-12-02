@@ -86,4 +86,15 @@ class ExportTest {
         assertFalse(Export.Format.Csv in top.formats!!)
         assertTrue(Export.HighlightGroups.first { Export.Field.PageNumbers in it.fields }.formats == setOf(Export.Format.Pdf))
     }
+
+    @Test fun eachHighlightCanSayItsPage() {
+        val paged = Export.Source(src.title, src.author, src.url, src.highlights, page = { 42 })
+        assertTrue("p. 42" in Export.highlights(listOf(paged), Export.Format.Markdown))
+        assertTrue("\"Page\"" in Export.highlights(listOf(paged), Export.Format.Csv))
+        assertTrue("\"page\":42" in Export.highlights(listOf(paged), Export.Format.Json))
+        assertTrue(Export.highlightBlocks(listOf(paged)).any { it is Export.Block.Meta && "p. 42" in it.text })
+        assertFalse("p. 42" in Export.highlights(listOf(paged), Export.Format.Markdown, fields = Export.All - Export.Field.Page))
+        // No pages (a video): nothing is written.
+        assertFalse("p. " in Export.highlights(listOf(src), Export.Format.Markdown))
+    }
 }

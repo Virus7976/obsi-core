@@ -270,6 +270,8 @@ private fun BehaviorTab(s: AppSettings, set: ((AppSettings) -> AppSettings) -> U
         Toggle("Show progress", "A small % in the corner while the bars are hidden.", s.showProgressHidden) { v -> set { it.copy(showProgressHidden = v) } }
         CardDivider()
         Toggle("Chapter and page", "The chapter on top and the page at the bottom.", s.pageInfo) { v -> set { it.copy(pageInfo = v) } }
+        CardDivider()
+        Toggle("Remember where you read", "After a jump away, a button takes you back. It is also first in Bookmarks.", s.autoBookmark) { v -> set { it.copy(autoBookmark = v) } }
     }
     Card {
         Toggle("Tap the edges to turn pages", "Left goes back, right goes on.", s.tapToTurn) { v -> set { it.copy(tapToTurn = v) } }

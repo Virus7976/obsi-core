@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.School
@@ -422,6 +423,8 @@ fun MarksSheet(
     onDismiss: () -> Unit,
     startOnNotes: Boolean = false,
     place: (Highlight) -> String = { "" },
+    /** The auto bookmark: where you were really reading. Shown first. */
+    autoMark: Bookmark? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     var notes by remember { mutableStateOf(startOnNotes) }
@@ -462,7 +465,17 @@ fun MarksSheet(
                         Text(if (hereMarked) "This place is bookmarked" else "Bookmark this place")
                     }
                 }
-                if (bookmarks.isEmpty()) item("none") { Text("No bookmarks yet.", Modifier.padding(12.dp), color = scheme.onSurfaceVariant) }
+                if (autoMark != null && tokens.isEmpty()) item("auto") {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onGoWord(autoMark.word) }.padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.History, null, tint = scheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Where you were reading", style = MaterialTheme.typography.titleSmall, color = scheme.primary)
+                            Text(autoMark.label.ifBlank { "A place" }, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                if (bookmarks.isEmpty() && autoMark == null) item("none") { Text("No bookmarks yet.", Modifier.padding(12.dp), color = scheme.onSurfaceVariant) }
                 else if (shownBooks.isEmpty()) item("nomatch") { Text("No bookmark matches.", Modifier.padding(12.dp), color = scheme.onSurfaceVariant) }
                 items(shownBooks, key = { "b" + it.id }) { b ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onGoWord(b.word) }.padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
