@@ -175,6 +175,18 @@ class Playlists(context: Context) : JsonFileStore<List<Playlist>>(File(context.f
             ?: Playlist(WATCH_LATER, title, "", emptyList(), System.currentTimeMillis(), removeWhenWatched = true).also { put(it) }
     }
 
+    /**
+     * Renames or moves a list and everything inside it. Lists nest by their names: "Work/Research" is the list
+     * Research inside Work. [from] may be a list or a folder that only holds lists.
+     */
+    fun renamePath(from: String, to: String) {
+        val f = ListTree.clean(from)
+        val t = ListTree.clean(to)
+        if (f.isEmpty() || t.isEmpty() || f == t || t.startsWith("$f/")) return
+        _state.update { list -> list.map { p -> ListTree.moved(p.title, f, t)?.let { p.copy(title = it) } ?: p } }
+        persist(_state.value)
+    }
+
     fun setRemoveWhenWatched(id: String, on: Boolean) {
         _state.update { list -> list.map { if (it.id == id) it.copy(removeWhenWatched = on) else it } }
         persist(_state.value)
