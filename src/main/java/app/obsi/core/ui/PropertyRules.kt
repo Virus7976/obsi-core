@@ -517,13 +517,29 @@ fun AskSheet(
     onDismiss: () -> Unit,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val focus = LocalFocusManager.current
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+        AskPanel(fields, action, vars, vault, onValue, onSave)
+    }
+}
+
+/** What [AskSheet] shows, without the sheet around it, so the save sheet can slide it in as a step. */
+@Composable
+fun AskPanel(
+    fields: List<BuiltProperty>,
+    action: String,
+    vars: Map<String, String>,
+    vault: String?,
+    onValue: (BuiltProperty, String) -> Unit,
+    onSave: () -> Unit,
+    onBack: (() -> Unit)? = null,
+) {
+    val focus = LocalFocusManager.current
+    Column(Modifier.fillMaxWidth()) {
         Column(
-            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 12.dp),
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = if (onBack != null) 8.dp else 20.dp, end = 20.dp).padding(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Before it saves", style = MaterialTheme.typography.headlineSmall)
+            SheetHeader("Before it saves", onBack = onBack)
             fields.forEach { p ->
                 TypedField(p.property.name, p.type, p.value, { onValue(p, it) }, vars, vault, insert = { f -> vars[f.key].orEmpty() })
             }

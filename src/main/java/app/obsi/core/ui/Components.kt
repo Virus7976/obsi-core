@@ -88,15 +88,8 @@ fun OnChanged(key: String, block: suspend () -> Unit) {
 
 /** The top row of an inner page: back arrow, title, and an optional count under it. */
 @Composable
-fun BackRow(title: String, onBack: () -> Unit, subtitle: String? = null) {
-    androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        androidx.compose.material3.IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-        androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
+fun BackRow(title: String, onBack: () -> Unit, subtitle: String? = null) =
+    SheetHeader(title, subtitle, onBack = onBack, modifier = Modifier.padding(end = 4.dp))
 
 /**
  * A bottom sheet. The stretch effect at the ends of a scroll fights the sheet's own drag and looks like

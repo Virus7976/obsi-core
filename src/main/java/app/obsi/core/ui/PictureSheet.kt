@@ -75,18 +75,9 @@ fun PictureSheet(
 
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(Modifier.padding(bottom = 16.dp)) {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Picture", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            SheetHeader("Picture", title, modifier = Modifier.padding(start = 20.dp, end = 8.dp)) {
                 IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close") }
             }
-            Text(
-                title,
-                Modifier.padding(horizontal = 20.dp),
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-            )
             // The picture itself: tap it to see it on the whole screen.
             Image(
                 bitmap = picture,
@@ -133,26 +124,8 @@ fun PictureSheet(
 
 /** A line in the picture sheet: an icon, a name and, when it says more, one short line under it. */
 @Composable
-private fun SheetRow(name: String, about: String? = null, icon: ImageVector, onClick: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().clickable(onClickLabel = name, onClick = onClick).padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Icon(icon, null, Modifier.size(22.dp), tint = scheme.primary)
-        Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.bodyLarge)
-            if (!about.isNullOrBlank()) Text(
-                about,
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
+private fun SheetRow(name: String, about: String? = null, icon: ImageVector, onClick: () -> Unit) =
+    ListRow(icon, name, subtitle = about, onClick = onClick)
 
 /** One picture on a dark screen. Pinch to zoom, drag to move, tap or the X to leave. */
 @Composable

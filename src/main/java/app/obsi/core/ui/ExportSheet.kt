@@ -142,6 +142,20 @@ private object ExportPicks {
 @Composable
 fun ExportSheet(title: String, choices: List<ExportChoice>, onDismiss: () -> Unit) {
     if (choices.isEmpty()) return
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        ExportPanel(title, choices, onDone = onDismiss)
+    }
+}
+
+/**
+ * What [ExportSheet] shows, without the sheet around it, so another sheet can slide it in as a deeper step.
+ * [onBack] puts a back arrow in the header; [onDone] runs once the file is saved or sent.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ExportPanel(title: String, choices: List<ExportChoice>, onDone: () -> Unit, onBack: (() -> Unit)? = null) {
+    if (choices.isEmpty()) return
+    val onDismiss = onDone
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var what by remember { mutableStateOf(choices.first().id) }
@@ -170,12 +184,12 @@ fun ExportSheet(title: String, choices: List<ExportChoice>, onDismiss: () -> Uni
             if (ok) onDismiss()
         }
     }
-    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    run {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
+            SheetHeader(title, onBack = onBack)
             if (choices.size > 1) {
                 Text("What", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -7,8 +7,6 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,9 +42,9 @@ fun MenuChip(choices: List<MenuChoice>, picked: String, onPick: (String) -> Unit
             label = { Text(now.label + (now.count?.let { " · $it" } ?: "")) },
             trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, null, Modifier.size(18.dp)) },
         )
-        DropdownMenu(open, { open = false }) {
+        DrawerMenu(open, { open = false }) {
             choices.forEach { c ->
-                DropdownMenuItem(
+                MenuItem(
                     text = { Text(c.label) },
                     onClick = { onPick(c.id); open = false },
                     trailingIcon = {
@@ -78,10 +76,10 @@ fun SortChip(choices: List<SortChoice>, sort: String, down: Boolean, onChange: (
             label = { Text(now.label) },
             leadingIcon = { Icon(arrow, if (down) "Down" else "Up", Modifier.size(16.dp)) },
         )
-        DropdownMenu(open, { open = false }) {
+        DrawerMenu(open, { open = false }) {
             choices.forEach { c ->
                 val here = c.id == now.id
-                DropdownMenuItem(
+                MenuItem(
                     text = { Text(c.label) },
                     onClick = { if (here) onChange(c.id, !down) else onChange(c.id, c.firstDown); open = false },
                     trailingIcon = { if (here) Icon(arrow, "Tap to turn round") },

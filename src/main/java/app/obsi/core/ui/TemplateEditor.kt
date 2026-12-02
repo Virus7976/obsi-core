@@ -34,8 +34,6 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -133,12 +131,12 @@ fun TemplateEditorScreen(id: String, onBack: () -> Unit) {
                 }
                 Box {
                     IconButton(onClick = { more = true }) { Icon(Icons.Rounded.MoreVert, "More") }
-                    DropdownMenu(more, { more = false }, shape = RoundedCornerShape(20.dp), containerColor = scheme.surfaceContainerHigh) {
-                        if (!isDefault) DropdownMenuItem(
+                    DrawerMenu(more, { more = false }, shape = RoundedCornerShape(20.dp), containerColor = scheme.surfaceContainerHigh) {
+                        if (!isDefault) MenuItem(
                             text = { Text("Use as default") }, leadingIcon = { Icon(Icons.Rounded.Star, null) },
                             onClick = { more = false; app.settings.update { it.copy(selectedTemplateId = id) } },
                         )
-                        if (s.templates.size > 1) DropdownMenuItem(
+                        if (s.templates.size > 1) MenuItem(
                             text = { Text("Delete") }, leadingIcon = { Icon(Icons.Rounded.Delete, null) },
                             onClick = {
                                 more = false
@@ -183,9 +181,9 @@ fun TemplateEditorScreen(id: String, onBack: () -> Unit) {
                         "If the note is already there", behaviors.firstOrNull { it.first == t.behavior }?.second ?: "Make a new note",
                         onClick = { behaviorMenu = true },
                     )
-                    DropdownMenu(behaviorMenu, { behaviorMenu = false }, shape = RoundedCornerShape(20.dp), containerColor = scheme.surfaceContainerHigh) {
+                    DrawerMenu(behaviorMenu, { behaviorMenu = false }, shape = RoundedCornerShape(20.dp), containerColor = scheme.surfaceContainerHigh) {
                         behaviors.forEach { (k, label) ->
-                            DropdownMenuItem(
+                            MenuItem(
                                 text = { Text(label) },
                                 trailingIcon = { if (t.behavior == k) Icon(Icons.Rounded.Check, "Chosen", tint = scheme.primary) },
                                 onClick = { behaviorMenu = false; edit { it.copy(behavior = k) } },

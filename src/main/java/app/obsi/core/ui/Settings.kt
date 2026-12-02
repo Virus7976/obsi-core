@@ -485,16 +485,16 @@ fun SettingsScreen(
                 Section("Templates", action = {
                     Box {
                         IconButton(onClick = { templatesMore = true }) { Icon(Icons.Rounded.MoreVert, "More template choices", tint = scheme.onSurfaceVariant) }
-                        androidx.compose.material3.DropdownMenu(templatesMore, { templatesMore = false }, shape = menuShape, containerColor = scheme.surfaceContainerHigh) {
-                            androidx.compose.material3.DropdownMenuItem(
+                        DrawerMenu(templatesMore, { templatesMore = false }, shape = menuShape, containerColor = scheme.surfaceContainerHigh) {
+                            MenuItem(
                                 text = { Text("Import a clipper file") }, leadingIcon = { Icon(Icons.Rounded.FileDownload, null) },
                                 onClick = { templatesMore = false; importer.launch(arrayOf("application/json", "text/plain", "*/*")) },
                             )
-                            androidx.compose.material3.DropdownMenuItem(
+                            MenuItem(
                                 text = { Text("Export all") }, leadingIcon = { Icon(Icons.Rounded.FileUpload, null) },
                                 onClick = { templatesMore = false; exporter.launch("obsidian-web-clipper-settings.json") },
                             )
-                            androidx.compose.material3.DropdownMenuItem(
+                            MenuItem(
                                 text = { Text("Reset to the bundled set") }, leadingIcon = { Icon(Icons.Rounded.Restore, null) },
                                 onClick = {
                                     templatesMore = false
@@ -520,12 +520,12 @@ fun SettingsScreen(
                     }
                     Box {
                         AddRow("Add a template") { addTemplate = true }
-                        androidx.compose.material3.DropdownMenu(addTemplate, { addTemplate = false }, shape = menuShape, containerColor = scheme.surfaceContainerHigh) {
-                            androidx.compose.material3.DropdownMenuItem(
+                        DrawerMenu(addTemplate, { addTemplate = false }, shape = menuShape, containerColor = scheme.surfaceContainerHigh) {
+                            MenuItem(
                                 text = { Text("From my vault") }, leadingIcon = { Icon(Icons.Rounded.Description, null) },
                                 onClick = { addTemplate = false; fromVault() },
                             )
-                            androidx.compose.material3.DropdownMenuItem(
+                            MenuItem(
                                 text = { Text("Blank") }, leadingIcon = { Icon(Icons.Rounded.Add, null) },
                                 onClick = { addTemplate = false; blankTemplate() },
                             )
@@ -580,16 +580,16 @@ fun SettingsScreen(
                         ) {
                             Box {
                                 IconButton(onClick = { vaultMenu = v }) { Icon(Icons.Rounded.MoreVert, "Choices for $v", tint = scheme.onSurfaceVariant) }
-                                androidx.compose.material3.DropdownMenu(vaultMenu == v, { vaultMenu = null }, shape = menuShape, containerColor = scheme.surfaceContainerHigh) {
-                                    if (key != null) androidx.compose.material3.DropdownMenuItem(
+                                DrawerMenu(vaultMenu == v, { vaultMenu = null }, shape = menuShape, containerColor = scheme.surfaceContainerHigh) {
+                                    if (key != null) MenuItem(
                                         text = { Text(if (reading != null) "Start again" else "Reindex") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
                                         onClick = { vaultMenu = null; app.vaults.refresh(key, force = true) },
                                     )
-                                    if (!linked) androidx.compose.material3.DropdownMenuItem(
+                                    if (!linked) MenuItem(
                                         text = { Text("Choose its folder") }, leadingIcon = { Icon(Icons.Rounded.Folder, null) },
                                         onClick = { vaultMenu = null; pickFor = v; folderPicker.launch(null) },
                                     )
-                                    androidx.compose.material3.DropdownMenuItem(
+                                    MenuItem(
                                         text = { Text("Remove") }, leadingIcon = { Icon(Icons.Rounded.Delete, null) },
                                         onClick = {
                                             vaultMenu = null
@@ -607,12 +607,12 @@ fun SettingsScreen(
                     }
                     Box {
                         AddRow("Add a vault") { addVault = true }
-                        androidx.compose.material3.DropdownMenu(addVault, { addVault = false }, shape = menuShape, containerColor = scheme.surfaceContainerHigh) {
-                            androidx.compose.material3.DropdownMenuItem(
+                        DrawerMenu(addVault, { addVault = false }, shape = menuShape, containerColor = scheme.surfaceContainerHigh) {
+                            MenuItem(
                                 text = { Text("Choose its folder") }, leadingIcon = { Icon(Icons.Rounded.Folder, null) },
                                 onClick = { addVault = false; pickFor = null; folderPicker.launch(null) },
                             )
-                            androidx.compose.material3.DropdownMenuItem(
+                            MenuItem(
                                 text = { Text("Name only") }, leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                                 onClick = { addVault = false; nameOnly = true },
                             )
@@ -638,9 +638,9 @@ fun SettingsScreen(
                             "When I tap Clip", clipChoices.firstOrNull { it.first == s.saveBehavior }?.second ?: "Open Obsidian",
                             onClick = { clipMenu = true },
                         )
-                        androidx.compose.material3.DropdownMenu(clipMenu, { clipMenu = false }, shape = menuShape, containerColor = scheme.surfaceContainerHigh) {
+                        DrawerMenu(clipMenu, { clipMenu = false }, shape = menuShape, containerColor = scheme.surfaceContainerHigh) {
                             clipChoices.forEach { (k, label) ->
-                                androidx.compose.material3.DropdownMenuItem(
+                                MenuItem(
                                     text = { Text(label) },
                                     trailingIcon = { if (s.saveBehavior == k) Icon(Icons.Rounded.Check, "Chosen", tint = scheme.primary) },
                                     onClick = { clipMenu = false; set { it.copy(saveBehavior = k) } },

@@ -82,21 +82,36 @@ fun SaveSheet(
     onDismiss: () -> Unit,
     onDone: (message: String, ok: Boolean) -> Unit,
 ) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+        SavePanel(item, onDismiss, onDone)
+    }
+}
+
+/**
+ * What [SaveSheet] shows, without the sheet around it, so another sheet can slide it in as a step.
+ * [onBack] puts a back arrow in its header.
+ */
+@Composable
+fun SavePanel(
+    item: SaveSubject,
+    onDismiss: () -> Unit,
+    onDone: (message: String, ok: Boolean) -> Unit,
+    onBack: (() -> Unit)? = null,
+) {
     val app = LocalContext.current.applicationContext as ObsiHost
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by app.settings.state.collectAsState()
     val indexes by app.vaults.indexes.collectAsState()
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    Column(Modifier.fillMaxWidth()) {
         val templates = settings.templates
         if (templates.isEmpty()) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("No templates", style = MaterialTheme.typography.titleLarge)
+                SheetHeader("No templates", onBack = onBack)
                 Text("Add one in Settings, or import your Web Clipper settings file.", style = MaterialTheme.typography.bodyMedium)
             }
-            return@SmoothSheet
+            return@Column
         }
         var templateId by remember {
             mutableStateOf(
@@ -296,11 +311,24 @@ fun SaveSheet(
             if (askEmpty.isNotEmpty()) askFor = kind else finish(kind)
         }
 
+        // Pickers and questions slide in inside this sheet; Back slides back to the form, with all of it kept.
+        val step: String? = when {
+            askFor != null -> "ask"
+            pickFolder -> "folder"
+            pickTags -> "tags"
+            pickNote != null -> "note"
+            askLink -> "link"
+            asking != null && existing != null -> "exists"
+            else -> null
+        }
+        val back = { askFor = null; pickFolder = false; pickTags = false; pickNote = null; askLink = false; asking = null }
+        SheetPages(step, onBack = back) { page -> when (page) {
+        null -> Column(Modifier.fillMaxWidth()) {
         Column(
             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("Save to Obsidian", style = MaterialTheme.typography.headlineSmall)
+            SheetHeader("Save to Obsidian", onBack = onBack)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 item.Thumb(Modifier.width(88.dp).aspectRatio(16 / 9f).clip(RoundedCornerShape(14.dp)))
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
@@ -486,84 +514,70 @@ fun SaveSheet(
             }
         }
 
-        askFor?.let { kind ->
-            AskSheet(
+        }
+        "ask" -> askFor?.let { kind ->
+            AskPanel(
                 fields = note.properties.filter { it.property.id in askEmpty },
                 action = labelFor(kind), vars = vars, vault = key,
                 onValue = { p, v -> setValue(p, v) },
                 onSave = { askDone = kind; askFor = null },
-                onDismiss = { askFor = null },
+                onBack = { askFor = null },
             )
         }
+        "folder" -> OmniPanel(
+            vault = key ?: vault, title = "Choose a folder",
+            kinds = setOf(OmniKind.Folder, OmniKind.Create),
+            onPick = { item ->
+                folder = if (item.kind == OmniKind.Create) item.value.trim('/') else item.value
+                pickFolder = false
+            },
+            onDismiss = { pickFolder = false }, onBack = { pickFolder = false },
+        )
+        "tags" -> OmniPanel(
+            vault = key ?: vault, title = "Add tags",
+            kinds = setOf(OmniKind.Tag, OmniKind.Create),
+            multi = true, selected = tags.toSet(),
+            onPick = { item ->
+                val t = item.value.removePrefix("#")
+                if (t.isNotBlank()) { if (t in tags) tags.remove(t) else tags.add(t) }
+            },
+            onDismiss = { pickTags = false }, onBack = { pickTags = false },
+        )
+        "note" -> OmniPanel(
+            vault = key ?: vault, title = "Update which note?",
+            kinds = setOf(OmniKind.Note),
+            onPick = { item ->
+                val ref = index?.notes?.firstOrNull { it.path == item.value }
+                pickNote = null
+                if (ref != null) update(ref)
+            },
+            onDismiss = { pickNote = null }, onBack = { pickNote = null },
+        )
+        "link" -> ChoiceStep(
+            "Link your vault folder",
+            "Pick the folder for ${vault.ifBlank { "your vault" }} once. Then ${Brand.name} saves notes straight into it.",
+            onBack = { askLink = false },
+            "Pick folder" to { askLink = false; linkPicker.launch(null) },
+            "Not now" to { askLink = false; send("addToObsidian") },
+        )
+        "exists" -> {
+            val kind = asking
+            if (kind != null && existing != null) ChoiceStep(
+                "This ${Brand.noun} is already in your vault",
+                "${existing.path}\n\nUpdate it, or make a new note?",
+                onBack = { asking = null },
+                "Update it" to { asking = null; update(existing) },
+                "New note" to { asking = null; send(kind) },
+                "Other note" to { asking = null; pickNote = "pick" },
+            )
+        }
+        else -> {}
+        } }
         // After the next composition, so the note holds what was typed last.
         askDone?.let { kind ->
             androidx.compose.runtime.LaunchedEffect(kind) { askDone = null; finish(kind) }
         }
-        if (pickFolder) {
-            OmniSheet(
-                vault = key ?: vault, title = "Choose a folder",
-                kinds = setOf(OmniKind.Folder, OmniKind.Create),
-                onPick = { item ->
-                    folder = if (item.kind == OmniKind.Create) item.value.trim('/') else item.value
-                    pickFolder = false
-                },
-                onDismiss = { pickFolder = false },
-            )
-        }
-        if (pickTags) {
-            OmniSheet(
-                vault = key ?: vault, title = "Add tags",
-                kinds = setOf(OmniKind.Tag, OmniKind.Create),
-                multi = true, selected = tags.toSet(),
-                onPick = { item ->
-                    val t = item.value.removePrefix("#")
-                    if (t.isNotBlank()) { if (t in tags) tags.remove(t) else tags.add(t) }
-                },
-                onDismiss = { pickTags = false },
-            )
-        }
-        if (pickNote != null) {
-            OmniSheet(
-                vault = key ?: vault, title = "Update which note?",
-                kinds = setOf(OmniKind.Note),
-                onPick = { item ->
-                    val ref = index?.notes?.firstOrNull { it.path == item.value }
-                    pickNote = null
-                    if (ref != null) update(ref)
-                },
-                onDismiss = { pickNote = null },
-            )
-        }
-        if (askLink) {
-            AlertDialog(
-                onDismissRequest = { askLink = false },
-                title = { Text("Link your vault folder") },
-                text = { Text("Pick the folder for ${vault.ifBlank { "your vault" }} once. Then ${Brand.name} saves notes straight into it.") },
-                confirmButton = {
-                    TextButton(onClick = { askLink = false; linkPicker.launch(null) }) { Text("Pick folder") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { askLink = false; send("addToObsidian") }) { Text("Not now") }
-                },
-            )
-        }
-        val kind = asking
-        if (kind != null && existing != null) {
-            AlertDialog(
-                onDismissRequest = { asking = null },
-                title = { Text("This ${Brand.noun} is already in your vault") },
-                text = { Text("${existing.path}\n\nUpdate it, or make a new note?") },
-                confirmButton = {
-                    TextButton(onClick = { asking = null; update(existing) }) { Text("Update it") }
-                },
-                dismissButton = {
-                    Row {
-                        TextButton(onClick = { asking = null; pickNote = "pick" }) { Text("Other note") }
-                        TextButton(onClick = { asking = null; send(kind) }) { Text("New note") }
-                    }
-                },
-            )
-        }
+
     }
 }
 

@@ -40,8 +40,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Notes
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -350,14 +348,14 @@ private fun HighlightCard(
                     )
                     Box {
                         IconButton(onClick = { menu = true }, Modifier.size(40.dp)) { Icon(Icons.Rounded.MoreVert, "More", tint = scheme.onSurfaceVariant) }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Copy") }, onClick = { menu = false; onCopy(false) })
-                            DropdownMenuItem(text = { Text("Copy as a quote") }, onClick = { menu = false; onCopy(true) })
+                        DrawerMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            MenuItem(text = { Text("Copy") }, onClick = { menu = false; onCopy(false) })
+                            MenuItem(text = { Text("Copy as a quote") }, onClick = { menu = false; onCopy(true) })
                             app.obsi.core.link.VerseRefs.find(e.h.text + " " + e.h.note)?.let { v ->
                                 val ctx = androidx.compose.ui.platform.LocalContext.current
-                                DropdownMenuItem(text = { Text("Open $v") }, onClick = { menu = false; app.obsi.core.link.VerseRefs.open(ctx, v) })
+                                MenuItem(text = { Text("Open $v") }, onClick = { menu = false; app.obsi.core.link.VerseRefs.open(ctx, v) })
                             }
-                            DropdownMenuItem(text = { Text("Delete", color = scheme.error) }, onClick = { menu = false; onDelete() })
+                            MenuItem(text = { Text("Delete", color = scheme.error) }, onClick = { menu = false; onDelete() })
                         }
                     }
                 }

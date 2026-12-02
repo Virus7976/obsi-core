@@ -17,7 +17,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,11 +68,15 @@ fun ColumnScope.ActionMenu(
 ) {
     val scheme = MaterialTheme.colorScheme
     var page by remember { mutableStateOf<String?>(null) }
+    val setPage: (String?) -> Unit = { page = it }
     val customise = "quick-buttons"
+    // A group opens inside the menu, sliding in from the side, and Back slides it out again.
+    SheetPages(page, onBack = { page = null }) { at -> Column {
+    val page = at
     val shownPage = pages.firstOrNull { it.key == page }
     if (page != null) {
         Row(Modifier.padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { page = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+            IconButton(onClick = { setPage(null) }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
             Text(shownPage?.title ?: "Quick buttons", style = MaterialTheme.typography.titleMedium)
         }
         HorizontalDivider(Modifier.padding(bottom = 4.dp), color = scheme.outlineVariant.copy(alpha = 0.4f))
@@ -88,11 +91,11 @@ fun ColumnScope.ActionMenu(
                 HorizontalDivider(Modifier.padding(vertical = 4.dp), color = scheme.outlineVariant.copy(alpha = 0.4f))
             }
             always.mapNotNull { k -> quick.firstOrNull { it.key == k } }.filter { q -> shown.none { it.key == q.key } }.forEach { q ->
-                DropdownMenuItem(text = { Text(q.rowLabel) }, leadingIcon = { Icon(q.icon, null) }, enabled = q.enabled, onClick = q.run)
+                MenuItem(text = { Text(q.rowLabel) }, leadingIcon = { Icon(q.icon, null) }, enabled = q.enabled, onClick = q.run)
             }
-            main { page = it }
+            main { setPage(it) }
             HorizontalDivider(Modifier.padding(vertical = 4.dp), color = scheme.outlineVariant.copy(alpha = 0.4f))
-            MenuGroupRow("Quick buttons", Icons.Rounded.Tune, "Pick the buttons at the top") { page = customise }
+            MenuGroupRow("Quick buttons", Icons.Rounded.Tune, "Pick the buttons at the top") { setPage(customise) }
         }
         page == customise -> {
             Text(
@@ -103,7 +106,7 @@ fun ColumnScope.ActionMenu(
             quick.forEach { q ->
                 val on = q.key in picked
                 val full = !on && picked.count { k -> quick.any { it.key == k } } >= MAX_QUICK
-                DropdownMenuItem(
+                MenuItem(
                     text = { Text(q.label) },
                     leadingIcon = { Icon(q.icon, null) },
                     trailingIcon = { Checkbox(on, null, enabled = !full) },
@@ -113,14 +116,15 @@ fun ColumnScope.ActionMenu(
             }
         }
         shownPage != null -> shownPage.content(this)
-        else -> androidx.compose.runtime.LaunchedEffect(page) { page = null }
+        else -> androidx.compose.runtime.LaunchedEffect(page) { setPage(null) }
     }
+    } }
 }
 
 /** A row that opens a group: its name, what is in it now, and a › at the end. */
 @Composable
 fun MenuGroupRow(title: String, icon: ImageVector, now: String, onClick: () -> Unit) {
-    DropdownMenuItem(
+    MenuItem(
         text = {
             Column {
                 Text(title)
@@ -136,7 +140,7 @@ fun MenuGroupRow(title: String, icon: ImageVector, now: String, onClick: () -> U
 /** An action with one line under it that says what it does. */
 @Composable
 fun MenuActionRow(title: String, about: String, icon: ImageVector, onClick: () -> Unit) {
-    DropdownMenuItem(
+    MenuItem(
         text = {
             Column(Modifier.width(220.dp)) {
                 Text(title)

@@ -295,13 +295,13 @@ fun WordStatusButton(word: VocabWord?, onSave: () -> Unit, onStatus: (String) ->
                 Icon(Icons.Rounded.ArrowDropDown, null)
             }
         }
-        androidx.compose.material3.DropdownMenu(open, { open = false }) {
-            androidx.compose.material3.DropdownMenuItem({ Text("Learning") }, { onStatus("learning"); open = false },
+        DrawerMenu(open, { open = false }) {
+            MenuItem({ Text("Learning") }, { onStatus("learning"); open = false },
                 leadingIcon = { Icon(Icons.Rounded.School, null) }, trailingIcon = { if (word?.known == false) Icon(Icons.Rounded.Check, "Picked") })
-            androidx.compose.material3.DropdownMenuItem({ Text("Known") }, { onStatus("mastered"); open = false },
+            MenuItem({ Text("Known") }, { onStatus("mastered"); open = false },
                 leadingIcon = { Icon(Icons.Rounded.TaskAlt, null) }, trailingIcon = { if (word?.known == true) Icon(Icons.Rounded.Check, "Picked") })
             HorizontalDivider()
-            androidx.compose.material3.DropdownMenuItem({ Text("Remove from vocabulary") }, { onRemove(); open = false },
+            MenuItem({ Text("Remove from vocabulary") }, { onRemove(); open = false },
                 leadingIcon = { Icon(Icons.Rounded.Delete, null) })
         }
     }
@@ -384,7 +384,7 @@ fun TranslateSheet(text: String, onOpenUrl: (String) -> Unit, onDismiss: () -> U
     }
     SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Translate", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+            SheetHeader("Translate")
             Text(text, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 6, overflow = TextOverflow.Ellipsis)
             when {
                 !canAi -> Text("Set up AI in Settings to translate here.", color = scheme.onSurfaceVariant)
@@ -681,7 +681,7 @@ fun readTimeLabel(ms: Long): String {
 fun StatsSheet(title: String, rows: List<Pair<String, String>>, onDismiss: () -> Unit) {
     SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            SheetHeader(title)
             Spacer(Modifier.height(8.dp))
             rows.forEach { (k, v) ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {

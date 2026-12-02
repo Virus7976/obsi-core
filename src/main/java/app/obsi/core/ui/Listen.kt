@@ -185,7 +185,8 @@ fun ListenSheet(engine: ReadAloud, doc: ListenDoc?, fromPara: () -> Int, onDismi
     DisposableEffect(Unit) { onDispose { engine.stopPreview() } }
     androidx.activity.compose.BackHandler(enabled = page != "main") { page = "main" }
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
-        androidx.compose.animation.AnimatedContent(page, label = "listenPage") { p ->
+        // A deeper page slides in from the right inside the sheet, and back out to the right.
+        androidx.compose.animation.AnimatedContent(page, transitionSpec = { pageSlide(deeper = targetState != "main") }, label = "listenPage") { p ->
         when (p) {
             "voices" -> VoicePicker(engine, doc?.locale ?: "en-US", onBack = { page = "main" })
             "speed" -> SubPage("Speed", onBack = { page = "main" }) {
@@ -314,7 +315,7 @@ private fun SubPage(title: String, onBack: () -> Unit, content: @Composable andr
     Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-            Text(title, style = MaterialTheme.typography.titleLarge)
+            Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), content = content)
     }
@@ -437,17 +438,17 @@ fun VoicePicker(engine: ReadAloud, locale: String, onBack: () -> Unit, title: St
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), modifier = Modifier.weight(1f))
             var menu by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
-                androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(20.dp)) {
-                    androidx.compose.material3.DropdownMenuItem(
+                DrawerMenu(expanded = menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(20.dp)) {
+                    MenuItem(
                         text = { Text(if (everyLanguage) "Only my language" else "Show all languages") },
                         leadingIcon = { Icon(Icons.Rounded.Language, null) },
                         onClick = { menu = false; everyLanguage = !everyLanguage },
                     )
-                    androidx.compose.material3.DropdownMenuItem(
+                    MenuItem(
                         text = { Text("Get more phone voices") },
                         leadingIcon = { Icon(Icons.Rounded.Download, null) },
                         onClick = {
@@ -742,12 +743,12 @@ fun ListenSettings(engine: ReadAloud, items: List<OfflineItem>, onBack: () -> Un
             "offline" -> {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { page = "main" }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-                    Text("Offline audio", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    Text("Offline audio", style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), modifier = Modifier.weight(1f))
                     var menu by remember { mutableStateOf(false) }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
-                        androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(20.dp)) {
-                            androidx.compose.material3.DropdownMenuItem(
+                        DrawerMenu(expanded = menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(20.dp)) {
+                            MenuItem(
                                 text = { Text("Delete all saved audio", color = scheme.error) },
                                 leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = scheme.error) },
                                 onClick = { menu = false; confirmDelete = true },

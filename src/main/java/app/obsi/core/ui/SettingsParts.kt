@@ -101,6 +101,19 @@ fun ListRow(
     }
 }
 
+/** A rounded card of [ListRow]s with no title, for the groups of actions in a sheet. */
+@Composable
+fun GroupCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier.fillMaxWidth()) {
+        Column(content = content)
+    }
+}
+
+/** A [ListRow] that does one thing: its icon, then its name. [tint] colours both, for a row like Remove. */
+@Composable
+fun ListRow(icon: ImageVector, label: String, tint: Color = Color.Unspecified, subtitle: String? = null, onClick: () -> Unit) =
+    ListRow(label, subtitle, icon, titleColor = tint, onClick = onClick)
+
 /** The last row of a card that adds to it. */
 @Composable
 fun AddRow(label: String, onClick: () -> Unit) =

@@ -63,9 +63,30 @@ fun QuickPick(
     allowTyped: Boolean = false,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+        QuickPickPanel(title, items, selected, onPick, placeholder, empty, allowTyped, ready = { sheet.awaitOpen() })
+    }
+}
+
+/**
+ * What [QuickPick] shows, without the sheet around it, so a sheet can slide it in as a deeper step.
+ * [onBack] puts a back arrow in the header. The keyboard comes up once [ready] returns.
+ */
+@Composable
+fun QuickPickPanel(
+    title: String,
+    items: List<PickItem>,
+    selected: String?,
+    onPick: (PickItem) -> Unit,
+    placeholder: String = "Type to find",
+    empty: String = "Nothing here yet.",
+    allowTyped: Boolean = false,
+    onBack: (() -> Unit)? = null,
+    ready: suspend () -> Unit = { kotlinx.coroutines.delay(350) },
+) {
     var query by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { sheet.awaitOpen(); runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) { ready(); runCatching { focus.requestFocus() } }
     val scheme = MaterialTheme.colorScheme
     val shown = remember(items, query) {
         val q = query.trim()
@@ -83,9 +104,9 @@ fun QuickPick(
             Triple(item, at, score)
         }.sortedByDescending { it.third }.map { it.first to it.second }
     }
-    SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    run {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f).imePadding().navigationBarsPadding()) {
-            Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp))
+            SheetHeader(title, onBack = onBack, modifier = Modifier.padding(start = if (onBack != null) 4.dp else 22.dp, end = 22.dp))
             OutlinedTextField(
                 value = query, onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).focusRequester(focus),

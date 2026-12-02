@@ -86,12 +86,35 @@ fun OmniSheet(
     /** Only notes in this folder, when it has any. */
     within: String = "",
 ) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+        OmniPanel(vault, title, kinds, onPick, onDismiss, multi, selected, startWith, within, ready = { sheet.awaitOpen() })
+    }
+}
+
+/** What [OmniSheet] shows, without the sheet around it, so a sheet can slide it in as a deeper step. */
+@Composable
+fun OmniPanel(
+    vault: String,
+    title: String,
+    kinds: Set<OmniKind>,
+    onPick: (OmniItem) -> Unit,
+    /** Runs on Done, for a pick of many. */
+    onDismiss: () -> Unit,
+    multi: Boolean = false,
+    selected: Set<String> = emptySet(),
+    startWith: String = "",
+    /** Only notes in this folder, when it has any. */
+    within: String = "",
+    /** A back arrow in the header, when this is a step inside another sheet. */
+    onBack: (() -> Unit)? = null,
+    ready: suspend () -> Unit = { kotlinx.coroutines.delay(350) },
+) {
     val host = androidx.compose.ui.platform.LocalContext.current.applicationContext as app.obsi.core.ObsiHost
     val recentTags by host.recentTags.collectAsState()
     val indexes by host.vaults.indexes.collectAsState()
     val busy by host.vaults.busy.collectAsState()
     val index = indexes[vault]
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf(startWith) }
     // Picking a tag clears the box, so the next tag starts from nothing.
     val pick: (OmniItem) -> Unit = { item -> onPick(item); if (multi) query = "" }
@@ -99,7 +122,7 @@ fun OmniSheet(
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         host.vaults.refresh(vault)
-        sheet.awaitOpen()
+        ready()
         runCatching { focus.requestFocus() }
     }
 
@@ -113,12 +136,12 @@ fun OmniSheet(
         }
     }
 
-    SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    run {
         Column(Modifier.fillMaxSize().imePadding().navigationBarsPadding()) {
-            Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                if (multi) TextButton(onClick = onDismiss) { Text("Done") }
-            }
+            SheetHeader(
+                title, onBack = onBack, modifier = Modifier.padding(start = if (onBack != null) 4.dp else 20.dp, end = 12.dp),
+                trailing = if (multi) ({ TextButton(onClick = onDismiss) { Text("Done") } }) else null,
+            )
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
