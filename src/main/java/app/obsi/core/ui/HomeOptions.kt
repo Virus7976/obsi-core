@@ -7,7 +7,7 @@ import app.obsi.core.ObsiApp
 val HomeTabs: Map<String, String>
     get() = if (Brand.app == ObsiApp.Learn) linkedMapOf("library" to "Courses", "files" to "Files", "podcasts" to "Podcasts")
     else if (Brand.app == ObsiApp.Tube) linkedMapOf("library" to "Library", "feed" to "Feed", "queue" to "Queue")
-    else linkedMapOf("library" to "Library", "queue" to "Up next")
+    else linkedMapOf("library" to "Library", "books" to "Books", "queue" to "Up next")
 
 val LibraryLayouts = listOf("list" to "List", "grid" to "Grid", "compact" to "Compact")
 

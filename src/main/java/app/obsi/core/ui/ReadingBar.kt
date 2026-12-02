@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -56,13 +57,19 @@ fun headingsOf(built: ArticleDoc.Built?): List<Heading> {
 }
 
 /** How much is left to read, in a few words: "12 min read" at the top, "4 min left" on the way, "Finished" at the end. */
+/** "12 min", or "11 h 42 min" for a long text such as a book. */
+fun minutesLabel(minutes: Int): String {
+    val m = minutes.coerceAtLeast(1)
+    return if (m < 60) "$m min" else "${m / 60} h ${m % 60} min"
+}
+
 fun timeLeftLabel(progress: Float, words: Int): String {
     val minutes = (words + 229) / 230
     val left = (((1f - progress) * words).toInt() + 229) / 230
     return when {
         progress > 0.985f -> "Finished"
-        progress < 0.01f -> "${minutes.coerceAtLeast(1)} min read"
-        else -> "${left.coerceAtLeast(1)} min left"
+        progress < 0.01f -> "${minutesLabel(minutes)} read"
+        else -> "${minutesLabel(left)} left"
     }
 }
 
@@ -82,32 +89,45 @@ fun ReadingBar(
     hearing: Boolean,
     canListen: Boolean,
     onListen: () -> Unit,
-    onReading: () -> Unit,
+    /** Opens the text settings. Null leaves the button out, when the ⋮ menu has it. */
+    onReading: (() -> Unit)?,
     clipped: Boolean,
     unsaved: Int,
     onClip: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Opens a slider to jump anywhere. Set, the progress line on top of the bar is a tap target for it. */
+    onJump: (() -> Unit)? = null,
+    /** False hides the highlights button, when the screen has its own place for them. */
+    showHighlights: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(modifier = modifier.fillMaxWidth(), color = scheme.surfaceContainer) {
         Column(Modifier.navigationBarsPadding()) {
-            Box(Modifier.fillMaxWidth().height(2.dp).background(scheme.outlineVariant.copy(alpha = 0.35f))) {
-                Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(2.dp).background(scheme.primary))
+            // The line of how far you are. With [onJump] it is a tap target (taller than it looks) that opens the slider.
+            Box(
+                Modifier.fillMaxWidth().height(if (onJump != null) 10.dp else 2.dp)
+                    .then(if (onJump != null) Modifier.clickable(onClickLabel = "Go to a place") { onJump() } else Modifier),
+                contentAlignment = Alignment.TopStart,
+            ) {
+                Box(Modifier.fillMaxWidth().height(if (onJump != null) 3.dp else 2.dp).background(scheme.outlineVariant.copy(alpha = 0.35f))) {
+                    Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).fillMaxHeight().background(scheme.primary))
+                }
             }
-            Row(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onHighlights) {
+            Row(Modifier.padding(start = 4.dp, end = 12.dp, top = 0.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (showHighlights) TextButton(onClick = onHighlights) {
                     Icon(Icons.Rounded.BorderColor, "Highlights", Modifier.size(20.dp), tint = scheme.tertiary)
                     if (highlights > 0) {
                         Spacer(Modifier.width(6.dp))
                         Text("$highlights", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
                     }
                 }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                // With no highlights button the time sits on the left, so the bar has no empty gap.
+                Box(Modifier.weight(1f), contentAlignment = if (showHighlights) Alignment.Center else Alignment.CenterStart) {
                     if (hasContents) TextButton(onClick = onContents) {
                         Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, "Contents", Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
                         Spacer(Modifier.width(8.dp))
                         Text(timeLeft, maxLines = 1, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
-                    } else Text(timeLeft, maxLines = 1, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+                    } else Text(timeLeft, Modifier.padding(start = 12.dp), maxLines = 1, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
                 }
                 IconButton(onClick = onListen, enabled = canListen) {
                     Icon(
@@ -115,7 +135,7 @@ fun ReadingBar(
                         tint = if (hearing) scheme.primary else scheme.onSurfaceVariant,
                     )
                 }
-                IconButton(onClick = onReading) {
+                if (onReading != null) IconButton(onClick = onReading) {
                     Icon(Icons.Rounded.TextFields, "Reading settings", Modifier.size(22.dp), tint = scheme.onSurfaceVariant)
                 }
                 val label = when { !clipped -> "Clip"; unsaved > 0 -> "Clip $unsaved new"; else -> "Clipped" }

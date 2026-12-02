@@ -268,6 +268,21 @@ private fun BehaviorTab(s: AppSettings, set: ((AppSettings) -> AppSettings) -> U
         Toggle("Full screen", "The status bar goes with the bars.", s.fullScreenReading) { v -> set { it.copy(fullScreenReading = v) } }
         CardDivider()
         Toggle("Show progress", "A small % in the corner while the bars are hidden.", s.showProgressHidden) { v -> set { it.copy(showProgressHidden = v) } }
+        CardDivider()
+        Toggle("Chapter and page", "The chapter on top and the page at the bottom.", s.pageInfo) { v -> set { it.copy(pageInfo = v) } }
+    }
+    Card {
+        Toggle("Tap the edges to turn pages", "Left goes back, right goes on.", s.tapToTurn) { v -> set { it.copy(tapToTurn = v) } }
+        CardDivider()
+        Toggle("Volume keys turn pages", null, s.volumeKeysTurn) { v -> set { it.copy(volumeKeysTurn = v) } }
+        CardDivider()
+        Stepper("Auto scroll speed", "${s.autoScrollSpeed}", s.autoScrollSpeed > 5, s.autoScrollSpeed < 200,
+            { set { it.copy(autoScrollSpeed = (it.autoScrollSpeed - 5).coerceAtLeast(5)) } },
+            { set { it.copy(autoScrollSpeed = (it.autoScrollSpeed + 5).coerceAtMost(200)) } })
+        CardDivider()
+        Stepper("Speed reading, words a minute", "${s.speedReadWpm}", s.speedReadWpm > 100, s.speedReadWpm < 1000,
+            { set { it.copy(speedReadWpm = (it.speedReadWpm - 25).coerceAtLeast(100)) } },
+            { set { it.copy(speedReadWpm = (it.speedReadWpm + 25).coerceAtMost(1000)) } })
     }
     Card {
         Toggle("Open links in the app", "Off opens your browser.", s.linksInApp) { v -> set { it.copy(linksInApp = v) } }

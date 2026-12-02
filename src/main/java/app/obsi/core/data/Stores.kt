@@ -102,7 +102,12 @@ class SettingsStore(context: Context) : JsonFileStore<AppSettings>(File(context.
         if (s.tabsVersion < 7) s = s.copy(templates = s.templates.map {
             if (it.path.trim('/') == "Clippings") it.copy(path = app.obsi.core.obsidian.ObsiFolder.of(s)) else it
         })
-        return s.copy(tabsVersion = 7)
+        // ObsiRead has a Books tab now, next to Library.
+        if (s.tabsVersion < 8 && app.obsi.core.Brand.app == app.obsi.core.ObsiApp.Read && "books" !in s.homeTabs) {
+            val i = s.homeTabs.indexOf("library")
+            s = s.copy(homeTabs = if (i < 0) s.homeTabs + "books" else s.homeTabs.toMutableList().apply { add(i + 1, "books") })
+        }
+        return s.copy(tabsVersion = 8)
     }
 
     override fun encode(value: AppSettings) = storeJson.encodeToString(AppSettings.serializer(), value)

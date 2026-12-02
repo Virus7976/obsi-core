@@ -71,8 +71,8 @@ private class HiddenSpan : ReplacementSpan() {
     override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {}
 }
 
-/** A run of text with a colour behind it. Search matches and highlights are both these. */
-private class Mark(val start: Int, val end: Int, val color: Int)
+/** A run of text with a colour behind it. Search matches and highlights are both these. [kind]: 0 fill, 1 underline, 2 wavy underline. */
+private class Mark(val start: Int, val end: Int, val color: Int, val kind: Int = 0)
 
 /**
  * The text of the transcript. Marks are drawn here and not with text spans, for two reasons. A span fills the
@@ -85,6 +85,8 @@ private class PageText(context: Context) : TextView(context) {
     private var built: android.text.Layout? = null
     private var builtHeight = -1
     private var rects: List<Pair<android.graphics.RectF, Int>> = emptyList()
+    private var lines: List<Triple<android.graphics.RectF, Int, Int>> = emptyList()
+    private val wave = android.graphics.Path()
     private var ticks: List<Pair<android.graphics.RectF, Int>> = emptyList()
 
     /** The spoken word, moving from where it was to where it is. */
@@ -205,7 +207,8 @@ private class PageText(context: Context) : TextView(context) {
     private fun rebuild(l: android.text.Layout) {
         built = l
         builtHeight = l.height
-        rects = (highlights + matches).flatMap { m -> lineRects(l, m.start, m.end).map { it to m.color } }
+        rects = (highlights + matches).filter { it.kind == 0 }.flatMap { m -> lineRects(l, m.start, m.end).map { it to m.color } }
+        lines = highlights.filter { it.kind != 0 }.flatMap { m -> lineRects(l, m.start, m.end).map { Triple(it, m.color, m.kind) } }
         ticks = noted.mapNotNull { m ->
             val all = lineRects(l, m.start, m.end)
             if (all.isEmpty()) null else android.graphics.RectF(0f, all.first().top, 0f, all.last().bottom) to m.color
@@ -230,6 +233,32 @@ private class PageText(context: Context) : TextView(context) {
             rects.forEach { (rect, color) ->
                 ink.color = color
                 canvas.drawRoundRect(rect, r, r, ink)
+            }
+            // Underlines sit under the letters: a straight bar, or a wave.
+            lines.forEach { (rect, color, kind) ->
+                ink.color = color
+                val x0 = rect.left + 2 * dp
+                val x1 = rect.right - 2 * dp
+                val y = rect.bottom - 1.5f * dp
+                if (kind == 1) canvas.drawRect(x0, y - 1.2f * dp, x1, y + 1.2f * dp, ink)
+                else {
+                    wave.reset()
+                    val step = 3f * dp
+                    val amp = 1.6f * dp
+                    wave.moveTo(x0, y)
+                    var x = x0
+                    var up = true
+                    while (x < x1) {
+                        val nx = minOf(x + step, x1)
+                        wave.quadTo((x + nx) / 2f, if (up) y - amp * 2 else y + amp * 2, nx, y)
+                        x = nx
+                        up = !up
+                    }
+                    ink.style = Paint.Style.STROKE
+                    ink.strokeWidth = 1.6f * dp
+                    canvas.drawPath(wave, ink)
+                    ink.style = Paint.Style.FILL
+                }
             }
             spoken?.let { to ->
                 val from = spokenWas
@@ -538,6 +567,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
 
     override fun onDetachedFromWindow() {
         cancelHold()
+        stopAutoScroll()
         super.onDetachedFromWindow()
     }
 
@@ -607,22 +637,85 @@ class TranscriptView(context: Context) : ScrollView(context) {
             // One fixed line height, with the spare room above the text. Absolute, so it never adds up.
             tv.letterSpacing = s.letterEm
             tv.justificationMode = if (s.justify) android.text.Layout.JUSTIFICATION_MODE_INTER_WORD else android.text.Layout.JUSTIFICATION_MODE_NONE
-            tv.hyphenationFrequency = if (s.hyphenate) android.text.Layout.HYPHENATION_FREQUENCY_NORMAL else android.text.Layout.HYPHENATION_FREQUENCY_NONE
+            // A whole book is laid out at once. Careful line breaks and hyphens cost seconds on that much text,
+            // so a book gets the quick line breaker and no hyphens. An article keeps the careful ones.
+            val huge = newDoc.text.length > HUGE_TEXT
+            tv.breakStrategy = if (huge) android.text.Layout.BREAK_STRATEGY_SIMPLE else android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
+            tv.hyphenationFrequency = if (s.hyphenate && !huge) android.text.Layout.HYPHENATION_FREQUENCY_NORMAL else android.text.Layout.HYPHENATION_FREQUENCY_NONE
             val m = tv.paint.fontMetricsInt
             val line = Math.round(s.lineMult * (m.descent - m.ascent))
-            sp.setSpan(SpaceAbove(line, Math.round(line * s.paragraphMult)), 0, sp.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
-            tv.setText(sp, TextView.BufferType.SPANNABLE)
+            fun spacing() = SpaceAbove(line, Math.round(line * s.paragraphMult))
+            // A whole book is added in pieces, and each piece gets its own spacing mark (see below).
+            if (!huge) sp.setSpan(spacing(), 0, sp.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
             tv.highlightColor = (s.accent and 0x00FFFFFF) or 0x55000000
             tv.setLinkTextColor(s.accent)
             tv.matches = emptyList()
             matches = emptyList()
             current = -1
-            tv.refresh()
             applySidePadding(width)
-            post { scrollTo(0, keepY) }
-            if (colors.isNotEmpty()) ownRuns?.let { applyHighlights(colors, it) } ?: applyHighlights(colors)
+            val token = ++textToken
+            fun ready() {
+                textReady = true
+                tv.refresh()
+                post { scrollTo(0, keepY) }
+                if (colors.isNotEmpty()) ownRuns?.let { applyHighlights(colors, it) } ?: applyHighlights(colors)
+                val w = pendingWord
+                if (w >= 0) post { pendingWord = -1; jumpToWord(w) }
+            }
+            fun show(text: CharSequence) {
+                if (token != textToken) return
+                tv.setText(text, TextView.BufferType.SPANNABLE)
+                ready()
+            }
+            // A whole book is added in pieces. Each piece is measured on another thread first, so Android
+            // remembers its words, and then added on the screen's thread, which is then quick. At once, a
+            // book froze the phone for many seconds. Android's own "measured text" is not used: on
+            // Android 15 it puts every letter of a line in the same place, so a hold picks the wrong word.
+            if (huge && android.os.Build.VERSION.SDK_INT >= 28) {
+                textReady = false
+                tv.setText("", TextView.BufferType.EDITABLE)
+                val box = tv.editableText
+                val params = tv.textMetricsParams
+                Thread {
+                    var at = 0
+                    var last: java.util.concurrent.CountDownLatch? = null
+                    while (at < sp.length) {
+                        if (token != textToken) return@Thread
+                        var end = minOf(sp.length, at + PIECE)
+                        val nl = android.text.TextUtils.indexOf(sp, '\n', end)
+                        if (nl in end until end + PIECE / 4) end = nl + 1
+                        val piece = SpannableStringBuilder(sp, at, end)
+                        // Its own mark, which does not grow: a mark that grows with each new piece makes
+                        // Android lay out the whole book again every time.
+                        piece.setSpan(spacing(), 0, piece.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        runCatching { android.text.PrecomputedText.create(piece, params) }
+                        // The next piece is measured while the screen adds this one. Only one waits at a
+                        // time, so its words are still remembered when it is added.
+                        if (last?.await(5, java.util.concurrent.TimeUnit.SECONDS) == false) return@Thread
+                        val added = java.util.concurrent.CountDownLatch(1)
+                        post {
+                            if (token == textToken && box === tv.editableText) box.append(piece)
+                            added.countDown()
+                        }
+                        last = added
+                        at = end
+                    }
+                    post { if (token == textToken) ready() }
+                }.apply { name = "obsi-measure"; isDaemon = true }.start()
+            } else show(sp)
         }
     }
+
+    /** Which text is being shown, so a slow one that finishes late does not replace a newer one. */
+    private var textToken = 0
+
+    /** False while a long text is still being measured. Jumps wait for it. */
+    var textReady = true
+        private set(v) { if (field != v) { field = v; onReady(v) } }
+
+    /** Called when a long text starts (false) and ends (true) being measured, to show a spinner. */
+    var onReady: (Boolean) -> Unit = {}
+    private var pendingWord = -1
 
     private var lastImageWidth = 0
 
@@ -674,6 +767,18 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** Called when a picture is held down. Gets where the picture sits in the text and its address. Return true
      * to say it was handled, so the words under the finger are not picked. */
     var onImageLongPress: ((at: Int, url: String?) -> Boolean)? = null
+
+    /** Set to offer Note on picked words: highlight them and open the note. Gets the first and last word. */
+    var onNote: ((Int, Int) -> Unit)? = null
+
+    /** Set to offer Look up (a dictionary) on picked words. Gets the words and the sentence they are in. */
+    var onLookUp: ((String, String) -> Unit)? = null
+
+    /** Set to offer Search: find the picked words in the whole text. */
+    var onFindText: ((String) -> Unit)? = null
+
+    /** Set to offer Translate on picked words. */
+    var onTranslate: ((String) -> Unit)? = null
 
     /** Called when a word is tapped. Return true to say it was handled, so the view does not seek. */
     var onTapWord: (Int) -> Boolean = { false }
@@ -827,7 +932,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 var j = i
                 // A run stops at the end of a paragraph, so the time stamp on the next one stays clean.
                 while (j < last && !breakBetween(d, j)) j++
-                out += Mark(d.words[i].charStart, d.words[j].charEnd, tint(c, s))
+                out += if (run.style == 0) Mark(d.words[i].charStart, d.words[j].charEnd, tint(c, s))
+                    else Mark(d.words[i].charStart, d.words[j].charEnd, HighlightColors[c.coerceIn(HighlightColors.indices)].ui.toInt(), run.style)
                 i = j + 1
             }
         }
@@ -959,6 +1065,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
     fun jumpToWord(word: Int) {
         val d = doc ?: return
         if (word !in d.words.indices) return
+        if (!textReady) { pendingWord = word; return }
         val layout = tv.layout ?: return
         val y = layout.getLineTop(layout.getLineForOffset(d.words[word].charStart)) + tv.paddingTop
         scrollTo(0, (y - dp(12)).coerceAtLeast(0))
@@ -972,6 +1079,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
     fun scrollToWord(word: Int) {
         val d = doc ?: return
         if (word !in d.words.indices) return
+        if (!textReady) { pendingWord = word; return }
         val layout = tv.layout ?: return
         val y = layout.getLineTop(layout.getLineForOffset(d.words[word].charStart)) + tv.paddingTop
         setPaused(false)
@@ -986,10 +1094,126 @@ class TranscriptView(context: Context) : ScrollView(context) {
             val d = doc ?: return false
             val off = tv.getOffsetForPosition(e.x, e.y)
             val w = d.wordAtChar(off)
+            // A tap near the left or right edge turns a page, like a book. A highlight there still opens.
+            val onMark = w >= 0 && (colors.getOrNull(w) ?: -1) >= 0
+            if (tapEdges && !onMark && pinned == null && width > 0) {
+                val edge = width * 0.22f
+                if (e.x < edge) { page(false); return false }
+                if (e.x > width - edge) { page(true); return false }
+            }
             if (w >= 0 && !onTapWord(w)) onSeek(d.words[w].start)
             return false
         }
     })
+
+    // ---------- page turns, jumps and auto scroll ----------
+
+    /** When true, a tap on the left or right edge moves back or on by one screen. */
+    var tapEdges = false
+
+    /** Called after a page turn or a jump, so the reader can save where you are. */
+    var onMoved: () -> Unit = {}
+
+    private fun maxScroll() = (tv.height - height).coerceAtLeast(0)
+
+    /** Moves one screen on (or back), keeping two lines of the last screen so you do not lose your place. */
+    fun page(forward: Boolean) {
+        stopAutoScroll()
+        val line = tv.lineHeight
+        val step = (height - line * 2 - dp(24)).coerceAtLeast(line)
+        val target = (scrollY + if (forward) step else -step).coerceIn(0, maxScroll())
+        glidingUntil = SystemClock.uptimeMillis() + 500
+        glide?.cancel()
+        glide = android.animation.ObjectAnimator.ofInt(this, "scrollY", scrollY, target).apply {
+            duration = 220
+            interpolator = android.view.animation.DecelerateInterpolator(1.4f)
+            addListener(object : android.animation.AnimatorListenerAdapter() { override fun onAnimationEnd(a: android.animation.Animator) { onMoved() } })
+            start()
+        }
+    }
+
+    /** Jumps to a place from 0 (the start) to 1 (the end), at once. */
+    fun jumpToFraction(f: Float) {
+        stopAutoScroll()
+        glide?.cancel()
+        glidingUntil = SystemClock.uptimeMillis() + 300
+        scrollTo(0, (maxScroll() * f.coerceIn(0f, 1f)).toInt())
+        onMoved()
+    }
+
+    /** The word at a place from 0 to 1, without moving. */
+    fun wordAtFraction(f: Float): Int {
+        val d = doc ?: return -1
+        val l = tv.layout ?: return -1
+        val y = (maxScroll() * f.coerceIn(0f, 1f)).toInt()
+        return d.wordAtChar(l.getLineStart(l.getLineForVertical((y - tv.paddingTop).coerceAtLeast(0))))
+    }
+
+    /** Pages, where one page is one screen. Zero before the text is laid out. */
+    fun pageCount(): Int {
+        if (height <= 0 || tv.height <= 0) return 0
+        return ((tv.height + height - 1) / height).coerceAtLeast(1)
+    }
+
+    /** The page on screen now, from 1. */
+    fun pageNow(): Int = if (height <= 0) 0 else (scrollY / height + 1).coerceAtMost(pageCount().coerceAtLeast(1))
+
+    /** The page at a place from 0 to 1. */
+    fun pageAt(f: Float): Int = if (height <= 0) 0 else ((maxScroll() * f.coerceIn(0f, 1f)).toInt() / height + 1).coerceAtMost(pageCount().coerceAtLeast(1))
+
+    /** Where [word] sits, from 0 to 1, or -1 before the text is laid out. */
+    fun fractionOfWord(word: Int): Float {
+        val y = yOfWord(word) ?: return -1f
+        val max = maxScroll()
+        return if (max <= 0) 0f else ((y - dp(12)).toFloat() / max).coerceIn(0f, 1f)
+    }
+
+    private var autoSpeed = 0f
+    private var autoLast = 0L
+    private var autoCarry = 0f
+
+    /** True while the page moves by itself. */
+    val autoScrolling: Boolean get() = autoSpeed > 0f
+
+    /** Called when auto scroll stops by itself: at the end, or when a finger touches the page. */
+    var onAutoScrollStop: () -> Unit = {}
+
+    private val autoStep = object : Runnable {
+        override fun run() {
+            if (autoSpeed <= 0f) return
+            val now = SystemClock.uptimeMillis()
+            val dt = (now - autoLast).coerceIn(0, 100)
+            autoLast = now
+            autoCarry += autoSpeed * resources.displayMetrics.density * dt / 1000f
+            val px = autoCarry.toInt()
+            if (px > 0) {
+                autoCarry -= px
+                glidingUntil = now + 200
+                scrollBy(0, px)
+            }
+            if (scrollY >= maxScroll()) { stopAutoScroll(); onAutoScrollStop(); onMoved(); return }
+            postOnAnimation(this)
+        }
+    }
+
+    /** Moves the page by itself at [dpPerSecond]. 0 stops it. */
+    fun autoScroll(dpPerSecond: Float) {
+        val was = autoSpeed > 0f
+        autoSpeed = dpPerSecond.coerceAtLeast(0f)
+        if (autoSpeed > 0f && !was) { autoLast = SystemClock.uptimeMillis(); autoCarry = 0f; postOnAnimation(autoStep) }
+        if (autoSpeed <= 0f) removeCallbacks(autoStep)
+    }
+
+    fun stopAutoScroll() {
+        if (autoSpeed <= 0f) return
+        autoSpeed = 0f
+        removeCallbacks(autoStep)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && autoSpeed > 0f) { stopAutoScroll(); onAutoScrollStop() }
+        return super.dispatchTouchEvent(ev)
+    }
 
     // ---------- selection ----------
 
@@ -999,6 +1223,9 @@ class TranscriptView(context: Context) : ScrollView(context) {
         paint.color = color.toInt()
     }
 
+    /** The word under the finger when the pick started. */
+    private var heldWord = -1
+
     /** The verse in the words picked now, if any. */
     private var verse: String? = null
 
@@ -1006,6 +1233,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
             if (style?.highlighterOn == false) return false
             hold()
+            // The word the finger is on, before the pick grows to a sentence.
+            heldWord = doc?.wordAtChar(tv.selectionStart.coerceAtLeast(0)) ?: -1
             expand(style?.holdSelects ?: "word")
             menu.clear()
             // One button to highlight. The colour is picked afterwards, in the note bar.
@@ -1017,6 +1246,10 @@ class TranscriptView(context: Context) : ScrollView(context) {
             // Read aloud from the first picked word.
             if (onListenFrom != null) menu.add(Menu.NONE, ID_LISTEN, 1, "Listen").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             menu.add(Menu.NONE, ID_COPY, 4, "Copy")
+            if (onNote != null) menu.add(Menu.NONE, ID_NOTE, 1, "Note").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+            if (onLookUp != null) menu.add(Menu.NONE, ID_LOOKUP, 1, "Look up").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            if (onFindText != null) menu.add(Menu.NONE, ID_FIND, 6, "Search")
+            if (onTranslate != null) menu.add(Menu.NONE, ID_TRANSLATE, 6, "Translate")
             // A Bible verse in the words opens in Obsi Bible.
             val picked = tv.text.subSequence(tv.selectionStart.coerceAtLeast(0), tv.selectionEnd.coerceAtLeast(0)).toString()
             verse = app.obsi.core.link.VerseRefs.find(picked)
@@ -1044,6 +1277,15 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 ID_ERASE -> range?.let { onErase(it.first, it.last) }
                 ID_LISTEN -> range?.let { r -> d.words.getOrNull(r.first)?.let { w -> onListenFrom?.invoke(w.charStart) } }
                 ID_BIBLE -> verse?.let { app.obsi.core.link.VerseRefs.open(context, it) }
+                ID_NOTE -> range?.let { onNote?.invoke(it.first, it.last) }
+                ID_LOOKUP -> range?.let { r ->
+                    // A dictionary wants a word. When a whole sentence is picked, the word under the finger is used.
+                    val held = if (r.last - r.first > 2) heldWord.takeIf { it in r } else null
+                    val words = if (held != null) d.plainText(held, held) else d.plainText(r.first, r.last)
+                    onLookUp?.invoke(words.trim(), sentenceAt(tv.selectionStart.coerceAtLeast(0)))
+                }
+                ID_FIND -> range?.let { onFindText?.invoke(d.plainText(it.first, it.last).trim()) }
+                ID_TRANSLATE -> range?.let { onTranslate?.invoke(d.plainText(it.first, it.last).trim()) }
                 else -> if (item.itemId >= ID_COLOR && item.itemId < ID_COLOR + HighlightColors.size && range != null) {
                     tv.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
                     onPaint(range.first, range.last, item.itemId - ID_COLOR)
@@ -1061,6 +1303,18 @@ class TranscriptView(context: Context) : ScrollView(context) {
         override fun onGetContentRect(mode: ActionMode, view: View, outRect: android.graphics.Rect) {
             super.onGetContentRect(mode, view, outRect)
         }
+    }
+
+    /** The sentence around character [at], so a word you keep is remembered in its place. */
+    private fun sentenceAt(at: Int): String {
+        val t = tv.text ?: return ""
+        if (at !in 0..t.length) return ""
+        val stops = ".!?\n"
+        var a = at
+        while (a > 0 && at - a < 300 && t[a - 1] !in stops) a--
+        var b = at
+        while (b < t.length && b - at < 300 && t[b] !in stops) b++
+        return t.subSequence(a, (b + 1).coerceAtMost(t.length)).toString().trim()
     }
 
     /** Grow the selection to a whole sentence or paragraph. */
@@ -1100,6 +1354,11 @@ class TranscriptView(context: Context) : ScrollView(context) {
     }
 
     private companion object {
+        /** Text longer than this (about 40,000 words) is laid out the quick way. */
+        const val HUGE_TEXT = 250_000
+
+        /** How many letters of a whole book are added at a time. */
+        const val PIECE = 20_000
         const val ID_COLOR = 100
         const val ID_ERASE = 200
         const val ID_COPY = 201
@@ -1107,6 +1366,10 @@ class TranscriptView(context: Context) : ScrollView(context) {
         const val ID_PARAGRAPH = 203
         const val ID_BIBLE = 204
         const val ID_LISTEN = 205
+        const val ID_NOTE = 206
+        const val ID_LOOKUP = 207
+        const val ID_FIND = 208
+        const val ID_TRANSLATE = 209
         const val MATCH = 0x66FFD54F
         const val MATCH_NOW = 0xCCFF9800.toInt()
     }

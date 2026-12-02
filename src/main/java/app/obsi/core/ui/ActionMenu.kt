@@ -41,6 +41,8 @@ class QuickAction(
     val icon: ImageVector,
     val on: Boolean = false,
     val enabled: Boolean = true,
+    /** The name in the list, when it is not a quick button. */
+    val rowLabel: String = label,
     val run: () -> Unit,
 )
 
@@ -61,6 +63,8 @@ fun ColumnScope.ActionMenu(
     picked: List<String>,
     onPicked: (List<String>) -> Unit,
     pages: List<MenuPage> = emptyList(),
+    /** Quick buttons that must always be reachable: when one is not picked for the top, it is the first row. */
+    always: List<String> = emptyList(),
     main: @Composable ColumnScope.(open: (String) -> Unit) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -82,6 +86,9 @@ fun ColumnScope.ActionMenu(
                     shown.forEach { q -> MenuTile(q.label, q.icon, q.on, q.enabled) { q.run() } }
                 }
                 HorizontalDivider(Modifier.padding(vertical = 4.dp), color = scheme.outlineVariant.copy(alpha = 0.4f))
+            }
+            always.mapNotNull { k -> quick.firstOrNull { it.key == k } }.filter { q -> shown.none { it.key == q.key } }.forEach { q ->
+                DropdownMenuItem(text = { Text(q.rowLabel) }, leadingIcon = { Icon(q.icon, null) }, enabled = q.enabled, onClick = q.run)
             }
             main { page = it }
             HorizontalDivider(Modifier.padding(vertical = 4.dp), color = scheme.outlineVariant.copy(alpha = 0.4f))

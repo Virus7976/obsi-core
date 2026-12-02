@@ -93,6 +93,7 @@ class SharedHighlightsProvider : ContentProvider() {
         if (uri.lastPathSegment == "weekly") return context?.let { app.obsi.core.obsidian.WeeklyNote.cursor(it) }
         if (uri.lastPathSegment == "model") return context?.let { app.obsi.core.ai.OnPhone.modelCursor(it) }
         if (uri.lastPathSegment == "style") return SharedStyle.cursor()
+        if (uri.lastPathSegment == "vocab") return context?.let { SharedVocab.cursor(it) }
         if (uri.lastPathSegment == "activity") return context?.let { app.obsi.core.data.SharedActivity.cursor(it) }
         if (uri.lastPathSegment == "search") return SharedSearch.cursor(selectionArgs?.firstOrNull().orEmpty())
         if (uri.lastPathSegment == "due")return SharedHighlights.cursor(runCatching { SharedReview.due?.invoke() }.getOrNull().orEmpty())

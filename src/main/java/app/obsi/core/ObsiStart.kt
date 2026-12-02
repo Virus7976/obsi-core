@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import app.obsi.core.data.AppSettings
+import app.obsi.core.share.SharedVocab
 import app.obsi.core.obsidian.ObsiFolder
 import app.obsi.core.obsidian.VaultNotes
 import java.io.ByteArrayOutputStream
@@ -18,6 +19,8 @@ import java.util.zip.ZipOutputStream
 object ObsiStart {
     fun onCreate(app: Application) {
         CrashLog.install(app)
+        // One vocabulary in every Obsi app and on every device.
+        SharedVocab.start(app)
         AutoBackup.later(app)
     }
 }

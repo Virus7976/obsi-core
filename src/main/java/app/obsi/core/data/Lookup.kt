@@ -1,0 +1,229 @@
+package app.obsi.core.data
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+/**
+ * Looks a word up: its meanings from Wiktionary, and a short summary (sometimes with a picture) from
+ * Wikipedia. Both are free and need no key. Only the word is sent, nothing about you or the book.
+ */
+object Lookup {
+    /** One meaning. [html] and each example keep Wiktionary's links and bold words. */
+    class Sense(val html: String, val examples: List<String>)
+
+    /** One part of speech, like Noun, in one language. */
+    class Part(val name: String, val language: String, val senses: List<Sense>)
+
+    class Wiki(val title: String, val extract: String, val picture: String?, val url: String, val list: Boolean)
+
+    class Result(val word: String, val parts: List<Part>, val wiki: Wiki?)
+
+    private val http by lazy { OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build() }
+    private val json = Json { ignoreUnknownKeys = true }
+    private val cache = HashMap<String, Result>()
+
+    /** Words to look up: punctuation off the ends, at most a few words. */
+    fun clean(text: String): String =
+        text.trim().trim { !it.isLetterOrDigit() && it != '\'' && it != '-' }.replace(Regex("\\s+"), " ").take(80)
+
+    private fun enc(s: String) = URLEncoder.encode(s.replace(' ', '_'), "UTF-8").replace("+", "%20")
+
+    private fun get(url: String): String? = runCatching {
+        http.newCall(Request.Builder().url(url).header("User-Agent", "ObsiReader/1.0 (Android; reading app)").build()).execute().use { r ->
+            if (r.isSuccessful) r.body?.string() else null
+        }
+    }.getOrNull()
+
+    /** Looks [word] up. [lang] is the book's language code; its meanings come first. Null parts mean none were found. */
+    suspend fun find(word: String, lang: String = "en"): Result = withContext(Dispatchers.IO) {
+        val w = clean(word)
+        cache[w.lowercase() + "|" + lang]?.let { return@withContext it }
+        var parts = get("https://en.wiktionary.org/api/rest_v1/page/definition/${enc(w)}?redirect=true")?.let { parseWiktionary(it, lang) }.orEmpty()
+        if (parts.isEmpty() && w != w.lowercase()) parts = get("https://en.wiktionary.org/api/rest_v1/page/definition/${enc(w.lowercase())}?redirect=true")?.let { parseWiktionary(it, lang) }.orEmpty()
+        val wiki = get("https://en.wikipedia.org/api/rest_v1/page/summary/${enc(w)}?redirect=true")?.let { parseWiki(it) }
+        Result(w, parts, wiki).also { if (parts.isNotEmpty() || wiki != null) cache[w.lowercase() + "|" + lang] = it }
+    }
+
+    /** Wiktionary's answer: one list per language code. The book's language first, then English, then the rest. */
+    fun parseWiktionary(text: String, lang: String = "en"): List<Part> = runCatching {
+        val root = json.parseToJsonElement(text).jsonObject
+        val codes = root.keys.sortedBy { if (it == lang) 0 else if (it == "en") 1 else 2 }
+        codes.flatMap { code ->
+            (root[code] as? JsonArray).orEmpty().mapNotNull { e ->
+                val o = e as? JsonObject ?: return@mapNotNull null
+                val senses = (o["definitions"] as? JsonArray).orEmpty().mapNotNull { d ->
+                    val def = (d as? JsonObject)?.get("definition")?.jsonPrimitive?.content?.trim().orEmpty()
+                    if (stripTags(def).isBlank()) return@mapNotNull null
+                    val ex = (d.jsonObject["examples"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.content.trim().takeIf { s -> s.isNotBlank() } }
+                    Sense(def, ex.take(3))
+                }
+                if (senses.isEmpty()) null
+                else Part(o["partOfSpeech"]?.jsonPrimitive?.content.orEmpty(), o["language"]?.jsonPrimitive?.content.orEmpty(), senses)
+            }.sortedBy { if (it.language == "Translingual") 1 else 0 } // symbols and codes after real words
+        }
+    }.getOrDefault(emptyList())
+
+    fun parseWiki(text: String): Wiki? = runCatching {
+        val o = json.parseToJsonElement(text).jsonObject
+        val extract = o["extract"]?.jsonPrimitive?.content?.trim().orEmpty()
+        if (extract.isBlank()) return@runCatching null
+        val picture = (o["thumbnail"] as? JsonObject)?.get("source")?.jsonPrimitive?.content
+        val url = ((o["content_urls"] as? JsonObject)?.get("mobile") as? JsonObject)?.get("page")?.jsonPrimitive?.content
+            ?: "https://en.m.wikipedia.org/wiki/" + enc(o["title"]?.jsonPrimitive?.content.orEmpty())
+        Wiki(o["title"]?.jsonPrimitive?.content.orEmpty(), extract, picture, url, o["type"]?.jsonPrimitive?.content == "disambiguation")
+    }.getOrNull()
+
+    fun stripTags(html: String) = html.replace(Regex("<[^>]+>"), "").replace("&nbsp;", " ").trim()
+
+    /** Where "Search the web" goes. */
+    fun webSearches(word: String): List<Pair<String, String>> {
+        val q = URLEncoder.encode(word, "UTF-8")
+        return listOf(
+            "Urban Dictionary" to "https://www.urbandictionary.com/define.php?term=$q",
+            "Merriam-Webster" to "https://www.merriam-webster.com/dictionary/$q",
+            "Goodreads" to "https://www.goodreads.com/search?q=$q",
+            "Google" to "https://www.google.com/search?q=$q",
+        )
+    }
+
+    /** Google Translate in the browser, for when no AI is set up. */
+    fun translateUrl(text: String, to: String = java.util.Locale.getDefault().language) =
+        "https://translate.google.com/?sl=auto&tl=$to&op=translate&text=" + URLEncoder.encode(text, "UTF-8")
+}
+
+/** A word you looked up and saved, to learn. */
+@Serializable
+data class VocabWord(
+    val word: String,
+    /** "learning" or "mastered" (shown as Known). */
+    val status: String = "learning",
+    /** The sentence it was in, so it is remembered in its place. */
+    val context: String = "",
+    /** The book, article or video it came from. */
+    val source: String = "",
+    val sourceId: String = "",
+    /** A short meaning, kept so the list reads without the internet. */
+    val meaning: String = "",
+    val addedAt: Long = System.currentTimeMillis(),
+    /** The Obsi app it was saved in. */
+    val app: String = "",
+    /** When it last changed, in any app on any device. The newest change wins. */
+    val at: Long = addedAt,
+    /** Removed. Kept as a dated mark, so the removal reaches the other apps too. */
+    val gone: Boolean = false,
+    /** How many times you practised it and knew it. */
+    val knewIt: Int = 0,
+) {
+    val key get() = word.lowercase()
+    val known get() = status == "mastered"
+}
+
+/**
+ * The words you save to learn. Every Obsi app keeps the same list: an app hands its words to the others
+ * through the shared door (provider path "vocab") and takes theirs when it comes to the front; other phones
+ * and tablets get them through the vault, like the library. Per word, the newest change wins.
+ */
+class Vocabulary private constructor(context: Context) : JsonFileStore<List<VocabWord>>(File(context.filesDir, "vocabulary.json")) {
+    private val all = MutableStateFlow(readOrNull() ?: emptyList())
+
+    /** The words you have, newest first. */
+    private val _words = MutableStateFlow(visible(all.value))
+    val words: StateFlow<List<VocabWord>> = _words.asStateFlow()
+
+    override fun encode(value: List<VocabWord>) = storeJson.encodeToString(ListSerializer(VocabWord.serializer()), value)
+    override fun decode(text: String): List<VocabWord> = storeJson.decodeFromString(ListSerializer(VocabWord.serializer()), text)
+
+    /** Every word, with the removed ones, for the other apps. */
+    fun everything(): List<VocabWord> = all.value
+
+    fun get(word: String): VocabWord? = words.value.firstOrNull { it.word.equals(word, true) }
+
+    private fun set(next: List<VocabWord>) {
+        all.value = next
+        _words.value = visible(next)
+        persist(next)
+    }
+
+    /** Saves [w], or changes it when the word is already saved. */
+    fun put(w: VocabWord) {
+        val now = System.currentTimeMillis()
+        set(all.value.filterNot { it.key == w.key } + w.copy(at = now, gone = false))
+    }
+
+    fun setStatus(word: String, status: String) {
+        val w = get(word) ?: return
+        if (w.status != status) put(w.copy(status = status))
+    }
+
+    fun remove(word: String) {
+        val now = System.currentTimeMillis()
+        set(all.value.map { if (it.word.equals(word, true)) it.copy(gone = true, at = now) else it })
+    }
+
+    /** Takes in words from another app or device. True when anything here changed. */
+    fun merge(other: List<VocabWord>): Boolean {
+        val next = VocabMerge.merge(all.value, other)
+        if (next == all.value) return false
+        set(next)
+        return true
+    }
+
+    /** For the vault sync: the list as it should be now. A word left out was removed on another device. */
+    internal fun replaceVisible(list: List<VocabWord>) {
+        val now = System.currentTimeMillis()
+        val keep = list.associateBy { it.key }
+        val next = all.value.map { w -> keep[w.key] ?: if (w.gone) w else w.copy(gone = true, at = now) } +
+            list.filter { n -> all.value.none { it.key == n.key } }
+        if (next != all.value) set(next)
+    }
+
+    companion object {
+        private fun visible(list: List<VocabWord>) = list.filterNot { it.gone }.sortedByDescending { it.addedAt }
+
+        @Volatile private var one: Vocabulary? = null
+        fun get(context: Context): Vocabulary = one ?: synchronized(this) { one ?: Vocabulary(context.applicationContext).also { one = it } }
+    }
+}
+
+/** The merge of two word lists, with no Android in it, so it can be tested. */
+object VocabMerge {
+    /** Removed words are forgotten after half a year, once every app and device has had time to see it. */
+    private const val KEEP_GONE_MS = 180L * 24 * 60 * 60 * 1000
+
+    fun merge(mine: List<VocabWord>, other: List<VocabWord>, now: Long = System.currentTimeMillis()): List<VocabWord> {
+        val out = LinkedHashMap<String, VocabWord>()
+        mine.forEach { out[it.key] = it }
+        other.forEach { o ->
+            val m = out[o.key]
+            if (m == null || o.at > m.at) out[o.key] = o
+        }
+        return out.values.filterNot { it.gone && now - it.at > KEEP_GONE_MS }
+    }
+}
+
+/** A place you marked to come back to. [word] is the first word on the screen when it was made. */
+@Serializable
+data class Bookmark(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val word: Int,
+    /** What it shows in the list: the chapter and the first words there. */
+    val label: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+)

@@ -1,5 +1,6 @@
 package app.obsi.core.ui
 
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Key
@@ -179,6 +180,7 @@ fun SettingsScreen(
         SettingsEntry("look", "Look", "App icon, theme, home layout", Icons.Rounded.Palette),
         SettingsEntry("reading", "Reading", if (isTube) "Font, text size, the player" else "Font, text size, width", Icons.Rounded.MenuBook),
         SettingsEntry("highlights", "Highlights", "How words are marked and saved", Icons.Rounded.BorderColor),
+        SettingsEntry("vocabulary", "Vocabulary", "Words you saved, in every Obsi app", androidx.compose.material.icons.Icons.Rounded.School),
         SettingsEntry("obsidian", "Obsidian", "Vaults, templates, what a clip adds", Icons.Rounded.Description),
         SettingsEntry("weekly", "Weekly note", "Your week, written into your own weekly note", Icons.Rounded.DateRange),
         SettingsEntry("review", "Review", "Come back to old highlights", androidx.compose.material.icons.Icons.Rounded.Notifications),
@@ -235,6 +237,7 @@ fun SettingsScreen(
     }
 
     if (page == "whatsnew") { WhatsNewScreen { page = null }; return }
+    if (page == "vocabulary") { VocabularyScreen(onBack = { page = null }, onOpenUrl = { openInBrowser(ctx, it) }); return }
     androidx.compose.runtime.CompositionLocalProvider(LocalGroupTitles provides query.isNotBlank()) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -262,13 +265,17 @@ fun SettingsScreen(
                 )
                 if (query.isNotBlank() && !listOf(
                         SettingsKeys.look, SettingsKeys.reading, SettingsKeys.highlights, SettingsKeys.updates,
-                        SettingsKeys.obsidian, SettingsKeys.review, *(if (isTube) arrayOf(SettingsKeys.lock, SettingsKeys.playback, *(if (isYouTube) arrayOf(SettingsKeys.advanced) else emptyArray())) else emptyArray()),
+                        SettingsKeys.obsidian, SettingsKeys.review, SettingsKeys.vocabulary, *(if (isTube) arrayOf(SettingsKeys.lock, SettingsKeys.playback, *(if (isYouTube) arrayOf(SettingsKeys.advanced) else emptyArray())) else emptyArray()),
                     ).any { hit(it) }
                 ) {
                     Text("Nothing matches \"$query\"", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
+            // The vocabulary is a page of its own; while searching, a match leads to it.
+            if (query.isNotBlank() && hit(SettingsKeys.vocabulary)) item("vocab-hit") {
+                Section("Vocabulary") { ListRow("Your words", "Words you saved, in every Obsi app", icon = Icons.Rounded.School, onClick = { query = ""; page = "vocabulary" }) }
+            }
             if (query.isBlank() && page == null) item("obsi-apps") { ObsiAppsSection() }
 
             // ---------- the menu ----------
@@ -834,6 +841,7 @@ class SettingsEntry(val id: String, val title: String, val hint: String, val ico
 
 /** Every setting name in each section, so the search box can find a section by what is inside it. */
 private object SettingsKeys {
+    const val vocabulary = "vocabulary words word dictionary look up lookup meaning define definition learn learning known practise practice"
     const val look = "look app icon logo purple amethyst ruby sapphire emerald amber classic theme palette palettes make colour color appearance auto light dusk dark oled accent home tabs add library layout list grid compact pull refresh pixel ghost heart star invader motion calm lively playful corner roundness"
     const val reading = "reading font serif sans system custom own text size line height width length short medium long pin player mark current line follow along scroll timestamps"
     const val highlights = "highlights highlight highlighter always show replace content holding word selects sentence paragraph in the note obsidian plain text syntax layout each quote callout bullet inline"

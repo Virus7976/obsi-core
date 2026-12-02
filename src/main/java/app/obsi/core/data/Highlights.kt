@@ -2,8 +2,8 @@ package app.obsi.core.data
 
 import java.util.UUID
 
-/** The words one highlight covers on the page, and its colour index. */
-data class HighlightRun(val id: String, val words: IntRange, val color: Int)
+/** The words one highlight covers on the page, its colour index, and how it is drawn (see [Highlight.style]). */
+data class HighlightRun(val id: String, val words: IntRange, val color: Int, val style: Int = 0)
 
 /** All the add, recolour and erase rules for highlights, kept apart from the screen so they are easy to test. */
 object Highlights {
@@ -39,7 +39,7 @@ object Highlights {
     fun runs(words: List<Word>, highlights: List<Highlight>): List<HighlightRun> =
         highlights.mapNotNull { h ->
             val r = if (h.w0 >= 0) h.w0..minOf(h.w1, words.lastIndex) else wordsOf(h, words)
-            r?.takeIf { !it.isEmpty() }?.let { HighlightRun(h.id, it, h.color) }
+            r?.takeIf { !it.isEmpty() }?.let { HighlightRun(h.id, it, h.color, h.style) }
         }.sortedByDescending { it.words.last - it.words.first }
 
     /** The highlight to open when word [i] is tapped: the shortest one on it, so one inside another can be reached. */
@@ -51,13 +51,14 @@ object Highlights {
         return if (idx.isEmpty()) null else idx.first()..idx.last()
     }
 
-    private fun make(words: List<Word>, text: (Int, Int) -> String, i0: Int, i1: Int, color: Int, note: String = "") = Highlight(
+    private fun make(words: List<Word>, text: (Int, Int) -> String, i0: Int, i1: Int, color: Int, note: String = "", style: Int = 0) = Highlight(
         id = UUID.randomUUID().toString(),
         startSec = words[i0].start,
         endSec = words.getOrNull(i1 + 1)?.start ?: (words[i1].start + 1.0),
         text = text(i0, i1),
         note = note,
         color = color,
+        style = style,
         w0 = i0,
         w1 = i1,
         createdAt = System.currentTimeMillis(),
@@ -67,13 +68,13 @@ object Highlights {
      * Highlight words i0..i1 in [color]. A highlight made inside or across another one is its own highlight,
      * and the other one is left as it was. The exact same words highlighted again only change colour.
      */
-    fun apply(current: List<Highlight>, words: List<Word>, text: (Int, Int) -> String, i0: Int, i1: Int, color: Int): List<Highlight> {
+    fun apply(current: List<Highlight>, words: List<Word>, text: (Int, Int) -> String, i0: Int, i1: Int, color: Int, style: Int = 0): List<Highlight> {
         if (words.isEmpty()) return current
         val lo = minOf(i0, i1).coerceIn(words.indices)
         val hi = maxOf(i0, i1).coerceIn(words.indices)
         val same = current.firstOrNull { (if (it.w0 >= 0) it.w0..it.w1 else wordsOf(it, words)) == lo..hi }
-        if (same != null) return current.map { if (it.id == same.id) it.copy(color = color) else it }
-        return (current + make(words, text, lo, hi, color)).sortedWith(order)
+        if (same != null) return current.map { if (it.id == same.id) it.copy(color = color, style = style) else it }
+        return (current + make(words, text, lo, hi, color, style = style)).sortedWith(order)
     }
 
     /** Take highlights off words i0..i1. A highlight that is only partly erased is split into pieces. */
@@ -89,7 +90,7 @@ object Highlights {
             var first = true
             fun piece(a: Int, b: Int) {
                 if (b < a) return
-                out += make(words, text, a, b, h.color, if (first) h.note else "")
+                out += make(words, text, a, b, h.color, if (first) h.note else "", h.style)
                 first = false
             }
             piece(r.first, minOf(r.last, i0 - 1))

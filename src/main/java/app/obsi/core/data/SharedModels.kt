@@ -43,6 +43,8 @@ data class Highlight(
     val createdAt: Long = 0L,
     /** Tags for this one highlight, without the #. They go into the note as #tags. */
     val tags: List<String> = emptyList(),
+    /** How it is drawn: 0 a coloured fill, 1 an underline, 2 a wavy underline. */
+    val style: Int = 0,
 )
 
 /**
@@ -164,6 +166,8 @@ data class AppSettings(
     val fullScreenReading: Boolean = true,
     /** Pictures in articles. Off hides them all, for pages you would rather not see. */
     val showPictures: Boolean = true,
+    /** PDF pages shown dark. Null follows the app's own light or dark look. */
+    val darkPdf: Boolean? = null,
     /** The quick buttons at the top of the reading screen's ⋮ menu, by key, in order. Null is the app's own pick. */
     val quickButtons: List<String>? = null,
     /** A small "12%" in the corner while the bars are hidden. */
@@ -179,6 +183,20 @@ data class AppSettings(
     val alwaysShowHighlights: Boolean = true,
     val highlightBehavior: String = "replace-content", // replace-content | keep-content
     val highlightColor: Int = 0, // the colour new highlights start with
+    /** How new highlights are drawn: 0 fill, 1 underline, 2 wavy underline. */
+    val highlightStyle: Int = 0,
+    /** A tap on the left or right edge of the page turns a page. */
+    val tapToTurn: Boolean = false,
+    /** The volume keys turn pages while you read. */
+    val volumeKeysTurn: Boolean = true,
+    /** Screen brightness while reading, 0 to 1. Below 0 follows the phone. */
+    val readerBrightness: Float = -1f,
+    /** Auto scroll speed, in dp a second. */
+    val autoScrollSpeed: Int = 30,
+    /** Words a minute in speed reading. */
+    val speedReadWpm: Int = 300,
+    /** The chapter name on top and the page count at the bottom of the page while you read. */
+    val pageInfo: Boolean = true,
     val holdSelects: String = "word", // word | sentence | paragraph
     val highlightSyntax: String = "obsidian", // obsidian | plain
     val highlightFormat: String = if (app.obsi.core.Brand.app.timed) "> {text}\n> [{time}]({link})" else "> {text} [↗]({link})",
