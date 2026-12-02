@@ -47,6 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.asImageBitmap
@@ -389,39 +390,50 @@ private fun share(context: Context, data: ByteArray, name: String, format: Expor
     context.startActivity(Intent.createChooser(send, "Send to").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
-/** The file type, as one field that opens a list. Each type says what it is for. */
+/**
+ * The file type, as one card. Tap it and the list opens out of it like a drawer,
+ * pushing what is below down. Each type says what it is for.
+ */
 @Composable
 private fun FormatDropdown(formats: List<Export.Format>, format: Export.Format, onPick: (Export.Format) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    androidx.compose.foundation.layout.Box {
-        androidx.compose.material3.Surface(
-            onClick = { open = true },
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
+    val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, label = "chevron")
+    androidx.compose.material3.Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
             androidx.compose.foundation.layout.Row(
-                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(format.label, style = MaterialTheme.typography.titleSmall)
                     Text(hint(format), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(Icons.Rounded.ExpandMore, contentDescription = "Choose a file type")
+                Icon(
+                    Icons.Rounded.ExpandMore,
+                    contentDescription = if (open) "Close the file types" else "Choose a file type",
+                    modifier = Modifier.graphicsLayer { rotationZ = turn },
+                )
             }
-        }
-        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            formats.forEach { f ->
-                androidx.compose.material3.DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(f.label, style = MaterialTheme.typography.titleSmall, color = if (f == format) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = open,
+                enter = androidx.compose.animation.expandVertically(expandFrom = androidx.compose.ui.Alignment.Top) + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.shrinkVertically(shrinkTowards = androidx.compose.ui.Alignment.Top) + androidx.compose.animation.fadeOut(),
+            ) {
+                Column {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    formats.filter { it != format }.forEach { f ->
+                        Column(
+                            Modifier.fillMaxWidth().clickable { onPick(f); open = false }.padding(horizontal = 16.dp, vertical = 10.dp),
+                        ) {
+                            Text(f.label, style = MaterialTheme.typography.titleSmall)
                             Text(hint(f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    },
-                    onClick = { onPick(f); open = false },
-                )
+                    }
+                }
             }
         }
     }
