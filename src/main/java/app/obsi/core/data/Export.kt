@@ -20,6 +20,23 @@ object Export {
         Json("JSON", "json", "application/json"),
         Html("Web page", "html", "text/html"),
         Opml("OPML (feeds)", "opml", "text/x-opml"),
+        Pdf("PDF", "pdf", "application/pdf"),
+    }
+
+    /**
+     * One piece of a page, for a PDF. The text formats are written straight out; a PDF is drawn from these,
+     * so the same content can take any page size, font and text size.
+     */
+    sealed class Block {
+        data class Title(val text: String) : Block()
+        data class Heading(val text: String) : Block()
+        /** A small grey line, like who wrote it or when. */
+        data class Meta(val text: String) : Block()
+        /** Highlighted words, with their colour (0xAARRGGBB). */
+        data class Quote(val text: String, val color: Long) : Block()
+        data class Note(val text: String) : Block()
+        /** One line of a list, with an optional done mark. */
+        data class Item(val text: String, val detail: String = "", val done: Boolean? = null) : Block()
     }
 
     /** The formats that fit highlights and lists of items. */
@@ -79,7 +96,7 @@ object Export {
                     }
                 }
             }
-            Format.Text, Format.Opml -> buildString {
+            Format.Text, Format.Opml, Format.Pdf -> buildString {
                 append(title).append("\n")
                 for (s in list) {
                     append("\n").append(s.title.uppercase()).append("\n")
@@ -133,6 +150,35 @@ object Export {
         }
     }
 
+    /** The highlights of [sources] as page pieces, for a PDF. */
+    fun highlightBlocks(sources: List<Source>, title: String = "Highlights"): List<Block> = buildList {
+        add(Block.Title(title))
+        val list = sources.filter { it.highlights.isNotEmpty() }
+        add(Block.Meta("${list.sumOf { it.highlights.size }} highlights from ${list.size} ${if (list.size == 1) "source" else "sources"} · ${date(System.currentTimeMillis()).take(10)}"))
+        for (s in list) {
+            add(Block.Heading(s.title))
+            val by = listOf(s.author, s.url).filter { it.isNotBlank() }
+            if (by.isNotEmpty()) add(Block.Meta(by.joinToString(" · ")))
+            for (h in s.highlights) {
+                if (h.text.isNotBlank()) add(Block.Quote(h.text.trim(), HighlightColors.getOrNull(h.color)?.ui ?: 0xFFF2C14E))
+                if (h.note.isNotBlank()) add(Block.Note(h.note.trim()))
+                val meta = listOf(s.place(h), h.tags.joinToString(" ") { "#$it" }, date(h.createdAt).take(10)).filter { it.isNotBlank() }
+                if (meta.isNotEmpty()) add(Block.Meta(meta.joinToString(" · ")))
+            }
+        }
+    }
+
+    /** A list of items as page pieces, for a PDF. */
+    fun tableBlocks(rows: List<Row>, title: String = "Library"): List<Block> = buildList {
+        add(Block.Title(title))
+        add(Block.Meta("${rows.size} ${if (rows.size == 1) "item" else "items"} · ${date(System.currentTimeMillis()).take(10)}"))
+        for (r in rows) {
+            val detail = listOf(r.author, r.site, if (!r.done && r.progress > 0) "${r.progress}%" else "", r.tags.joinToString(" ") { "#$it" })
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            add(Block.Item(r.title, detail, r.done))
+        }
+    }
+
     /** A list of items in [format]. */
     fun table(rows: List<Row>, format: Format, title: String = "Library"): String = when (format) {
         Format.Markdown -> buildString {
@@ -145,7 +191,7 @@ object Export {
                 append("\n")
             }
         }
-        Format.Text, Format.Opml -> buildString {
+        Format.Text, Format.Opml, Format.Pdf -> buildString {
             append(title).append("\n\n")
             for (r in rows) {
                 append(r.title)

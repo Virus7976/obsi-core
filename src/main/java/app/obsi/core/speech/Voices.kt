@@ -14,10 +14,20 @@ enum class VoiceKind {
     MICROSOFT,
     /** Microsoft Edge's free online voices, no key. Kept once made, so it plays offline later. */
     EDGE,
+    /** ElevenLabs, through the person's own key. Every voice speaks every language. Kept once made. */
+    ELEVENLABS,
+    /** Google Cloud's Chirp 3 HD voices, through the person's own key. Kept once made. */
+    GOOGLE_CLOUD;
+
+    /** A paid service the person brings their own key for. */
+    val premium get() = this == MICROSOFT || this == ELEVENLABS || this == GOOGLE_CLOUD
+
+    /** Every voice of this service speaks every language. */
+    val anyLanguage get() = this == ELEVENLABS
 }
 
 /**
- * A voice to read with. [id] is "phone:<name>" or "ms:<ShortName>".
+ * A voice to read with. [id] is "phone:<name>", "edge:", "ms:", "eleven:" or "google:" and the service's own name.
  * [note] is a few extra words, like "Multilingual".
  */
 @Serializable
@@ -28,6 +38,8 @@ data class SpeakerVoice(
     val gender: String = "",
     val kind: VoiceKind = VoiceKind.PHONE,
     val note: String = "",
+    /** A short sample on the web, to hear the voice for free. */
+    val sample: String = "",
 ) {
     val online get() = kind != VoiceKind.PHONE
     val language get() = locale.substringBefore('-').substringBefore('_').lowercase()

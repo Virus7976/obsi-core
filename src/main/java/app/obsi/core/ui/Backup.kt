@@ -51,6 +51,7 @@ fun BackupPanel(modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     var busy by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    var restartReport by remember { mutableStateOf<Report?>(null) }
     var restoreFrom by remember { mutableStateOf<Pair<android.net.Uri, List<ObsiApp>>?>(null) }
     var restarting by remember { mutableStateOf(false) }
 
@@ -180,8 +181,18 @@ fun BackupPanel(modifier: Modifier = Modifier) {
                         busy = null
                         r.onSuccess { done ->
                             message = "Put back ${names(done.apps)}."
-                            if (Brand.app in done.apps) restarting = true
-                        }.onFailure { message = "Could not put the backup back. ${it.message.orEmpty()}".trim() }
+                            val report = Report.build("Backup put back") {
+                                done.apps.forEach { done("Put back ${it.title}.") }
+                                done.failed.forEach { failed("${it.title} did not take it. Open ${it.title} once, then try again.") }
+                                done.skipped.forEach { warn("${it.title} is not on this phone, so it was skipped.") }
+                                summary = "${Report.count(done.files, "file")} in the backup."
+                            }
+                            // This app closes to load the backup, so the report shows in that box instead.
+                            if (Brand.app in done.apps) { restartReport = report; restarting = true } else Reports.show(report)
+                        }.onFailure {
+                            message = null
+                            Reports.show(Report.build("Backup not put back") { failed(it.message?.let { m -> "Could not read it: $m" } ?: "Could not read the backup.") })
+                        }
                     }
                 }) { Text("Put it back") }
             },
@@ -191,7 +202,12 @@ fun BackupPanel(modifier: Modifier = Modifier) {
     if (restarting) AlertDialog(
         onDismissRequest = {},
         title = { Text("Done") },
-        text = { Text("${Brand.app.title} closes now. Open it again to see your backup.") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                restartReport?.lines?.forEach { Text("• " + it.text, style = MaterialTheme.typography.bodyMedium) }
+                Text("${Brand.app.title} closes now. Open it again to see your backup.")
+            }
+        },
         confirmButton = { Button(onClick = { SharedBackup.restartSoon() }) { Text("Close ${Brand.app.title}") } },
     )
 }

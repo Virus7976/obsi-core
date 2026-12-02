@@ -54,8 +54,17 @@ class ExportChoice(
     val name: String,
     val formats: List<Export.Format> = Export.Formats,
     val count: Int? = null,
+    /** The same content as page pieces. When set, PDF is offered too. */
+    val blocks: (() -> List<Export.Block>)? = null,
     val build: (Export.Format) -> String,
-)
+) {
+    val allFormats: List<Export.Format> get() = if (blocks != null) formats + Export.Format.Pdf else formats
+}
+
+/** Makes the file for [format]: drawn pages for a PDF, text for the rest. Off the main thread. */
+private fun ExportChoice.bytes(format: Export.Format, pdf: app.obsi.core.data.PdfStyle): ByteArray =
+    if (format == Export.Format.Pdf) java.io.ByteArrayOutputStream().also { app.obsi.core.data.PdfMaker.write(blocks!!.invoke(), pdf, it) }.toByteArray()
+    else build(format).toByteArray()
 
 /** Makes a file with the type of the format picked, not one type set when the screen opened. */
 private class SaveAs : ActivityResultContracts.CreateDocument("text/plain") {
@@ -75,8 +84,9 @@ fun ExportSheet(title: String, choices: List<ExportChoice>, onDismiss: () -> Uni
     val scope = rememberCoroutineScope()
     var what by remember { mutableStateOf(choices.first().id) }
     val choice = choices.firstOrNull { it.id == what } ?: choices.first()
-    var format by remember { mutableStateOf(choice.formats.first()) }
-    if (format !in choice.formats) format = choice.formats.first()
+    var format by remember { mutableStateOf(choice.allFormats.first()) }
+    if (format !in choice.allFormats) format = choice.allFormats.first()
+    var pdf by remember { mutableStateOf(app.obsi.core.data.PdfStyle()) }
     var busy by remember { mutableStateOf(false) }
     val contract = remember { SaveAs() }
     val saver = rememberLauncherForActivityResult(contract) { uri: Uri? ->
@@ -84,8 +94,8 @@ fun ExportSheet(title: String, choices: List<ExportChoice>, onDismiss: () -> Uni
         busy = true
         scope.launch {
             val ok = runCatching {
-                val text = withContext(Dispatchers.Default) { choice.build(format) }
-                withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(uri, "wt")!!.bufferedWriter().use { it.write(text) } }
+                val data = withContext(Dispatchers.Default) { choice.bytes(format, pdf) }
+                withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(data) } }
             }.isSuccess
             busy = false
             Toast.makeText(ctx, if (ok) "Saved." else "Could not save the file.", Toast.LENGTH_SHORT).show()
@@ -108,9 +118,10 @@ fun ExportSheet(title: String, choices: List<ExportChoice>, onDismiss: () -> Uni
             }
             Text("Format", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                choice.formats.forEach { f -> FilterChip(selected = f == format, onClick = { format = f }, label = { Text(f.label) }) }
+                choice.allFormats.forEach { f -> FilterChip(selected = f == format, onClick = { format = f }, label = { Text(f.label) }) }
             }
             Text(hint(format), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (format == Export.Format.Pdf) PdfChoices(pdf) { pdf = it }
             Spacer(Modifier.size(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilledTonalButton(enabled = !busy, onClick = { contract.mime = format.mime; saver.launch(Export.fileName(choice.name, format)) }, modifier = Modifier.weight(1f)) {
@@ -119,10 +130,10 @@ fun ExportSheet(title: String, choices: List<ExportChoice>, onDismiss: () -> Uni
                 OutlinedButton(enabled = !busy, onClick = {
                     busy = true
                     scope.launch {
-                        val text = runCatching { withContext(Dispatchers.Default) { choice.build(format) } }.getOrNull()
+                        val data = runCatching { withContext(Dispatchers.Default) { choice.bytes(format, pdf) } }.getOrNull()
                         busy = false
-                        if (text == null) Toast.makeText(ctx, "Could not make the file.", Toast.LENGTH_SHORT).show()
-                        else { share(ctx, text, Export.fileName(choice.name, format), format); onDismiss() }
+                        if (data == null) Toast.makeText(ctx, "Could not make the file.", Toast.LENGTH_SHORT).show()
+                        else { share(ctx, data, Export.fileName(choice.name, format), format); onDismiss() }
                     }
                 }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Rounded.Share, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Send")
@@ -139,17 +150,41 @@ private fun hint(f: Export.Format) = when (f) {
     Export.Format.Json -> "For other apps and scripts."
     Export.Format.Html -> "Opens in a browser. Good to print."
     Export.Format.Opml -> "Every feed reader can take this in."
+    Export.Format.Pdf -> "Pages to read, print or send. Pick how they look."
+}
+
+/** The look of the PDF: page size, font, text size and colour marks. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PdfChoices(st: app.obsi.core.data.PdfStyle, onChange: (app.obsi.core.data.PdfStyle) -> Unit) {
+    val label = MaterialTheme.typography.labelLarge
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Page", style = label, color = dim)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            app.obsi.core.data.PdfStyle.Page.entries.forEach { p -> FilterChip(selected = st.page == p, onClick = { onChange(st.copy(page = p)) }, label = { Text(p.label) }) }
+        }
+        Text("Font", style = label, color = dim)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            app.obsi.core.data.PdfStyle.Font.entries.forEach { f -> FilterChip(selected = st.font == f, onClick = { onChange(st.copy(font = f)) }, label = { Text(f.label) }) }
+        }
+        Text("Text size", style = label, color = dim)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            app.obsi.core.data.PdfStyle.Size.entries.forEach { z -> FilterChip(selected = st.size == z, onClick = { onChange(st.copy(size = z)) }, label = { Text(z.label) }) }
+            FilterChip(selected = st.colours, onClick = { onChange(st.copy(colours = !st.colours)) }, label = { Text("Colour marks") })
+        }
+    }
 }
 
 /**
  * Sends the file to another app. It goes as a file when the app has a file provider (`<package>.pictures`
  * with an `exports/` cache path), and as text when it has none.
  */
-private fun share(context: Context, text: String, name: String, format: Export.Format) {
+private fun share(context: Context, data: ByteArray, name: String, format: Export.Format) {
     val uri = runCatching {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
-        val file = File(dir, name).apply { writeText(text) }
+        val file = File(dir, name).apply { writeBytes(data) }
         androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.pictures", file)
     }.getOrNull()
     val send = Intent(Intent.ACTION_SEND).apply {
@@ -157,9 +192,9 @@ private fun share(context: Context, text: String, name: String, format: Export.F
             type = format.mime
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } else {
+        } else if (format != Export.Format.Pdf) {
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, text.take(200_000))
+            putExtra(Intent.EXTRA_TEXT, String(data).take(200_000))
         }
         putExtra(Intent.EXTRA_SUBJECT, name.substringBeforeLast('.'))
     }

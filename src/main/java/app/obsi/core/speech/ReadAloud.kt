@@ -139,6 +139,9 @@ class ReadAloud private constructor(private val app: Context) {
     val voices: StateFlow<List<SpeakerVoice>> = _voices.asStateFlow()
     private val _voicesError = MutableStateFlow<String?>(null)
     val voicesError: StateFlow<String?> = _voicesError.asStateFlow()
+    private val _serviceErrors = MutableStateFlow<Map<VoiceKind, String>>(emptyMap())
+    /** What went wrong loading each paid service's voices, like a wrong key. */
+    val serviceErrors: StateFlow<Map<VoiceKind, String>> = _serviceErrors.asStateFlow()
 
     private val _keeps = MutableStateFlow<Map<String, KeepState>>(emptyMap())
     /** Offline audio, by document id. */
@@ -195,8 +198,19 @@ class ReadAloud private constructor(private val app: Context) {
             // Edge voices: free, no key. The list is kept, so it shows with no internet too.
             val edge = runCatching { EdgeVoices.voices() }.onSuccess { if (it.isNotEmpty()) prefs.saveEdgeVoices(it) }
                 .getOrElse { prefs.edgeVoicesCache() }
-            _voices.value = phoneList + edge + ms
+            val errors = HashMap<VoiceKind, String>()
+            err?.let { errors[VoiceKind.MICROSOFT] = it }
+            fun cloud(kind: VoiceKind, key: String, load: () -> List<SpeakerVoice>): List<SpeakerVoice> {
+                if (key.isBlank()) return emptyList()
+                return runCatching(load).onSuccess { if (it.isNotEmpty()) prefs.saveCache(kind, it) }
+                    .onFailure { errors[kind] = it.message ?: "Could not load the voices." }
+                    .getOrElse { prefs.cache(kind) }
+            }
+            val eleven = cloud(VoiceKind.ELEVENLABS, prefs.elevenKey) { ElevenVoices.voices(prefs.elevenKey) }
+            val google = cloud(VoiceKind.GOOGLE_CLOUD, prefs.googleKey) { GoogleVoices.voices(prefs.googleKey) }
+            _voices.value = phoneList + edge + ms + eleven + google
             _voicesError.value = err
+            _serviceErrors.value = errors
             _ui.update { it.copy(voice = it.voice ?: pickVoice(doc?.locale ?: "en-US")) }
         }
     }
@@ -214,7 +228,7 @@ class ReadAloud private constructor(private val app: Context) {
         val all = _voices.value
         val lang = locale.substringBefore('-').lowercase()
         val chosen = all.firstOrNull { it.id == id }
-        if (chosen != null && (chosen.kind != VoiceKind.MICROSOFT || prefs.msKey.isNotBlank())) return chosen
+        if (chosen != null && (!chosen.kind.premium || prefs.hasKey(chosen.kind))) return chosen
         // Nothing picked yet: a natural Edge voice, like Readest. With no internet it falls back to the phone.
         val edge = all.filter { it.kind == VoiceKind.EDGE && it.language == lang }
         val best = edge.firstOrNull { it.id == "edge:en-US-EmmaMultilingualNeural" && lang == "en" }
@@ -249,12 +263,15 @@ class ReadAloud private constructor(private val app: Context) {
         stopPreview()
         when (v.kind) {
             VoiceKind.PHONE, VoiceKind.PHONE_ONLINE -> phone.preview(v.id.removePrefix("phone:"), text)
-            VoiceKind.MICROSOFT, VoiceKind.EDGE -> io.launch {
+            else -> io.launch {
                 val f = File(cacheDir, "sample-${sha1(v.id)}.mp3")
                 runCatching {
                     if (!f.exists()) {
-                        if (v.kind == VoiceKind.EDGE) EdgeVoices.synth(v.id.removePrefix("edge:"), text, f)
-                        else MicrosoftVoices.synth(prefs.msKey, prefs.msRegion, v.id.removePrefix("ms:"), text, f)
+                        // A free sample on the web is used when there is one, so hearing a voice costs nothing.
+                        if (v.sample.startsWith("https://")) {
+                            val r = okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder().url(v.sample).build()).execute()
+                            r.use { if (!it.isSuccessful) throw IOException("No sample."); f.outputStream().use { o -> it.body!!.byteStream().copyTo(o) } }
+                        } else make(text, v, f)
                     }
                     withContext(Dispatchers.Main) {
                         sample = MediaPlayer().apply { setDataSource(f.path); setOnPreparedListener { it.start() }; prepareAsync() }
@@ -554,7 +571,7 @@ class ReadAloud private constructor(private val app: Context) {
 
     private fun keptDir(docId: String) = File(keptRoot, sha1(docId).take(16))
 
-    private fun ext(v: SpeakerVoice) = if (v.kind == VoiceKind.MICROSOFT || v.kind == VoiceKind.EDGE) "mp3" else "wav"
+    private fun ext(v: SpeakerVoice) = if (v.kind == VoiceKind.PHONE || v.kind == VoiceKind.PHONE_ONLINE) "wav" else "mp3"
 
     /** The audio for one piece of text: from what was kept, from the cache, or made now. */
     private fun audio(docId: String, text: String, v: SpeakerVoice): Pair<File, List<WordTime>?> {
@@ -580,6 +597,15 @@ class ReadAloud private constructor(private val app: Context) {
             null
         }
         VoiceKind.EDGE -> SpeechTimings.placeWords(text, EdgeVoices.synth(v.id.removePrefix("edge:"), text, out)).ifEmpty { null }
+        VoiceKind.ELEVENLABS -> {
+            if (prefs.elevenKey.isBlank()) throw IOException("Add your ElevenLabs key to use this voice.")
+            ElevenVoices.synth(prefs.elevenKey, prefs.elevenModel, v.id.removePrefix("eleven:"), text, out)
+        }
+        VoiceKind.GOOGLE_CLOUD -> {
+            if (prefs.googleKey.isBlank()) throw IOException("Add your Google Cloud key to use this voice.")
+            GoogleVoices.synth(prefs.googleKey, v.id.removePrefix("google:"), text, out)
+            null
+        }
     }
 
     private fun readWords(f: File): List<WordTime>? =
@@ -846,6 +872,32 @@ class ListenPrefs(context: Context) {
     fun edgeVoicesCache(): List<SpeakerVoice> = runCatching {
         json.decodeFromString(ListSerializer(SpeakerVoice.serializer()), p.getString("edgeVoices", "[]") ?: "[]")
     }.getOrDefault(emptyList())
+
+    var elevenKey: String
+        get() = p.getString("elevenKey", "") ?: ""
+        set(v) = p.edit().putString("elevenKey", v.trim()).apply()
+    /** The ElevenLabs model. Each one sounds a little different and costs a different amount. */
+    var elevenModel: String
+        get() = p.getString("elevenModel", "").orEmpty().ifBlank { ElevenVoices.Models.first().first }
+        set(v) = p.edit().putString("elevenModel", v).apply()
+    var googleKey: String
+        get() = p.getString("googleKey", "") ?: ""
+        set(v) = p.edit().putString("googleKey", v.trim()).apply()
+
+    /** A paid service has the key it needs. */
+    fun hasKey(kind: VoiceKind): Boolean = when (kind) {
+        VoiceKind.MICROSOFT -> msKey.isNotBlank() && msRegion.isNotBlank()
+        VoiceKind.ELEVENLABS -> elevenKey.isNotBlank()
+        VoiceKind.GOOGLE_CLOUD -> googleKey.isNotBlank()
+        else -> true
+    }
+
+    /** The voice list kept from last time, so it shows with no internet. */
+    fun cache(kind: VoiceKind): List<SpeakerVoice> = runCatching {
+        json.decodeFromString(ListSerializer(SpeakerVoice.serializer()), p.getString("voices-$kind", "[]") ?: "[]")
+    }.getOrDefault(emptyList())
+
+    fun saveCache(kind: VoiceKind, v: List<SpeakerVoice>) = p.edit().putString("voices-$kind", json.encodeToString(ListSerializer(SpeakerVoice.serializer()), v)).apply()
 
     fun saveEdgeVoices(v: List<SpeakerVoice>) = p.edit().putString("edgeVoices", json.encodeToString(ListSerializer(SpeakerVoice.serializer()), v)).apply()
 

@@ -133,10 +133,21 @@ fun SettingsScreen(
 
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
+            val before = app.settings.value.templates.map { it.id }.toSet()
             runCatching {
                 val text = ctx.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
                 set { ClipperImport.apply(text, it) }
-            }.onSuccess { say("Imported your clipper settings.") }.onFailure { say("That file is not a clipper settings export.") }
+            }.onSuccess {
+                val after = app.settings.value.templates
+                val added = after.count { it.id !in before }
+                Reports.show(Report.build("Clipper settings imported") {
+                    line(added, Report.Kind.Done) { "Added ${Report.count(it, "template")}." }
+                    line(after.size - added, Report.Kind.Same) { "${Report.count(it, "template")} already here, now updated." }
+                    done("Took in the vault, folder and property settings.")
+                })
+            }.onFailure {
+                Reports.show(Report.build("Nothing imported") { failed("That file is not a clipper settings export.") })
+            }
         }
     }
     fun useVaultTemplate(uri: String, path: String, vault: String?) {

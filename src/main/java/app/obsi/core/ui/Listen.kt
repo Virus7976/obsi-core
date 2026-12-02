@@ -331,7 +331,7 @@ private fun PickRow(label: String, picked: Boolean, onClick: () -> Unit) {
 
 private fun voiceDetail(v: SpeakerVoice): String = listOfNotNull(
     v.place(),
-    when (v.kind) { VoiceKind.PHONE -> "Offline"; VoiceKind.PHONE_ONLINE -> "Google online"; VoiceKind.MICROSOFT -> "Microsoft"; VoiceKind.EDGE -> "Microsoft Edge" },
+    when (v.kind) { VoiceKind.PHONE -> "Offline"; VoiceKind.PHONE_ONLINE -> "Google online"; VoiceKind.MICROSOFT -> "Microsoft Azure"; VoiceKind.EDGE -> "Microsoft Edge"; VoiceKind.ELEVENLABS -> "ElevenLabs"; VoiceKind.GOOGLE_CLOUD -> "Google Chirp 3 HD" },
 ).joinToString(" · ")
 
 @Composable
@@ -387,28 +387,52 @@ private fun OfflineRow(engine: ReadAloud, doc: ListenDoc, voice: SpeakerVoice, k
     }
 }
 
+/** A paid voice service: what it is called, what it says, and where to get a key. */
+private class Service(val kind: VoiceKind, val title: String, val blurb: String, val keyHelp: String, val link: String, val mark: String)
+
+private val PremiumServices = listOf(
+    Service(VoiceKind.ELEVENLABS, "ElevenLabs", "The most natural voices. Every voice reads every language.",
+        "Make a key in ElevenLabs under Developers › API keys. ElevenLabs charges your plan by the letter. Samples are free.",
+        "https://elevenlabs.io/app/developers/api-keys", "11"),
+    Service(VoiceKind.GOOGLE_CLOUD, "Google Chirp 3 HD", "Google's newest voices. Calm and clear.",
+        "In Google Cloud, turn on the Text-to-Speech API, then make an API key. Google charges by the letter after a free amount each month.",
+        "https://console.cloud.google.com/apis/library/texttospeech.googleapis.com", "G"),
+    Service(VoiceKind.MICROSOFT, "Microsoft Azure", "Hundreds of neural voices in many languages.",
+        "Make a Speech resource in the Azure portal, then copy its key and region. The free tier covers about half a million letters a month.",
+        "https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices", "M"),
+)
+
+private val FreeServices = listOf(
+    Service(VoiceKind.EDGE, "Microsoft Edge", "Free natural voices. Needs the internet. Saved as it plays, so it works offline after.", "", "", "E"),
+    Service(VoiceKind.PHONE, "On this phone", "Works with no internet.", "", "", ""),
+    Service(VoiceKind.PHONE_ONLINE, "Google online", "Needs the internet once. Saved as it plays, so it works offline after.", "", "", ""),
+)
+
 /**
- * The voice list, like a store shelf: the phone's offline voices, Google's online ones, and Microsoft's
- * with a key. Each has a play button for a sample. Only voices for the text's language, unless asked.
+ * The voice list: paid services you bring a key for at the top, then the free ones. Each service is a card
+ * that opens to its voices. Each voice has a play button for a sample. Only voices for the text's language,
+ * unless asked; voices that read every language always show.
  */
 @Composable
 fun VoicePicker(engine: ReadAloud, locale: String, onBack: () -> Unit, title: String = "Voice", isDefault: Boolean = false) {
     val all by engine.voices.collectAsState()
     val u by engine.ui.collectAsState()
-    val err by engine.voicesError.collectAsState()
+    val msErr by engine.voicesError.collectAsState()
+    val errors by engine.serviceErrors.collectAsState()
     val ctx = LocalContext.current
-    val scheme = MaterialTheme.colorScheme
     var everyLanguage by remember { mutableStateOf(false) }
-    var addKey by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var keyFor by remember { mutableStateOf<VoiceKind?>(null) }
     val lang = locale.substringBefore('-').lowercase()
     val current = if (isDefault) engine.defaultVoice(locale)?.id else (u.voice?.id ?: engine.pickVoice(locale)?.id)
+    val q = query.trim().lowercase()
     // The one in use first, then voices for this exact place (en-US), then multilingual ones, then the rest.
-    val shown = (if (everyLanguage) all else all.filter { it.language == lang }).sortedWith(
-        compareBy<SpeakerVoice>({ it.id != current }, { !it.locale.equals(locale, true) }, { !it.note.contains("Multilingual") }, { it.locale }, { it.name }),
-    )
+    val shown = all.filter { everyLanguage || it.kind.anyLanguage || it.language == lang }
+        .filter { q.isEmpty() || it.name.lowercase().contains(q) || it.note.lowercase().contains(q) || it.place().lowercase().contains(q) || it.gender.lowercase() == q }
+        .sortedWith(compareBy<SpeakerVoice>({ it.id != current }, { !it.locale.equals(locale, true) }, { !it.note.contains("Multilingual") }, { it.locale }, { it.name }))
     // New phone voices appear after a download in the phone's settings: look again on return.
     OnResume { engine.refreshVoices() }
-    var openKinds by remember { mutableStateOf(setOfNotNull(all.firstOrNull { it.id == current }?.kind ?: VoiceKind.PHONE)) }
+    var openKinds by remember { mutableStateOf(setOfNotNull(all.firstOrNull { it.id == current }?.kind ?: VoiceKind.EDGE)) }
 
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -434,67 +458,109 @@ fun VoicePicker(engine: ReadAloud, locale: String, onBack: () -> Unit, title: St
                 }
             }
         }
+        SearchField(query, { query = it }, "Find a voice", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         LazyColumn(Modifier.fillMaxWidth().then(if (isDefault) Modifier.fillMaxHeight() else Modifier.heightIn(max = 620.dp)), contentPadding = PaddingValues(bottom = 24.dp)) {
-            val groups = listOf(
-                Triple(VoiceKind.EDGE, "Microsoft Edge", "Free natural voices. Needs the internet. Saved as it plays, so it works offline after."),
-                Triple(VoiceKind.PHONE, "On this phone", "Works with no internet."),
-                Triple(VoiceKind.PHONE_ONLINE, "Google online", "Needs the internet once. Saved as it plays, so it works offline after."),
-            )
-            // One card per service. Tap a service to open its voices. The one in use starts open.
-            for ((kind, title, note) in groups) {
-                val list = shown.filter { it.kind == kind }
-                if (list.isEmpty()) continue
-                val isOpen = kind in openKinds
-                val inUse = list.firstOrNull { it.id == current }
-                // Each voice is its own row in the list, drawn so the group looks like one card.
-                val card = scheme.surfaceContainerHigh
-                val big = 20.dp
-                val showKey = isOpen && kind == VoiceKind.MICROSOFT && (list.isEmpty() || addKey)
-                val showChange = isOpen && kind == VoiceKind.MICROSOFT && list.isNotEmpty() && !addKey
-                val rows = if (isOpen) list.size else 0
-                val hasTail = showKey || showChange
-                item(key = "g-$kind") {
-                    val shape = if (rows == 0 && !hasTail) RoundedCornerShape(big) else RoundedCornerShape(topStart = big, topEnd = big)
-                    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp).fillMaxWidth().clip(shape).background(card)) {
-                        Row(
-                            Modifier.fillMaxWidth().clickable(onClickLabel = if (isOpen) "Close $title" else "Open $title") {
-                                openKinds = if (isOpen) openKinds - kind else openKinds + kind
-                            }.heightIn(min = 64.dp).padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(title, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    inUse?.let { "In use: ${it.name}" } ?: note,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (inUse != null) scheme.primary else scheme.onSurfaceVariant,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (list.isNotEmpty()) Text("${list.size}", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
-                            val turn by animateFloatAsState(if (isOpen) 180f else 0f, label = "chevron")
-                            Icon(Icons.Rounded.ExpandMore, null, Modifier.rotate(turn), tint = scheme.onSurfaceVariant)
-                        }
-                        if (isOpen && inUse == null) Text(note, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                    }
+            for ((section, services) in listOf("Premium voices" to PremiumServices, "Free voices" to FreeServices)) {
+                item(key = "s-$section") {
+                    Text(section, Modifier.padding(start = 28.dp, top = 18.dp, bottom = 6.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (isOpen) list.forEachIndexed { i, v ->
-                    item(key = "v-${v.id}") {
-                        val last = i == list.lastIndex && !hasTail
-                        val shape = if (last) RoundedCornerShape(bottomStart = big, bottomEnd = big) else RoundedCornerShape(0.dp)
-                        Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(shape).background(card)) {
-                            HorizontalDivider(Modifier.padding(start = 76.dp), color = scheme.outlineVariant.copy(alpha = 0.4f))
-                            VoiceRow(v, picked = v.id == current, onPlay = { engine.preview(v) }, onPick = { if (isDefault) engine.setDefaultVoice(v) else engine.setVoice(v) })
-                        }
-                    }
-                }
-                if (hasTail) item(key = "t-$kind") {
-                    Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(bottomStart = big, bottomEnd = big)).background(card).padding(bottom = 8.dp)) {
-                        if (showKey) MicrosoftKey(engine, err, open = addKey || engine.prefs.msKey.isBlank(), onOpen = { addKey = true }, onDone = { addKey = false })
-                        if (showChange) TextButton(onClick = { addKey = true }, modifier = Modifier.padding(start = 8.dp)) { Text("Change the key") }
-                    }
+                for (s in services) {
+                    val list = shown.filter { it.kind == s.kind }
+                    val premium = s.kind.premium
+                    // A free service with nothing to show (no internet, a search that finds none) is left out.
+                    if (!premium && list.isEmpty()) continue
+                    val hasKey = engine.prefs.hasKey(s.kind)
+                    val isOpen = s.kind in openKinds || (q.isNotEmpty() && list.isNotEmpty())
+                    val editing = premium && (keyFor == s.kind || (isOpen && !hasKey))
+                    val err = if (s.kind == VoiceKind.MICROSOFT) msErr else errors[s.kind]
+                    serviceCard(
+                        s = s, list = list, isOpen = isOpen, current = current, hasKey = hasKey, editing = editing, error = err, engine = engine,
+                        onToggle = { openKinds = if (s.kind in openKinds) openKinds - s.kind else openKinds + s.kind },
+                        onEditKey = { keyFor = s.kind },
+                        onKeyDone = { keyFor = null; openKinds = openKinds + s.kind },
+                        onPick = { v -> if (isDefault) engine.setDefaultVoice(v) else engine.setVoice(v) },
+                    )
                 }
             }
+        }
+    }
+}
+
+/** One service as a card: a header that opens it, then its voices, then its key. Each part is a list item. */
+private fun androidx.compose.foundation.lazy.LazyListScope.serviceCard(
+    s: Service, list: List<SpeakerVoice>, isOpen: Boolean, current: String?, hasKey: Boolean, editing: Boolean, error: String?,
+    engine: ReadAloud, onToggle: () -> Unit, onEditKey: () -> Unit, onKeyDone: () -> Unit, onPick: (SpeakerVoice) -> Unit,
+) {
+    val big = 22.dp
+    val premium = s.kind.premium
+    val inUse = list.firstOrNull { it.id == current }
+    val rows = if (isOpen && !editing) list else emptyList()
+    val hasTail = isOpen && (premium || editing)
+    item(key = "g-${s.kind}") {
+        val scheme = MaterialTheme.colorScheme
+        val shape = if (rows.isEmpty() && !hasTail) RoundedCornerShape(big) else RoundedCornerShape(topStart = big, topEnd = big)
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp).fillMaxWidth().clip(shape).background(scheme.surfaceContainerHigh)) {
+            Row(
+                Modifier.fillMaxWidth().clickable(onClickLabel = if (isOpen) "Close ${s.title}" else "Open ${s.title}", onClick = onToggle)
+                    .heightIn(min = 72.dp).padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(if (premium) scheme.primaryContainer else scheme.surfaceContainerHighest),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (s.mark.isNotEmpty()) Text(s.mark, style = MaterialTheme.typography.titleSmall, color = if (premium) scheme.onPrimaryContainer else scheme.onSurfaceVariant)
+                    else Icon(if (s.kind == VoiceKind.PHONE) Icons.Rounded.CloudDone else Icons.Rounded.GraphicEq, null, Modifier.size(20.dp), tint = scheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(s.title, style = MaterialTheme.typography.titleMedium)
+                    val (line, accent) = when {
+                        inUse != null -> "In use: ${inUse.name}" to true
+                        premium && !hasKey -> "Add your key to use these voices." to false
+                        error != null && list.isEmpty() -> error to false
+                        else -> s.blurb to false
+                    }
+                    Text(line, style = MaterialTheme.typography.bodySmall, color = if (accent) scheme.primary else scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                if (list.isNotEmpty()) Text("${list.size}", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
+                val turn by animateFloatAsState(if (isOpen) 180f else 0f, label = "chevron")
+                Icon(Icons.Rounded.ExpandMore, null, Modifier.rotate(turn), tint = scheme.onSurfaceVariant)
+            }
+            if (isOpen && !editing && s.kind == VoiceKind.ELEVENLABS && hasKey) ElevenModel(engine)
+        }
+    }
+    rows.forEachIndexed { i, v ->
+        item(key = "v-${v.id}") {
+            val scheme = MaterialTheme.colorScheme
+            val last = i == rows.lastIndex && !hasTail
+            val shape = if (last) RoundedCornerShape(bottomStart = big, bottomEnd = big) else RoundedCornerShape(0.dp)
+            Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(shape).background(scheme.surfaceContainerHigh)) {
+                HorizontalDivider(Modifier.padding(start = 76.dp), color = scheme.outlineVariant.copy(alpha = 0.4f))
+                VoiceRow(v, picked = v.id == current, onPlay = { engine.preview(v) }, onPick = { onPick(v) })
+            }
+        }
+    }
+    if (hasTail) item(key = "t-${s.kind}") {
+        val scheme = MaterialTheme.colorScheme
+        Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(bottomStart = big, bottomEnd = big)).background(scheme.surfaceContainerHigh).padding(bottom = 8.dp)) {
+            if (editing) ServiceKey(engine, s, error, onDone = onKeyDone)
+            else {
+                if (error != null) Text(error, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = scheme.error)
+                TextButton(onClick = onEditKey, modifier = Modifier.padding(start = 8.dp)) { Text("Change the key") }
+            }
+        }
+    }
+}
+
+/** The ElevenLabs model, as chips. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ElevenModel(engine: ReadAloud) {
+    var model by remember { mutableStateOf(engine.prefs.elevenModel) }
+    androidx.compose.foundation.layout.FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        app.obsi.core.speech.ElevenVoices.Models.forEach { (id, label) ->
+            FilterChip(selected = model == id, onClick = { model = id; engine.prefs.elevenModel = id }, label = { Text(label) })
         }
     }
 }
@@ -518,36 +584,50 @@ private fun VoiceRow(v: SpeakerVoice, picked: Boolean, onPlay: () -> Unit, onPic
                     Text(v.gender, Modifier.clip(RoundedCornerShape(50)).background(scheme.surfaceContainerHighest).padding(horizontal = 10.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium)
                 }
             }
-            Text(listOf(v.place(), v.note).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val where = if (v.kind.anyLanguage) "" else v.place()
+            Text(listOf(where, v.note).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (picked) Icon(Icons.Rounded.Check, "In use", tint = scheme.primary)
     }
 }
 
-/** The Microsoft key and region, folded into one line once they work. */
+/** The key for one paid service, with a link to where to get one. */
 @Composable
-private fun MicrosoftKey(engine: ReadAloud, error: String?, open: Boolean, onOpen: () -> Unit, onDone: () -> Unit) {
+private fun ServiceKey(engine: ReadAloud, s: Service, error: String?, onDone: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    var editing by remember(open) { mutableStateOf(open) }
-    if (!editing) {
-        TextButton(onClick = { editing = true; onOpen() }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Add Microsoft voices") }
-        return
+    val ctx = LocalContext.current
+    val p = engine.prefs
+    val ms = s.kind == VoiceKind.MICROSOFT
+    var key by remember { mutableStateOf(when (s.kind) { VoiceKind.ELEVENLABS -> p.elevenKey; VoiceKind.GOOGLE_CLOUD -> p.googleKey; else -> p.msKey }) }
+    var region by remember { mutableStateOf(p.msRegion.ifBlank { "eastus" }) }
+    fun save(k: String, r: String) {
+        when (s.kind) {
+            VoiceKind.ELEVENLABS -> p.elevenKey = k
+            VoiceKind.GOOGLE_CLOUD -> p.googleKey = k
+            else -> { p.msKey = k; p.msRegion = r }
+        }
+        engine.refreshVoices()
+        onDone()
     }
-    var key by remember { mutableStateOf(engine.prefs.msKey) }
-    var region by remember { mutableStateOf(engine.prefs.msRegion.ifBlank { "eastus" }) }
-    Column(Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
-        OutlinedTextField(key, { key = it }, label = { Text("Azure Speech key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+        HorizontalDivider(Modifier.padding(bottom = 12.dp), color = scheme.outlineVariant.copy(alpha = 0.4f))
+        OutlinedTextField(key, { key = it }, label = { Text(if (ms) "Azure Speech key" else "${s.title.substringBefore(' ')} API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(region, { region = it }, label = { Text("Region, like eastus") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        if (ms) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(region, { region = it }, label = { Text("Region, like eastus") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
+        }
         if (error != null) Text(error, style = MaterialTheme.typography.bodySmall, color = scheme.error, modifier = Modifier.padding(top = 6.dp))
-        Text(
-            "Make a free Speech resource in the Azure portal, then copy its key and region here. The free tier covers about half a million letters a month.",
-            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp),
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            if (engine.prefs.msKey.isNotBlank()) TextButton(onClick = { engine.prefs.msKey = ""; engine.prefs.msRegion = ""; engine.refreshVoices(); editing = false; onDone() }) { Text("Remove") }
-            TextButton(onClick = { engine.prefs.msKey = key; engine.prefs.msRegion = region; engine.refreshVoices(); editing = false; onDone() }, enabled = key.isNotBlank() && region.isNotBlank()) { Text("Save") }
+        Text(s.keyHelp, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = {
+                runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(s.link))) }
+            }) { Text("Get a key") }
+            Spacer(Modifier.weight(1f))
+            if (p.hasKey(s.kind)) TextButton(onClick = { save("", "") }) { Text("Remove") }
+            androidx.compose.material3.FilledTonalButton(onClick = { save(key, region) }, enabled = key.isNotBlank() && (!ms || region.isNotBlank())) { Text("Save") }
         }
     }
 }

@@ -28,7 +28,7 @@ object SharedBackup {
     private const val MANIFEST = "obsi-backup.txt"
 
     /** What a backup or a restore did, for people. */
-    class Result(val apps: List<ObsiApp>, val files: Int, val bytes: Long)
+    class Result(val apps: List<ObsiApp>, val files: Int, val bytes: Long, val failed: List<ObsiApp> = emptyList(), val skipped: List<ObsiApp> = emptyList())
 
     // ---------- one app's own part ----------
 
@@ -198,15 +198,17 @@ object SharedBackup {
         }
         zips.values.forEach { it.close() }
         val done = ArrayList<ObsiApp>()
+        val failed = ArrayList<ObsiApp>()
+        val skipped = ArrayList<ObsiApp>()
         parts.forEach { (app, bytesOut) ->
             if (app == Brand.app) return@forEach
-            if (!app.installed(context)) return@forEach
+            if (!app.installed(context)) { skipped += app; return@forEach }
             val ok = runCatching {
                 context.contentResolver.openOutputStream(door(app, "restore"), "w")!!.use { it.write(bytesOut.toByteArray()) }
             }.isSuccess
-            if (ok) done += app
+            if (ok) done += app else failed += app
         }
         parts[Brand.app]?.let { importOwn(context, it.toByteArray().inputStream()); done += Brand.app }
-        Result(done, files, bytes)
+        Result(done, files, bytes, failed, skipped)
     }
 }

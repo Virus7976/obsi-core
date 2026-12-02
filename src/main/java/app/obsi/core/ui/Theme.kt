@@ -334,7 +334,7 @@ fun MarginaliaTheme(settings: AppSettings, content: @Composable () -> Unit) {
             motionScheme = if (settings.motion == "calm") MotionScheme.standard() else MotionScheme.expressive(),
             shapes = shapes,
             typography = typography(uiFont),
-            content = { WideFrame(settings.centreWide, content) },
+            content = { WideFrame(settings.centreWide) { content(); ReportHost() } },
         )
     }
 }

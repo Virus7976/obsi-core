@@ -52,6 +52,7 @@ object VideoData {
         DataField("article", "The whole article", words),
         DataField("highlights", "Highlights", words),
         DataField("highlightCount", "Number of highlights", numbers),
+        DataField("vocabulary", "Words you saved", words),
         DataField("readingTime", "Reading time", words),
         DataField("minutes", "Reading time in minutes", numbers),
         DataField("words", "Word count", numbers),
