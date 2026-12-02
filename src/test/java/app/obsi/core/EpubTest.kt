@@ -110,6 +110,26 @@ class EpubTest {
         assertTrue(b.html.startsWith("<h2>The Start</h2>"))
     }
 
+    @Test fun cfiPlaces() {
+        val f = book()
+        val b = Epub.read(f)!!
+        // The blank page is left out, but each chapter keeps its place in the reading order.
+        assertEquals(listOf(0, 2), b.chapters.map { it.spine })
+        // Text is "Two: Back" (9) then "And then back again." (20): 29 letters.
+        val start = Epub.cfiPlace(f, "epubcfi(/6/6!/4/2/1:3)")!!
+        assertEquals(2, start.first)
+        assertEquals(3.0 / 29, start.second, 0.001)
+        val inPara = Epub.cfiPlace(f, "epubcfi(/6/6[a]!/4[body]/4/1:4)")!!
+        assertEquals(13.0 / 29, inPara.second, 0.001)
+        // A range starts at its parent plus its start.
+        val range = Epub.cfiPlace(f, "epubcfi(/6/6!/4/4,/1:4,/1:9)")!!
+        assertEquals(13.0 / 29, range.second, 0.001)
+        // A whole element: the text before it.
+        assertEquals(9.0 / 29, Epub.cfiPlace(f, "epubcfi(/6/6!/4/4)")!!.second, 0.001)
+        assertEquals(0, Epub.cfiPlace(f, "epubcfi(/6/2!/4/2)")!!.first)
+        assertNull(Epub.cfiPlace(f, "not a place"))
+    }
+
     @Test fun notABook() {
         val f = Files.createTempFile("x", ".epub").toFile().apply { writeText("not a zip") }
         assertNull(Epub.read(f))

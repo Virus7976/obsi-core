@@ -13,7 +13,8 @@ import java.util.zip.ZipFile
  * Only plain XML reading is used (no Android classes), so it runs in unit tests too.
  */
 object Epub {
-    class Chapter(val title: String, val html: String)
+    /** One chapter. [spine] is its place in the book's reading order, counting from 0 (other apps name places by it). */
+    class Chapter(val title: String, val html: String, val spine: Int = -1)
 
     class Book(
         val title: String,
@@ -59,9 +60,10 @@ object Epub {
             }.associateBy { it.id }
 
             val spineTag = Regex("<(?:\\w+:)?spine\\b[^>]*>", RegexOption.IGNORE_CASE).find(opf)?.value
-            val spine = Regex("<(?:\\w+:)?itemref\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(opf)
-                .mapNotNull { attr(it.value, "idref")?.let { id -> items[id] } }.toList()
-                .ifEmpty { items.values.filter { it.type.contains("html") }.sortedBy { it.href } }
+            val spineRefs = Regex("<(?:\\w+:)?itemref\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(opf)
+                .map { attr(it.value, "idref")?.let { id -> items[id] } }.toList()
+            val spine = spineRefs.withIndex().mapNotNull { (i, it) -> it?.let { i to it } }
+                .ifEmpty { items.values.filter { it.type.contains("html") }.sortedBy { it.href }.mapIndexed { i, it -> i to it } }
 
             // The table of contents: the EPUB 3 nav page, or the older toc.ncx.
             val titles = LinkedHashMap<String, String>()
@@ -90,17 +92,113 @@ object Epub {
                 ?.takeIf { it.type.startsWith("image/") || it.href.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg", "png", "gif", "webp") }
                 ?.let { picture(it.href) }
 
-            val chapters = spine.mapNotNull { item ->
+            val chapters = spine.mapNotNull { (index, item) ->
                 val src = text(item.href) ?: return@mapNotNull null
                 val body = chapterBody(src, item.href, ::picture)
                 if (strip(body).isBlank() && !body.contains("<img", true)) return@mapNotNull null
                 val name = titles[item.href].orEmpty()
-                Chapter(name, withHeading(body, name))
+                Chapter(name, withHeading(body, name), index)
             }
             if (chapters.isEmpty()) return@use null
             Book(title.ifBlank { file.nameWithoutExtension }, author, language, series, seriesIndex, cover, chapters)
         }
     }.getOrNull()
+
+    // ---------- a place named by another app ----------
+
+    /**
+     * Finds a place given as an EPUB CFI, like "epubcfi(/6/14!/4/2/10/1:233)". Other readers (Readest,
+     * Apple Books and more) save your place this way.
+     *
+     * @return the chapter's place in the reading order (see [Chapter.spine]) and how far into that
+     * chapter's text the place is, from 0 to 1. Null when the CFI or the book cannot be read.
+     */
+    fun cfiPlace(file: File, cfi: String): Pair<Int, Double>? = runCatching {
+        val inner = cfi.trim().removePrefix("epubcfi(").removeSuffix(")")
+        // A range "parent,start,end" starts at parent + start.
+        val parts = inner.split(',')
+        val path = if (parts.size >= 2) parts[0] + parts[1] else parts[0]
+        val spinePart = path.substringBefore('!')
+        val inPart = path.substringAfter('!', "")
+        val spineStep = cfiSteps(spinePart).lastOrNull()?.first ?: return@runCatching null
+        if (spineStep < 2 || spineStep % 2 != 0) return@runCatching null
+        val spine = spineStep / 2 - 1
+        ZipFile(file).use { zip ->
+            fun text(path: String): String? = zip.getEntry(path)?.let { e -> zip.getInputStream(e).use { it.readBytes().toString(Charsets.UTF_8) } }
+            val container = text("META-INF/container.xml")
+            val opfPath = container?.let { attr(Regex("<(?:\\w+:)?rootfile\\b[^>]*>").find(it)?.value, "full-path") }
+                ?: zip.entries().asSequence().map { it.name }.firstOrNull { it.endsWith(".opf", true) }
+                ?: return@use null
+            val opf = text(opfPath) ?: return@use null
+            val base = opfPath.substringBeforeLast('/', "")
+            val hrefs = Regex("<(?:\\w+:)?item\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(opf).mapNotNull { m ->
+                val id = attr(m.value, "id") ?: return@mapNotNull null
+                val href = attr(m.value, "href") ?: return@mapNotNull null
+                id to join(base, decode(href))
+            }.toMap()
+            val ref = Regex("<(?:\\w+:)?itemref\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(opf).elementAtOrNull(spine)?.value ?: return@use null
+            val src = attr(ref, "idref")?.let { hrefs[it] }?.let { text(it) } ?: return@use null
+            spine to (cfiFraction(src, inPart) ?: 0.0)
+        }
+    }.getOrNull()
+
+    /** How far into a chapter's text the in-chapter part of a CFI (after the "!") is, from 0 to 1. */
+    internal fun cfiFraction(xhtml: String, inPart: String): Double? {
+        val doc = org.jsoup.Jsoup.parse(xhtml, "", org.jsoup.parser.Parser.xmlParser())
+        val root = doc.children().firstOrNull() ?: return null
+        val body = root.children().firstOrNull { it.tagName().substringAfter(':').equals("body", true) } ?: root
+        val total = textLength(body)
+        if (total == 0) return 0.0
+        fun before(target: org.jsoup.nodes.Node): Int {
+            // Only the text in the body counts; anything before the body is at 0.
+            var n = 0
+            var inBody = false
+            org.jsoup.select.NodeTraversor.filter(object : org.jsoup.select.NodeFilter {
+                override fun head(node: org.jsoup.nodes.Node, depth: Int): org.jsoup.select.NodeFilter.FilterResult {
+                    if (node === target) return org.jsoup.select.NodeFilter.FilterResult.STOP
+                    if (node === body) inBody = true
+                    if (inBody && node is org.jsoup.nodes.TextNode) n += node.wholeText.length
+                    return org.jsoup.select.NodeFilter.FilterResult.CONTINUE
+                }
+                override fun tail(node: org.jsoup.nodes.Node, depth: Int): org.jsoup.select.NodeFilter.FilterResult {
+                    if (node === body) inBody = false
+                    return org.jsoup.select.NodeFilter.FilterResult.CONTINUE
+                }
+            }, root)
+            return n.coerceAtMost(total)
+        }
+        val steps = cfiSteps(inPart)
+        var cur: org.jsoup.nodes.Element = root
+        var chars = 0
+        for ((i, s) in steps.withIndex()) {
+            val (n, offset) = s
+            val kids = cur.children()
+            if (n % 2 == 0) {
+                val e = kids.getOrNull(n / 2 - 1) ?: break
+                cur = e
+                chars = if (body === e || body.parents().contains(e)) 0 else before(e)
+                if (i == steps.lastIndex && offset != null) chars += offset
+            } else {
+                // An odd step is the text between two elements: after element (n-1)/2.
+                val prev = kids.getOrNull((n - 1) / 2 - 1)
+                val start = when {
+                    prev != null && (prev === body || body.parents().contains(prev)) -> 0
+                    prev != null -> before(prev) + prev.wholeText().length
+                    cur === body || body.parents().contains(cur) -> 0
+                    else -> before(cur)
+                }
+                chars = start + (offset ?: 0)
+                break
+            }
+        }
+        return (chars.toDouble() / total).coerceIn(0.0, 1.0)
+    }
+
+    private fun textLength(e: org.jsoup.nodes.Element): Int = e.wholeText().length
+
+    /** The steps of a CFI path, like "/4/2[id]/1:12": each number, and the character offset on the last one. */
+    internal fun cfiSteps(path: String): List<Pair<Int, Int?>> =
+        Regex("/(\\d+)(?:\\[[^\\]]*\\])?(?::(\\d+))?").findAll(path).map { it.groupValues[1].toInt() to it.groupValues[2].toIntOrNull() }.toList()
 
     // ---------- table of contents ----------
 
