@@ -386,7 +386,44 @@ class TranscriptView(context: Context) : ScrollView(context) {
         }
     }
 
+    // ---------- pages ----------
+
+    /** Pages mode: no free scrolling. A tap on the sides or a swipe turns a whole page. */
+    var paged = false
+        set(v) { field = v; if (!v) { tv.translationX = 0f; tv.alpha = 1f } }
+
+    private var swipeX = 0f
+    private var swipeY = 0f
+    private var swiping = false
+
+    private fun pagedIntercept(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { swipeX = ev.x; swipeY = ev.y; swiping = false }
+            MotionEvent.ACTION_MOVE -> if (!tv.hasSelection() && dragging == 0 &&
+                (kotlin.math.abs(ev.x - swipeX) > dp(24) || kotlin.math.abs(ev.y - swipeY) > dp(24))) swiping = true
+        }
+        return swiping
+    }
+
+    private fun pagedTouch(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_UP && swiping) {
+            val dx = ev.x - swipeX
+            val dy = ev.y - swipeY
+            // Left or up goes on, like turning a page.
+            page(if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) dx < 0 else dy < 0)
+        }
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) swiping = false
+        return true
+    }
+
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (paged && dragging == 0) {
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN && !tv.hasSelection() && pinAt(ev.x, ev.y) != 0) {
+                beginDrag(pinAt(ev.x, ev.y), ev)
+                return true
+            }
+            return pagedIntercept(ev)
+        }
         if (ev.actionMasked == MotionEvent.ACTION_DOWN && !tv.hasSelection()) {
             val which = pinAt(ev.x, ev.y)
             if (which != 0) {
@@ -399,6 +436,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (paged && dragging == 0) return pagedTouch(ev)
         if (dragging == 0) return super.onTouchEvent(ev)
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> { fingerX = ev.x; fingerY = ev.y; dragStep() }
@@ -1096,8 +1134,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
             val w = d.wordAtChar(off)
             // A tap near the left or right edge turns a page, like a book. A highlight there still opens.
             val onMark = w >= 0 && (colors.getOrNull(w) ?: -1) >= 0
-            if (tapEdges && !onMark && pinned == null && width > 0) {
-                val edge = width * 0.22f
+            if ((tapEdges || paged) && !onMark && pinned == null && width > 0) {
+                val edge = width * if (paged) 0.3f else 0.22f
                 if (e.x < edge) { page(false); return false }
                 if (e.x > width - edge) { page(true); return false }
             }
@@ -1119,6 +1157,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** Moves one screen on (or back), keeping two lines of the last screen so you do not lose your place. */
     fun page(forward: Boolean) {
         stopAutoScroll()
+        if (paged) { turnPage(forward); return }
         val line = tv.lineHeight
         val step = (height - line * 2 - dp(24)).coerceAtLeast(line)
         val target = (scrollY + if (forward) step else -step).coerceIn(0, maxScroll())
@@ -1128,6 +1167,82 @@ class TranscriptView(context: Context) : ScrollView(context) {
             duration = 220
             interpolator = android.view.animation.DecelerateInterpolator(1.4f)
             addListener(object : android.animation.AnimatorListenerAdapter() { override fun onAnimationEnd(a: android.animation.Animator) { onMoved() } })
+            start()
+        }
+    }
+
+    /**
+     * Where the next (or last) page starts: always at the top of a line, so no line is cut in half.
+     * The next page starts at the first line that did not fit whole on this one.
+     */
+    private fun pageTarget(forward: Boolean): Int {
+        val l = tv.layout ?: return scrollY
+        val pad = tv.paddingTop
+        // The page is the whole screen: the view can sit lower than the screen's top, with the text
+        // showing above it. A page leaves room at the top for the chapter name and at the bottom for
+        // the page number.
+        val loc = IntArray(2).also { getLocationOnScreen(it) }
+        val y0 = loc[1]
+        val screen = rootView.height.takeIf { it > 0 } ?: (height + y0)
+        val top = pageTop
+        val bottom = pageBottom
+        val room = (screen - top - bottom).coerceAtLeast(tv.lineHeight)
+        fun topOf(line: Int) = l.getLineTop(line) + pad
+        fun bottomOf(line: Int) = l.getLineBottom(line) + pad
+        // Content y at the top of the page's room, and at its bottom.
+        val start = scrollY - y0 + top
+        val end = start + room
+        return if (forward) {
+            val last = l.getLineForVertical((end - pad).coerceAtLeast(0))
+            // The line at the bottom was cut: it starts the next page.
+            val next = if (bottomOf(last) <= end) last + 1 else last
+            if (next >= l.lineCount) maxScroll() else (topOf(next) + y0 - top).coerceIn(0, maxScroll())
+        } else {
+            if (start - room <= pad) return 0
+            // The page before ends just above where this one starts.
+            var first = l.getLineForVertical((start - room - pad).coerceAtLeast(0))
+            if (topOf(first) < start - room) first += 1
+            (topOf(first.coerceAtMost(l.lineCount - 1)) + y0 - top).coerceIn(0, maxScroll())
+        }
+    }
+
+    /** Room kept clear at the top and bottom of a page, in pixels. */
+    var pageTop = dp(64)
+    var pageBottom = dp(56)
+
+    /** Called as a page turns, so the reader can hide its bars. */
+    var onPageTurn: () -> Unit = {}
+
+    private var turning: android.animation.Animator? = null
+
+    /** One page on or back. The text slides out to the side it goes, and the new page slides in from the other. */
+    private fun turnPage(forward: Boolean) {
+        val target = pageTarget(forward)
+        if (target == scrollY) return
+        onPageTurn()
+        turning?.cancel()
+        glide?.cancel()
+        val shift = dp(36).toFloat() * if (forward) -1 else 1
+        glidingUntil = SystemClock.uptimeMillis() + 500
+        val out = android.animation.ObjectAnimator.ofPropertyValuesHolder(
+            tv,
+            android.animation.PropertyValuesHolder.ofFloat("translationX", 0f, shift),
+            android.animation.PropertyValuesHolder.ofFloat("alpha", 1f, 0f),
+        ).apply { duration = 110; interpolator = android.view.animation.AccelerateInterpolator() }
+        val back = android.animation.ObjectAnimator.ofPropertyValuesHolder(
+            tv,
+            android.animation.PropertyValuesHolder.ofFloat("translationX", -shift, 0f),
+            android.animation.PropertyValuesHolder.ofFloat("alpha", 0f, 1f),
+        ).apply { duration = 170; interpolator = android.view.animation.DecelerateInterpolator(1.4f) }
+        out.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(a: android.animation.Animator) { scrollTo(0, target) }
+        })
+        turning = android.animation.AnimatorSet().apply {
+            playSequentially(out, back)
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: android.animation.Animator) { tv.translationX = 0f; tv.alpha = 1f; onMoved() }
+                override fun onAnimationCancel(a: android.animation.Animator) { tv.translationX = 0f; tv.alpha = 1f; scrollTo(0, target) }
+            })
             start()
         }
     }

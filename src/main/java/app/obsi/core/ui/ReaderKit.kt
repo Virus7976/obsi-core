@@ -609,6 +609,19 @@ fun BrightnessSheet(value: Float, onChange: (Float) -> Unit, onDismiss: () -> Un
                 Text("Follow the phone", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                 Switch(checked = follow, onCheckedChange = { onChange(if (it) -1f else 0.5f) })
             }
+            // The phone's media volume, for read aloud. The volume keys may be turning pages.
+            val ctx = LocalContext.current
+            val am = remember { ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager }
+            if (am != null) {
+                val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                var vol by remember { mutableStateOf(am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat()) }
+                Spacer(Modifier.height(12.dp))
+                Text("Volume", style = MaterialTheme.typography.titleMedium)
+                Slider(
+                    value = vol, valueRange = 0f..max.toFloat(), steps = (max - 1).coerceAtLeast(0),
+                    onValueChange = { vol = it; am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, it.toInt(), 0) },
+                )
+            }
         }
     }
 }
@@ -619,9 +632,13 @@ fun BrightnessSheet(value: Float, onChange: (Float) -> Unit, onDismiss: () -> Un
 object ReaderKeys {
     @Volatile var onTurn: ((forward: Boolean) -> Unit)? = null
 
+    /** Set while a reader is open. When sound is playing, the volume keys change the volume as usual. */
+    @Volatile var audio: android.media.AudioManager? = null
+
     /** Call from Activity.dispatchKeyEvent. Returns true when the key turned a page. */
     fun handle(event: KeyEvent): Boolean {
         val turn = onTurn ?: return false
+        if (audio?.isMusicActive == true) return false
         val forward = when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_DOWN -> true
             KeyEvent.KEYCODE_VOLUME_UP -> false
@@ -636,6 +653,11 @@ object ReaderKeys {
 @Composable
 fun VolumePageTurns(enabled: Boolean, onTurn: (forward: Boolean) -> Unit) {
     val latest by rememberUpdatedState(onTurn)
+    val ctx = LocalContext.current
+    DisposableEffect(Unit) {
+        ReaderKeys.audio = ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+        onDispose { ReaderKeys.audio = null }
+    }
     DisposableEffect(enabled) {
         val mine: (Boolean) -> Unit = { latest(it) }
         if (enabled) ReaderKeys.onTurn = mine

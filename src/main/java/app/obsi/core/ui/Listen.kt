@@ -266,6 +266,24 @@ fun ListenSheet(engine: ReadAloud, doc: ListenDoc?, fromPara: () -> Int, onDismi
                     }
                 }
 
+                // Online voices need the network when the app is out of sight. Phones that save battery hard
+                // cut it off there, and reading slows or stops. One tap lets this app keep going.
+                val ctxB = androidx.compose.ui.platform.LocalContext.current
+                var limited by remember {
+                    mutableStateOf((ctxB.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager)?.isIgnoringBatteryOptimizations(ctxB.packageName) == false)
+                }
+                if (limited && u.voice?.online == true) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(scheme.secondaryContainer).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Keep reading when you leave the app", Modifier.weight(1f).padding(vertical = 10.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSecondaryContainer)
+                        androidx.compose.material3.TextButton(onClick = {
+                            runCatching {
+                                ctxB.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + ctxB.packageName)))
+                            }.onFailure { runCatching { ctxB.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
+                            limited = false
+                        }) { Text("Allow") }
+                    }
+                }
+
                 // One quiet row: each opens its own page.
                 val k = doc?.let { keeps[it.id] }
                 val saveVoice = doc?.let { engine.keepVoice(it.locale) }

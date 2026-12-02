@@ -27,6 +27,8 @@
 
     <!-- Lending the phone's AI model to Obsidian needs a small notification while it is on. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Read aloud asks once to keep going when the app is out of sight. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Read aloud keeps playing with the screen off, with controls on the lock screen. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />

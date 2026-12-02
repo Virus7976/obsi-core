@@ -274,6 +274,8 @@ private fun BehaviorTab(s: AppSettings, set: ((AppSettings) -> AppSettings) -> U
         Toggle("Remember where you read", "After a jump away, a button takes you back. It is also first in Bookmarks.", s.autoBookmark) { v -> set { it.copy(autoBookmark = v) } }
     }
     Card {
+        Toggle("Read in pages", "Tap the right side to go on, the left side to go back. Or swipe.", s.pagedReading) { v -> set { it.copy(pagedReading = v) } }
+        CardDivider()
         Toggle("Tap the edges to turn pages", "Left goes back, right goes on.", s.tapToTurn) { v -> set { it.copy(tapToTurn = v) } }
         CardDivider()
         Toggle("Volume keys turn pages", null, s.volumeKeysTurn) { v -> set { it.copy(volumeKeysTurn = v) } }

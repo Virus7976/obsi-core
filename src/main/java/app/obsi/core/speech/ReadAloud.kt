@@ -175,7 +175,7 @@ class ReadAloud private constructor(private val app: Context) {
                 tick()
             }
 
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = tick()
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { tick(); makeAhead() }
 
             override fun onPlayerError(error: PlaybackException) = onError(error)
         })
@@ -573,9 +573,36 @@ class ReadAloud private constructor(private val app: Context) {
 
     private fun ext(v: SpeakerVoice) = if (v.kind == VoiceKind.PHONE || v.kind == VoiceKind.PHONE_ONLINE) "wav" else "mp3"
 
+    private var ahead: Job? = null
+    private val making = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+    /**
+     * Makes the audio for the next few sentences now, while this one plays. An online voice then has
+     * time to spare: a slow moment on the network (often in the background, with the screen off) no
+     * longer leaves the player waiting between sentences.
+     */
+    private fun makeAhead() {
+        val v = lineVoice ?: return
+        if (v.kind == VoiceKind.PHONE) return
+        val from = player.currentMediaItemIndex + 1
+        val todo = lines.drop(from).take(AHEAD)
+        ahead?.cancel()
+        ahead = io.launch {
+            for (line in todo) {
+                if (!isActive || lineVoice?.id != v.id) break
+                runCatching { audio(line.doc, line.text, v) }
+            }
+        }
+    }
+
     /** The audio for one piece of text: from what was kept, from the cache, or made now. */
     private fun audio(docId: String, text: String, v: SpeakerVoice): Pair<File, List<WordTime>?> {
         val name = sha1("${v.id}|$text")
+        // The player and the look-ahead can ask for the same sentence at once: it is made only once.
+        return synchronized(making.getOrPut(name) { Any() }) { audioOf(docId, text, v, name) }
+    }
+
+    private fun audioOf(docId: String, text: String, v: SpeakerVoice, name: String): Pair<File, List<WordTime>?> {
         for (dir in listOf(keptDir(docId), cacheDir)) {
             for (e in listOf("m4a", "mp3", "wav")) {
                 val f = File(dir, "$name.$e")
@@ -908,3 +935,6 @@ class ListenPrefs(context: Context) {
         p.edit().putStringSet("keepQueue", s).apply()
     }
 }
+
+/** Sentences made ahead of the one playing. */
+private const val AHEAD = 6

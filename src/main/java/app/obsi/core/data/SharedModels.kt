@@ -197,6 +197,8 @@ data class AppSettings(
     val speedReadWpm: Int = 300,
     /** The chapter name on top and the page count at the bottom of the page while you read. */
     val pageInfo: Boolean = true,
+    /** Read in pages: tap the sides or swipe to turn a whole page, no scrolling. */
+    val pagedReading: Boolean = false,
     /** Keep the place you were really reading, so a jump away has a way back. */
     val autoBookmark: Boolean = true,
     val holdSelects: String = "word", // word | sentence | paragraph
