@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -406,8 +407,10 @@ fun TranslateSheet(text: String, onOpenUrl: (String) -> Unit, onDismiss: () -> U
 
 /**
  * Your marks in this text, in two lists: bookmarks (add one for where you are) and highlights with notes.
- * Tapping one goes there.
+ * Both can be searched; highlights can also be narrowed by colour or to the ones with a note.
+ * Tapping one goes there. [place] says where a highlight is, like "23% in".
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun MarksSheet(
     bookmarks: List<Bookmark>,
@@ -418,17 +421,40 @@ fun MarksSheet(
     onRemoveBookmark: (Bookmark) -> Unit,
     onDismiss: () -> Unit,
     startOnNotes: Boolean = false,
+    place: (Highlight) -> String = { "" },
 ) {
     val scheme = MaterialTheme.colorScheme
     var notes by remember { mutableStateOf(startOnNotes) }
+    var query by remember { mutableStateOf("") }
+    var colors by remember { mutableStateOf(emptySet<Int>()) }
+    var onlyNotes by remember { mutableStateOf(false) }
+    val tokens = query.trim().lowercase().split(' ').filter { it.isNotEmpty() }
+    fun hit(vararg fields: String) = tokens.all { t -> fields.any { it.lowercase().contains(t) } }
+    val allMarks = highlights.filter { it.w0 >= 0 }.sortedBy { it.w0 }
+    val used = allMarks.map { it.color }.distinct().sorted()
+    val shownMarks = allMarks.filter { (colors.isEmpty() || it.color in colors) && (!onlyNotes || it.note.isNotBlank()) && hit(it.text, it.note, it.tags.joinToString(" ")) }
+    val shownBooks = bookmarks.sortedBy { it.word }.filter { hit(it.label) }
     SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(!notes, { notes = false }, { Text("Bookmarks · ${bookmarks.size}") })
-                FilterChip(notes, { notes = true }, { Text("Highlights · ${highlights.size}") })
+                FilterChip(notes, { notes = true }, { Text("Highlights · ${allMarks.size}") })
+            }
+        }
+        val count = if (notes) allMarks.size else bookmarks.size
+        if (count > 0) SearchField(query, { query = it }, if (notes) "Search highlights and notes" else "Search bookmarks")
+        if (notes && allMarks.isNotEmpty() && (used.size > 1 || allMarks.any { it.note.isNotBlank() })) {
+            androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (used.size > 1) used.forEach { i ->
+                    val c = HighlightColors.getOrNull(i) ?: return@forEach
+                    FilterChip(i in colors, { colors = if (i in colors) colors - i else colors + i }, { Text(c.name) },
+                        leadingIcon = { Box(Modifier.size(12.dp).clip(CircleShape).background(Color(c.ui))) })
+                }
+                if (allMarks.any { it.note.isNotBlank() }) FilterChip(onlyNotes, { onlyNotes = !onlyNotes }, { Text("With notes") })
             }
         }
         LazyColumn(Modifier.fillMaxWidth().heightIn(min = 240.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 32.dp)) {
+            val filtering = tokens.isNotEmpty() || colors.isNotEmpty() || onlyNotes
             if (!notes) {
                 item("add") {
                     TextButton(onClick = onAddHere, enabled = !hereMarked, modifier = Modifier.padding(horizontal = 4.dp)) {
@@ -437,27 +463,44 @@ fun MarksSheet(
                     }
                 }
                 if (bookmarks.isEmpty()) item("none") { Text("No bookmarks yet.", Modifier.padding(12.dp), color = scheme.onSurfaceVariant) }
-                items(bookmarks.sortedBy { it.word }, key = { "b" + it.id }) { b ->
+                else if (shownBooks.isEmpty()) item("nomatch") { Text("No bookmark matches.", Modifier.padding(12.dp), color = scheme.onSurfaceVariant) }
+                items(shownBooks, key = { "b" + it.id }) { b ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onGoWord(b.word) }.padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Bookmark, null, tint = scheme.primary)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(b.label.ifBlank { "A place" }, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                            Text(marks(b.label.ifBlank { "A place" }, tokens, scheme.primary), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
                             Text(java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(b.createdAt)), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                         }
                         IconButton(onClick = { onRemoveBookmark(b) }) { Icon(Icons.Rounded.Delete, "Remove bookmark", tint = scheme.onSurfaceVariant) }
                     }
                 }
             } else {
-                val list = highlights.filter { it.w0 >= 0 }.sortedBy { it.w0 }
-                if (list.isEmpty()) item("none") { Text("No highlights yet. Hold a word, then tap Highlight.", Modifier.padding(12.dp), color = scheme.onSurfaceVariant) }
-                items(list, key = { "h" + it.id }) { h ->
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onGoWord(h.w0) }.padding(horizontal = 8.dp, vertical = 10.dp)) {
-                        Box(Modifier.padding(top = 4.dp).width(4.dp).height(36.dp).clip(CircleShape).background(Color(HighlightColors[h.color.coerceIn(HighlightColors.indices)].ui)))
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(h.text, maxLines = 4, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-                            if (h.note.isNotBlank()) Text(h.note, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic), color = scheme.onSurfaceVariant)
+                if (allMarks.isEmpty()) item("none") { Text("No highlights yet. Hold a word, then tap Highlight.", Modifier.padding(12.dp), color = scheme.onSurfaceVariant) }
+                else if (shownMarks.isEmpty() && filtering) item("nomatch") {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("Nothing matches.", color = scheme.onSurfaceVariant)
+                        TextButton(onClick = { query = ""; colors = emptySet(); onlyNotes = false }) { Text("Clear search and filters") }
+                    }
+                }
+                items(shownMarks, key = { "h" + it.id }) { h ->
+                    val accent = Color(HighlightColors[h.color.coerceIn(HighlightColors.indices)].ui)
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(scheme.surfaceContainer)
+                            .clickable(onClickLabel = "Go to this highlight") { onGoWord(h.w0) }.height(androidx.compose.foundation.layout.IntrinsicSize.Min),
+                    ) {
+                        Box(Modifier.width(4.dp).fillMaxHeight().background(accent))
+                        Column(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (h.text.isNotBlank()) Text(marks(h.text, tokens, scheme.primary), maxLines = 6, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                            if (h.note.isNotBlank()) Text(
+                                marks(h.note, tokens, scheme.primary),
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(scheme.surfaceContainerHighest).padding(horizontal = 10.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                            )
+                            val meta = listOf(place(h), h.tags.joinToString(" ") { "#$it" },
+                                if (h.createdAt > 0) java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(h.createdAt)) else "")
+                                .filter { it.isNotBlank() }
+                            if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -465,6 +508,19 @@ fun MarksSheet(
         }
     }
 }
+
+/** [text] with each searched word marked, so you can see why it matched. */
+private fun marks(text: String, tokens: List<String>, color: Color): androidx.compose.ui.text.AnnotatedString =
+    androidx.compose.ui.text.buildAnnotatedString {
+        append(text)
+        for (t in tokens) {
+            var i = text.indexOf(t, 0, ignoreCase = true)
+            while (i >= 0) {
+                addStyle(androidx.compose.ui.text.SpanStyle(color = color, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, background = color.copy(alpha = 0.16f)), i, i + t.length)
+                i = text.indexOf(t, i + t.length, ignoreCase = true)
+            }
+        }
+    }
 
 // ---------- jump anywhere ----------
 

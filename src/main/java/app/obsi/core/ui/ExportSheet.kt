@@ -6,6 +6,10 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -13,21 +17,27 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,17 +45,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import app.obsi.core.data.Export
+import app.obsi.core.data.PdfMaker
+import app.obsi.core.data.PdfStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * One thing that can be exported. [build] makes the file's text in the picked format, off the main thread.
+ * One thing that can be exported. Give [highlights] or [rows], and the sheet offers every format, PDF
+ * included, and lets you pick what goes in. [build] is for anything else, like feeds as OPML.
  * [count] is how many things are in it, shown beside its name.
  */
 class ExportChoice(
@@ -54,17 +72,46 @@ class ExportChoice(
     val name: String,
     val formats: List<Export.Format> = Export.Formats,
     val count: Int? = null,
-    /** The same content as page pieces. When set, PDF is offered too. */
-    val blocks: (() -> List<Export.Block>)? = null,
-    val build: (Export.Format) -> String,
+    val title: String = name,
+    val highlights: (() -> List<Export.Source>)? = null,
+    val rows: (() -> List<Export.Row>)? = null,
+    val build: ((Export.Format) -> String)? = null,
 ) {
-    val allFormats: List<Export.Format> get() = if (blocks != null) formats + Export.Format.Pdf else formats
-}
+    private val drawable get() = highlights != null || rows != null
+    val allFormats: List<Export.Format> get() = if (drawable) formats + Export.Format.Pdf else formats
 
-/** Makes the file for [format]: drawn pages for a PDF, text for the rest. Off the main thread. */
-private fun ExportChoice.bytes(format: Export.Format, pdf: app.obsi.core.data.PdfStyle): ByteArray =
-    if (format == Export.Format.Pdf) java.io.ByteArrayOutputStream().also { app.obsi.core.data.PdfMaker.write(blocks!!.invoke(), pdf, it) }.toByteArray()
-    else build(format).toByteArray()
+    /** True when [format] is made by [build], not from highlights or rows. */
+    private fun custom(format: Export.Format) = build != null && (!drawable || (format != Export.Format.Pdf && format !in Export.Formats))
+
+    /** The parts that can be left out, for [format]. */
+    fun groups(format: Export.Format): List<Export.Group> = when {
+        custom(format) -> emptyList()
+        highlights != null -> Export.HighlightGroups
+        rows != null -> Export.RowGroups
+        else -> emptyList()
+    }.filter { it.formats == null || format in it.formats }
+
+    /** Only the highlights in [colors]; all of them when it is empty. Sources left with none drop out. */
+    private fun colored(list: List<Export.Source>, colors: Set<Int>) = if (colors.isEmpty()) list else list.map { s ->
+        Export.Source(s.title, s.author, s.url, s.highlights.filter { it.color in colors }, s.place)
+    }.filter { it.highlights.isNotEmpty() }
+
+    /** Kept apart for highlights and for lists, so each remembers its own picks. */
+    val kind get() = if (highlights != null) "hl" else "rows"
+
+    /** Makes the file: drawn pages for a PDF, text for the rest. Off the main thread. */
+    fun bytes(format: Export.Format, pdf: PdfStyle, fields: Set<Export.Field>, colors: Set<Int> = emptySet()): ByteArray {
+        val h = highlights?.let { all -> { colored(all(), colors) } }
+        val r = rows
+        if (custom(format)) return build!!.invoke(format).toByteArray()
+        if (format == Export.Format.Pdf) {
+            val blocks = if (h != null) Export.highlightBlocks(h(), title, fields) else Export.tableBlocks(r!!(), title, fields)
+            return java.io.ByteArrayOutputStream().also { PdfMaker.write(blocks, pdf.copy(pageNumbers = Export.Field.PageNumbers in fields), it) }.toByteArray()
+        }
+        val text = if (h != null) Export.highlights(h(), format, title, fields) else Export.table(r!!(), format, title, fields)
+        return text.toByteArray()
+    }
+}
 
 /** Makes a file with the type of the format picked, not one type set when the screen opened. */
 private class SaveAs : ActivityResultContracts.CreateDocument("text/plain") {
@@ -72,9 +119,17 @@ private class SaveAs : ActivityResultContracts.CreateDocument("text/plain") {
     override fun createIntent(context: Context, input: String): Intent = super.createIntent(context, input).setType(mime)
 }
 
+/** What you left out last time, per kind, so the next export starts the same. */
+private object ExportPicks {
+    private fun prefs(c: Context) = c.getSharedPreferences("obsi_export", Context.MODE_PRIVATE)
+    fun off(c: Context, kind: String): Set<Export.Field> =
+        prefs(c).getStringSet("off-$kind", emptySet()).orEmpty().mapNotNull { n -> Export.Field.entries.firstOrNull { it.name == n } }.toSet()
+    fun save(c: Context, kind: String, off: Set<Export.Field>) = prefs(c).edit().putStringSet("off-$kind", off.map { it.name }.toSet()).apply()
+}
+
 /**
- * Pick what to export and in which format, then save it as a file or send it to another app.
- * The same in every Obsi app.
+ * Pick what to export, in which format, and what goes in it; then save it as a file or send it to
+ * another app. The same in every Obsi app.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -86,7 +141,13 @@ fun ExportSheet(title: String, choices: List<ExportChoice>, onDismiss: () -> Uni
     val choice = choices.firstOrNull { it.id == what } ?: choices.first()
     var format by remember { mutableStateOf(choice.allFormats.first()) }
     if (format !in choice.allFormats) format = choice.allFormats.first()
-    var pdf by remember { mutableStateOf(app.obsi.core.data.PdfStyle()) }
+    var pdf by remember { mutableStateOf(PdfStyle()) }
+    var off by remember(choice.kind) { mutableStateOf(ExportPicks.off(ctx, choice.kind)) }
+    val fields = Export.All - off
+    var colors by remember(choice.id) { mutableStateOf(emptySet<Int>()) }
+    val used by androidx.compose.runtime.produceState(emptyList<Int>(), choice.id) {
+        value = withContext(Dispatchers.Default) { choice.highlights?.invoke().orEmpty().flatMap { s -> s.highlights.map { it.color } }.distinct().sorted() }
+    }
     var busy by remember { mutableStateOf(false) }
     val contract = remember { SaveAs() }
     val saver = rememberLauncherForActivityResult(contract) { uri: Uri? ->
@@ -94,7 +155,7 @@ fun ExportSheet(title: String, choices: List<ExportChoice>, onDismiss: () -> Uni
         busy = true
         scope.launch {
             val ok = runCatching {
-                val data = withContext(Dispatchers.Default) { choice.bytes(format, pdf) }
+                val data = withContext(Dispatchers.Default) { choice.bytes(format, pdf, fields, colors) }
                 withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(data) } }
             }.isSuccess
             busy = false
@@ -116,12 +177,29 @@ fun ExportSheet(title: String, choices: List<ExportChoice>, onDismiss: () -> Uni
                     }
                 }
             }
-            Text("Format", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                choice.allFormats.forEach { f -> FilterChip(selected = f == format, onClick = { format = f }, label = { Text(f.label) }) }
-            }
-            Text(hint(format), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("File type", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FormatDropdown(choice.allFormats, format) { format = it }
             if (format == Export.Format.Pdf) PdfChoices(pdf) { pdf = it }
+            val groups = choice.groups(format)
+            if (groups.isNotEmpty()) Include(groups, off) { off = it; ExportPicks.save(ctx, choice.kind, it) }
+            if (used.size > 1) {
+                Text("Colours", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    used.forEach { i ->
+                        val c = app.obsi.core.data.HighlightColors.getOrNull(i) ?: return@forEach
+                        // Empty means every colour, so each chip starts on.
+                        val on = colors.isEmpty() || i in colors
+                        FilterChip(selected = on, onClick = {
+                            val now = if (colors.isEmpty()) used.toSet() else colors
+                            val next = if (i in now) now - i else now + i
+                            colors = if (next.size == used.size || next.isEmpty()) emptySet() else next
+                        }, label = { Text(c.name) }, leadingIcon = {
+                            androidx.compose.foundation.layout.Box(Modifier.size(12.dp).clip(androidx.compose.foundation.shape.CircleShape).background(androidx.compose.ui.graphics.Color(c.ui)))
+                        })
+                    }
+                }
+            }
+            Preview(choice, format, pdf, fields, colors)
             Spacer(Modifier.size(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilledTonalButton(enabled = !busy, onClick = { contract.mime = format.mime; saver.launch(Export.fileName(choice.name, format)) }, modifier = Modifier.weight(1f)) {
@@ -130,7 +208,7 @@ fun ExportSheet(title: String, choices: List<ExportChoice>, onDismiss: () -> Uni
                 OutlinedButton(enabled = !busy, onClick = {
                     busy = true
                     scope.launch {
-                        val data = runCatching { withContext(Dispatchers.Default) { choice.bytes(format, pdf) } }.getOrNull()
+                        val data = runCatching { withContext(Dispatchers.Default) { choice.bytes(format, pdf, fields, colors) } }.getOrNull()
                         busy = false
                         if (data == null) Toast.makeText(ctx, "Could not make the file.", Toast.LENGTH_SHORT).show()
                         else { share(ctx, data, Export.fileName(choice.name, format), format); onDismiss() }
@@ -138,6 +216,117 @@ fun ExportSheet(title: String, choices: List<ExportChoice>, onDismiss: () -> Uni
                 }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Rounded.Share, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Send")
                 }
+            }
+        }
+    }
+}
+
+/**
+ * What goes in the file, as nested lists: each part (like "Each highlight") has a box that turns all of
+ * it on or off, and opens to show its own boxes.
+ */
+@Composable
+private fun Include(groups: List<Export.Group>, off: Set<Export.Field>, onChange: (Set<Export.Field>) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Text("Include", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(scheme.surfaceContainerHigh)) {
+        groups.forEachIndexed { gi, g ->
+            if (gi > 0) HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.4f))
+            val on = g.fields.count { it !in off }
+            val state = when (on) { 0 -> ToggleableState.Off; g.fields.size -> ToggleableState.On; else -> ToggleableState.Indeterminate }
+            var open by remember(g.label) { mutableStateOf(false) }
+            val many = g.fields.size > 1
+            fun toggleAll() = onChange(if (state == ToggleableState.On) off + g.fields else off - g.fields.toSet())
+            Row(
+                Modifier.fillMaxWidth().clickable { if (many) open = !open else toggleAll() }
+                    .heightIn(min = 56.dp).padding(start = 4.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TriStateCheckbox(state = state, onClick = { toggleAll() })
+                Column(Modifier.weight(1f)) {
+                    Text(if (many) g.label else g.fields.first().label, style = MaterialTheme.typography.bodyLarge)
+                    if (many) Text(
+                        if (on == g.fields.size) "All" else if (on == 0) "None" else g.fields.filter { it !in off }.joinToString(", ") { it.label.lowercase() },
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1,
+                    )
+                }
+                if (many) {
+                    val turn by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
+                    Icon(Icons.Rounded.ExpandMore, if (open) "Close ${g.label}" else "Open ${g.label}", Modifier.rotate(turn), tint = scheme.onSurfaceVariant)
+                }
+            }
+            AnimatedVisibility(open && many) {
+                Column(Modifier.padding(start = 36.dp, bottom = 6.dp)) {
+                    g.fields.forEach { f ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onChange(if (f in off) off - f else off + f) }.heightIn(min = 44.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = f !in off, onCheckedChange = { onChange(if (it) off - f else off + f) })
+                            Text(f.label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** What the file will look like, made again on each change: the text, or the first page of a PDF. */
+@Composable
+private fun Preview(choice: ExportChoice, format: Export.Format, pdf: PdfStyle, fields: Set<Export.Field>, colors: Set<Int>) {
+    val scheme = MaterialTheme.colorScheme
+    val ctx = LocalContext.current
+    var open by remember { mutableStateOf(true) }
+    val made by androidx.compose.runtime.produceState<Any?>(null, choice.id, format, pdf, fields, colors, open) {
+        if (!open) return@produceState
+        kotlinx.coroutines.delay(150)
+        value = withContext(Dispatchers.Default) {
+            runCatching {
+                val data = choice.bytes(format, pdf, fields, colors)
+                if (format == Export.Format.Pdf) firstPage(ctx, data) else String(data).removePrefix("﻿").take(3000)
+            }.getOrNull()
+        }
+    }
+    Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Preview", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        val turn by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
+        Icon(Icons.Rounded.ExpandMore, if (open) "Hide the preview" else "Show the preview", Modifier.rotate(turn), tint = scheme.onSurfaceVariant)
+    }
+    AnimatedVisibility(open) {
+        androidx.compose.foundation.layout.Box(
+            Modifier.fillMaxWidth().heightIn(max = 360.dp).clip(RoundedCornerShape(16.dp)).background(scheme.surfaceContainerHigh)
+                .verticalScroll(rememberScrollState()).padding(12.dp),
+        ) {
+            when (val m = made) {
+                is android.graphics.Bitmap -> androidx.compose.foundation.Image(
+                    m.asImageBitmapCompat(), "The first page",
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)),
+                )
+                is String -> Text(
+                    m.ifBlank { "Nothing to export with these choices." },
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                )
+                else -> Text("Making the preview…", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+private fun android.graphics.Bitmap.asImageBitmapCompat() = this.asImageBitmap()
+
+/** The first page of [pdf] as a picture, through the phone's own PDF reader. */
+private fun firstPage(ctx: Context, pdf: ByteArray): android.graphics.Bitmap? {
+    val f = File(ctx.cacheDir, "export-preview.pdf").apply { writeBytes(pdf) }
+    return android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+        android.graphics.pdf.PdfRenderer(fd).use { r ->
+            if (r.pageCount == 0) return null
+            r.openPage(0).use { p ->
+                val w = 900
+                val bmp = android.graphics.Bitmap.createBitmap(w, w * p.height / p.width, android.graphics.Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(android.graphics.Color.WHITE)
+                p.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bmp
             }
         }
     }
@@ -153,25 +342,24 @@ private fun hint(f: Export.Format) = when (f) {
     Export.Format.Pdf -> "Pages to read, print or send. Pick how they look."
 }
 
-/** The look of the PDF: page size, font, text size and colour marks. */
+/** The look of the PDF: page size, font and text size. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PdfChoices(st: app.obsi.core.data.PdfStyle, onChange: (app.obsi.core.data.PdfStyle) -> Unit) {
+private fun PdfChoices(st: PdfStyle, onChange: (PdfStyle) -> Unit) {
     val label = MaterialTheme.typography.labelLarge
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Page", style = label, color = dim)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            app.obsi.core.data.PdfStyle.Page.entries.forEach { p -> FilterChip(selected = st.page == p, onClick = { onChange(st.copy(page = p)) }, label = { Text(p.label) }) }
+            PdfStyle.Page.entries.forEach { p -> FilterChip(selected = st.page == p, onClick = { onChange(st.copy(page = p)) }, label = { Text(p.label) }) }
         }
         Text("Font", style = label, color = dim)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            app.obsi.core.data.PdfStyle.Font.entries.forEach { f -> FilterChip(selected = st.font == f, onClick = { onChange(st.copy(font = f)) }, label = { Text(f.label) }) }
+            PdfStyle.Font.entries.forEach { f -> FilterChip(selected = st.font == f, onClick = { onChange(st.copy(font = f)) }, label = { Text(f.label) }) }
         }
         Text("Text size", style = label, color = dim)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            app.obsi.core.data.PdfStyle.Size.entries.forEach { z -> FilterChip(selected = st.size == z, onClick = { onChange(st.copy(size = z)) }, label = { Text(z.label) }) }
-            FilterChip(selected = st.colours, onClick = { onChange(st.copy(colours = !st.colours)) }, label = { Text("Colour marks") })
+            PdfStyle.Size.entries.forEach { z -> FilterChip(selected = st.size == z, onClick = { onChange(st.copy(size = z)) }, label = { Text(z.label) }) }
         }
     }
 }
@@ -199,4 +387,42 @@ private fun share(context: Context, data: ByteArray, name: String, format: Expor
         putExtra(Intent.EXTRA_SUBJECT, name.substringBeforeLast('.'))
     }
     context.startActivity(Intent.createChooser(send, "Send to").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+/** The file type, as one field that opens a list. Each type says what it is for. */
+@Composable
+private fun FormatDropdown(formats: List<Export.Format>, format: Export.Format, onPick: (Export.Format) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        androidx.compose.material3.Surface(
+            onClick = { open = true },
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            androidx.compose.foundation.layout.Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(format.label, style = MaterialTheme.typography.titleSmall)
+                    Text(hint(format), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.Rounded.ExpandMore, contentDescription = "Choose a file type")
+            }
+        }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            formats.forEach { f ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(f.label, style = MaterialTheme.typography.titleSmall, color = if (f == format) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                            Text(hint(f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                    onClick = { onPick(f); open = false },
+                )
+            }
+        }
+    }
 }

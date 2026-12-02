@@ -193,8 +193,8 @@ fun HighlightsLibrary(
             app.obsi.core.data.Export.Source(v.title, v.author, highlights = es.map { it.h }, place = { h -> place(v, h) })
         }
         val choices = buildList {
-            if (shown.size != all.size) add(ExportChoice("shown", "These highlights", "Highlights", count = shown.size, blocks = { app.obsi.core.data.Export.highlightBlocks(sources(shown)) }) { f -> app.obsi.core.data.Export.highlights(sources(shown), f) })
-            add(ExportChoice("all", "All highlights", "Highlights", count = all.size, blocks = { app.obsi.core.data.Export.highlightBlocks(sources(all)) }) { f -> app.obsi.core.data.Export.highlights(sources(all), f) })
+            if (shown.size != all.size) add(ExportChoice("shown", "These highlights", "Highlights", count = shown.size, highlights = { sources(shown) }))
+            add(ExportChoice("all", "All highlights", "Highlights", count = all.size, highlights = { sources(all) }))
         }
         ExportSheet("Export highlights", choices, onDismiss = { exporting = false })
     }

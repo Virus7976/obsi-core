@@ -17,6 +17,8 @@ data class PdfStyle(
     val size: Size = Size.Medium,
     /** A coloured bar beside each highlight, in its colour. Off: grey, for a black and white printer. */
     val colours: Boolean = true,
+    /** A number at the foot of each page. */
+    val pageNumbers: Boolean = true,
 ) {
     /** Sizes in points (1/72 inch). */
     enum class Page(val label: String, val w: Int, val h: Int, val margin: Float) {
@@ -71,6 +73,7 @@ object PdfMaker {
         }
 
         fun footer(c: Canvas) {
+            if (!st.pageNumbers) return
             val p = paint(base * 0.8f, grey)
             val t = number.toString()
             c.drawText(t, (pg.w - p.measureText(t)) / 2f, pg.h - pg.margin / 2f, p)
@@ -115,7 +118,7 @@ object PdfMaker {
                     canvas.drawRect(left, y, left + width, y + 0.6f, Paint().apply { color = rule })
                     y += base * 0.5f
                 }
-                is Export.Block.Meta -> text(b.text, paint(base * 0.8f, grey), gapAfter = base * 0.7f)
+                is Export.Block.Meta -> text(b.text, paint(base * 0.8f, grey), indent = if (b.under) 12f else 0f, gapAfter = base * 0.7f)
                 is Export.Block.Quote -> {
                     y += base * 0.3f
                     val color = if (st.colours) (b.color and 0xFFFFFFFF).toInt() else rule

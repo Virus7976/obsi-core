@@ -25,7 +25,7 @@ class CloudVoicesTest {
 
     @Test fun elevenWordTimesComeFromLetterTimes() {
         val text = "Hi there you"
-        val starts = text.indices.map { it * 0.1 }
+        val starts = text.indices.map { it / 10.0 }
         val w = ElevenVoices.words(text, starts)!!
         assertEquals(3, w.size)
         assertEquals(WordTime(0.3, 3, 8), w[1])

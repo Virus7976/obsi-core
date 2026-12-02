@@ -63,4 +63,27 @@ class ExportTest {
         assertEquals("Work Research.md", Export.fileName("Work/Research", Export.Format.Markdown))
         assertEquals("export.csv", Export.fileName("  ", Export.Format.Csv))
     }
+
+    @Test fun leftOutFieldsAreLeftOut() {
+        val f = Export.All - setOf(Export.Field.Note, Export.Field.Colour, Export.Field.Title, Export.Field.Author)
+        val md = Export.highlights(listOf(src), Export.Format.Markdown, "My highlights", f)
+        assertFalse("# My highlights" in md)
+        assertFalse("twice" in md)
+        assertFalse("Green" in md)
+        assertFalse("Frank Herbert" in md)
+        assertTrue("> Fear is the mind-killer" in md)
+        val csv = Export.highlights(listOf(src), Export.Format.Csv, fields = f)
+        assertFalse("\"Note\"" in csv)
+        assertFalse("\"Author\"" in csv)
+        val blocks = Export.highlightBlocks(listOf(src), "T", f)
+        assertFalse(blocks.any { it is Export.Block.Title || it is Export.Block.Note })
+        val rows = Export.table(listOf(Export.Row("A", "Me", "https://a", tags = listOf("x"))), Export.Format.Csv, fields = setOf(Export.Field.Tags))
+        assertTrue(rows.contains("\"Title\",\"Tags\""))
+    }
+
+    @Test fun groupsShowOnlyForTheirFormats() {
+        val top = Export.HighlightGroups.first { Export.Field.Title in it.fields }
+        assertFalse(Export.Format.Csv in top.formats!!)
+        assertTrue(Export.HighlightGroups.first { Export.Field.PageNumbers in it.fields }.formats == setOf(Export.Format.Pdf))
+    }
 }
