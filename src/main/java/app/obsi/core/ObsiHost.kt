@@ -25,6 +25,9 @@ interface ObsiHost {
     @androidx.compose.runtime.Composable
     fun IconPicker()
 
+    /** What Settings › Export offers: highlights, the library, feeds. Empty hides it. Called when Export opens. */
+    fun exportChoices(): List<app.obsi.core.ui.ExportChoice> = emptyList()
+
     /** Shows the lock screen player now. Only ObsiTube has one. */
     fun previewLockScreen(context: Context) {}
 }

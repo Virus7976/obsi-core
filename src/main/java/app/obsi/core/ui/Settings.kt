@@ -440,6 +440,7 @@ fun SettingsScreen(
             } }
 
             if (show("weekly", "weekly note week periodic notes calendar journals templater template summary obsidian")) item { Group("Weekly note") { WeeklyPanel() } }
+            if (show("export", "export save share file markdown csv spreadsheet json html opml highlights library feeds print")) item { ExportGroup() }
             if (show("backup", "backup restore save file new phone export import move automatic daily sync device tablet same library")) item { Group("Backup") { BackupPanel() } }
             if (show("ai", "ai service key model openrouter openai anthropic claude gemini groq mistral deepseek ollama grok transcript meaning find tags")) item { Group("AI service") { AiPanel() } }
             if (show("updates", SettingsKeys.updates)) item { UpdateGroup(s, ::set) }
@@ -1207,4 +1208,21 @@ private fun PropertyDialog(vault: String?, onDone: (String, String) -> Unit, onD
         confirmButton = { TextButton(onClick = { onDone(name.trim(), value.trim()); onDismiss() }, enabled = name.isNotBlank()) { Text("Add") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** Settings › Export: highlights, the library and feeds, as files other apps open. Hidden when the app offers none. */
+@Composable
+private fun ExportGroup() {
+    val host = androidx.compose.ui.platform.LocalContext.current.applicationContext as ObsiHost
+    var open by remember { mutableStateOf<List<ExportChoice>?>(null) }
+    val has = remember { host.exportChoices().isNotEmpty() }
+    if (!has) return
+    Group("Export") {
+        Text(
+            "Save your highlights, your library or your feeds as a file, or send them to another app. Markdown, plain text, CSV, JSON or a web page.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FilledTonalButton(onClick = { open = host.exportChoices() }, modifier = Modifier.padding(top = 8.dp)) { Text("Export") }
+    }
+    open?.let { ExportSheet("Export", it, onDismiss = { open = null }) }
 }

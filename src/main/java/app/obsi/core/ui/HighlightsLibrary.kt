@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -108,6 +109,8 @@ fun HighlightsLibrary(
     onRestore: (sourceId: String, h: Highlight) -> Unit,
     /** What to do to make a highlight, said when there is none yet. */
     emptyHint: String,
+    /** Shows an Export button that saves or sends the highlights as a file. */
+    canExport: Boolean = false,
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -183,6 +186,18 @@ fun HighlightsLibrary(
         }
     }
 
+    var exporting by remember { mutableStateOf(false) }
+    if (exporting) {
+        fun sources(list: List<Entry>) = list.groupBy { it.video.id }.values.map { es ->
+            val v = es.first().video
+            app.obsi.core.data.Export.Source(v.title, v.author, highlights = es.map { it.h }, place = { h -> place(v, h) })
+        }
+        val choices = buildList {
+            if (shown.size != all.size) add(ExportChoice("shown", "These highlights", "Highlights", count = shown.size) { f -> app.obsi.core.data.Export.highlights(sources(shown), f) })
+            add(ExportChoice("all", "All highlights", "Highlights", count = all.size) { f -> app.obsi.core.data.Export.highlights(sources(all), f) })
+        }
+        ExportSheet("Export highlights", choices, onDismiss = { exporting = false })
+    }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -198,6 +213,7 @@ fun HighlightsLibrary(
                         style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
                     )
                 }
+                if (canExport && all.isNotEmpty()) IconButton(onClick = { exporting = true }) { Icon(Icons.Rounded.IosShare, "Export highlights") }
             }
             SearchField(query, { query = it }, "Search words, notes and " + app.obsi.core.Brand.nouns)
 
