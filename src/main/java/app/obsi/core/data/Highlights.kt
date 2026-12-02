@@ -168,6 +168,47 @@ object Highlights {
         return if (moved) out else null
     }
 
+    /**
+     * Finds text in a page's words. [find] gives the words a piece of text covers, at the place nearest to
+     * word [near]. When the whole text is not there word for word (another app may have dropped a footnote
+     * number or split a word), its first and last few words are found instead. Null when it is not there.
+     */
+    class Finder(wordTexts: List<String>) {
+        private val toks = ArrayList<String>()
+        private val owner = ArrayList<Int>()
+
+        init {
+            wordTexts.forEachIndexed { i, w -> tokens(w).forEach { toks += it; owner += i } }
+        }
+
+        fun find(text: String, near: Int): IntRange? {
+            val want = tokens(text)
+            if (want.isEmpty() || toks.isEmpty()) return null
+            nearest(want, near)?.let { s -> return owner[s]..owner[s + want.size - 1] }
+            if (want.size < 6) return null
+            val head = want.take(4)
+            val tail = want.takeLast(4)
+            val s = nearest(head, near) ?: return null
+            // The end is the first match of the last words after the start, no further than twice the length.
+            val limit = minOf(toks.size - tail.size, s + want.size * 2)
+            val e = (s + head.size..limit).firstOrNull { at -> tail.indices.all { toks[at + it] == tail[it] } } ?: return null
+            return owner[s]..owner[e + tail.size - 1]
+        }
+
+        private fun nearest(want: List<String>, near: Int): Int? {
+            var best = -1
+            var bestGap = Int.MAX_VALUE
+            for (s in 0..toks.size - want.size) {
+                if (toks[s] != want[0]) continue
+                if ((1 until want.size).all { toks[s + it] == want[it] }) {
+                    val gap = kotlin.math.abs(owner[s] - near)
+                    if (gap < bestGap) { best = s; bestGap = gap }
+                }
+            }
+            return best.takeIf { it >= 0 }
+        }
+    }
+
     private val notWord = Regex("[^\\p{L}\\p{N}]+")
     private fun tokens(s: String) = s.lowercase().split(notWord).filter { it.isNotEmpty() }
 }

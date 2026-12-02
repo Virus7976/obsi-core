@@ -39,4 +39,18 @@ class ReanchorTest {
         val w = words("nothing like it here")
         assertNull(Highlights.reanchor(listOf(h("Hard light", 7, 8)), w))
     }
+
+    @Test fun finderTakesTheNearestCopy() {
+        val f = Highlights.Finder(words("the cat sat. Then the cat sat again, the end"))
+        assertEquals(0..2, f.find("The cat sat", 0))
+        assertEquals(4..6, f.find("the cat  sat", 9))
+        assertNull(f.find("a dog", 0))
+        assertNull(f.find("", 0))
+    }
+
+    @Test fun finderMatchesEndsWhenTheMiddleDiffers() {
+        // The other app's text has a footnote number the page does not have.
+        val f = Highlights.Finder(words("one two three four five six seven eight nine ten"))
+        assertEquals(1..8, f.find("two three four five 12 six seven eight nine", 0))
+    }
 }
