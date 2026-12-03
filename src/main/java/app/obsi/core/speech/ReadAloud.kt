@@ -296,18 +296,25 @@ class ReadAloud private constructor(private val app: Context) {
             _voices.value = phoneList + edge + ms + eleven + google
             _voicesError.value = err
             _serviceErrors.value = errors
-            _ui.update { it.copy(voice = it.voice ?: pickVoice(doc?.locale ?: "en-US")) }
+            _ui.update { it.copy(voice = it.voice ?: pickVoice(doc?.locale ?: "en-US", doc?.id)) }
         }
     }
 
     /** The voice to read [locale] text with: the one picked, else the phone's best offline voice. */
-    fun pickVoice(locale: String): SpeakerVoice? = resolve(prefs.lastVoiceId.ifBlank { prefs.voiceId }, locale)
+    fun pickVoice(locale: String, docId: String? = null): SpeakerVoice? {
+        // Each book or article keeps the voice you last used for it.
+        val own = docId?.let { prefs.docVoice(it) }.orEmpty()
+        if (own.isNotBlank()) _voices.value.firstOrNull { it.id == own }?.let { v ->
+            if (!v.kind.premium || prefs.hasKey(v.kind)) return v
+        }
+        return resolve(prefs.lastVoiceId.ifBlank { prefs.voiceId }, locale)
+    }
 
     /** The default voice, from Settings. */
     fun defaultVoice(locale: String): SpeakerVoice? = resolve(prefs.voiceId, locale)
 
     /** The voice audio is saved with: the default, or the last one used, as set in Settings. */
-    fun keepVoice(locale: String): SpeakerVoice? = if (prefs.saveWithLast) pickVoice(locale) else defaultVoice(locale)
+    fun keepVoice(locale: String, docId: String? = null): SpeakerVoice? = if (prefs.saveWithLast) pickVoice(locale, docId) else defaultVoice(locale)
 
     private fun resolve(id: String, locale: String): SpeakerVoice? {
         val all = _voices.value
@@ -336,6 +343,7 @@ class ReadAloud private constructor(private val app: Context) {
         clearWait()
         prefs.lastVoiceId = v.id
         val d = doc
+        d?.let { prefs.setDocVoice(it.id, v.id) }
         val at = _ui.value.line
         _ui.update { it.copy(voice = v) }
         if (d != null && _ui.value.active) start(d, paraAt(at), v, play = player.playWhenReady)
@@ -381,7 +389,10 @@ class ReadAloud private constructor(private val app: Context) {
      * app's queue, so its title is said first when the person asked for that.
      */
     fun play(d: ListenDoc, fromPara: Int = 0, fromChar: Int = 0, inQueue: Boolean = false) {
-        val voice = pickVoice(d.locale) ?: return
+        val voice = pickVoice(d.locale, d.id) ?: return
+        // The first time a book is read aloud, it keeps that voice. A phone voice here is often only a
+        // stand-in while the online voices load, so only a voice you pick yourself makes a book keep it.
+        if (prefs.docVoice(d.id).isBlank() && voice.kind != VoiceKind.PHONE) prefs.setDocVoice(d.id, voice.id)
         // Still waiting for the online voice: go on with the phone's voice, and the wait goes on too.
         if (wanted?.id == voice.id && _ui.value.active && doc?.id == d.id) {
             if (fromChar > 0 || fromPara != _ui.value.para) lineVoice?.let { start(d, fromPara, it, play = true, fromChar = fromChar) }
@@ -510,6 +521,9 @@ class ReadAloud private constructor(private val app: Context) {
 
     fun stop() {
         sleepJob?.cancel()
+        sleepStep = 0
+        shake.stop()
+        player.volume = 1f
         clearWait()
         player.stop()
         player.clearMediaItems()
@@ -555,24 +569,71 @@ class ReadAloud private constructor(private val app: Context) {
         _ui.update { it.copy(speed = s, minutesLeft = minutesLeft(it.line)) }
     }
 
+    /** When the sleep timer stops the reading (wall clock, ms). A shake can still add time after that. */
+    @Volatile private var sleepEnd = 0L
+    private var sleepStep = 0
+    private var sleptAt = 0L
+
     /** 0 turns the timer off. [SLEEP_END] stops at the end of this document. */
     fun setSleep(minutes: Int) {
         sleepJob?.cancel()
+        player.volume = 1f
         _ui.update { it.copy(sleepMinutes = minutes, sleepLeft = if (minutes > 0) minutes * 60_000L else 0L) }
-        if (minutes <= 0) return
+        if (minutes <= 0) { sleepStep = 0; shake.stop(); return }
+        sleepStep = minutes
+        sleepEnd = System.currentTimeMillis() + minutes * 60_000L
+        shake.start()
         sleepJob = main.launch {
-            val end = System.currentTimeMillis() + minutes * 60_000L
             while (isActive) {
-                val left = end - System.currentTimeMillis()
+                val left = sleepEnd - System.currentTimeMillis()
                 _ui.update { it.copy(sleepLeft = left.coerceAtLeast(0)) }
-                if (left <= 0) break
-                delay(1000)
+                if (left > 0) { delay(1000); continue }
+                // Fade out. A shake while it fades adds time, and the voice comes back up.
+                var more = false
+                for (i in 10 downTo 0) {
+                    if (sleepEnd > System.currentTimeMillis()) { more = true; break }
+                    player.volume = i / 10f
+                    delay(250)
+                }
+                if (more) { player.volume = 1f; continue }
+                player.pause()
+                player.volume = 1f
+                break
             }
-            for (i in 10 downTo 0) { player.volume = i / 10f; delay(250) }
-            player.pause()
-            player.volume = 1f
+            sleptAt = System.currentTimeMillis()
             _ui.update { it.copy(sleepMinutes = 0, sleepLeft = 0) }
+            // For a few minutes after it stops, a shake still starts it again with the same time.
+            delay(SHAKE_AFTER_STOP)
+            shake.stop()
         }
+    }
+
+    /** A shake of the phone, with the screen on or off: add the same time again, and buzz twice to say so. */
+    private fun onShake() {
+        val step = sleepStep
+        if (step <= 0 || !_ui.value.active) return
+        val now = System.currentTimeMillis()
+        when {
+            _ui.value.sleepMinutes > 0 -> {
+                sleepEnd = maxOf(sleepEnd, now) + step * 60_000L
+                _ui.update { it.copy(sleepLeft = sleepEnd - now) }
+            }
+            now - sleptAt < SHAKE_AFTER_STOP -> {
+                setSleep(step)
+                player.play()
+            }
+            else -> return
+        }
+        buzz()
+    }
+
+    private val shake = ShakeWatch(app) { main.launch { onShake() } }
+
+    private fun buzz() = runCatching {
+        val vib = if (android.os.Build.VERSION.SDK_INT >= 31)
+            (app.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager).defaultVibrator
+        else @Suppress("DEPRECATION") (app.getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator)
+        vib.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 60, 120, 60), -1))
     }
 
     fun clearError() = _ui.update { it.copy(error = null) }
@@ -604,7 +665,7 @@ class ReadAloud private constructor(private val app: Context) {
             val (n, para) = withContext(Dispatchers.IO) { runCatching { next(d.id) }.getOrNull() } ?: return@launch
             // Something else may have started while the next one loaded.
             if (doc?.id != d.id || (!skipped && player.playbackState != Player.STATE_ENDED)) return@launch
-            val v = pickVoice(n.locale) ?: return@launch
+            val v = pickVoice(n.locale, n.id) ?: return@launch
             start(n, para, v, play = true, announce = prefs.sayTitle)
         }
     }
@@ -685,9 +746,20 @@ class ReadAloud private constructor(private val app: Context) {
         ahead = io.launch {
             for (line in todo) {
                 if (!isActive || lineVoice?.id != v.id) break
-                runCatching { audio(line.doc, line.text, v) }
+                runCatching { live { audio(line.doc, line.text, v) } }
             }
         }
+    }
+
+    /**
+     * How many sentences are being made for what you listen to now. Saving audio for later waits while
+     * this is above 0, so the voice service answers the listening first and there is no gap.
+     */
+    private val liveMaking = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private inline fun <T> live(block: () -> T): T {
+        liveMaking.incrementAndGet()
+        try { return block() } finally { liveMaking.decrementAndGet() }
     }
 
     /** The audio for one piece of text: from what was kept, from the cache, or made now. */
@@ -758,7 +830,7 @@ class ReadAloud private constructor(private val app: Context) {
             val i = dataSpec.uri.lastPathSegment?.toIntOrNull() ?: throw IOException("Unknown piece.")
             val line = lines.getOrNull(i) ?: throw IOException("Nothing to say.")
             val v = lineVoice ?: throw IOException("No voice.")
-            val (f, ws) = audio(line.doc, line.text, v)
+            val (f, ws) = live { audio(line.doc, line.text, v) }
             if (!ws.isNullOrEmpty()) words[i] = ws
             return file.open(dataSpec.buildUpon().setUri(Uri.fromFile(f)).build())
         }
@@ -776,7 +848,7 @@ class ReadAloud private constructor(private val app: Context) {
     /** Counts how much of [d] is kept for the current voice. */
     fun refreshKeep(d: ListenDoc) {
         io.launch {
-            val v = keepVoice(d.locale) ?: return@launch
+            val v = keepVoice(d.locale, d.id) ?: return@launch
             val pieces = cut(d)
             val dir = keptDir(d.id)
             val done = pieces.count { p -> val n = sha1("${v.id}|${p.text}"); listOf("m4a", "mp3", "wav").any { File(dir, "$n.$it").exists() } }
@@ -789,7 +861,7 @@ class ReadAloud private constructor(private val app: Context) {
      * Phone voices that work offline need nothing kept. One document at a time, in the background.
      */
     fun keep(d: ListenDoc) {
-        val v = keepVoice(d.locale) ?: return
+        val v = keepVoice(d.locale, d.id) ?: return
         if (keepJobs[d.id]?.isActive == true) return
         prefs.queue(d.id, true)
         keepJobs[d.id] = io.launch {
@@ -809,6 +881,8 @@ class ReadAloud private constructor(private val app: Context) {
                             WorkNotice.progress(app, tag, "Saving audio", "${d.title} · ${done + 1} of ${pieces.size}", done, pieces.size)
                             made++
                             if (prefs.wifiOnly && onMobileData()) throw IOException("Waiting for Wi-Fi.")
+                            // Listening comes first: wait while the player needs its next sentences.
+                            while (liveMaking.get() > 0) delay(250)
                             // A dropped connection is common on a phone: try again a few times before giving up.
                             var tries = 0
                             val (src, ws) = run {
@@ -853,7 +927,7 @@ class ReadAloud private constructor(private val app: Context) {
     /** Keeps [d] when the person asked for audio with everything they save, and the voice needs the internet. */
     fun keepIfWanted(d: ListenDoc) {
         if (!prefs.keepWithSaves) return
-        io.launch { voicesReady(); if (keepVoice(d.locale)?.online == true) keep(d) }
+        io.launch { voicesReady(); if (keepVoice(d.locale, d.id)?.online == true) keep(d) }
     }
 
     /** At app start the voice list is still loading. Waits for it, but not for ever. */
@@ -948,6 +1022,10 @@ class ListenPrefs(context: Context) {
     var lastVoiceId: String
         get() = p.getString("lastVoice", "") ?: ""
         set(v) = p.edit().putString("lastVoice", v).apply()
+    /** The voice last used for one book or article. Blank: none yet. */
+    fun docVoice(docId: String): String = p.getString("docVoice:$docId", "") ?: ""
+    fun setDocVoice(docId: String, voiceId: String) = p.edit().putString("docVoice:$docId", voiceId).apply()
+
     /** Save audio only on Wi-Fi, not on mobile data. */
     var wifiOnly: Boolean
         get() = p.getBoolean("wifiOnly", false)
@@ -1040,3 +1118,45 @@ private val RETRY_STEPS = longArrayOf(15_000, 30_000, 60_000, 120_000, 300_000)
 
 /** The wait after the internet comes back, and between tries in its first half minute. */
 private const val NET_SETTLE = 5_000L
+
+/** After the sleep timer stops the reading, a shake can start it again for this long. */
+private const val SHAKE_AFTER_STOP = 5 * 60_000L
+
+/**
+ * Watches for a firm shake: two strong moves within a second. One bump, like turning over in bed, is not
+ * enough. Only on while a sleep timer runs, so it costs no battery the rest of the time.
+ */
+private class ShakeWatch(context: Context, private val onShake: () -> Unit) : android.hardware.SensorEventListener {
+    private val sm = context.getSystemService(Context.SENSOR_SERVICE) as android.hardware.SensorManager
+    private var on = false
+    private var lastPeak = 0L
+    private var lastShake = 0L
+    private var settled = true
+
+    fun start() {
+        if (on) return
+        val acc = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) ?: return
+        on = sm.registerListener(this, acc, android.hardware.SensorManager.SENSOR_DELAY_GAME)
+    }
+
+    fun stop() {
+        if (!on) return
+        sm.unregisterListener(this)
+        on = false
+    }
+
+    override fun onSensorChanged(e: android.hardware.SensorEvent) {
+        val (x, y, z) = Triple(e.values[0], e.values[1], e.values[2])
+        val g = kotlin.math.sqrt(x * x + y * y + z * z) / android.hardware.SensorManager.GRAVITY_EARTH
+        // Each move counts once: the phone must settle between the two moves.
+        if (g < 1.6f) { settled = true; return }
+        if (g < 2.4f || !settled) return
+        settled = false
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastShake < 2_500) return
+        if (now - lastPeak in 100..1_000) { lastShake = now; lastPeak = 0; onShake() }
+        else lastPeak = now
+    }
+
+    override fun onAccuracyChanged(s: android.hardware.Sensor?, accuracy: Int) {}
+}

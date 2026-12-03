@@ -661,6 +661,9 @@ class TranscriptView(context: Context) : ScrollView(context) {
         lastImageUrls = imageUrls
         if (docChanged || styleChanged) {
             val keepY = scrollY
+            // Opening at a saved place: the text stays hidden until it is there, so the start never flashes by.
+            val openWord = if (docChanged) openAt.also { openAt = -1 } else -1
+            if (openWord >= 0) tv.alpha = 0f
             val sp = SpannableStringBuilder(newDoc.text)
             if (styles.isNotEmpty()) ArticleSpans.apply(sp, styles, images, imageWidth, s, resources.displayMetrics.density, imageUrls)
             else for (r in newDoc.headings) {
@@ -707,8 +710,9 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 tv.refresh()
                 post { scrollTo(0, keepY) }
                 if (colors.isNotEmpty()) ownRuns?.let { applyHighlights(colors, it) } ?: applyHighlights(colors)
-                val w = pendingWord
+                val w = if (openWord >= 0 && pendingWord < 0) openWord else pendingWord
                 if (w >= 0) post { pendingWord = -1; jumpToWord(w) }
+                if (openWord >= 0) post { tv.alpha = 1f; onMoved() }
             }
             fun show(text: CharSequence) {
                 if (token != textToken) return
@@ -764,6 +768,9 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** Called when a long text starts (false) and ends (true) being measured, to show a spinner. */
     var onReady: (Boolean) -> Unit = {}
     private var pendingWord = -1
+
+    /** Set before the first [bind] of a document: it opens at this word, and the start never shows first. */
+    var openAt = -1
 
     private var lastImageWidth = 0
 

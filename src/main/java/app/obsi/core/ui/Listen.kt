@@ -220,9 +220,13 @@ fun ListenSheet(engine: ReadAloud, doc: ListenDoc?, fromPara: () -> Int, onDismi
             "sleep" -> SubPage("Sleep timer", onBack = { page = "main" }) {
                 val opts = listOf(0 to "Off", 15 to "15 minutes", 30 to "30 minutes", 45 to "45 minutes", 60 to "1 hour", SLEEP_END to "At the end of the article")
                 for ((m, label) in opts) PickRow(label, u.sleepMinutes == m) { engine.setSleep(m); page = "main" }
+                Text(
+                    "Shake the phone to add the same time again.",
+                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp),
+                )
             }
             "offline" -> SubPage("Offline audio", onBack = { page = "main" }) {
-                val v = doc?.let { engine.keepVoice(it.locale) }
+                val v = doc?.let { engine.keepVoice(it.locale, it.id) }
                 if (doc != null && v != null) OfflineRow(engine, doc, v, keeps[doc.id])
                 Text(
                     "Saved audio plays with no internet. Change what is saved, and when, in Settings, Read aloud.",
@@ -234,7 +238,7 @@ fun ListenSheet(engine: ReadAloud, doc: ListenDoc?, fromPara: () -> Int, onDismi
                 Row(verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f)) {
                         Text(if (here || doc == null) u.title.ifBlank { doc?.title.orEmpty() } else doc.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        val sub = if (u.active && !here) "Now playing: ${u.title}" else (u.voice?.name ?: engine.pickVoice(doc?.locale ?: "en-US")?.name).orEmpty()
+                        val sub = if (u.active && !here) "Now playing: ${u.title}" else (u.voice.takeIf { here || doc == null } ?: engine.pickVoice(doc?.locale ?: "en-US", doc?.id))?.name.orEmpty()
                         if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (u.active) TextButton(onClick = { engine.stop(); onDismiss() }) { Text("Stop") }
@@ -314,7 +318,7 @@ fun ListenSheet(engine: ReadAloud, doc: ListenDoc?, fromPara: () -> Int, onDismi
 
                 // One quiet row: each opens its own page.
                 val k = doc?.let { keeps[it.id] }
-                val saveVoice = doc?.let { engine.keepVoice(it.locale) }
+                val saveVoice = doc?.let { engine.keepVoice(it.locale, it.id) }
                 val offlineLabel = when {
                     saveVoice?.online == false -> "Offline"
                     k?.running == true -> "${k.done * 100 / k.total.coerceAtLeast(1)}%"
