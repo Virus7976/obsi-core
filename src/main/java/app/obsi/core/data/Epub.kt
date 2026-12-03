@@ -104,6 +104,62 @@ object Epub {
         }
     }.getOrNull()
 
+    /** What a book says about itself: for a page where you can change it. Blank when the book does not say. */
+    class Details(
+        val title: String,
+        val author: String,
+        val language: String,
+        val series: String,
+        val seriesIndex: Double,
+        val publisher: String,
+        /** The date as the book gives it, like "1949-06-08" or "1949". */
+        val published: String,
+        val description: String,
+        val subjects: List<String>,
+        val isbn: String,
+        /** The book's own id, often a "urn:uuid:" one. */
+        val identifier: String,
+    )
+
+    /** Reads only the book's details, not its text, so it is fast. Null when the file is not an EPUB. */
+    fun details(file: File): Details? = runCatching {
+        ZipFile(file).use { zip ->
+            fun text(path: String): String? = zip.getEntry(path)?.let { e -> zip.getInputStream(e).use { it.readBytes().toString(Charsets.UTF_8) } }
+            val container = text("META-INF/container.xml")
+            val opfPath = container?.let { attr(Regex("<(?:\\w+:)?rootfile\\b[^>]*>").find(it)?.value, "full-path") }
+                ?: zip.entries().asSequence().map { it.name }.firstOrNull { it.endsWith(".opf", true) }
+                ?: return@use null
+            val opf = text(opfPath) ?: return@use null
+            val all = { name: String ->
+                Regex("<dc:$name\\b[^>]*>([\\s\\S]*?)</dc:$name>", RegexOption.IGNORE_CASE).findAll(opf)
+                    .map { it.value to clean(it.groupValues[1]) }.filter { it.second.isNotBlank() }.toList()
+            }
+            val ids = all("identifier")
+            val mainId = attr(Regex("<(?:\\w+:)?package\\b[^>]*>", RegexOption.IGNORE_CASE).find(opf)?.value, "unique-identifier")
+            val identifier = ids.firstOrNull { mainId != null && attr(Regex("<dc:identifier\\b[^>]*>", RegexOption.IGNORE_CASE).find(it.first)?.value, "id") == mainId }?.second
+                ?: ids.firstOrNull()?.second.orEmpty()
+            // An ISBN is marked as one, or is 10 or 13 digits.
+            val isbn = ids.firstNotNullOfOrNull { (tag, v) ->
+                val digits = v.removePrefix("urn:isbn:").removePrefix("isbn:").filter { it.isDigit() || it == 'X' || it == 'x' }
+                digits.takeIf { (tag.contains("isbn", true) || v.startsWith("urn:isbn", true) || v.startsWith("isbn", true) || v.all { c -> c.isDigit() || c == '-' }) && (digits.length == 10 || digits.length == 13) }
+            }.orEmpty()
+            val (series, seriesIndex) = series(opf)
+            Details(
+                title = meta(opf, "title").ifBlank { file.nameWithoutExtension },
+                author = all("creator").map { it.second }.distinct().take(3).joinToString(", "),
+                language = meta(opf, "language"),
+                series = series,
+                seriesIndex = seriesIndex,
+                publisher = meta(opf, "publisher"),
+                published = meta(opf, "date").take(10),
+                description = meta(opf, "description"),
+                subjects = all("subject").map { it.second }.distinct(),
+                isbn = isbn,
+                identifier = identifier,
+            )
+        }
+    }.getOrNull()
+
     // ---------- a place named by another app ----------
 
     /**
