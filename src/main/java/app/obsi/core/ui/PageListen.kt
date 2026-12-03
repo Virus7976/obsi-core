@@ -59,10 +59,19 @@ class PageListen internal constructor(val engine: ReadAloud) {
         val here = view?.paraAtTop() ?: 0
         when {
             // Paused, and you read on since: start where you are now, not where the voice stopped.
-            hearing && paused && kotlin.math.abs(here - para) > 1 -> { away = false; engine.play(ld, here) }
+            hearing && paused && kotlin.math.abs(here - para) > 1 -> { followAgain(); engine.play(ld, here) }
             hearing -> showSheet = true
-            else -> engine.play(ld, here)
+            else -> { followAgain(); engine.play(ld, here) }
         }
+    }
+
+    /**
+     * Starting to listen on this page follows the voice again. The view stays paused after you scrolled away
+     * or picked words, so without this a new start lit words off the screen and showed no Sync.
+     */
+    private fun followAgain() {
+        view?.followAgain()
+        away = false
     }
 
     /** Hooks the page up: scrolling away, and Listen in the menu that shows when words are picked. */
@@ -71,7 +80,7 @@ class PageListen internal constructor(val engine: ReadAloud) {
         tv.onAway = { away = it }
         tv.onListenFrom = { at ->
             val pi = page.paras.indexOfLast { it.charStart <= at }
-            doc?.let { ld -> if (pi >= 0) { away = false; engine.play(ld, pi, at - page.paras[pi].charStart) } }
+            doc?.let { ld -> if (pi >= 0) { followAgain(); engine.play(ld, pi, at - page.paras[pi].charStart) } }
         }
     }
 

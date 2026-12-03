@@ -808,6 +808,9 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** Stops following, so the Sync button shows and the text stays where the reader put it. */
     fun pauseFollow() = setPaused(true)
 
+    /** Follows the voice again from where it is now, with no glide. Used when listening starts on this page. */
+    fun followAgain() = setPaused(false)
+
     /** True while follow-along is paused because the reader scrolled away. */
     var paused = false
         private set
