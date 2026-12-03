@@ -143,7 +143,9 @@ fun ListenBar(engine: ReadAloud, onOpen: () -> Unit, modifier: Modifier = Modifi
                     }
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Read aloud controls", onClick = onOpen).padding(horizontal = 10.dp, vertical = 4.dp)) {
                         Text(u.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-                        Text(
+                        val wait = backOnlineText(u)
+                        if (wait != null) Text(wait, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = scheme.primary)
+                        else Text(
                             listOfNotNull(
                                 u.voice?.name,
                                 if (u.lines > 0) "${((u.line + 1) * 100 / u.lines).coerceIn(0, 100)}%" else null,
@@ -163,6 +165,22 @@ fun ListenBar(engine: ReadAloud, onOpen: () -> Unit, modifier: Modifier = Modifi
         }
       }
     }
+}
+
+/**
+ * "Back to Ava in 0:24", counting down each second, while an online voice is not answering.
+ * Null when nothing is waiting.
+ */
+@Composable
+private fun backOnlineText(u: app.obsi.core.speech.ListenUi): String? {
+    val w = u.waitingFor ?: return null
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(u.retryAt) {
+        while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) }
+    }
+    if (u.retryAt <= 0L) return "Trying ${w.name} now"
+    val s = ((u.retryAt - now + 999) / 1000).coerceAtLeast(0)
+    return "Back to ${w.name} in ${s / 60}:${"%02d".format(s % 60)}"
 }
 
 private val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
@@ -258,6 +276,16 @@ fun ListenSheet(engine: ReadAloud, doc: ListenDoc?, fromPara: () -> Int, onDismi
                         else Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", Modifier.size(40.dp))
                     }
                     IconButton(onClick = { engine.next() }, enabled = here, modifier = Modifier.size(64.dp)) { Icon(Icons.Rounded.SkipNext, "Next sentence", Modifier.size(36.dp)) }
+                }
+                // An online voice stopped answering: say what reads now, and when it tries again.
+                u.waitingFor?.let { w ->
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(scheme.secondaryContainer).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                            Text("${w.name} is not answering. Reading with ${u.voice?.name ?: "the phone voice"}.", style = MaterialTheme.typography.bodySmall, color = scheme.onSecondaryContainer)
+                            backOnlineText(u)?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = scheme.primary) }
+                        }
+                        TextButton(onClick = { engine.retrySoon() }, enabled = u.retryAt > 0) { Text("Try now") }
+                    }
                 }
                 u.error?.let { e ->
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(scheme.errorContainer).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {

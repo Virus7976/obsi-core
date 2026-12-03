@@ -1039,14 +1039,9 @@ class TranscriptView(context: Context) : ScrollView(context) {
         if (searching) return
         // Picked words, or an open highlight with its handles: the page stays put for you.
         if (tv.hasSelection() || pinned != null) { hold(); return }
-        if (paused) {
-            if (held) return
-            // Follow again only if the reader scrolled so the spoken word sits where it would be put anyway.
-            val wy = yOfWord(word)
-            val comfy = wy != null && wy >= scrollY + height * 0.12f && wy <= scrollY + height * 0.62f
-            if (SystemClock.uptimeMillis() - lastTouch > 1500 && comfy) setPaused(false)
-            return
-        }
+        // You scrolled away: the page stays where you put it, even when the voice comes near again.
+        // Only Sync (or starting to listen again) makes it follow.
+        if (paused) return
         if (SystemClock.uptimeMillis() - lastTouch < 1500) return
         val layout = tv.layout ?: return
         val line = layout.getLineForOffset(d.words[word].charStart)

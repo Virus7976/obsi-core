@@ -47,6 +47,9 @@ object EdgeVoices {
     private val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$MAJOR.0.0.0 Safari/537.36 Edg/$MAJOR.0.0.0"
 
     private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+
+    /** Drops kept connections: after the network changed they are dead, and the next call would fail on one. */
+    internal fun dropConnections() = client.connectionPool.evictAll()
     private val json = Json { ignoreUnknownKeys = true }
 
     /** How far this phone's clock is off Microsoft's, in seconds. Learnt from a refused request. */

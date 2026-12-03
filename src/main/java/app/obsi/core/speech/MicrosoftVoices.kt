@@ -20,6 +20,9 @@ import java.util.concurrent.TimeUnit
  */
 object MicrosoftVoices {
     private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+
+    /** Drops kept connections: after the network changed they are dead, and the next call would fail on one. */
+    internal fun dropConnections() = client.connectionPool.evictAll()
     private val json = Json { ignoreUnknownKeys = true }
 
     /** Every voice the key can use. Network call: run it off the main thread. */

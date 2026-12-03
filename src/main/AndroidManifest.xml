@@ -33,6 +33,8 @@
     <!-- Read aloud keeps playing with the screen off, with controls on the lock screen. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Read aloud notices when the internet is back, to switch back to an online voice. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application>
         <!--

@@ -82,6 +82,12 @@ data class ListenUi(
     val speed: Float = 1f,
     val voice: SpeakerVoice? = null,
     val error: String? = null,
+    /**
+     * The online voice that stopped answering. Reading goes on with the phone's voice, and the online
+     * voice is tried again at [retryAt] (wall clock, ms). When it answers, reading switches back to it.
+     */
+    val waitingFor: SpeakerVoice? = null,
+    val retryAt: Long = 0L,
     /** 0 = off, [SLEEP_END] = at the end of this one, else minutes. */
     val sleepMinutes: Int = 0,
     val sleepLeft: Long = 0L,
@@ -175,11 +181,90 @@ class ReadAloud private constructor(private val app: Context) {
                 tick()
             }
 
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { tick(); makeAhead() }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // The online voice is back: switch to it between two sentences, not in the middle of one.
+                if (backReady) { backReady = false; switchBack(); return }
+                tick(); makeAhead()
+            }
 
             override fun onPlayerError(error: PlaybackException) = onError(error)
         })
         refreshVoices()
+        // When the phone gets a network again, try the online voice at once instead of waiting.
+        runCatching {
+            (app.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager)
+                .registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                    // "Validated": the phone checked that the internet really works. Before that, a try fails.
+                    private var online = false
+                    override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+                        val now = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                        if (now && !online) main.launch { netBackAt = System.currentTimeMillis(); if (wanted != null) scheduleRetry(NET_SETTLE) }
+                        online = now
+                    }
+                    override fun onLost(network: android.net.Network) { online = false }
+                })
+        }
+    }
+
+    // ---------- back to the online voice ----------
+
+    /** The online voice that stopped answering, while the phone's voice reads instead. */
+    @Volatile private var wanted: SpeakerVoice? = null
+    @Volatile private var backReady = false
+    private var retryJob: Job? = null
+    private var tries = 0
+    /** When the internet last came back. Its first seconds are often shaky, so tries come close together then. */
+    @Volatile private var netBackAt = 0L
+
+    private fun waitFor(v: SpeakerVoice) {
+        wanted = v
+        tries = 0
+        scheduleRetry(RETRY_STEPS.first())
+    }
+
+    /** Stops waiting for the online voice: you picked a voice, stopped, or it is back. */
+    private fun clearWait() {
+        wanted = null
+        backReady = false
+        retryJob?.cancel()
+        _ui.update { it.copy(waitingFor = null, retryAt = 0L) }
+    }
+
+    /** Tries the online voice again now (the Try now button, or the network came back). */
+    fun retrySoon() { if (wanted != null) scheduleRetry(1_500L) }
+
+    private fun scheduleRetry(wait: Long) {
+        val w = wanted ?: return
+        retryJob?.cancel()
+        _ui.update { it.copy(waitingFor = w, retryAt = System.currentTimeMillis() + wait) }
+        retryJob = main.launch {
+            delay(wait)
+            _ui.update { it.copy(retryAt = 0L) }
+            // The test is real work: the next sentence is made in the online voice, so it is ready to play.
+            val line = lines.getOrNull(player.currentMediaItemIndex + 1) ?: lines.getOrNull(player.currentMediaItemIndex)
+            val ok = line != null && withContext(Dispatchers.IO) {
+                // Connections kept from before the drop are dead: start fresh ones.
+                runCatching { EdgeVoices.dropConnections(); MicrosoftVoices.dropConnections(); dropCloudConnections() }
+                runCatching { audio(line.doc, line.text, w) }.onFailure { android.util.Log.w("ReadAloud", "Online voice still not answering", it) }.isSuccess
+            }
+            if (wanted?.id != w.id) return@launch
+            if (!ok) {
+                if (System.currentTimeMillis() - netBackAt < 30_000) { scheduleRetry(NET_SETTLE); return@launch }
+                tries++; scheduleRetry(RETRY_STEPS[tries.coerceAtMost(RETRY_STEPS.lastIndex)]); return@launch
+            }
+            if (player.isPlaying) backReady = true else switchBack()
+        }
+    }
+
+    private fun switchBack() {
+        val w = wanted ?: return
+        val d = doc ?: return
+        val i = player.currentMediaItemIndex.coerceAtLeast(0)
+        val l = lines.getOrNull(i)
+        val play = player.playWhenReady
+        clearWait()
+        if (l == null || l.para < 0) start(d, paraAt(i), w, play = play)
+        else start(d, l.para, w, play = play, fromChar = l.offset)
     }
 
     // ---------- voices ----------
@@ -248,6 +333,7 @@ class ReadAloud private constructor(private val app: Context) {
 
     /** Changes the voice while listening. It becomes the last voice used. */
     fun setVoice(v: SpeakerVoice) {
+        clearWait()
         prefs.lastVoiceId = v.id
         val d = doc
         val at = _ui.value.line
@@ -296,6 +382,13 @@ class ReadAloud private constructor(private val app: Context) {
      */
     fun play(d: ListenDoc, fromPara: Int = 0, fromChar: Int = 0, inQueue: Boolean = false) {
         val voice = pickVoice(d.locale) ?: return
+        // Still waiting for the online voice: go on with the phone's voice, and the wait goes on too.
+        if (wanted?.id == voice.id && _ui.value.active && doc?.id == d.id) {
+            if (fromChar > 0 || fromPara != _ui.value.para) lineVoice?.let { start(d, fromPara, it, play = true, fromChar = fromChar) }
+            else if (!player.playWhenReady) player.play()
+            return
+        }
+        clearWait()
         if (fromChar > 0) { start(d, fromPara, voice, play = true, fromChar = fromChar); return }
         if (inQueue && !(_ui.value.active && doc?.id == d.id)) { start(d, fromPara, voice, play = true, announce = prefs.sayTitle); return }
         if (_ui.value.active && doc?.id == d.id && doc?.paras == d.paras && lineVoice?.id == voice.id) {
@@ -417,6 +510,7 @@ class ReadAloud private constructor(private val app: Context) {
 
     fun stop() {
         sleepJob?.cancel()
+        clearWait()
         player.stop()
         player.clearMediaItems()
         doc = null
@@ -526,7 +620,8 @@ class ReadAloud private constructor(private val app: Context) {
             if (fallback != null) {
                 val at = paraAt(player.currentMediaItemIndex)
                 start(d, at, fallback, play = true)
-                _ui.update { it.copy(error = (cause ?: "${v.name} did not answer.") + " Reading with ${fallback.name} for now.") }
+                // No error box: the status shows which voice it waits for, and when it tries again.
+                waitFor(v)
                 return
             }
         }
@@ -610,7 +705,8 @@ class ReadAloud private constructor(private val app: Context) {
             }
         }
         val out = File(cacheDir, "$name.${ext(v)}")
-        val ws = make(text, v, out)
+        // A half-made file (the network dropped) must not be played later as if it were whole.
+        val ws = try { make(text, v, out) } catch (e: Throwable) { out.delete(); throw e }
         if (ws != null) File(cacheDir, "$name.json").writeText(json.encodeToString(ListSerializer(WordTime.serializer()), ws))
         trimCache()
         return out to ws
@@ -938,3 +1034,9 @@ class ListenPrefs(context: Context) {
 
 /** Sentences made ahead of the one playing. */
 private const val AHEAD = 6
+
+/** How long to wait before trying the online voice again: soon at first, then less often. */
+private val RETRY_STEPS = longArrayOf(15_000, 30_000, 60_000, 120_000, 300_000)
+
+/** The wait after the internet comes back, and between tries in its first half minute. */
+private const val NET_SETTLE = 5_000L

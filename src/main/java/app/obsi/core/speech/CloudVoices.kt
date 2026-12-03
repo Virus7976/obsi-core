@@ -23,6 +23,9 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 private val cloudClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).build()
+
+/** Drops kept connections: after the network changed they are dead, and the next call would fail on one. */
+internal fun dropCloudConnections() = cloudClient.connectionPool.evictAll()
 private val cloudJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
 private fun writeAtomic(out: File, bytes: ByteArray) {
