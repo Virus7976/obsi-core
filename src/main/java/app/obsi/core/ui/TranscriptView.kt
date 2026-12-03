@@ -81,6 +81,16 @@ private class Mark(val start: Int, val end: Int, val color: Int, val kind: Int =
  */
 private class PageText(context: Context) : TextView(context) {
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /**
+     * Android moves the page to show the cursor after each layout. With no text picked, the cursor is at the
+     * very start, so a highlight or a new layout threw the page to the top and back. The page is moved by
+     * this app only. While text is picked, Android may still move it, so a handle can be dragged past the edge.
+     */
+    override fun bringPointIntoView(offset: Int): Boolean = if (hasSelection()) super.bringPointIntoView(offset) else false
+
+    override fun bringPointIntoView(offset: Int, requestRectWithoutFocus: Boolean): Boolean =
+        if (hasSelection()) super.bringPointIntoView(offset, requestRectWithoutFocus) else false
     private val dp = resources.displayMetrics.density
     private var built: android.text.Layout? = null
     private var builtHeight = -1
