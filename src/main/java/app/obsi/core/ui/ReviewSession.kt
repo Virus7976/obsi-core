@@ -167,7 +167,11 @@ fun ReviewSession(
     // Every highlight that can be reviewed: this app's, and the other apps' due ones (their app keeps their schedule).
     var others by remember { mutableStateOf<List<ReviewEntry>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(Unit) { others = SharedReview.fromOthers(context).map { ReviewEntry.of(it) }; loaded = true }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        // The newest words and schedules from the other apps, so a word done there is done here too.
+        runCatching { SharedVocab.pull(context) }
+        others = SharedReview.fromOthers(context).map { ReviewEntry.of(it) }; loaded = true
+    }
     val own = remember(changes) { due() }
     // Answered here, so a card from another app does not come back in this session.
     var doneOthers by remember { mutableStateOf(emptySet<String>()) }

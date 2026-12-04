@@ -200,7 +200,7 @@ class Vocabulary private constructor(context: Context) : JsonFileStore<List<Voca
     internal fun replaceVisible(list: List<VocabWord>) {
         val now = System.currentTimeMillis()
         val keep = list.associateBy { it.key }
-        val next = all.value.map { w -> keep[w.key] ?: if (w.gone) w else w.copy(gone = true, at = now) } +
+        val next = all.value.map { w -> keep[w.key]?.let { VocabMerge.keepCard(it, w) } ?: if (w.gone) w else w.copy(gone = true, at = now) } +
             list.filter { n -> all.value.none { it.key == n.key } }
         if (next != all.value) set(next)
     }
@@ -223,10 +223,21 @@ object VocabMerge {
         mine.forEach { out[it.key] = it }
         other.forEach { o ->
             val m = out[o.key]
-            if (m == null || o.at > m.at) out[o.key] = o
+            out[o.key] = when {
+                m == null -> o
+                o.at > m.at -> keepCard(o, m)
+                else -> keepCard(m, o)
+            }
         }
         return out.values.filterNot { it.gone && now - it.at > KEEP_GONE_MS }
     }
+
+    /**
+     * [winner] with its Review schedule kept. An app on an older version does not know the schedule and
+     * passes the word on without it, so its copy must never wipe out the schedule [other] still has.
+     */
+    fun keepCard(winner: VocabWord, other: VocabWord?): VocabWord =
+        if (winner.card == null && other?.card != null) winner.copy(card = other.card) else winner
 }
 
 /** A place you marked to come back to. [word] is the first word on the screen when it was made. */

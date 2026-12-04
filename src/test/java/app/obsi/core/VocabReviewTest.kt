@@ -40,4 +40,25 @@ class VocabReviewTest {
         val p = ReviewQueue.build(VocabReview.items(words) { it }, VocabReview.cards(words), now, 20, 200)
         assertEquals(0, p.total)
     }
+
+    @Test fun aWordFromAnOlderAppKeepsItsSchedule() {
+        val card = ReviewCards.answer(null, "vocab:esoteric", ReviewCards.GOOD, now)
+        val mine = w("esoteric").copy(card = card, at = now)
+        // An older app passed the word on without the schedule, and its copy looks newer.
+        val stripped = w("esoteric").copy(at = now + 60_000)
+        val merged = app.obsi.core.data.VocabMerge.merge(listOf(mine), listOf(stripped), now + 120_000).single()
+        assertEquals(card, merged.card)
+        // The same copy with the same time also gives the schedule back.
+        val back = app.obsi.core.data.VocabMerge.merge(listOf(w("esoteric").copy(at = now)), listOf(mine), now).single()
+        assertEquals(card, back.card)
+    }
+
+    @Test fun aNewerScheduleStillWins() {
+        val first = ReviewCards.answer(null, "vocab:terse", ReviewCards.GOOD, now)
+        val second = ReviewCards.answer(first, "vocab:terse", ReviewCards.GOOD, now + 700_000)
+        val merged = app.obsi.core.data.VocabMerge.merge(
+            listOf(w("terse").copy(card = first, at = now)), listOf(w("terse").copy(card = second, at = now + 700_000)), now + 800_000,
+        ).single()
+        assertEquals(second, merged.card)
+    }
 }
