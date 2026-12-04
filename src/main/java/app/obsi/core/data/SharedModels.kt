@@ -210,8 +210,13 @@ data class AppSettings(
     /** A daily nudge with one old highlight. */
     val reviewReminder: Boolean = false,
     val reviewHour: Int = 9,
-    /** Cards in one Review round. 0 means no limit. */
+    /** Cards in one Review round. 0 means no limit. Not used since the Anki-style review. */
     val reviewBatch: Int = 5,
+    /** Anki's daily limits: new highlights to start each day, and reviews each day. 0 means no limit. */
+    val reviewNewPerDay: Int = 20,
+    val reviewMaxPerDay: Int = 200,
+    /** Review has its own tab at the bottom, with how many cards are ready. */
+    val reviewTab: Boolean = true,
     /** Review hides a key word of each highlight, like a flashcard, until you tap Show. */
     val reviewRecall: Boolean = true,
     /** Playback waits while a note on a highlight is being typed. */

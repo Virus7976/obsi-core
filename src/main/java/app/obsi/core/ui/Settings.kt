@@ -194,7 +194,7 @@ fun SettingsScreen(
         SettingsEntry("vocabulary", "Vocabulary", "Words you saved, in every Obsi app", androidx.compose.material.icons.Icons.Rounded.School),
         SettingsEntry("obsidian", "Obsidian", "Vaults, templates, what a clip adds", Icons.Rounded.Description),
         SettingsEntry("weekly", "Weekly note", "Your week, written into your own weekly note", Icons.Rounded.DateRange),
-        SettingsEntry("review", "Review", "Come back to old highlights", androidx.compose.material.icons.Icons.Rounded.Notifications),
+        SettingsEntry("review", "Review", "Memorize the quotes you pick", androidx.compose.material.icons.Icons.Rounded.Notifications),
         SettingsEntry("playback", "Playback and captions", "Autoplay, background, muting", Icons.Rounded.PlayCircle),
         SettingsEntry("lock", "Lock screen", "The player when the screen is off", Icons.Rounded.Lock),
         SettingsEntry("backup", "Backup", "Save every Obsi app to one file", androidx.compose.material.icons.Icons.Rounded.Backup),
@@ -357,13 +357,16 @@ fun SettingsScreen(
                     Label("Home tabs")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         HomeTabs.forEach { (id, label) ->
-                            val on = id in s.homeTabs
+                            val on = if (id == "review") s.reviewTab else id in s.homeTabs
                             FilterChip(
                                 selected = on,
                                 onClick = {
-                                    // keep at least one tab
-                                    val next = if (on) s.homeTabs - id else HomeTabs.keys.filter { it in s.homeTabs || it == id }
-                                    if (next.isNotEmpty()) set { it.copy(homeTabs = next) }
+                                    if (id == "review") set { it.copy(reviewTab = !on) }
+                                    else {
+                                        // keep at least one tab
+                                        val next = if (on) s.homeTabs - id else HomeTabs.keys.filter { it in s.homeTabs || it == id }
+                                        if (next.isNotEmpty()) set { it.copy(homeTabs = next) }
+                                    }
                                 },
                                 label = { Text(label) },
                             )
@@ -733,7 +736,7 @@ fun SettingsScreen(
             // ---------- review ----------
             if (show("review", SettingsKeys.review)) item { Group("Review") {
                 val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-                SwitchRow("Daily reminder", "A notification with one old highlight. Open Review from the Library page any time.", s.reviewReminder) { v ->
+                SwitchRow("Daily reminder", "A notification when highlights are ready to review.", s.reviewReminder) { v ->
                     set { it.copy(reviewReminder = v) }
                     if (v && android.os.Build.VERSION.SDK_INT >= 33) notif.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                 }
@@ -742,12 +745,17 @@ fun SettingsScreen(
                     listOf("8" to "8 am", "12" to "Noon", "18" to "6 pm", "20" to "8 pm"),
                     s.reviewHour.toString(),
                 ) { v -> set { it.copy(reviewHour = v.toInt()) } }
-                Label("Highlights in one round")
+                Label("New highlights a day")
                 Choices(
-                    listOf("5" to "5", "10" to "10", "20" to "20", "0" to "No limit"),
-                    s.reviewBatch.toString(),
-                ) { v -> set { it.copy(reviewBatch = v.toInt()) } }
-                SwitchRow("Hide a key word", "Each highlight shows with one word blanked out. Think of it, then tap Show. It helps you remember.", s.reviewRecall) { v -> set { it.copy(reviewRecall = v) } }
+                    listOf("5" to "5", "10" to "10", "20" to "20", "50" to "50"),
+                    s.reviewNewPerDay.toString(),
+                ) { v -> set { it.copy(reviewNewPerDay = v.toInt()) } }
+                Label("Reviews a day")
+                Choices(
+                    listOf("50" to "50", "100" to "100", "200" to "200", "0" to "No limit"),
+                    s.reviewMaxPerDay.toString(),
+                ) { v -> set { it.copy(reviewMaxPerDay = v.toInt()) } }
+                SwitchRow("Hide a key word", "Each highlight shows with one word blanked out. Think of it, then tap Show answer.", s.reviewRecall) { v -> set { it.copy(reviewRecall = v) } }
             } }
 
             // ---------- playback ----------
@@ -1236,4 +1244,62 @@ private fun ExportGroup() {
         FilledTonalButton(onClick = { open = host.exportChoices() }, modifier = Modifier.padding(top = 8.dp)) { Text("Export") }
     }
     open?.let { ExportSheet("Export", it, onDismiss = { open = null }) }
+}
+
+/**
+ * The look controls on their own, for an app that keeps its own settings page but wants the Obsi
+ * theming: palette cards, Make a palette, appearance, accent, and optionally motion and roundness.
+ * [set] changes the look the same way the Obsi settings do.
+ */
+@Composable
+fun LookPicker(
+    s: app.obsi.core.data.AppSettings,
+    set: ((app.obsi.core.data.AppSettings) -> app.obsi.core.data.AppSettings) -> Unit,
+    showMotion: Boolean = true,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        androidx.compose.foundation.lazy.LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
+        ) {
+            val all = allPalettes(s.customPalettes)
+            items(all.size) { i ->
+                val p = all[i]
+                PaletteCard(p, selected = s.themePreset == p.id) { set { it.copy(themePreset = p.id, accentOverride = 0L) } }
+            }
+        }
+        var making by remember { mutableStateOf(false) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(onClick = { making = true }, shapes = ButtonDefaults.shapes()) {
+                Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Make a palette")
+            }
+            if (s.customPalettes.any { it.id == s.themePreset }) {
+                TextButton(onClick = {
+                    set { st -> st.copy(customPalettes = st.customPalettes.filterNot { it.id == st.themePreset }, themePreset = "obsidian") }
+                }) { Text("Delete this palette") }
+            }
+        }
+        if (making) PaletteMaker(
+            onDismiss = { making = false },
+            onSave = { cp -> set { it.copy(customPalettes = it.customPalettes + cp, themePreset = cp.id, accentOverride = 0L) }; making = false },
+        )
+        Label("Appearance")
+        Choices(listOf("auto" to "Auto") + Modes, s.appearance) { v -> set { it.copy(appearance = v) } }
+        Text(
+            "Dusk is a softer dark. OLED is true black and saves battery on OLED screens.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Label("Accent")
+        Swatches(
+            colors = listOf(0xFFA98BFF, 0xFFFF6A47, 0xFFF2A93B, 0xFFB9D84A, 0xFF3DDC97, 0xFFFF5C93, 0xFF4FC3F7),
+            selected = s.accentOverride,
+            allowReset = true,
+            onPick = { c -> set { it.copy(accentOverride = c) } },
+        )
+        if (showMotion) {
+            Label("Motion")
+            Choices(listOf("calm" to "Calm", "lively" to "Lively", "playful" to "Playful"), s.motion) { v -> set { it.copy(motion = v) } }
+            SliderRow("Corner roundness", s.roundness, 0.4f..1.6f, "%.1fx".format(s.roundness)) { v -> set { it.copy(roundness = v) } }
+        }
+    }
 }

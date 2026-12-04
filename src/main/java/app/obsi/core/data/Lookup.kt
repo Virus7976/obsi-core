@@ -130,6 +130,8 @@ data class VocabWord(
     val gone: Boolean = false,
     /** How many times you practised it and knew it. */
     val knewIt: Int = 0,
+    /** Where it is in Review. It travels with the word, so every app and device has one schedule. */
+    val card: ReviewCard? = null,
 ) {
     val key get() = word.lowercase()
     val known get() = status == "mastered"
@@ -171,6 +173,15 @@ class Vocabulary private constructor(context: Context) : JsonFileStore<List<Voca
         val w = get(word) ?: return
         if (w.status != status) put(w.copy(status = status))
     }
+
+    /** Saves where the word is in Review. */
+    fun schedule(key: String, card: ReviewCard) {
+        val w = words.value.firstOrNull { it.key == key } ?: return
+        put(w.copy(card = card))
+    }
+
+    /** Puts a word back the way it was. For Undo. */
+    fun restore(w: VocabWord) = put(w)
 
     fun remove(word: String) {
         val now = System.currentTimeMillis()

@@ -34,9 +34,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.withStyle
 import androidx.compose.material3.Button
@@ -78,8 +87,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** What the last swipe did, so Undo can put it back. */
-private class Undo(val index: Int, val id: String, val previous: app.obsi.core.data.ReviewCard?, val what: String)
+/** One answer, so Undo can put it back. */
+private class Undo(val id: String, val previous: app.obsi.core.data.ReviewCard?, val word: VocabWord? = null)
 
 /** One highlight to review, with what the card shows about where it came from. */
 class ReviewEntry(
@@ -92,8 +101,16 @@ class ReviewEntry(
     val place: String,
     /** Set when the highlight is from another Obsi app. Keep and Drop then go back to that app. */
     val from: SharedHighlight? = null,
+    /** Set when the card is a saved word, not a highlight. */
+    val word: VocabWord? = null,
 ) {
     companion object {
+        /** A saved word, as a card. */
+        fun of(w: VocabWord) = ReviewEntry(
+            Highlight(id = VocabReview.id(w), startSec = 0.0, endSec = 0.0, text = w.word, note = w.meaning, createdAt = w.addedAt),
+            w.sourceId, w.source, "", word = w,
+        )
+
         /** Another app's due highlight, as a card. */
         fun of(h: SharedHighlight) = ReviewEntry(
             Highlight(id = h.app.name + ":" + h.key, startSec = 0.0, endSec = 0.0, text = h.text, note = h.note, createdAt = h.created, tags = h.tags),
@@ -102,290 +119,382 @@ class ReviewEntry(
     }
 }
 
+/** Anki's colours for the three piles: new, learning and due. */
+internal val NewBlue = Color(0xFF4F8FE0)
+internal val LearnRed = Color(0xFFE0605A)
+internal val DueGreen = Color(0xFF5DAE62)
+
 /**
- * Review mode, the same in every Obsi app. One old highlight at a time. Swipe right or press Keep to see
- * it again later. Swipe left or press Drop to stop seeing it here. A drop never deletes the highlight.
- * [due] lists what is ready now, oldest first; [changes] is anything that changes when the list does.
+ * Review mode, the same in every Obsi app, built like Anki. The top shows how many new (blue), learning (red)
+ * and due (green) cards are left today. Think of the hidden word, tap Show answer, then tap Again if you
+ * forgot it or Good if you remembered it. Over each button is when the card comes back.
+ * [due] lists every highlight that can be reviewed; the schedule and the daily limits pick what shows.
+ * [changes] is anything that changes when that list does.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ReviewSession(
     onBack: () -> Unit,
     cards: app.obsi.core.data.ReviewCards,
-    batchSize: Int,
+    @Suppress("UNUSED_PARAMETER") batchSize: Int,
     changes: Any?,
     due: () -> List<ReviewEntry>,
     onOpen: (ReviewEntry) -> Unit,
+    /** Changes the note of one of this app's highlights. Null hides Edit note. */
+    onEditNote: ((ReviewEntry, String) -> Unit)? = null,
+    /** Deletes one of this app's highlights. Null hides Delete. */
+    onDelete: ((ReviewEntry) -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-
-    // 0 means no limit.
-    val limit = batchSize.takeIf { it > 0 } ?: Int.MAX_VALUE
     val context = androidx.compose.ui.platform.LocalContext.current
-    // One review for every Obsi app: this app's highlights and the other apps' due ones, oldest first.
-    suspend fun everything(): List<ReviewEntry> {
-        val own = due()
-        val others = SharedReview.fromOthers(context).map { ReviewEntry.of(it) }
-        return (own + others).sortedBy { it.highlight.createdAt }
-    }
     val host = context.applicationContext as ObsiHost
-    val recall by remember { host.settings.state }.collectAsState().let { st -> androidx.compose.runtime.derivedStateOf { st.value.reviewRecall } }
-    var batch by remember { mutableStateOf(due().take(limit)) }
-    var loaded by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(Unit) { batch = everything().take(limit); loaded = true }
-    // With an AI service set up, better words to hide are picked quietly for the cards still to come.
-    androidx.compose.runtime.LaunchedEffect(batch, recall) { if (recall) Cloze.improve(context, batch.map { it.highlight.id to it.highlight.text }) }
-    var last by remember { mutableStateOf<Undo?>(null) }
-    androidx.compose.runtime.LaunchedEffect(last) { if (last != null) { kotlinx.coroutines.delay(6000); last = null } }
-    var at by remember { mutableIntStateOf(0) }
-    /** The card whose hidden word is showing. */
-    var revealedAt by remember { mutableIntStateOf(-1) }
-    var kept by remember { mutableIntStateOf(0) }
-    var dropped by remember { mutableIntStateOf(0) }
-    val offset = remember { Animatable(0f) }
-    val width = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    val settings by remember { host.settings.state }.collectAsState()
+    val recall = settings.reviewRecall
+    val highlightCards by cards.cards.collectAsState()
+    // Saved words come up too. Their schedule is on the word, shared by every app.
+    val vocab = remember { Vocabulary.get(context) }
+    val words by vocab.words.collectAsState()
+    val cardMap = remember(highlightCards, words) { highlightCards + VocabReview.cards(words) }
+    val wordItems = remember(words) { VocabReview.items(words) { ReviewEntry.of(it) } }
+    // Notes changed here, shown at once.
+    var notes by remember { mutableStateOf(emptyMap<String, String>()) }
+    var editing by remember { mutableStateOf<ReviewEntry?>(null) }
+    var deleting by remember { mutableStateOf<ReviewEntry?>(null) }
+    var lookUp by remember { mutableStateOf<VocabWord?>(null) }
 
-    fun decide(keep: Boolean) {
-        val item = batch.getOrNull(at) ?: return
-        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ContextClick)
-        scope.launch {
-            offset.animateTo(if (keep) width else -width)
-            val other = item.from
-            if (other != null) {
-                // Another app keeps this one's schedule. Undo cannot reach it, so none is offered.
-                SharedReview.act(context, other, if (keep) "keep" else "drop")
-                if (keep) kept++ else dropped++
-                last = null
-            } else {
-                val prev = cards.cards.value[item.highlight.id]
-                if (keep) { cards.keep(item.highlight.id); kept++ } else { cards.drop(item.highlight.id); dropped++ }
-                last = Undo(at, item.highlight.id, prev, if (keep) "Kept" else "Dropped")
-            }
-            at++
-            offset.snapTo(0f)
-        }
+    // Every highlight that can be reviewed: this app's, and the other apps' due ones (their app keeps their schedule).
+    var others by remember { mutableStateOf<List<ReviewEntry>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { others = SharedReview.fromOthers(context).map { ReviewEntry.of(it) }; loaded = true }
+    val own = remember(changes) { due() }
+    // Answered here, so a card from another app does not come back in this session.
+    var doneOthers by remember { mutableStateOf(emptySet<String>()) }
+    var extraNew by remember { mutableIntStateOf(0) }
+    var clock by remember { mutableStateOf(System.currentTimeMillis()) }
+    val items = remember(own, others, doneOthers, wordItems) {
+        wordItems + own.map { app.obsi.core.data.ReviewQueue.Item(it.highlight.id, it.highlight.createdAt, it) } +
+            others.filter { it.highlight.id !in doneOthers }.map { app.obsi.core.data.ReviewQueue.Item(it.highlight.id, it.highlight.createdAt, it, external = true) }
+    }
+    val piles = remember(items, cardMap, clock, extraNew, settings.reviewNewPerDay, settings.reviewMaxPerDay) {
+        app.obsi.core.data.ReviewQueue.build(items, cardMap, clock, settings.reviewNewPerDay, settings.reviewMaxPerDay, extraNew)
+    }
+    // The card on screen stays until you answer it, even when the piles change under it.
+    var current by remember { mutableStateOf<Pair<app.obsi.core.data.ReviewQueue.Item<ReviewEntry>, Int>?>(null) }
+    if (current == null) current = piles.next()
+    var revealed by remember { mutableStateOf(false) }
+    val undo = remember { androidx.compose.runtime.mutableStateListOf<Undo>() }
+    var studied by remember { mutableIntStateOf(0) }
+    var menu by remember { mutableStateOf(false) }
+
+    // A learning card that is not due yet: wake up when it is.
+    androidx.compose.runtime.LaunchedEffect(piles.learningLater, current) {
+        val at = piles.learningLater ?: return@LaunchedEffect
+        if (current != null) return@LaunchedEffect
+        kotlinx.coroutines.delay((at - app.obsi.core.data.ReviewQueue.LEARN_AHEAD - System.currentTimeMillis()).coerceAtLeast(1000))
+        clock = System.currentTimeMillis()
+    }
+    // With an AI service set up, better words to hide are picked quietly for the cards to come.
+    androidx.compose.runtime.LaunchedEffect(piles.total, recall) {
+        if (recall) Cloze.improve(context, (piles.learning + piles.due + piles.new).take(20).filter { it.value.word == null }.map { it.value.highlight.id to it.value.highlight.text })
     }
 
-    val item = batch.getOrNull(at)
-    // The next card eases in, so a swipe never ends with a hard cut.
-    val arrive = remember(at) { Animatable(0f) }
-    androidx.compose.runtime.LaunchedEffect(at) { arrive.animateTo(1f, androidx.compose.animation.core.tween(340, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+    fun move() { current = null; revealed = false; clock = System.currentTimeMillis() }
+    fun answer(grade: Int) {
+        val (item, _) = current ?: return
+        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ContextClick)
+        val other = item.value.from
+        if (other != null) {
+            scope.launch { SharedReview.act(context, other, if (grade == app.obsi.core.data.ReviewCards.AGAIN) "again" else "keep") }
+            doneOthers = doneOthers + item.id
+        } else if (item.value.word != null) {
+            val w = vocab.get(item.value.word.word) ?: item.value.word
+            undo += Undo(item.id, null, w)
+            vocab.schedule(w.key, app.obsi.core.data.ReviewCards.answer(cardMap[item.id], item.id, grade, System.currentTimeMillis()))
+        } else {
+            undo += Undo(item.id, cards.cards.value[item.id])
+            cards.answer(item.id, grade)
+        }
+        studied++
+        move()
+    }
+    fun skip(stop: Boolean) {
+        val (item, _) = current ?: return
+        menu = false
+        val other = item.value.from
+        if (other != null) {
+            scope.launch { SharedReview.act(context, other, if (stop) "drop" else "later") }
+            doneOthers = doneOthers + item.id
+        } else if (item.value.word != null) {
+            val w = vocab.get(item.value.word.word) ?: item.value.word
+            undo += Undo(item.id, null, w)
+            // Stop on a word marks it Known.
+            if (stop) vocab.setStatus(w.word, "mastered")
+            else vocab.schedule(w.key, (cardMap[item.id] ?: ReviewCard(item.id)).copy(buriedUntil = app.obsi.core.data.ReviewCards.nextDayStart(System.currentTimeMillis())))
+        } else {
+            undo += Undo(item.id, cards.cards.value[item.id])
+            if (stop) cards.drop(item.id) else cards.bury(item.id)
+        }
+        move()
+    }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        // The top: back, the three counts, undo and the menu.
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-            Text("Review", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            if (batch.isNotEmpty() && at < batch.size) Text(
-                "${at + 1} of ${batch.size}", Modifier.padding(end = 16.dp),
-                style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant,
-            )
-        }
-        if (batch.isNotEmpty()) LinearProgressIndicator(
-            progress = { at.toFloat() / batch.size }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(4.dp),
-        )
-
-        if (item == null) {
-            val more by androidx.compose.runtime.produceState(0, changes, at) { value = everything().size }
-            Box(Modifier.weight(1f).fillMaxWidth()) { if (loaded) Done(
-                kept = kept, dropped = dropped, hadAny = batch.isNotEmpty(),
-                more = more,
-                size = limit,
-                onMore = { scope.launch { batch = everything().take(limit); at = 0; kept = 0; dropped = 0; last = null } },
-                onBack = onBack,
-            ) }
-        } else {
-            val h = item.highlight
-            // The word to hide, fixed when the card shows so it never changes while you think.
-            val gap = remember(at, recall) { if (recall && h.text.isNotBlank()) Cloze.saved(context, h.id, h.text) ?: Cloze.pick(h.text) else null }
-            val revealed = revealedAt == at
-            val tone = item.from?.let { Color(it.color) } ?: HighlightColors.getOrNull(h.color)?.ui?.let { Color(it) } ?: scheme.primary
-            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
-                // A quiet cue behind the card: a check on the left for keep, a cross on the right for drop.
-                // It fades in as you drag and fills in when letting go would count.
-                val pull = (abs(offset.value) / (width * 0.28f)).coerceIn(0f, 1f)
-                val armed = pull >= 1f
-                val keeping = offset.value > 0f
-                androidx.compose.runtime.LaunchedEffect(armed) {
-                    if (armed) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                }
-                if (pull > 0.02f) Box(
-                    Modifier.align(if (keeping) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 14.dp)
-                        .graphicsLayer { alpha = pull; scaleX = 0.6f + 0.4f * pull; scaleY = 0.6f + 0.4f * pull }
-                        .size(52.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(if (armed) (if (keeping) scheme.primary else scheme.onSurfaceVariant) else scheme.surfaceContainerHighest),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        if (keeping) Icons.Rounded.Check else Icons.Rounded.Close, null, Modifier.size(24.dp),
-                        tint = if (armed) (if (keeping) scheme.onPrimary else scheme.surface) else scheme.onSurfaceVariant,
+            val pile = current?.second
+            val counts = androidx.compose.ui.text.buildAnnotatedString {
+                fun n(v: Int, c: Color, on: Boolean) = withStyle(androidx.compose.ui.text.SpanStyle(color = c, textDecoration = if (on) androidx.compose.ui.text.style.TextDecoration.Underline else null, fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.SemiBold else null)) { append(v.toString()) }
+                n(piles.new.size, NewBlue, pile == app.obsi.core.data.ReviewQueue.NEW); append("   ")
+                n(piles.learning.size, LearnRed, pile == app.obsi.core.data.ReviewQueue.LEARN); append("   ")
+                n(piles.due.size, DueGreen, pile == app.obsi.core.data.ReviewQueue.DUE)
+            }
+            if (loaded) Text(counts, Modifier.padding(start = 8.dp).semantics { contentDescription = "${piles.new.size} new, ${piles.learning.size} learning, ${piles.due.size} due" }, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.weight(1f))
+            IconButton(enabled = undo.isNotEmpty(), onClick = {
+                val u = undo.removeAt(undo.lastIndex)
+                if (u.word != null) vocab.restore(u.word) else cards.restore(u.id, u.previous)
+                val back = items.firstOrNull { it.id == u.id }
+                current = back?.let { it to ((if (u.word != null) u.word.card else u.previous)?.kind?.let { k -> if (k == app.obsi.core.data.ReviewCard.NEW) app.obsi.core.data.ReviewQueue.NEW else if (k == app.obsi.core.data.ReviewCard.REVIEW) app.obsi.core.data.ReviewQueue.DUE else app.obsi.core.data.ReviewQueue.LEARN } ?: app.obsi.core.data.ReviewQueue.NEW) }
+                revealed = false
+                studied = (studied - 1).coerceAtLeast(0)
+            }) { Icon(Icons.AutoMirrored.Rounded.Undo, "Undo") }
+            Box {
+                IconButton(enabled = current != null, onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+                androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    val item = current?.first?.value
+                    val isWord = item?.word != null
+                    val mine = item != null && item.from == null && !isWord
+                    if (!isWord) androidx.compose.material3.DropdownMenuItem(
+                        text = { MenuText("Open where it is from", null) },
+                        leadingIcon = { Icon(Icons.Rounded.OpenInNew, null) },
+                        onClick = { menu = false; item?.let { e -> e.from?.let { Links.openIn(context, it.app, it.itemId, it.at) } ?: onOpen(e) } },
+                    )
+                    if (isWord) androidx.compose.material3.DropdownMenuItem(
+                        text = { MenuText("Full meaning", null) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                        onClick = { menu = false; lookUp = item?.word },
+                    )
+                    if (mine && onEditNote != null) androidx.compose.material3.DropdownMenuItem(
+                        text = { MenuText("Edit note", null) },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                        onClick = { menu = false; editing = item },
+                    )
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { MenuText("Skip until tomorrow", "It comes back tomorrow. Its schedule does not change.") },
+                        leadingIcon = { Icon(Icons.Rounded.Schedule, null) },
+                        onClick = { skip(stop = false) },
+                    )
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { if (isWord) MenuText("I know this word", "It moves to Known and stops coming up.") else MenuText("Stop reviewing this one", "It never comes back to Review. The highlight stays.") },
+                        leadingIcon = { Icon(if (isWord) Icons.Rounded.Check else Icons.Rounded.Block, null) },
+                        onClick = { skip(stop = true) },
+                    )
+                    if (isWord) androidx.compose.material3.DropdownMenuItem(
+                        text = { MenuText("Delete word", null) },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+                        onClick = {
+                            menu = false
+                            item?.word?.let { w0 -> val w = vocab.get(w0.word) ?: w0; undo += Undo(item.highlight.id, null, w); vocab.remove(w.word); move() }
+                        },
+                    )
+                    if (mine && onDelete != null) androidx.compose.material3.DropdownMenuItem(
+                        text = { MenuText("Delete highlight", null) },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+                        onClick = { menu = false; deleting = item },
                     )
                 }
-                val quote = h.text.ifBlank { h.note }
-                val long = quote.length > 220
-                val shownQuote = remember(quote, gap, revealed, scheme) {
-                    androidx.compose.ui.text.buildAnnotatedString {
-                        if (gap == null) { append(quote); return@buildAnnotatedString }
-                        append(quote.substring(0, gap.start))
-                        val word = quote.substring(gap.start, gap.end)
-                        if (revealed) withStyle(androidx.compose.ui.text.SpanStyle(color = scheme.primary, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)) { append(word) }
-                        // The blank keeps the word's width, so nothing moves when it shows.
-                        else withStyle(androidx.compose.ui.text.SpanStyle(color = Color.Transparent, background = scheme.primary.copy(alpha = 0.16f))) { append(word) }
-                        append(quote.substring(gap.end))
+            }
+        }
+
+        val cur = current
+        if (cur == null) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (loaded) {
+                    val more = remember(items, cardMap, clock) {
+                        app.obsi.core.data.ReviewQueue.build(items, cardMap, clock, settings.reviewNewPerDay, settings.reviewMaxPerDay, extraNew + 10_000).new.size
                     }
+                    val anyPicked = items.any { it.external || VocabReview.isWord(it.id) || cardMap[it.id]?.let { c -> c.chosen && !c.dropped } == true }
+                    Done(studied, piles.learningLater, more, anyPicked, onMore = { extraNew += 10 }, onBack = onBack)
                 }
-                Surface(
-                    shape = RoundedCornerShape(32.dp), color = scheme.surfaceContainerHigh,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        // Never taller than the space. A long quote scrolls inside, so Open stays in view.
-                        .heightIn(max = maxHeight)
-                        .graphicsLayer {
-                            val e = arrive.value
-                            translationX = offset.value
-                            rotationZ = offset.value / 40f
-                            alpha = (0.35f + 0.65f * e) * (1f - 0.2f * pull)
-                            scaleX = 0.94f + 0.06f * e
-                            scaleY = 0.94f + 0.06f * e
-                        }
-                        .pointerInput(at) {
-                            detectHorizontalDragGestures(
-                                onDragEnd = {
-                                    val x = offset.value
-                                    if (abs(x) > width * 0.28f) decide(x > 0) else scope.launch { offset.animateTo(0f) }
-                                },
-                                onDragCancel = { scope.launch { offset.animateTo(0f) } },
-                                onHorizontalDrag = { change, dx -> change.consume(); scope.launch { offset.snapTo(offset.value + dx) } },
-                            )
-                        },
+            }
+        } else {
+            val item = cur.first.value
+            val h = item.highlight
+            val word = item.word
+            val note = notes[h.id] ?: h.note
+            val gap = remember(h.id, recall) { if (word == null && recall && h.text.isNotBlank()) Cloze.saved(context, h.id, h.text) ?: Cloze.pick(h.text) else null }
+            val tone = item.from?.let { Color(it.color) } ?: HighlightColors.getOrNull(h.color)?.ui?.let { Color(it) } ?: scheme.primary
+            val quote = h.text.ifBlank { note }
+            val long = quote.length > 220
+            val shownQuote = remember(quote, gap, revealed, scheme) {
+                androidx.compose.ui.text.buildAnnotatedString {
+                    if (gap == null) { append(quote); return@buildAnnotatedString }
+                    append(quote.substring(0, gap.start))
+                    val word = quote.substring(gap.start, gap.end)
+                    if (revealed) withStyle(androidx.compose.ui.text.SpanStyle(color = scheme.primary, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)) { append(word) }
+                    // The blank keeps the word's width, so nothing moves when it shows.
+                    else withStyle(androidx.compose.ui.text.SpanStyle(color = Color.Transparent, background = scheme.primary.copy(alpha = 0.18f))) { append(word) }
+                    append(quote.substring(gap.end))
+                }
+            }
+            // The card: tap it to show the answer, like Anki.
+            Surface(
+                onClick = { revealed = true }, enabled = !revealed,
+                shape = RoundedCornerShape(20.dp), color = scheme.surfaceContainerLow,
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(remember(h.id) { androidx.compose.foundation.ScrollState(0) }).padding(horizontal = 24.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {
-                    Column(Modifier.padding(horizontal = 28.dp, vertical = 30.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                    if (word != null) WordFront(word, scheme.primary) else Text(
+                        shownQuote, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontFamily = FontFamily(Font(CoreR.font.newsreader)),
+                            fontSize = if (long) 21.sp else 26.sp, lineHeight = if (long) 31.sp else 37.sp,
+                        ),
+                    )
+                    if (revealed && word != null) {
+                        Spacer(Modifier.height(24.dp))
+                        Box(Modifier.width(48.dp).height(1.dp).background(scheme.outlineVariant))
+                        Spacer(Modifier.height(20.dp))
+                        if (word.meaning.isNotBlank()) Text(word.meaning, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        TextButton(onClick = { lookUp = word }) { Text("Full meaning") }
+                        val from = listOf(word.source, word.app).filter { it.isNotBlank() }.joinToString(" · ")
+                        if (from.isNotBlank()) Text(from, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    } else if (revealed) {
+                        Spacer(Modifier.height(24.dp))
+                        Box(Modifier.width(48.dp).height(1.dp).background(scheme.outlineVariant))
+                        Spacer(Modifier.height(20.dp))
+                        if (h.text.isNotBlank() && note.isNotBlank()) {
+                            Text(note, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            Spacer(Modifier.height(16.dp))
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(tone))
-                            Spacer(Modifier.width(10.dp))
-                            // A highlight from another app says which one.
-                            item.from?.let { o ->
-                                Icon(o.app.icon, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
-                                Spacer(Modifier.width(6.dp))
-                            }
+                            Spacer(Modifier.width(8.dp))
+                            item.from?.let { o -> Icon(o.app.icon, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariant); Spacer(Modifier.width(6.dp)) }
                             Text(
-                                listOfNotNull(item.from?.app?.title, item.itemTitle.takeIf { it.isNotBlank() }).distinct().joinToString(" · "), Modifier.weight(1f),
-                                style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                listOfNotNull(item.itemTitle.takeIf { it.isNotBlank() }, item.place.takeIf { it.isNotBlank() }).joinToString(" · "),
+                                style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             )
-                        }
-                        Column(
-                            Modifier.weight(1f, fill = false).verticalScroll(remember(at) { androidx.compose.foundation.ScrollState(0) }),
-                            verticalArrangement = Arrangement.spacedBy(22.dp),
-                        ) {
-                            Text(
-                                shownQuote,
-                                modifier = if (gap != null && !revealed) Modifier.clickable { revealedAt = at } else Modifier,
-                                style = MaterialTheme.typography.headlineSmall.copy(
-                                    fontFamily = FontFamily(Font(CoreR.font.newsreader)),
-                                    fontSize = if (long) 21.sp else 27.sp, lineHeight = if (long) 31.sp else 39.sp,
-                                ),
-                            )
-                            if (h.text.isNotBlank() && h.note.isNotBlank()) Text(
-                                h.note, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(item.place, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { item.from?.let { Links.openIn(context, it.app, it.itemId, it.at) } ?: onOpen(item) }) {
-                                Text("Open", color = scheme.onSurfaceVariant)
-                                Spacer(Modifier.width(6.dp))
-                                Icon(Icons.Rounded.OpenInNew, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
-                            }
                         }
                     }
                 }
             }
-            if (gap != null && !revealed) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-                Button(onClick = { revealedAt = at }, modifier = Modifier.fillMaxWidth().height(56.dp), shapes = ButtonDefaults.shapes()) {
-                    Icon(Icons.Rounded.Visibility, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Show")
-                }
-            } else Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                androidx.compose.material3.OutlinedButton(
-                    onClick = { decide(false) }, modifier = Modifier.weight(1f).height(56.dp), shape = RoundedCornerShape(50),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, scheme.outline),
-                ) {
-                    Icon(Icons.Rounded.Close, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Drop")
-                }
-                Button(onClick = { decide(true) }, modifier = Modifier.weight(1f).height(56.dp), shapes = ButtonDefaults.shapes()) {
-                    Icon(Icons.Rounded.Check, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Keep")
+            // The bottom: Show answer, then Again and Good with when each brings the card back.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).height(64.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!revealed) {
+                    FilledTonalButton(onClick = { revealed = true }, modifier = Modifier.fillMaxSize(), shape = RoundedCornerShape(16.dp)) {
+                        Text("Show answer", style = MaterialTheme.typography.titleMedium)
+                    }
+                } else {
+                    val now = clock
+                    val c = cardMap[cur.first.id]
+                    val externalCard = item.from != null
+                    AnswerButton("Again", if (externalCard) "" else app.obsi.core.data.ReviewCards.preview(c, cur.first.id, app.obsi.core.data.ReviewCards.AGAIN, now), LearnRed, Modifier.weight(1f)) { answer(app.obsi.core.data.ReviewCards.AGAIN) }
+                    AnswerButton("Good", if (externalCard) "" else app.obsi.core.data.ReviewCards.preview(c, cur.first.id, app.obsi.core.data.ReviewCards.GOOD, now), DueGreen, Modifier.weight(1f)) { answer(app.obsi.core.data.ReviewCards.GOOD) }
                 }
             }
-            TextButton(
-                onClick = {
-                    val other = item.from
-                    if (other != null) { scope.launch { SharedReview.act(context, other, "later") }; last = null }
-                    else { last = Undo(at, h.id, cards.cards.value[h.id], "Skipped"); cards.later(h.id) }
-                    at++
-                },
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-            ) { Text("Not now, ask me tomorrow", color = scheme.onSurfaceVariant) }
         }
+    }
 
-        // One fixed strip at the bottom. The hint sits in it, and Undo takes its place after a swipe.
-        // It never changes height, so nothing above it moves.
-        Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
-            androidx.compose.animation.AnimatedContent(
-                targetState = last,
-                transitionSpec = {
-                    (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240)) +
-                        androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(240), initialScale = 0.9f)) togetherWith
-                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140))
-                },
-                label = "undo",
-            ) { u ->
-                if (u != null) {
-                    Surface(
-                        shape = RoundedCornerShape(50), color = scheme.surfaceContainerHighest,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
-                    ) {
-                        Row(Modifier.padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(u.what, color = scheme.onSurface, style = MaterialTheme.typography.labelLarge)
-                            Spacer(Modifier.width(6.dp))
-                            TextButton(onClick = {
-                                cards.restore(u.id, u.previous)
-                                at = u.index
-                                when (u.what) { "Kept" -> kept = (kept - 1).coerceAtLeast(0); "Dropped" -> dropped = (dropped - 1).coerceAtLeast(0) }
-                                last = null
-                            }) { Text("Undo", color = scheme.primary) }
-                        }
-                    }
-                } else if (item != null) {
-                    val hiding = recall && revealedAt != at && item.highlight.text.isNotBlank() && Cloze.pick(item.highlight.text) != null
-                    Text(
-                        if (hiding) "Think of the missing word, then tap Show" else "Swipe right to keep, left to drop",
-                        style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    )
-                }
-            }
+    editing?.let { e ->
+        var text by remember(e.highlight.id) { mutableStateOf(notes[e.highlight.id] ?: e.highlight.note) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text("Edit note") },
+            text = { androidx.compose.material3.OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 3) },
+            confirmButton = { TextButton(onClick = { onEditNote?.invoke(e, text); notes = notes + (e.highlight.id to text); editing = null }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
+        )
+    }
+    deleting?.let { e ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete highlight?") },
+            text = { Text("It is removed from where it is from too. You cannot undo this.") },
+            confirmButton = { TextButton(onClick = { onDelete?.invoke(e); deleting = null; move() }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        )
+    }
+    lookUp?.let { w ->
+        LookupSheet(w.word, w.context, w.source, w.sourceId, onOpenUrl = { url ->
+            runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }, onDismiss = { lookUp = null })
+    }
+}
+
+/** The front of a word card: the word, and the sentence it was in with the word marked. */
+@Composable
+private fun WordFront(w: VocabWord, mark: Color) {
+    Text(
+        w.word, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily(Font(CoreR.font.newsreader)), fontSize = 34.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+    )
+    if (w.context.isNotBlank()) {
+        Spacer(Modifier.height(16.dp))
+        Text(
+            markWord(w.context, w.word, mark), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily(Font(CoreR.font.newsreader)), fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, fontSize = 19.sp, lineHeight = 28.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun MenuText(title: String, detail: String?) {
+    Column(Modifier.padding(vertical = 4.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Anki's answer button: when it comes back on top, the answer under it, in the answer's colour. */
+@Composable
+private fun AnswerButton(label: String, wait: String, tone: Color, modifier: Modifier, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = tone.copy(alpha = 0.14f), modifier = modifier.fillMaxHeight()) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            if (wait.isNotBlank()) Text(wait, style = MaterialTheme.typography.labelMedium, color = tone)
+            Text(label, style = MaterialTheme.typography.titleMedium, color = tone)
         }
     }
 }
 
 @Composable
-private fun Done(kept: Int, dropped: Int, hadAny: Boolean, more: Int, size: Int, onMore: () -> Unit, onBack: () -> Unit) {
+private fun Done(studied: Int, learningLater: Long?, moreNew: Int, anyPicked: Boolean, onMore: () -> Unit, onBack: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Text(if (hadAny) "That is all for now" else "Nothing to review yet", style = MaterialTheme.typography.headlineSmall)
+        if (!anyPicked) {
+            Text("Nothing to memorize yet", style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Tap a highlight, then tap Memorize. Words you save come here too.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Spacer(Modifier.height(24.dp))
+            TextButton(onClick = onBack) { Text("Done") }
+            return@Column
+        }
+        Text("Done for now", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
+        val mins = learningLater?.let { ((it - System.currentTimeMillis()) / 60_000).coerceAtLeast(1) }
         Text(
-            when {
-                !hadAny -> "A highlight shows up here a day after you make it, then again after 3, 7, 16 and more days."
-                kept + dropped == 0 -> "Skipped ones come back tomorrow."
-                else -> "You kept $kept and dropped $dropped."
-            },
+            listOfNotNull(
+                if (studied > 0) "You studied $studied ${if (studied == 1) "card" else "cards"}." else null,
+                if (mins != null && mins < 24 * 60) "Cards you are learning come back in about ${if (mins < 60) "$mins min" else "${mins / 60} h"}." else null,
+                "New cards and reviews come back tomorrow.",
+            ).joinToString(" "),
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         Spacer(Modifier.height(24.dp))
-        if (more > 0) Button(onClick = onMore, shapes = ButtonDefaults.shapes()) { Text("Review ${if (size == Int.MAX_VALUE) "all $more" else minOf(more, size).toString() + " more"}") }
+        if (moreNew > 0) FilledTonalButton(onClick = onMore) { Text("Study ${minOf(moreNew, 10)} more new") }
         TextButton(onClick = onBack) { Text("Done") }
     }
 }
