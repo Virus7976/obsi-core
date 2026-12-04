@@ -154,14 +154,26 @@ fun ReadingBar(
     }
 }
 
-/** The headings in a pull-up sheet. The one you are in ([here]) is marked, and a tap jumps to a heading. */
+/**
+ * The headings in a pull-up sheet. The one on the screen ([here]) is marked, and a tap jumps to a heading.
+ * [place] is the heading your reading place is in, marked "Your place". [summary] is one line under the title,
+ * like "42% read · 12 highlights", and [onGoPlace] puts a "Go to your place" button there.
+ * [highlights] is how many highlights each heading has, in the same order as [heads].
+ */
 @Composable
-fun ContentsSheet(heads: List<Heading>, here: Int, onDismiss: () -> Unit, onJump: (Heading) -> Unit) {
+fun ContentsSheet(
+    heads: List<Heading>, here: Int, onDismiss: () -> Unit,
+    place: Int = -1, summary: String = "", highlights: List<Int> = emptyList(), onGoPlace: (() -> Unit)? = null,
+    onJump: (Heading) -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         val list = rememberLazyListState(initialFirstVisibleItemIndex = (here - 2).coerceAtLeast(0))
-        Text("Contents", Modifier.padding(start = 24.dp, bottom = 8.dp), style = MaterialTheme.typography.titleLarge)
+        Text("Contents", Modifier.padding(start = 24.dp, bottom = if (summary.isBlank()) 8.dp else 2.dp), style = MaterialTheme.typography.titleLarge)
+        if (summary.isNotBlank()) Text(summary, Modifier.padding(start = 24.dp, end = 24.dp), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+        if (onGoPlace != null) TextButton(onClick = onGoPlace, modifier = Modifier.padding(start = 12.dp)) { Text("Go to your place") }
+        else if (summary.isNotBlank()) Spacer(Modifier.height(8.dp))
         // The smallest level in this text sits at the left edge, whatever number it has.
         val top = heads.minOfOrNull { it.level } ?: 1
         LazyColumn(state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -176,12 +188,19 @@ fun ContentsSheet(heads: List<Heading>, here: Int, onDismiss: () -> Unit, onJump
                         .padding(start = (12 + (h.level - top).coerceIn(0, 3) * 20).dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        h.text, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        style = if (big) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
-                        color = if (on) scheme.onSecondaryContainer else if (big) scheme.onSurface else scheme.onSurfaceVariant,
-                    )
-                    if (on) Text("Here", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium, color = scheme.onSecondaryContainer)
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            h.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            style = if (big) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
+                            color = if (on) scheme.onSecondaryContainer else if (big) scheme.onSurface else scheme.onSurfaceVariant,
+                        )
+                        val n = highlights.getOrElse(i) { 0 }
+                        if (n > 0) Text(if (n == 1) "1 highlight" else "$n highlights", style = MaterialTheme.typography.bodySmall,
+                            color = if (on) scheme.onSecondaryContainer else scheme.onSurfaceVariant)
+                    }
+                    val tag = when { i == place -> "Your place"; on -> "Here"; else -> null }
+                    if (tag != null) Text(tag, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium,
+                        color = if (i == place) scheme.primary else scheme.onSecondaryContainer)
                 }
             }
         }

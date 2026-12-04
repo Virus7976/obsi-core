@@ -425,6 +425,9 @@ fun MarksSheet(
     place: (Highlight) -> String = { "" },
     /** The auto bookmark: where you were really reading. Shown first. */
     autoMark: Bookmark? = null,
+    /** Your reading place before each big move, newest first. Tapping one goes there and makes it your place. */
+    earlier: List<Bookmark> = emptyList(),
+    onUseEarlier: (Bookmark) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     var notes by remember { mutableStateOf(startOnNotes) }
@@ -472,6 +475,21 @@ fun MarksSheet(
                         Column(Modifier.weight(1f)) {
                             Text("Where you were reading", style = MaterialTheme.typography.titleSmall, color = scheme.primary)
                             Text(autoMark.label.ifBlank { "A place" }, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                if (earlier.isNotEmpty() && tokens.isEmpty()) {
+                    item("earlierhead") {
+                        Text("Earlier places", Modifier.padding(start = 8.dp, top = 12.dp, bottom = 2.dp), style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+                    }
+                    items(earlier, key = { "e" + it.id }) { e ->
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onUseEarlier(e) }.padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.History, null, tint = scheme.onSurfaceVariant)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(e.label.ifBlank { "A place" }, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                                Text(if (System.currentTimeMillis() - e.createdAt < 60_000) "Just now" else android.text.format.DateUtils.getRelativeTimeSpanString(e.createdAt).toString(), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
