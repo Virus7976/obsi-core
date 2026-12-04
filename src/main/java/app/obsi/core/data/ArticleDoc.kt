@@ -200,8 +200,18 @@ object ArticleDoc {
                             m.childNodes().forEach { inline(it) }
                             if (sb.length > m0) {
                                 styles += Styled(m0 until sb.length, "cmeta")
-                                val name = m.selectFirst("b")?.text().orEmpty()
-                                if (name.isNotEmpty()) styles += Styled(m0 until (m0 + name.length).coerceAtMost(sb.length), "cauthor", level = n.attr("hue").toIntOrNull() ?: 0)
+                                // Each name in its own colour: who wrote it, and who it answers.
+                                val hues = listOf(n.attr("hue"), n.attr("phue")).map { it.toIntOrNull() ?: 0 }
+                                val metaText = sb.substring(m0)
+                                var from = 0
+                                m.select("b").forEachIndexed { i, b ->
+                                    val name = b.text()
+                                    val at = if (name.isEmpty()) -1 else metaText.indexOf(name, from)
+                                    if (at >= 0) {
+                                        styles += Styled(m0 + at until m0 + at + name.length, "cauthor", level = hues.getOrElse(i) { 0 })
+                                        from = at + name.length
+                                    }
+                                }
                             }
                             endBlock()
                             // The comment sits right under its author line: one line break, not a paragraph gap.
@@ -209,7 +219,11 @@ object ArticleDoc {
                         }
                         n.selectFirst("cbody")?.let { block(it, depth) }
                         endBlock()
-                        if (sb.length - 2 > c0) styles += Styled(c0 until sb.length - 2, "thread", level = depth)
+                        if (sb.length - 2 > c0) {
+                            styles += Styled(c0 until sb.length - 2, "thread", level = depth)
+                            // A new top comment starts a new conversation: a line above it sets it apart.
+                            if (depth == 0 && n.previousElementSibling()?.tagName() == "comment") styles += Styled(c0 until c0 + 1, "threadtop")
+                        }
                     }
                     "img" -> image(n.attr("src"))
                     "figure" -> {

@@ -1557,6 +1557,7 @@ private object ArticleSpans {
                 "cmeta" -> { set(RelativeSizeSpan(0.8f), a, b); set(ForegroundColorSpan(s.mutedColor), a, b) }
                 "cauthor" -> { set(StyleSpan(Typeface.BOLD), a, b); set(ForegroundColorSpan(AuthorHues[st.level.mod(AuthorHues.size)]), a, b) }
                 "thread" -> set(ThreadLines(st.level, s.mutedColor, density), a, b)
+                "threadtop" -> set(ThreadTop(s.mutedColor, density), a, b)
                 "bullet" -> set(ForegroundColorSpan(s.mutedColor), a, b)
                 "caption" -> { set(RelativeSizeSpan(0.82f), a, b); set(ForegroundColorSpan(s.mutedColor), a, b) }
                 "rule" -> { set(ForegroundColorSpan(s.mutedColor), a, b); set(android.text.style.AlignmentSpan.Standard(android.text.Layout.Alignment.ALIGN_CENTER), a, b) }
@@ -1586,22 +1587,51 @@ private val AuthorHues = intArrayOf(
     0xFFB79AE0.toInt(), 0xFF6CC4C0.toInt(), 0xFFE08FB4.toInt(), 0xFFA9B76A.toInt(),
 )
 
-/** A reply sits in from its parent. A thin line for each level shows which comment it answers. */
-private class ThreadLines(level: Int, private val color: Int, private val density: Float) : android.text.style.LeadingMarginSpan {
+/** One colour per reply level, like most Reddit apps, so a level can be followed down the screen. */
+private val LevelHues = intArrayOf(
+    0xFF7FB2E5.toInt(), 0xFF8CC79A.toInt(), 0xFFD7A65E.toInt(), 0xFFE0896A.toInt(),
+    0xFFB79AE0.toInt(), 0xFF6CC4C0.toInt(),
+)
+
+/**
+ * A reply sits in from its parent. Each level has a line in its own colour. The line of the comment's
+ * own level is strong, so it is clear which column the reply hangs from; the lines of the levels above
+ * are faint, so the eye can still follow them past it.
+ */
+private class ThreadLines(level: Int, private val muted: Int, private val density: Float) : android.text.style.LeadingMarginSpan {
     // Past six levels the text would get too narrow to read, so the indent stops there.
     private val depth = level.coerceIn(0, 6)
-    private val step get() = (16 * density).toInt()
+    private val step get() = (14 * density).toInt()
     override fun getLeadingMargin(first: Boolean) = depth * step
     override fun drawLeadingMargin(c: Canvas, p: Paint, x: Int, dir: Int, top: Int, baseline: Int, bottom: Int, text: CharSequence, start: Int, end: Int, first: Boolean, layout: android.text.Layout) {
         if (depth <= 0) return
         val old = p.color
         val oldStyle = p.style
         p.style = Paint.Style.FILL
-        p.color = (color and 0x00FFFFFF) or (0x55 shl 24)
         for (d in 0 until depth) {
+            val own = d == depth - 1
+            val hue = blend(LevelHues[d % LevelHues.size], muted, if (own) 0.15f else 0.55f)
+            p.color = (hue and 0x00FFFFFF) or ((if (own) 0xE6 else 0x66) shl 24)
             val lx = x + d * step + 3 * density
-            c.drawRect(lx, top.toFloat(), lx + 1.5f * density, bottom.toFloat(), p)
+            c.drawRect(lx, top.toFloat(), lx + (if (own) 2.5f else 1.5f) * density, bottom.toFloat(), p)
         }
+        p.color = old
+        p.style = oldStyle
+    }
+}
+
+/** A thin rule above a new top comment, so each conversation stands apart. */
+private class ThreadTop(private val muted: Int, private val density: Float) : android.text.style.LeadingMarginSpan {
+    override fun getLeadingMargin(first: Boolean) = 0
+    override fun drawLeadingMargin(c: Canvas, p: Paint, x: Int, dir: Int, top: Int, baseline: Int, bottom: Int, text: CharSequence, start: Int, end: Int, first: Boolean, layout: android.text.Layout) {
+        val sp = text as? android.text.Spanned ?: return
+        if (start > sp.getSpanStart(this) || !first) return
+        val old = p.color
+        val oldStyle = p.style
+        p.style = Paint.Style.FILL
+        p.color = (muted and 0x00FFFFFF) or (0x40 shl 24)
+        val y = top + 2 * density
+        c.drawRect(x.toFloat(), y, layout.width.toFloat(), y + 1 * density, p)
         p.color = old
         p.style = oldStyle
     }
