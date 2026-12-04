@@ -9,6 +9,43 @@ data class HighlightRun(val id: String, val words: IntRange, val color: Int, val
 object Highlights {
     private const val EPS = 0.05
 
+    /**
+     * The words just before and just after a highlight in [doc], about [chars] each way, cut at a
+     * sentence or a paragraph so they read well. Null when the highlight is not found in the text.
+     */
+    fun around(doc: TranscriptDoc, h: Highlight, chars: Int = 350): Pair<String, String>? {
+        val text = doc.text
+        var s = -1; var e = -1
+        if (h.w0 >= 0 && h.w1 < doc.words.size && h.w0 <= h.w1) { s = doc.words[h.w0].charStart; e = doc.words[h.w1].charEnd }
+        if (s < 0 && h.text.isNotBlank()) {
+            val probe = h.text.trim().replace(Regex("\\s+"), " ").take(60)
+            val at = text.replace('\n', ' ').indexOf(probe)
+            if (at >= 0) { s = at; e = (at + h.text.trim().length).coerceAtMost(text.length) }
+        }
+        if (s < 0 || e <= s) return null
+        return aroundText(text, s, e, chars)
+    }
+
+    /** [around] for plain text: what comes before [start] and after [end]. */
+    fun aroundText(text: String, start: Int, end: Int, chars: Int = 350): Pair<String, String> {
+        // A sentence ends at a line break, or at . ? ! with a space after it ("e.g., " is not an end).
+        fun endsAt(i: Int) = text[i] == '\n' || (text[i] in ".?!" && (i + 1 >= text.length || text[i + 1].isWhitespace()))
+        // Before: back [chars], then forward to the start of a sentence.
+        var b = (start - chars).coerceAtLeast(0)
+        if (b > 0) {
+            val cut = (b until start).firstOrNull { endsAt(it) }
+            if (cut != null) b = cut + 1
+        }
+        // After: forward [chars], then back to the end of a sentence.
+        var a = (end + chars).coerceAtMost(text.length)
+        if (a < text.length) {
+            val cut = (a - 1 downTo end).firstOrNull { endsAt(it) }
+            if (cut != null) a = cut + 1
+        }
+        fun tidy(s: String) = s.replace(Regex("[ \\t]+"), " ").replace(Regex("\\n{3,}"), "\n\n").trim()
+        return tidy(text.substring(b, start)) to tidy(text.substring(end, a))
+    }
+
     /** Earlier first. At the same start the longer one comes first, so one inside another is later and wins. */
     private val order = compareBy<Highlight>({ it.startSec }, { -it.endSec })
 

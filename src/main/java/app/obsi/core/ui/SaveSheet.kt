@@ -367,18 +367,24 @@ fun SavePanel(
 
             // ---- the things you fill in
             note.properties.filter { it.property.id in askIds }.forEach { p ->
-                TypedField(p.property.name, p.type, p.value, { setValue(p, it) }, vars, key, insert = { f -> vars[f.key].orEmpty() })
+                Column {
+                    TypedField(p.property.name, p.type, p.value, { setValue(p, it) }, vars, key, insert = { f -> vars[f.key].orEmpty() })
+                    if (canFillIn(p.property.name, p.type)) FillInRow(p.property.name, p.value, vars, { setValue(p, it) })
+                }
             }
             mine.forEach { p ->
-                OutlinedTextField(
-                    value = p.value,
-                    onValueChange = { overrides[p.property.id] = it },
-                    label = { Text(p.property.name) },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = if (p.property.name.contains("idea", true)) 3 else 1,
-                    maxLines = 8,
-                    shape = MaterialTheme.shapes.large,
-                )
+                Column {
+                    OutlinedTextField(
+                        value = p.value,
+                        onValueChange = { overrides[p.property.id] = it },
+                        label = { Text(p.property.name) },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = if (p.property.name.contains("idea", true)) 3 else 1,
+                        maxLines = 8,
+                        shape = MaterialTheme.shapes.large,
+                    )
+                    if (canFillIn(p.property.name, p.type)) FillInRow(p.property.name, p.value, vars, { overrides[p.property.id] = it })
+                }
             }
 
             if (tagsProp != null && tagsProp.property.id !in askIds) {

@@ -266,6 +266,32 @@ fun AiPanel() {
                 else "When you add a quote, a few tags appear once you finish your note. They read the quote and your note. Your own tags come first.",
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
             )
+
+            // ---- fields you fill when you save, like "Big Idea"
+            Label("Fields you fill in")
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(scheme.surfaceContainerHigh).padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf("auto" to "By themselves", "ask" to "When I tap").forEach { (id, label) ->
+                    val on = c.fillIns == id
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (on) scheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { store.update { it.copy(fillIns = id) } }.padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal),
+                            color = if (on) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Text(
+                if (c.fillIns == "ask") "A Write it for me button sits under each field you fill in when you save, like Big Idea. Nothing is sent until you tap it."
+                else "When you save, an empty field like Big Idea is written for you from your highlights. You can change it before you save.",
+                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+            )
         }
 
         // ---- transcripts: only the app that makes them (ObsiTube gets YouTube's own)

@@ -541,7 +541,10 @@ fun AskPanel(
         ) {
             SheetHeader("Before it saves", onBack = onBack)
             fields.forEach { p ->
-                TypedField(p.property.name, p.type, p.value, { onValue(p, it) }, vars, vault, insert = { f -> vars[f.key].orEmpty() })
+                Column {
+                    TypedField(p.property.name, p.type, p.value, { onValue(p, it) }, vars, vault, insert = { f -> vars[f.key].orEmpty() })
+                    if (canFillIn(p.property.name, p.type)) FillInRow(p.property.name, p.value, vars, { onValue(p, it) })
+                }
             }
         }
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 8.dp) {

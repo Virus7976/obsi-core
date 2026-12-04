@@ -111,6 +111,8 @@ fun HighlightsLibrary(
     emptyHint: String,
     /** Shows an Export button that saves or sends the highlights as a file. */
     canExport: Boolean = false,
+    /** The words just before and after a highlight, for its Context button. Null: no button. */
+    context: (suspend (HighlightSource, Highlight) -> Pair<String, String>?)? = null,
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -287,10 +289,10 @@ fun HighlightsLibrary(
                         }
                     }
                     items(g, key = { "h" + it.h.id }) { e ->
-                        HighlightCard(e, tokens, showSource = false, placeText = place(e.video, e.h), onOpen = { openAt(e) }, onCopy = { copy(e, it) }, onDelete = { delete(e) })
+                        HighlightCard(e, tokens, showSource = false, placeText = place(e.video, e.h), onOpen = { openAt(e) }, onCopy = { copy(e, it) }, onDelete = { delete(e) }, context = context?.let { f -> suspend { f(e.video, e.h) } })
                     }
                 } else items(flat, key = { "h" + it.h.id }) { e ->
-                    HighlightCard(e, tokens, showSource = !oneVideo, placeText = place(e.video, e.h), onOpen = { openAt(e) }, onCopy = { copy(e, it) }, onDelete = { delete(e) })
+                    HighlightCard(e, tokens, showSource = !oneVideo, placeText = place(e.video, e.h), onOpen = { openAt(e) }, onCopy = { copy(e, it) }, onDelete = { delete(e) }, context = context?.let { f -> suspend { f(e.video, e.h) } })
                 }
                 otherHighlights(othersShown)
             }
@@ -308,8 +310,14 @@ private fun HighlightCard(
     onOpen: () -> Unit,
     onCopy: (asQuote: Boolean) -> Unit,
     onDelete: () -> Unit,
+    context: (suspend () -> Pair<String, String>?)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
+    // The words around it, read when Context is tapped. Shown faint above and below the highlight.
+    var around by remember(e.h.id) { mutableStateOf<Pair<String, String>?>(null) }
+    var aroundOpen by remember(e.h.id) { mutableStateOf(false) }
+    var aroundMissing by remember(e.h.id) { mutableStateOf(false) }
+    val cardScope = rememberCoroutineScope()
     val tone = HighlightColors.getOrNull(e.h.color)?.ui?.let { Color(it) } ?: scheme.primary
     var expanded by remember(e.h.id) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -321,14 +329,36 @@ private fun HighlightCard(
         Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(5.dp).fillMaxHeight().background(tone))
             Column(Modifier.weight(1f).padding(start = 16.dp, top = 14.dp, end = 4.dp, bottom = 6.dp)) {
+                val faint = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily(Font(CoreR.font.newsreader)), fontSize = 16.sp, lineHeight = 23.sp)
+                if (aroundOpen) around?.first?.takeIf { it.isNotBlank() }?.let { b ->
+                    Text(b, style = faint, color = scheme.onSurfaceVariant.copy(alpha = 0.75f), modifier = Modifier.padding(end = 12.dp, bottom = 6.dp))
+                }
                 if (e.h.text.isNotBlank()) Text(
                     found(e.h.text, tokens, scheme.primary),
                     style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily(Font(CoreR.font.newsreader)), fontSize = 18.sp, lineHeight = 26.sp),
                     maxLines = if (expanded) Int.MAX_VALUE else 6, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(end = 12.dp),
                 )
-                if (long) TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(0.dp), modifier = Modifier.height(32.dp)) {
-                    Text(if (expanded) "Show less" else "Show more", style = MaterialTheme.typography.labelMedium)
+                if (aroundOpen) around?.second?.takeIf { it.isNotBlank() }?.let { a ->
+                    Text(a, style = faint, color = scheme.onSurfaceVariant.copy(alpha = 0.75f), modifier = Modifier.padding(end = 12.dp, top = 6.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (long) TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(0.dp), modifier = Modifier.height(32.dp)) {
+                        Text(if (expanded) "Show less" else "Show more", style = MaterialTheme.typography.labelMedium)
+                    }
+                    if (context != null && e.h.text.isNotBlank() && !aroundMissing) TextButton(
+                        onClick = {
+                            if (aroundOpen) aroundOpen = false
+                            else if (around != null) aroundOpen = true
+                            else cardScope.launch {
+                                val got = runCatching { context() }.getOrNull()
+                                if (got == null) aroundMissing = true else { around = got; aroundOpen = true; expanded = true }
+                            }
+                        },
+                        contentPadding = PaddingValues(0.dp), modifier = Modifier.height(32.dp),
+                    ) {
+                        Text(if (aroundOpen) "Hide context" else "Context", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
                 if (e.h.note.isNotBlank()) Text(
                     found(e.h.note, tokens, scheme.primary),

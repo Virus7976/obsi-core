@@ -2,6 +2,42 @@ package app.obsi.core.data
 
 /** Transcripts for every Obsi app: reading subtitle files (.srt, .vtt), and turning cues into lines you read. */
 object Transcripts {
+    /**
+     * Puts [text] in place of words [first]..[last], counted as [TranscriptDoc] counts them (every
+     * word of every cue, in order). The new words go where the first old word was, at its time.
+     * Returns the new cues and how many words more (or fewer) the transcript now has.
+     */
+    fun replaceWords(cues: List<Cue>, first: Int, last: Int, text: String): Pair<List<Cue>, Int> {
+        val spaces = Regex("\\s+")
+        val fresh = text.trim().split(spaces).filter { it.isNotEmpty() }
+        if (first < 0 || last < first) return cues to 0
+        var n = 0
+        var placed = false
+        var removed = 0
+        val out = cues.map { c ->
+            val tokens = c.text.split(spaces).filter { it.isNotEmpty() }
+            val from = n
+            n += tokens.size
+            if (tokens.isEmpty() || n <= first || from > last) return@map c
+            val offs = c.offs?.takeIf { it.size == tokens.size }
+            val keepTokens = ArrayList<String>()
+            val keepOffs = ArrayList<Double>()
+            tokens.forEachIndexed { i, tk ->
+                val at = from + i
+                if (at in first..last) {
+                    removed++
+                    if (!placed) {
+                        placed = true
+                        val t0 = offs?.get(i) ?: 0.0
+                        fresh.forEachIndexed { j, f -> keepTokens += f; keepOffs += t0 + j * 0.05 }
+                    }
+                } else { keepTokens += tk; keepOffs += offs?.get(i) ?: 0.0 }
+            }
+            c.copy(text = keepTokens.joinToString(" "), offs = if (offs != null) keepOffs else null)
+        }
+        return out to (fresh.size - removed)
+    }
+
     /** Chapters from timestamps in a description: must start at 0:00, need 3 or more. */
     fun parseChapters(description: String): List<Chapter> {
         val rx = Regex("""^\s*[\[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*[-–—:|]?\s*(.+?)\s*$""")
