@@ -841,6 +841,9 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** Set to offer Edit on picked words, to fix a wrong word. Gets the first and last word and their text. */
     var onEditWords: ((Int, Int, String) -> Unit)? = null
 
+    /** "Set reading place" in the menu for picked words: makes the first picked word your reading place. */
+    var onSetPlace: ((Int) -> Unit)? = null
+
     /** Called when a word is tapped. Return true to say it was handled, so the view does not seek. */
     var onTapWord: (Int) -> Boolean = { false }
 
@@ -1384,6 +1387,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
             if (onFindText != null) menu.add(Menu.NONE, ID_FIND, 6, "Search")
             if (onTranslate != null) menu.add(Menu.NONE, ID_TRANSLATE, 6, "Translate")
             if (onEditWords != null) menu.add(Menu.NONE, ID_EDIT, 6, "Edit")
+            if (onSetPlace != null) menu.add(Menu.NONE, ID_PLACE, 1, "Set reading place").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
             // A Bible verse in the words opens in Obsi Bible.
             val picked = tv.text.subSequence(tv.selectionStart.coerceAtLeast(0), tv.selectionEnd.coerceAtLeast(0)).toString()
             verse = app.obsi.core.link.VerseRefs.find(picked)
@@ -1421,6 +1425,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 ID_FIND -> range?.let { onFindText?.invoke(d.plainText(it.first, it.last).trim()) }
                 ID_TRANSLATE -> range?.let { onTranslate?.invoke(d.plainText(it.first, it.last).trim()) }
                 ID_EDIT -> range?.let { onEditWords?.invoke(it.first, it.last, d.plainText(it.first, it.last).trim()) }
+                ID_PLACE -> range?.let { onSetPlace?.invoke(it.first) }
                 else -> if (item.itemId >= ID_COLOR && item.itemId < ID_COLOR + HighlightColors.size && range != null) {
                     tv.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
                     onPaint(range.first, range.last, item.itemId - ID_COLOR)
@@ -1506,6 +1511,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         const val ID_FIND = 208
         const val ID_TRANSLATE = 209
         const val ID_EDIT = 210
+        const val ID_PLACE = 211
         const val MATCH = 0x66FFD54F
         const val MATCH_NOW = 0xCCFF9800.toInt()
     }

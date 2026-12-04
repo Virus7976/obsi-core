@@ -42,6 +42,7 @@ class PageListen internal constructor(val engine: ReadAloud) {
     internal var view by mutableStateOf<TranscriptView?>(null)
     internal var paused = false
     internal var para = 0
+    private var page: app.obsi.core.data.TranscriptDoc? = null
 
     /** The controls sheet is open. */
     var showSheet by mutableStateOf(false)
@@ -53,10 +54,27 @@ class PageListen internal constructor(val engine: ReadAloud) {
     var heardWord by mutableIntStateOf(-1)
         internal set
 
+    /**
+     * The word of your reading place, or -1. Listen starts there while the page is still being laid out,
+     * because until then the screen says it is at the top, and the start of a book is never where you were.
+     */
+    var placeWord: () -> Int = { -1 }
+
+    /** The paragraph you are reading: the top of the screen once the page is laid out, else your reading place. */
+    fun paraHere(): Int {
+        val v = view
+        val w = placeWord()
+        // At the very top with a place further in: the page has not gone to your place yet.
+        if (v != null && v.textReady && (w <= 0 || v.firstVisibleWord() > 0)) return v.paraAtTop()
+        val paras = page?.paras ?: return 0
+        if (w <= 0) return 0
+        return paras.indexOfFirst { w <= it.lastWord }.coerceAtLeast(0)
+    }
+
     /** Listen from where you are reading. When it already reads this page, opens the controls. */
     fun listenHere() {
         val ld = doc ?: return
-        val here = view?.paraAtTop() ?: 0
+        val here = paraHere()
         when {
             // Paused, and you read on since: start where you are now, not where the voice stopped.
             hearing && paused && kotlin.math.abs(here - para) > 1 -> { followAgain(); engine.play(ld, here) }
@@ -77,6 +95,7 @@ class PageListen internal constructor(val engine: ReadAloud) {
     /** Hooks the page up: scrolling away, and Listen in the menu that shows when words are picked. */
     fun attach(tv: TranscriptView, page: app.obsi.core.data.TranscriptDoc) {
         view = tv
+        this.page = page
         tv.onAway = { away = it }
         tv.onListenFrom = { at ->
             val pi = page.paras.indexOfLast { it.charStart <= at }
@@ -131,6 +150,6 @@ fun PageListenPlayer(listen: PageListen, modifier: Modifier = Modifier, showBar:
         onSync = if (listen.canSync) ({ listen.sync() }) else null,
     )
     if (listen.showSheet) ListenSheet(
-        listen.engine, listen.doc, fromPara = { listen.view?.paraAtTop() ?: 0 }, onDismiss = { listen.showSheet = false },
+        listen.engine, listen.doc, fromPara = { listen.paraHere() }, onDismiss = { listen.showSheet = false },
     )
 }
