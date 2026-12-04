@@ -32,10 +32,19 @@ object Cloze {
     )
 
     /** The part to hide, or null when the text is too short to make a card of. */
+    private val months = setOf(
+        "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
+        "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+    )
+
     fun pick(text: String): Gap? {
         // A comma or dot between digits stays in the word: "10,000", "3.5".
         val words = Regex("""[\p{L}\p{N}](?:[\p{L}\p{N}'’-]|(?<=\d)[.,](?=\d))*""").findAll(text).toList()
         if (words.size < 5) return null
+        // A bare date or list of numbers, like "(16 October 1854 – 30 November 1900)", has nothing to think
+        // about: hiding a part of it is a guess, not a memory. It needs at least three real words around it.
+        val real = words.count { m -> val w = m.value.lowercase(); w.none { it.isDigit() } && w !in stop && w !in months && w.length >= 3 }
+        if (real < 3) return null
         data class Cand(val s: Int, val e: Int, val score: Double)
         val cands = ArrayList<Cand>()
         words.forEachIndexed { i, m ->

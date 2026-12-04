@@ -96,7 +96,9 @@ class SharedHighlightsProvider : ContentProvider() {
         if (uri.lastPathSegment == "vocab") return context?.let { SharedVocab.cursor(it) }
         if (uri.lastPathSegment == "activity") return context?.let { app.obsi.core.data.SharedActivity.cursor(it) }
         if (uri.lastPathSegment == "search") return SharedSearch.cursor(selectionArgs?.firstOrNull().orEmpty())
-        if (uri.lastPathSegment == "due")return SharedHighlights.cursor(runCatching { SharedReview.due?.invoke() }.getOrNull().orEmpty())
+        // "picked": only the highlights you picked to memorize. Older versions of the apps do not answer it,
+        // so their unpicked highlights never reach Review. "due" stays for those older versions.
+        if (uri.lastPathSegment == "due" || uri.lastPathSegment == "picked") return SharedHighlights.cursor(runCatching { SharedReview.due?.invoke() }.getOrNull().orEmpty())
         if (uri.lastPathSegment != "highlights") return null
         val rows = runCatching { SharedHighlights.source?.invoke() }.getOrNull().orEmpty()
         return SharedHighlights.cursor(rows)

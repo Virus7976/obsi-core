@@ -21,9 +21,9 @@ object SharedReview {
     @Volatile
     var act: ((key: String, action: String) -> Unit)? = null
 
-    /** The other apps' due highlights. */
+    /** The other apps' highlights you picked to memorize. An app too old to know about picking sends none. */
     suspend fun fromOthers(context: Context): List<SharedHighlight> = withContext(Dispatchers.IO) {
-        Brand.others.filter { it.installed(context) }.flatMap { SharedHighlights.read(context, it, "due") }
+        Brand.others.filter { it.installed(context) }.flatMap { SharedHighlights.read(context, it, "picked") }
     }
 
     /** This app's own due highlights. */

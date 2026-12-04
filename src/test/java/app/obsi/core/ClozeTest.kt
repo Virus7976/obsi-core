@@ -20,6 +20,11 @@ class ClozeTest {
         if (h != null) assert(h.lowercase() !in setOf("there", "something", "about", "would", "really", "want", "know")) { h }
     }
 
+    @Test fun aBareDateGetsNoBlank() {
+        assertNull(Cloze.pick("(16 October 1854 – 30 November 1900)"))
+        assertNotNull(Cloze.pick("Oscar Wilde was born in Dublin on 16 October 1854."))
+    }
+
     @Test fun tooShortGetsNoBlank() {
         assertNull(Cloze.pick("Be kind."))
     }
