@@ -651,6 +651,10 @@ fun SettingsScreen(
                             }
                         }
                     }
+    if (!isTube) ListRow(
+                        "Keep clipped notes up to date", "New highlights and notes go into the note a few seconds later.",
+                        onClick = { set { it.copy(keepNotesUpdated = !it.keepNotesUpdated) } },
+                    ) { Switch(checked = s.keepNotesUpdated, onCheckedChange = { v -> set { it.copy(keepNotesUpdated = v) } }) }
     if (isTube) ListRow(
                         "Save by itself when a video ends", "Only if it has highlights. A new note asks for your details first.",
                         onClick = { set { it.copy(autoClip = !it.autoClip) } },

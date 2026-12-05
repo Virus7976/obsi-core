@@ -207,6 +207,8 @@ data class AppSettings(
     val autoPlay: Boolean = true,
     /** Save a video's highlights to Obsidian by itself when it ends. */
     val autoClip: Boolean = false,
+    /** A clipped book or article puts new highlights and notes into its note by itself, a few seconds later. */
+    val keepNotesUpdated: Boolean = true,
     /** A daily nudge with one old highlight. */
     val reviewReminder: Boolean = false,
     val reviewHour: Int = 9,
