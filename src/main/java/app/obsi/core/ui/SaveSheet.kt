@@ -151,7 +151,12 @@ fun SavePanel(
         val key = settings.linkedVault(vault)
         androidx.compose.runtime.LaunchedEffect(key) { key?.let { app.vaults.refresh(it) } }
         val index = key?.let { indexes[it] }
-        val existing: NoteRef? = remember(index, item.sourceUrl) { index?.noteForSource(item.sourceUrl) }
+        val existing: NoteRef? = remember(index, item.sourceUrl, item.notePath) {
+            // First the note it was saved to before: a book has no link to find it by.
+            val saved = item.notePath.takeIf { it.isNotBlank() && (item.noteVault.isBlank() || settings.linkedVault(item.noteVault) == key) }
+                ?.let { p -> index?.noteAt(p) }
+            saved ?: item.sourceUrl.takeIf { it.isNotBlank() }?.let { index?.noteForSource(it) }
+        }
 
         // The date_subject_description_v# name, when it is switched on in Settings > Obsidian.
         val schema = settings.nameSchema

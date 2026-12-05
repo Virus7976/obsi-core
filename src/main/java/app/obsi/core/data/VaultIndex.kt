@@ -89,6 +89,13 @@ data class VaultIndex(
             m
         }
 
+    /** The note at [path], written with or without ".md" (a saved note's path leaves it off). */
+    fun noteAt(path: String): NoteRef? {
+        val p = path.trim('/').removeSuffix(".md")
+        if (p.isBlank()) return null
+        return notes.firstOrNull { it.path.removeSuffix(".md") == p }
+    }
+
     fun noteForSource(url: String): NoteRef? =
         notes.firstOrNull { it.source.isNotBlank() && sameVideo(it.source, url) }
 

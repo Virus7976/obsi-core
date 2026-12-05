@@ -23,6 +23,9 @@ interface SaveSubject {
     val sourceUrl: String
     /** What you filled in the last time you saved this one. */
     val lastClip: ClipMemo?
+    /** The note this one was saved to before, so a book with no link still finds its note. Blank when never saved. */
+    val notePath: String get() = ""
+    val noteVault: String get() = ""
 
     fun build(
         template: ClipTemplate, settings: AppSettings, overrides: Map<String, String> = emptyMap(),
