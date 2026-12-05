@@ -410,16 +410,32 @@ class ReadAloud private constructor(private val app: Context) {
         start(d, fromPara, voice, play = true)
     }
 
-    private fun start(d: ListenDoc, fromPara: Int, voice: SpeakerVoice, play: Boolean, fromChar: Int = 0, announce: Boolean = false) {
-        val body = splitAt(cut(d), fromPara, fromChar)
+    private fun start(d: ListenDoc, fromPara: Int, picked: SpeakerVoice, play: Boolean, fromChar: Int = 0, announce: Boolean = false) {
+        val whole = cut(d)
+        // Saved audio comes first: when this one was saved in another voice and the picked online voice
+        // has nothing on the phone here, read with the saved voice and need no internet.
+        val voice = run {
+            if (!picked.online) return@run picked
+            val first = whole.firstOrNull { it.para >= fromPara } ?: return@run picked
+            if (hasAudio(d.id, first.text, picked)) return@run picked
+            val savedId = _keeps.value[d.id]?.voiceId?.ifBlank { null } ?: keepVoice(d.locale, d.id)?.id
+            _voices.value.firstOrNull { it.id == savedId && it.id != picked.id }?.takeIf { hasAudio(d.id, first.text, it) } ?: picked
+        }
+        // Saved audio is kept per piece. Cutting a saved piece makes new text that only the internet can voice,
+        // so with saved audio, reading starts at the start of that piece instead.
+        val held = voice.online && whole.firstOrNull { it.para == fromPara && fromChar >= it.offset && fromChar < it.offset + it.text.length }
+            ?.let { hasAudio(d.id, it.text, voice) } == true
+        val body = if (held) whole else splitAt(whole, fromPara, fromChar)
         if (body.isEmpty()) { _ui.update { it.copy(error = "There is nothing to read here.") }; return }
         // Starting in a skipped part (the sources at the end) reads the last part before it, never the top.
         val at = body.indexOfFirst { it.para > fromPara || (it.para == fromPara && it.offset + it.text.length > fromChar) }.let { if (it < 0) body.lastIndex else it }
         // The title goes just before where reading starts, so you hear where one article ends and the next begins.
         // It is in no paragraph (-1), so nothing on the page lights up for it.
-        val title = listOf(d.title.trim().trimEnd('.'), d.source.trim().takeIf { it.isNotBlank() }?.let { "from $it" })
-            .filterNotNull().filter { it.isNotBlank() }.joinToString(", ")
-        val pieces = if (announce && title.isNotBlank()) body.take(at) + Line(d.id, -1, 0, "$title.") + body.drop(at) else body
+        val title = spokenTitle(d)
+        // With saved audio and no saved title, the title is left out: asking the internet for it would drop to the phone voice.
+        val sayIt = announce && title.isNotBlank() &&
+            (!voice.online || hasAudio(d.id, title, voice) || body.getOrNull(at)?.let { hasAudio(d.id, it.text, voice) } != true)
+        val pieces = if (sayIt) body.take(at) + Line(d.id, -1, 0, title) + body.drop(at) else body
         doc = d
         lines = pieces
         lineStarts = IntArray(pieces.size + 1).also { a -> pieces.forEachIndexed { i, l -> a[i + 1] = a[i] + l.text.length } }
@@ -444,6 +460,19 @@ class ReadAloud private constructor(private val app: Context) {
         player.prepare()
         if (play) player.play()
         connectSession()
+    }
+
+    /** What is said before a document when the queue moves on to it: "Title, from Source." */
+    private fun spokenTitle(d: ListenDoc): String {
+        val t = listOf(d.title.trim().trimEnd('.'), d.source.trim().takeIf { it.isNotBlank() }?.let { "from $it" })
+            .filterNotNull().filter { it.isNotBlank() }.joinToString(", ")
+        return if (t.isBlank()) "" else "$t."
+    }
+
+    /** True when [text] in voice [v] is on the phone already (saved or cached), so it plays with no internet. */
+    private fun hasAudio(docId: String, text: String, v: SpeakerVoice): Boolean {
+        val name = sha1("${v.id}|$text")
+        return listOf(keptDir(docId), cacheDir).any { dir -> listOf("m4a", "mp3", "wav").any { File(dir, "$name.$it").let { f -> f.exists() && f.length() > 0 } } }
     }
 
     /** The paragraph of line [i]. The spoken title is in none, so it gives the paragraph after it. */
@@ -776,12 +805,28 @@ class ReadAloud private constructor(private val app: Context) {
                 if (f.exists() && f.length() > 0) return f to readWords(File(dir, "$name.json"))
             }
         }
+        // Saved audio before the internet: a piece saved in another voice plays rather than being made online.
+        if (v.online) savedInOtherVoice(docId, text, v)?.let { return it }
         val out = File(cacheDir, "$name.${ext(v)}")
         // A half-made file (the network dropped) must not be played later as if it were whole.
         val ws = try { make(text, v, out) } catch (e: Throwable) { out.delete(); throw e }
         if (ws != null) File(cacheDir, "$name.json").writeText(json.encodeToString(ListSerializer(WordTime.serializer()), ws))
         trimCache()
         return out to ws
+    }
+
+    private fun savedInOtherVoice(docId: String, text: String, v: SpeakerVoice): Pair<File, List<WordTime>?>? {
+        val dir = keptDir(docId)
+        val ids = listOfNotNull(_keeps.value[docId]?.voiceId, doc?.takeIf { it.id == docId }?.let { keepVoice(it.locale, it.id)?.id })
+            .filter { it.isNotBlank() && it != v.id }.distinct()
+        for (id in ids) {
+            val n = sha1("$id|$text")
+            for (e in listOf("m4a", "mp3", "wav")) {
+                val f = File(dir, "$n.$e")
+                if (f.exists() && f.length() > 0) return f to readWords(File(dir, "$n.json"))
+            }
+        }
+        return null
     }
 
     private fun make(text: String, v: SpeakerVoice, out: File): List<WordTime>? = when (v.kind) {
@@ -902,6 +947,14 @@ class ReadAloud private constructor(private val app: Context) {
                         }
                         done++
                         _keeps.update { it + (d.id to KeepState(d.id, v.id, done, pieces.size, running = true)) }
+                    }
+                    // The title said before it in a queue, so that plays with no internet too. Not counted.
+                    spokenTitle(d).takeIf { it.isNotBlank() }?.let { t ->
+                        val n = sha1("${v.id}|$t")
+                        if (listOf("m4a", "mp3", "wav").none { File(dir, "$n.$it").exists() }) runCatching {
+                            val (src, _) = audio(d.id, t, v)
+                            src.copyTo(File(dir, "$n.${src.extension}"), overwrite = true)
+                        }
                     }
                     prefs.queue(d.id, false)
                     _keeps.update { it + (d.id to KeepState(d.id, v.id, done, pieces.size, running = false)) }
