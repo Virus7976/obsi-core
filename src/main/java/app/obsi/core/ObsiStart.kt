@@ -70,26 +70,32 @@ object CrashLog {
 }
 
 /**
- * A backup of this app into the vault once a day: Obsi/<App>/Backup/<App> backup <date>.zip, the newest 7
- * kept. The file has the same shape as a backup from Settings › Backup, so "Put one back" reads it.
- * Keys, tokens and passwords are left out, because the vault is synced to other places.
+ * A backup of this app once a day, on this phone in Documents/Obsi Backups/<App> backup <date>.zip, the
+ * newest [KEEP] kept, without book files (a backup from Settings has them). Never in the vault: a backup holds your books and can be hundreds of MB, and a vault
+ * synced with Git or a cloud must not carry it (GitHub refuses any file over 100 MB). The file has the same
+ * shape as a backup from Settings › Backup, so "Put one back" reads it. Keys, tokens and passwords are left out.
  */
 object AutoBackup {
-    private const val KEEP = 7
+    private const val KEEP = 3
     private const val EVERY_MS = 20L * 60 * 60 * 1000
     private const val PREFS = "obsi-core"
+    /** Where the backups go, for people. */
+    const val PLACE = "Documents/Obsi Backups"
+    private const val REL = "Documents/Obsi Backups/"
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /** When the last automatic backup was saved, or 0. */
     fun lastAt(context: Context): Long = prefs(context).getLong("autoBackupAt", 0L)
 
-    fun folder(s: AppSettings): String = ObsiFolder.of(s, "Backup")
+    /** The vault folder older versions saved backups into. */
+    fun oldFolder(s: AppSettings): String = ObsiFolder.of(s, "Backup")
 
-    /** Saves a backup a little after the app starts, when one is due. */
+    /** Saves a backup a little after the app starts, when one is due, and moves old ones out of the vault. */
     fun later(app: Application) {
         Thread {
             runCatching { Thread.sleep(20_000) }
+            runCatching { moveOutOfVault(app) }.onFailure { android.util.Log.w("ObsiBackup", "moving old backups failed", it) }
             runCatching { if (due(app)) save(app) }.onFailure { android.util.Log.w("ObsiBackup", "automatic backup failed", it) }
         }.apply { isDaemon = true; name = "obsi-auto-backup" }.start()
     }
@@ -98,31 +104,94 @@ object AutoBackup {
 
     fun due(context: Context): Boolean {
         val s = settings(context) ?: return false
-        if (!s.autoBackup || !VaultNotes.hasVault(s)) return false
+        if (!s.autoBackup) return false
         return System.currentTimeMillis() - lastAt(context) >= EVERY_MS
     }
 
-    /** Saves one now. Returns the file name, or null when there is no vault folder. */
+    private fun prefix() = "${Brand.app.title} backup "
+
+    /** One saved backup of this app. */
+    class Saved(val name: String, val uri: android.net.Uri)
+
+    /** This app's backups on the phone, newest first. */
+    fun list(context: Context): List<Saved> {
+        if (android.os.Build.VERSION.SDK_INT < 29) {
+            val dir = oldPhoneDir(context) ?: return emptyList()
+            return dir.listFiles().orEmpty().filter { it.isFile && it.name.startsWith(prefix()) && it.name.endsWith(".zip") }
+                .sortedByDescending { it.name }.map { Saved(it.name, android.net.Uri.fromFile(it)) }
+        }
+        val files = android.provider.MediaStore.Files.getContentUri("external")
+        val out = ArrayList<Saved>()
+        context.contentResolver.query(
+            files, arrayOf(android.provider.MediaStore.MediaColumns._ID, android.provider.MediaStore.MediaColumns.DISPLAY_NAME),
+            "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?",
+            arrayOf(REL, prefix() + "%.zip"), null,
+        )?.use { c ->
+            while (c.moveToNext()) out += Saved(c.getString(1), android.content.ContentUris.withAppendedId(files, c.getLong(0)))
+        }
+        return out.sortedByDescending { it.name }
+    }
+
+    /** Before Android 10 there is no shared Documents folder without a permission: the app's own folder. */
+    private fun oldPhoneDir(context: Context): File? = context.getExternalFilesDir("Obsi Backups")?.apply { mkdirs() }
+
+    /** A file on the phone to write [name] into: the one there, or a new one. */
+    private fun target(context: Context, name: String): android.net.Uri? {
+        list(context).firstOrNull { it.name == name }?.let { return it.uri }
+        if (android.os.Build.VERSION.SDK_INT < 29) return oldPhoneDir(context)?.let { android.net.Uri.fromFile(File(it, name)) }
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/zip")
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, REL)
+        }
+        return context.contentResolver.insert(android.provider.MediaStore.Files.getContentUri("external"), values)
+    }
+
+    private fun open(context: Context, uri: android.net.Uri): java.io.OutputStream =
+        if (uri.scheme == "file") java.io.FileOutputStream(uri.path!!) else context.contentResolver.openOutputStream(uri, "wt")!!
+
+    private fun remove(context: Context, saved: Saved) {
+        runCatching { if (saved.uri.scheme == "file") File(saved.uri.path!!).delete() else context.contentResolver.delete(saved.uri, null, null) }
+    }
+
+    /** Saves one now. Returns the file name, or null when it could not. */
     fun save(context: Context): String? {
-        val s = settings(context) ?: return null
-        val dir = VaultNotes.folder(context, s, folder(s), true) ?: return null
-        val name = "${Brand.app.title} backup ${java.time.LocalDate.now()}.zip"
-        val f = dir.findFile(name) ?: dir.createFile("application/octet-stream", name) ?: return null
-        context.contentResolver.openOutputStream(f.uri, "wt")!!.use { zip(context, it) }
+        val name = "${prefix()}${java.time.LocalDate.now()}.zip"
+        val uri = target(context, name) ?: return null
+        open(context, uri).use { zip(context, it) }
         prefs(context).edit().putLong("autoBackupAt", System.currentTimeMillis()).apply()
-        // The newest KEEP stay; older ones go to the vault's trash.
-        val mine = dir.listFiles().filter { it.isFile && it.name.orEmpty().startsWith("${Brand.app.title} backup ") && it.name.orEmpty().endsWith(".zip") }
-            .sortedByDescending { it.name }
-        mine.drop(KEEP).forEach { old -> ObsiFolder.trash(context, s, folder(s), old.name.orEmpty()) }
+        // The newest KEEP stay.
+        list(context).drop(KEEP).forEach { remove(context, it) }
         return name
     }
 
-    /** The newest automatic backup of this app in the vault, or null. */
-    fun newest(context: Context): android.net.Uri? {
-        val s = settings(context) ?: return null
-        val dir = VaultNotes.folder(context, s, folder(s), false) ?: return null
-        return dir.listFiles().filter { it.isFile && it.name.orEmpty().startsWith("${Brand.app.title} backup ") }
-            .maxByOrNull { it.name.orEmpty() }?.uri
+    /** The newest automatic backup of this app, or null. */
+    fun newest(context: Context): android.net.Uri? = list(context).firstOrNull()?.uri
+
+    /**
+     * Older versions saved backups into the vault. Each one moves to the phone (a copy first, then the vault
+     * file goes), also from the vault's .trash, so a Git or cloud sync never carries them again.
+     */
+    fun moveOutOfVault(context: Context): Int {
+        val s = settings(context) ?: return 0
+        if (!VaultNotes.hasVault(s)) return 0
+        var moved = 0
+        val have = list(context).map { it.name }.toSet()
+        for (folder in listOf(oldFolder(s), ".trash")) {
+            val dir = VaultNotes.folder(context, s, folder, false) ?: continue
+            dir.listFiles().filter { it.isFile && it.name.orEmpty().startsWith(prefix()) && it.name.orEmpty().endsWith(".zip") }.forEach { f ->
+                val name = f.name.orEmpty()
+                val copied = name in have || runCatching {
+                    val to = target(context, name) ?: error("no place on the phone")
+                    context.contentResolver.openInputStream(f.uri)!!.use { input -> open(context, to).use { input.copyTo(it) } }
+                    true
+                }.getOrDefault(false)
+                if (copied && f.delete()) moved++
+            }
+            if (folder != ".trash" && dir.listFiles().isEmpty()) dir.delete()
+        }
+        if (moved > 0) list(context).drop(KEEP).forEach { remove(context, it) }
+        return moved
     }
 
     /** Writes this app's files as a backup zip into [out], file by file, with secrets taken out. */
@@ -130,6 +199,8 @@ object AutoBackup {
         ZipOutputStream(out).use { z ->
             app.obsi.core.share.SharedBackup.files(context).forEach { (name, f) ->
                 if (name.substringAfterLast('/') in SKIP) return@forEach
+                // Book files and their pictures are the big part, and they come back from your book folder.
+                if (BIG_DIRS.any { name.startsWith("$it/") }) return@forEach
                 z.putNextEntry(ZipEntry(Brand.app.name + "/" + name).apply { time = f.lastModified() })
                 if (name.endsWith(".json")) z.write(scrub(f.readText()).toByteArray(Charsets.UTF_8))
                 else f.inputStream().use { it.copyTo(z) }
@@ -140,6 +211,9 @@ object AutoBackup {
             z.closeEntry()
         }
     }
+
+    /** Folders an automatic backup leaves out: book files (EPUB, PDF) and the pictures from them. */
+    private val BIG_DIRS = setOf("docs", "doc-pictures")
 
     /** Files that hold only keys. */
     private val SKIP = setOf("ai.json", "ai.json.bak")

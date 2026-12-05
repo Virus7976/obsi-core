@@ -100,25 +100,24 @@ fun BackupPanel(modifier: Modifier = Modifier) {
             var last by remember { mutableStateOf(app.obsi.core.AutoBackup.lastAt(context)) }
             ListRow(
                 "Save a backup every day",
-                if (!app.obsi.core.obsidian.VaultNotes.hasVault(s)) "Pick your vault folder first, in Settings › Obsidian."
-                else "Into " + app.obsi.core.AutoBackup.folder(s) + ". The newest 7 are kept. Keys are left out." +
+                "Into " + app.obsi.core.AutoBackup.PLACE + " on this phone, never the vault. The newest 3 are kept. Book files and keys are left out." +
                     (if (last > 0) " Last: " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(last)) + "." else ""),
                 onClick = { host.settings.update { it.copy(autoBackup = !it.autoBackup) } },
             ) { androidx.compose.material3.Switch(checked = s.autoBackup, onCheckedChange = { v -> host.settings.update { it.copy(autoBackup = v) } }) }
-            if (s.autoBackup && app.obsi.core.obsidian.VaultNotes.hasVault(s)) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (s.autoBackup) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TextButton(enabled = busy == null, onClick = {
                     busy = "Saving…"
                     scope.launch {
                         val name = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.obsi.core.AutoBackup.save(context) }.getOrNull() }
                         last = app.obsi.core.AutoBackup.lastAt(context)
-                        message = if (name != null) "Saved $name." else "Could not save into the vault."
+                        message = if (name != null) "Saved $name." else "Could not save it."
                         busy = null
                     }
                 }) { Text("Save one now") }
                 TextButton(enabled = busy == null, onClick = {
                     scope.launch {
                         val uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.obsi.core.AutoBackup.newest(context) }
-                        if (uri == null) message = "There is no backup in the vault yet."
+                        if (uri == null) message = "There is no backup yet."
                         else restoreFrom = uri to SharedBackup.appsIn(context, uri)
                     }
                 }) { Text("Put the newest back") }
