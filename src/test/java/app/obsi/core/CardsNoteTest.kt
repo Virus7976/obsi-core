@@ -1,0 +1,72 @@
+package app.obsi.core
+
+import app.obsi.core.data.CardsNote
+import app.obsi.core.data.Lookup
+import app.obsi.core.data.VocabMerge
+import app.obsi.core.data.VocabWord
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CardsNoteTest {
+    private val note = listOf(
+        "---",
+        "tags: cards",
+        "---",
+        "# My cards",
+        "",
+        "Cs + Ch + P + A :: Current situation, hypothesis, plan, action",
+        "- Capital of Peru :: Lima",
+        "",
+        "> The guards, too, treated the common criminals",
+        "> with a certain forbearance.",
+        "— [Nineteen Eighty-Four](https://x.com)",
+        "",
+        "> ==Discipline is choosing what you want most.==",
+        "> — Abraham Lincoln",
+        "",
+        "> [!quote] Not a source line",
+        "> Fair is foul.",
+        "",
+        "```",
+        "inside :: code",
+        "```",
+        "Just a line with no card.",
+    ).joinToString("\n")
+
+    @Test fun cardsAndQuotesAreRead() {
+        val c = CardsNote.parse(note)
+        assertEquals(c.joinToString { it.word }, 5, c.size)
+        assertEquals("card", c[0].kind)
+        assertEquals("Cs + Ch + P + A", c[0].word)
+        assertEquals("Current situation, hypothesis, plan, action", c[0].meaning)
+        assertEquals("Capital of Peru", c[1].word)
+        assertEquals("quote", c[2].kind)
+        assertEquals("The guards, too, treated the common criminals with a certain forbearance.", c[2].word)
+        assertEquals("Nineteen Eighty-Four", c[2].source)
+        assertEquals("Discipline is choosing what you want most.", c[3].word)
+        assertEquals("Abraham Lincoln", c[3].source)
+        assertEquals("Fair is foul.", c[4].word)
+        assertEquals("", c[4].source)
+    }
+
+    @Test fun onlyNewOnesAreAddedAndADeletedOneStaysDeleted() {
+        val c = CardsNote.parse(note)
+        val have = listOf(VocabWord("capital of peru", gone = true), VocabWord("Fair is foul.", kind = "quote"))
+        val fresh = CardsNote.fresh(c, have)
+        assertEquals(3, fresh.size)
+        assertTrue(fresh.none { it.word == "Capital of Peru" || it.word == "Fair is foul." })
+    }
+
+    @Test fun anOlderAppNeverWipesWhatKindACardIs() {
+        val mine = VocabWord("Front", meaning = "Back", kind = "card", at = 1)
+        val old = VocabWord("Front", meaning = "Back", at = 2)
+        val m = VocabMerge.merge(listOf(mine), listOf(old), now = 3)
+        assertEquals("card", m.single().kind)
+    }
+
+    @Test fun similarWordsAreRead() {
+        val s = Lookup.parseSimilar("""[{"word":"patience","score":1},{"word":"self control"},{"word":"a very long phrase"},{"word":"patience"}]""")
+        assertEquals(listOf("patience", "self control"), s)
+    }
+}

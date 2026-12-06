@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.School
@@ -82,7 +83,9 @@ fun VocabularyScreen(onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
     val vocab = remember { Vocabulary.get(ctx) }
     val words by vocab.words.collectAsState()
     // The newest words from the other apps, each time the list opens.
-    LaunchedEffect(Unit) { runCatching { SharedVocab.pull(ctx) } }
+    LaunchedEffect(Unit) { runCatching { SharedVocab.pull(ctx) }; runCatching { app.obsi.core.data.CardsNote.pull(ctx) } }
+    var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<VocabWord?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf("all") }
     var sort by rememberSaveable { mutableStateOf("added") }
@@ -114,6 +117,7 @@ fun VocabularyScreen(onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
                     style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
                 )
             }
+            IconButton(onClick = { adding = true }) { Icon(androidx.compose.material.icons.Icons.Rounded.Add, "Add") }
         }
         if (words.isNotEmpty()) {
             SearchField(query, { query = it }, "Search your words", Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
@@ -133,17 +137,19 @@ fun VocabularyScreen(onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
                     Icon(Icons.Rounded.School, null, Modifier.size(40.dp), tint = scheme.primary)
                     Text("Save words as you read", Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Hold a word, tap Look up, then Save. Saved words come up in Review, in every Obsi app.",
+                        "Hold a word, tap Look up, then Save. Or tap + to add a word or a card. They come up in Review, in every Obsi app.",
                         Modifier.padding(top = 6.dp), textAlign = TextAlign.Center, color = scheme.onSurfaceVariant,
                     )
                 }
             } else if (shown.isEmpty()) item("none") {
                 Text("No word matches.", Modifier.padding(16.dp), color = scheme.onSurfaceVariant)
             }
-            items(shown, key = { it.key }) { w -> WordRow(w) { open = w } }
+            items(shown, key = { it.key }) { w -> WordRow(w) { if (w.own) editing = w else open = w } }
         }
     }
     open?.let { w -> LookupSheet(w.word, w.context, w.source, w.sourceId, onOpenUrl = onOpenUrl, onDismiss = { open = null }) }
+    if (adding) AddCardSheet(onDismiss = { adding = false }, onOpenUrl = onOpenUrl)
+    editing?.let { w -> EditCardDialog(w, onDismiss = { editing = null }) }
 }
 
 @Composable

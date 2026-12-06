@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "0.1.0",
+  "name": "Obsi card",
+  "behavior": "append-specific",
+  "noteNameFormat": "Cards",
+  "path": "Obsi",
+  "noteContentFormat": "\n{{selection|blockquote}}\n— [{{title}}]({{url}})\n",
+  "properties": [],
+  "triggers": []
+}

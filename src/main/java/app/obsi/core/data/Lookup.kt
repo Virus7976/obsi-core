@@ -61,6 +61,26 @@ object Lookup {
         Result(w, parts, wiki).also { if (parts.isNotEmpty() || wiki != null) cache[w.lowercase() + "|" + lang] = it }
     }
 
+    private val similarCache = HashMap<String, List<String>>()
+
+    /** Words that mean about the same as [word], from Datamuse. Free, no key. Only the word is sent. */
+    suspend fun similar(word: String): List<String> = withContext(Dispatchers.IO) {
+        val w = clean(word).lowercase()
+        if (w.isBlank()) return@withContext emptyList()
+        similarCache[w]?.let { return@withContext it }
+        val q = URLEncoder.encode(w, "UTF-8")
+        var list = get("https://api.datamuse.com/words?rel_syn=$q&max=20")?.let { parseSimilar(it) }
+        // Few true synonyms: add words with a close meaning.
+        if (list != null && list.size < 6) list = (list + get("https://api.datamuse.com/words?ml=$q&max=12")?.let { parseSimilar(it) }.orEmpty()).distinct().filter { it != w }.take(16)
+        list.orEmpty().also { if (list != null) similarCache[w] = it }
+    }
+
+    /** Datamuse's answer: a list of {"word": ...}. Phrases and the word itself are kept out. */
+    fun parseSimilar(text: String): List<String> = runCatching {
+        json.parseToJsonElement(text).jsonArray.mapNotNull { (it as? JsonObject)?.get("word")?.jsonPrimitive?.content?.trim() }
+            .filter { it.isNotBlank() && it.count { c -> c == ' ' } <= 1 }.distinct().take(20)
+    }.getOrDefault(emptyList())
+
     /** Wiktionary's answer: one list per language code. The book's language first, then English, then the rest. */
     fun parseWiktionary(text: String, lang: String = "en"): List<Part> = runCatching {
         val root = json.parseToJsonElement(text).jsonObject
@@ -132,8 +152,12 @@ data class VocabWord(
     val knewIt: Int = 0,
     /** Where it is in Review. It travels with the word, so every app and device has one schedule. */
     val card: ReviewCard? = null,
+    /** "" for a saved word. "card" for a card you wrote: [word] is the front, [meaning] the back. "quote" for a quote you added: [source] is where it is from. */
+    val kind: String = "",
 ) {
     val key get() = word.lowercase()
+    /** A card or quote you wrote, not a word from a book. */
+    val own get() = kind.isNotBlank()
     val known get() = status == "mastered"
 }
 
@@ -237,7 +261,10 @@ object VocabMerge {
      * passes the word on without it, so its copy must never wipe out the schedule [other] still has.
      */
     fun keepCard(winner: VocabWord, other: VocabWord?): VocabWord =
-        if (winner.card == null && other?.card != null) winner.copy(card = other.card) else winner
+        (if (winner.card == null && other?.card != null) winner.copy(card = other.card) else winner).let {
+            // An older app does not know cards you wrote either: keep what kind it is.
+            if (it.kind.isBlank() && other != null && other.kind.isNotBlank()) it.copy(kind = other.kind) else it
+        }
 }
 
 /** A place you marked to come back to. [word] is the first word on the screen when it was made. */

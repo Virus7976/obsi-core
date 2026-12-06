@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.rounded.Block
@@ -156,8 +157,11 @@ fun ReviewSession(
     // Saved words come up too. Their schedule is on the word, shared by every app.
     val vocab = remember { Vocabulary.get(context) }
     val words by vocab.words.collectAsState()
-    val cardMap = remember(highlightCards, words) { highlightCards + VocabReview.cards(words) }
-    val wordItems = remember(words) { VocabReview.items(words) { ReviewEntry.of(it) } }
+    var clock by remember { mutableStateOf(System.currentTimeMillis()) }
+    // Read straight from the stores, not from the collected copies: those arrive a frame late, so right after
+    // an answer the counts were worked out from the old schedule and jumped, and the same card could come back.
+    val cardMap = remember(highlightCards, words, clock) { cards.cards.value + VocabReview.cards(vocab.words.value) }
+    val wordItems = remember(words, clock) { VocabReview.items(vocab.words.value) { ReviewEntry.of(it) } }
     // Notes changed here, shown at once.
     var notes by remember { mutableStateOf(emptyMap<String, String>()) }
     var editing by remember { mutableStateOf<ReviewEntry?>(null) }
@@ -170,13 +174,14 @@ fun ReviewSession(
     androidx.compose.runtime.LaunchedEffect(Unit) {
         // The newest words and schedules from the other apps, so a word done there is done here too.
         runCatching { SharedVocab.pull(context) }
+        // Cards written on a computer, in the Cards note of the vault.
+        runCatching { CardsNote.pull(context) }
         others = SharedReview.fromOthers(context).map { ReviewEntry.of(it) }; loaded = true
     }
     val own = remember(changes) { due() }
     // Answered here, so a card from another app does not come back in this session.
     var doneOthers by remember { mutableStateOf(emptySet<String>()) }
     var extraNew by remember { mutableIntStateOf(0) }
-    var clock by remember { mutableStateOf(System.currentTimeMillis()) }
     val items = remember(own, others, doneOthers, wordItems) {
         wordItems + own.map { app.obsi.core.data.ReviewQueue.Item(it.highlight.id, it.highlight.createdAt, it) } +
             others.filter { it.highlight.id !in doneOthers }.map { app.obsi.core.data.ReviewQueue.Item(it.highlight.id, it.highlight.createdAt, it, external = true) }
@@ -186,11 +191,14 @@ fun ReviewSession(
     }
     // The card on screen stays until you answer it, even when the piles change under it.
     var current by remember { mutableStateOf<Pair<app.obsi.core.data.ReviewQueue.Item<ReviewEntry>, Int>?>(null) }
-    if (current == null) current = piles.next()
+    // Nothing shows until every app's cards are in, so the counts do not change under you.
+    if (current == null && loaded) current = piles.next()
     var revealed by remember { mutableStateOf(false) }
     val undo = remember { androidx.compose.runtime.mutableStateListOf<Undo>() }
     var studied by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    var editCard by remember { mutableStateOf<VocabWord?>(null) }
 
     // A learning card that is not due yet: wake up when it is.
     androidx.compose.runtime.LaunchedEffect(piles.learningLater, current) {
@@ -250,12 +258,13 @@ fun ReviewSession(
             val pile = current?.second
             val counts = androidx.compose.ui.text.buildAnnotatedString {
                 fun n(v: Int, c: Color, on: Boolean) = withStyle(androidx.compose.ui.text.SpanStyle(color = c, textDecoration = if (on) androidx.compose.ui.text.style.TextDecoration.Underline else null, fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.SemiBold else null)) { append(v.toString()) }
-                n(piles.new.size, NewBlue, pile == app.obsi.core.data.ReviewQueue.NEW); append("   ")
-                n(piles.learning.size, LearnRed, pile == app.obsi.core.data.ReviewQueue.LEARN); append("   ")
+                n(piles.new.size, NewBlue, pile == app.obsi.core.data.ReviewQueue.NEW); append("  ")
+                n(piles.learning.size, LearnRed, pile == app.obsi.core.data.ReviewQueue.LEARN); append("  ")
                 n(piles.due.size, DueGreen, pile == app.obsi.core.data.ReviewQueue.DUE)
             }
             if (loaded) Text(counts, Modifier.padding(start = 8.dp).semantics { contentDescription = "${piles.new.size} new, ${piles.learning.size} learning, ${piles.due.size} due" }, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.weight(1f))
+            IconButton(onClick = { adding = true }) { Icon(Icons.Rounded.Add, "Add") }
             IconButton(enabled = undo.isNotEmpty(), onClick = {
                 val u = undo.removeAt(undo.lastIndex)
                 if (u.word != null) vocab.restore(u.word) else cards.restore(u.id, u.previous)
@@ -269,13 +278,19 @@ fun ReviewSession(
                 androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     val item = current?.first?.value
                     val isWord = item?.word != null
+                    val ownCard = item?.word?.own == true
                     val mine = item != null && item.from == null && !isWord
                     if (!isWord) androidx.compose.material3.DropdownMenuItem(
                         text = { MenuText("Open where it is from", null) },
                         leadingIcon = { Icon(Icons.Rounded.OpenInNew, null) },
                         onClick = { menu = false; item?.let { e -> e.from?.let { Links.openIn(context, it.app, it.itemId, it.at) } ?: onOpen(e) } },
                     )
-                    if (isWord) androidx.compose.material3.DropdownMenuItem(
+                    if (ownCard) androidx.compose.material3.DropdownMenuItem(
+                        text = { MenuText(if (item?.word?.kind == "quote") "Edit quote" else "Edit card", null) },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                        onClick = { menu = false; item?.word?.let { w -> editCard = vocab.get(w.word) ?: w } },
+                    )
+                    if (isWord && !ownCard) androidx.compose.material3.DropdownMenuItem(
                         text = { MenuText("Full meaning", null) },
                         leadingIcon = { Icon(Icons.Rounded.Search, null) },
                         onClick = { menu = false; lookUp = item?.word },
@@ -291,12 +306,12 @@ fun ReviewSession(
                         onClick = { skip(stop = false) },
                     )
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { if (isWord) MenuText("I know this word", "It moves to Known and stops coming up.") else MenuText("Stop reviewing this one", "It never comes back to Review. The highlight stays.") },
+                        text = { if (isWord && !ownCard) MenuText("I know this word", "It moves to Known and stops coming up.") else if (ownCard) MenuText("I know this one", "It stops coming up. It stays in Vocabulary.") else MenuText("Stop reviewing this one", "It never comes back to Review. The highlight stays.") },
                         leadingIcon = { Icon(if (isWord) Icons.Rounded.Check else Icons.Rounded.Block, null) },
                         onClick = { skip(stop = true) },
                     )
                     if (isWord) androidx.compose.material3.DropdownMenuItem(
-                        text = { MenuText("Delete word", null) },
+                        text = { MenuText(if (ownCard) "Delete card" else "Delete word", null) },
                         leadingIcon = { Icon(Icons.Rounded.Delete, null) },
                         onClick = {
                             menu = false
@@ -320,15 +335,18 @@ fun ReviewSession(
                         app.obsi.core.data.ReviewQueue.build(items, cardMap, clock, settings.reviewNewPerDay, settings.reviewMaxPerDay, extraNew + 10_000).new.size
                     }
                     val anyPicked = items.any { it.external || VocabReview.isWord(it.id) || cardMap[it.id]?.let { c -> c.chosen && !c.dropped } == true }
-                    Done(studied, piles.learningLater, more, anyPicked, onMore = { extraNew += 10 }, onBack = onBack)
+                    Done(studied, piles.learningLater, more, anyPicked, onMore = { extraNew += 10 }, onAdd = { adding = true }, onBack = onBack)
                 }
             }
         } else {
             val item = cur.first.value
             val h = item.highlight
             val word = item.word
+            // "" a saved word, "card" a front and back you wrote, "quote" a quote you added (shown like a highlight).
+            val ownKind = word?.kind.orEmpty()
+            val asQuote = word == null || ownKind == "quote"
             val note = notes[h.id] ?: h.note
-            val gap = remember(h.id, recall) { if (word == null && recall && h.text.isNotBlank()) Cloze.saved(context, h.id, h.text) ?: Cloze.pick(h.text) else null }
+            val gap = remember(h.id, recall) { if (asQuote && recall && h.text.isNotBlank()) Cloze.saved(context, h.id, h.text) ?: Cloze.pick(h.text) else null }
             val tone = item.from?.let { Color(it.color) } ?: HighlightColors.getOrNull(h.color)?.ui?.let { Color(it) } ?: scheme.primary
             val quote = h.text.ifBlank { note }
             val long = quote.length > 220
@@ -346,21 +364,38 @@ fun ReviewSession(
             // The card: tap it to show the answer, like Anki.
             Surface(
                 onClick = { revealed = true }, enabled = !revealed,
-                shape = RoundedCornerShape(20.dp), color = scheme.surfaceContainerLow,
+                shape = RoundedCornerShape(20.dp), color = scheme.surfaceContainer,
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
+              // The front sits a little above the middle and stays there, like Anki: the answer opens under it
+              // and fades in, so nothing you are reading moves.
+              val fade by androidx.compose.animation.core.animateFloatAsState(if (revealed) 1f else 0f, androidx.compose.animation.core.tween(220), label = "answer")
+              androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                val lift = if (long) 28.dp else maxHeight * 0.3f
                 Column(
-                    Modifier.fillMaxSize().verticalScroll(remember(h.id) { androidx.compose.foundation.ScrollState(0) }).padding(horizontal = 24.dp, vertical = 28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                    Modifier.fillMaxSize().verticalScroll(remember(h.id) { androidx.compose.foundation.ScrollState(0) }).padding(start = 24.dp, end = 24.dp, top = lift, bottom = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Top,
                 ) {
-                    if (word != null) WordFront(word, scheme.primary) else Text(
+                    if (word != null && ownKind == "card") Text(
+                        h.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontFamily = FontFamily(Font(CoreR.font.newsreader)),
+                            fontSize = if (long) 21.sp else 26.sp, lineHeight = if (long) 31.sp else 37.sp,
+                        ),
+                    ) else if (word != null && !asQuote) WordFront(word, scheme.primary) else Text(
                         shownQuote, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         style = MaterialTheme.typography.headlineSmall.copy(
                             fontFamily = FontFamily(Font(CoreR.font.newsreader)),
                             fontSize = if (long) 21.sp else 26.sp, lineHeight = if (long) 31.sp else 37.sp,
                         ),
                     )
-                    if (revealed && word != null) {
+                  Column(Modifier.graphicsLayer { alpha = fade }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (revealed && word != null && ownKind == "card") {
+                        Spacer(Modifier.height(24.dp))
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
+                        Spacer(Modifier.height(20.dp))
+                        Text(word.meaning, style = MaterialTheme.typography.titleMedium.copy(lineHeight = 28.sp), color = scheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    } else if (revealed && word != null && !asQuote) {
                         Spacer(Modifier.height(24.dp))
                         Box(Modifier.width(48.dp).height(1.dp).background(scheme.outlineVariant))
                         Spacer(Modifier.height(20.dp))
@@ -376,18 +411,21 @@ fun ReviewSession(
                             Text(note, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                             Spacer(Modifier.height(16.dp))
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        val fromLine = listOfNotNull(item.itemTitle.takeIf { it.isNotBlank() }, item.place.takeIf { it.isNotBlank() }).joinToString(" · ")
+                        if (fromLine.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(tone))
                             Spacer(Modifier.width(8.dp))
                             item.from?.let { o -> Icon(o.app.icon, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariant); Spacer(Modifier.width(6.dp)) }
                             Text(
-                                listOfNotNull(item.itemTitle.takeIf { it.isNotBlank() }, item.place.takeIf { it.isNotBlank() }).joinToString(" · "),
+                                fromLine,
                                 style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             )
                         }
                     }
+                  }
                 }
+              }
             }
             // The bottom: Show answer, then Again and Good with when each brings the card back.
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).height(64.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -425,6 +463,10 @@ fun ReviewSession(
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
     }
+    if (adding) AddCardSheet(onDismiss = { adding = false; clock = System.currentTimeMillis() }, onOpenUrl = { url ->
+        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    })
+    editCard?.let { w -> EditCardDialog(w, onDismiss = { editCard = null; move() }) }
     lookUp?.let { w ->
         LookupSheet(w.word, w.context, w.source, w.sourceId, onOpenUrl = { url ->
             runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -469,7 +511,7 @@ private fun AnswerButton(label: String, wait: String, tone: Color, modifier: Mod
 }
 
 @Composable
-private fun Done(studied: Int, learningLater: Long?, moreNew: Int, anyPicked: Boolean, onMore: () -> Unit, onBack: () -> Unit) {
+private fun Done(studied: Int, learningLater: Long?, moreNew: Int, anyPicked: Boolean, onMore: () -> Unit, onAdd: () -> Unit, onBack: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
@@ -477,11 +519,12 @@ private fun Done(studied: Int, learningLater: Long?, moreNew: Int, anyPicked: Bo
             Text("Nothing to memorize yet", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Tap a highlight, then tap Memorize. Words you save come here too.",
+                "Tap a highlight, then tap Memorize. Words and cards you add come here too.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             Spacer(Modifier.height(24.dp))
+            FilledTonalButton(onClick = onAdd) { Text("Add a card") }
             TextButton(onClick = onBack) { Text("Done") }
             return@Column
         }
@@ -499,6 +542,7 @@ private fun Done(studied: Int, learningLater: Long?, moreNew: Int, anyPicked: Bo
         )
         Spacer(Modifier.height(24.dp))
         if (moreNew > 0) FilledTonalButton(onClick = onMore) { Text("Study ${minOf(moreNew, 10)} more new") }
+        TextButton(onClick = onAdd) { Text("Add a card") }
         TextButton(onClick = onBack) { Text("Done") }
     }
 }

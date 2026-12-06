@@ -149,6 +149,8 @@ fun LookupSheet(
         result = runCatching { Lookup.find(current, lang) }.getOrNull()
         loading = false
     }
+    var similar by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(current) { similar = emptyList(); similar = runCatching { Lookup.similar(current) }.getOrDefault(emptyList()) }
     val speaker = remember { mutableStateOf<TextToSpeech?>(null) }
     DisposableEffect(Unit) {
         var t: TextToSpeech? = null
@@ -213,6 +215,19 @@ fun LookupSheet(
                 Text(if (r == null) "Could not reach the dictionary. Check the internet." else "No meaning found for \"$current\".",
                     Modifier.padding(horizontal = 24.dp, vertical = 24.dp), color = scheme.onSurfaceVariant)
             }
+            // Words with about the same meaning, under the first group of meanings. A tap looks one up here.
+            fun similarItem() {
+                if (similar.isNotEmpty()) item("similar") {
+                    Column(Modifier.padding(top = 4.dp)) {
+                        Text("Similar words", Modifier.padding(start = 28.dp, top = 8.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall, color = scheme.primary)
+                        androidx.compose.foundation.lazy.LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(similar) { s ->
+                                androidx.compose.material3.SuggestionChip(onClick = { trail += current; current = s }, label = { Text(s) }, shape = CircleShape)
+                            }
+                        }
+                    }
+                }
+            }
             if (!loading && r != null) {
                 r.parts.forEachIndexed { pi, part ->
                     item("p$pi") {
@@ -238,7 +253,9 @@ fun LookupSheet(
                             }
                         }
                     }
+                    if (pi == 0) similarItem()
                 }
+                if (r.parts.isEmpty()) similarItem()
                 val wiki = r.wiki
                 if (wiki != null) item("wiki") {
                     Card("Wikipedia", inset = false) {
@@ -267,7 +284,7 @@ fun LookupSheet(
                         }
                     }
                     if (r != null && (r.parts.isNotEmpty() || r.wiki != null)) Text(
-                        "Meanings: Wiktionary. Summary: Wikipedia. Both CC BY-SA.", Modifier.padding(start = 28.dp, end = 28.dp, top = 14.dp),
+                        "Meanings: Wiktionary. Summary: Wikipedia. Both CC BY-SA." + if (similar.isNotEmpty()) " Similar words: Datamuse." else "", Modifier.padding(start = 28.dp, end = 28.dp, top = 14.dp),
                         style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                     )
                 }
