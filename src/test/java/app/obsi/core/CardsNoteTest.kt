@@ -69,4 +69,23 @@ class CardsNoteTest {
         val s = Lookup.parseSimilar("""[{"word":"patience","score":1},{"word":"self control"},{"word":"a very long phrase"},{"word":"patience"}]""")
         assertEquals(listOf("patience", "self control"), s)
     }
+
+    @Test fun thePlainMeaningIsTheFirstRealOne() {
+        val tab = "\\t"
+        val text = "[{\"word\":\"run\",\"defs\":[\"v${tab}(obsolete) To risk. \",\"v${tab}(intransitive) To move swiftly. \"]}]"
+        assertEquals("To move swiftly.", Lookup.parsePlain(text, "run"))
+        assertEquals("", Lookup.parsePlain("[]", "run"))
+        assertEquals("", Lookup.parsePlain("[{\"word\":\"ran\",\"defs\":[\"v${tab}Moved.\"]}]", "run"))
+        val name = "[{\"word\":\"bell\",\"defs\":[\"n${tab}A surname. \",\"v${tab}To ring. \",\"n${tab}A hollow metal cup that rings. \"]}]"
+        assertEquals("A hollow metal cup that rings.", Lookup.parsePlain(name, "bell", "Noun"))
+        assertEquals("To ring.", Lookup.parsePlain(name, "bell"))
+    }
+
+    @Test fun aFormOfAWordPointsToTheWord() {
+        assertEquals("run", Lookup.formOf("simple past of run"))
+        assertEquals("concatenate", Lookup.formOf("present participle and gerund of concatenate"))
+        assertEquals("mouse", Lookup.formOf("plural of mouse"))
+        assertEquals(null, Lookup.formOf("Patient self-control; restraint and tolerance under provocation."))
+        assertEquals(null, Lookup.formOf("The action of forbearing"))
+    }
 }

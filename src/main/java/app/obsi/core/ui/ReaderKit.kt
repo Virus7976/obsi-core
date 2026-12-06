@@ -151,6 +151,9 @@ fun LookupSheet(
     }
     var similar by remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(current) { similar = emptyList(); similar = runCatching { Lookup.similar(current) }.getOrDefault(emptyList()) }
+    // The short plain meaning that goes on the card when you save the word.
+    var plain by remember { mutableStateOf("") }
+    LaunchedEffect(current) { plain = ""; plain = runCatching { Lookup.plain(current) }.getOrDefault("") }
     val speaker = remember { mutableStateOf<TextToSpeech?>(null) }
     DisposableEffect(Unit) {
         var t: TextToSpeech? = null
@@ -161,7 +164,7 @@ fun LookupSheet(
     // The sentence goes with the word you held, not with a word reached through a link.
     val sentence = if (trail.isEmpty()) context else ""
     fun save() {
-        val meaning = result?.parts?.firstOrNull()?.senses?.firstOrNull()?.html?.let { Lookup.stripTags(it) }.orEmpty().take(200)
+        val meaning = plain.ifBlank { result?.parts?.firstOrNull()?.senses?.firstOrNull()?.html?.let { Lookup.stripTags(it) }.orEmpty().take(200) }
         vocab.put(VocabWord(current, "learning", sentence.take(400), if (trail.isEmpty()) source else "", if (trail.isEmpty()) sourceId else "",
             meaning, System.currentTimeMillis(), app.obsi.core.Brand.app.title))
     }

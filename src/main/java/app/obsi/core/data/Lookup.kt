@@ -75,6 +75,56 @@ object Lookup {
         list.orEmpty().also { if (list != null) similarCache[w] = it }
     }
 
+    private val plainCache = HashMap<String, String>()
+
+    /**
+     * A short plain meaning for a card's back, from Datamuse. Its first meaning is the common one and says what
+     * the word means, not "the action of" another word. Empty when there is none or no internet.
+     */
+    suspend fun plain(word: String): String = withContext(Dispatchers.IO) {
+        val w = clean(word).lowercase()
+        if (w.isBlank()) return@withContext ""
+        plainCache[w]?.let { return@withContext it }
+        // Wiktionary says what kind of word it is, and when it is only a form of another word, which one:
+        // "ran" is the past of "run", so the card gets the meaning of "run".
+        val first = runCatching { find(w) }.getOrNull()?.parts?.firstOrNull()
+        val firstMeaning = first?.senses?.firstOrNull()?.html?.let { stripTags(it) }.orEmpty()
+        val base = formOf(firstMeaning) ?: w
+        val text = get("https://api.datamuse.com/words?sp=${URLEncoder.encode(base, "UTF-8")}&md=d&max=1") ?: return@withContext ""
+        parsePlain(text, base, first?.name.orEmpty()).also { plainCache[w] = it }
+    }
+
+    private val formOfRegex = Regex(
+        "(?i)\\b(?:plural|participle|gerund|past|tense|third-person|singular|comparative|superlative|inflection|form|spelling)\\b[^.;]*?\\bof\\s+([a-z][a-z'-]*)\\s*[.;]?\\s*$",
+    )
+
+    /** "simple past of run" is "run". Null when the meaning is a real meaning. */
+    fun formOf(meaning: String): String? = formOfRegex.find(meaning.trim())?.groupValues?.get(1)?.lowercase()
+
+    private val datamusePos = mapOf("noun" to "n", "verb" to "v", "adjective" to "adj", "adverb" to "adv")
+    private val notAMeaning = Regex("(?i)^(?:an? )?(?:surname|(?:male |female )?given name|initialism|abbreviation|acronym|alternative form|misspelling)\\b|given name")
+
+    /**
+     * The first meaning in Datamuse's answer for [word], of the kind [pos] (like Noun) when there is one.
+     * Labels like (transitive) off; old and rare meanings, names and abbreviations skipped.
+     */
+    fun parsePlain(text: String, word: String, pos: String = ""): String = runCatching {
+        val o = json.parseToJsonElement(text).jsonArray.firstOrNull { (it as? JsonObject)?.get("word")?.jsonPrimitive?.content.equals(word, true) } as? JsonObject
+            ?: return@runCatching ""
+        val label = Regex("^\\(([^)]*)\\)\\s*")
+        val defs = (o["defs"] as? JsonArray).orEmpty().mapNotNull { e ->
+            val raw = e.jsonPrimitive.content
+            val tag = raw.substringBefore('\t', "")
+            val d = raw.substringAfter('\t').trim()
+            val labels = label.find(d)?.groupValues?.get(1).orEmpty().lowercase()
+            val clean = d.replace(label, "").trim()
+            if (listOf("obsolete", "archaic", "rare", "dated").any { it in labels } || notAMeaning.containsMatchIn(clean) || clean.length < 3) null
+            else tag to clean.replaceFirstChar { it.uppercase() }
+        }
+        val want = datamusePos[pos.lowercase()]
+        (defs.firstOrNull { it.first == want } ?: defs.firstOrNull())?.second.orEmpty().take(220)
+    }.getOrDefault("")
+
     /** Datamuse's answer: a list of {"word": ...}. Phrases and the word itself are kept out. */
     fun parseSimilar(text: String): List<String> = runCatching {
         json.parseToJsonElement(text).jsonArray.mapNotNull { (it as? JsonObject)?.get("word")?.jsonPrimitive?.content?.trim() }

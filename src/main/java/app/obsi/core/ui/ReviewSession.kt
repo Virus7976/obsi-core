@@ -346,6 +346,16 @@ fun ReviewSession(
             val ownKind = word?.kind.orEmpty()
             val asQuote = word == null || ownKind == "quote"
             val note = notes[h.id] ?: h.note
+            // A saved word gets a short plain meaning, not "the action of" another word. Kept on the word once found.
+            val meaning by androidx.compose.runtime.produceState(word?.meaning.orEmpty(), word?.key) {
+                val w = word ?: return@produceState
+                if (w.own) return@produceState
+                val p = runCatching { app.obsi.core.data.Lookup.plain(w.word) }.getOrDefault("")
+                if (p.isBlank()) return@produceState
+                value = p
+                val now = vocab.everything().firstOrNull { it.key == w.key }
+                if (now != null && !now.gone && now.meaning != p) vocab.put(now.copy(meaning = p))
+            }
             val gap = remember(h.id, recall) { if (asQuote && recall && h.text.isNotBlank()) Cloze.saved(context, h.id, h.text) ?: Cloze.pick(h.text) else null }
             val tone = item.from?.let { Color(it.color) } ?: HighlightColors.getOrNull(h.color)?.ui?.let { Color(it) } ?: scheme.primary
             val quote = h.text.ifBlank { note }
@@ -399,7 +409,7 @@ fun ReviewSession(
                         Spacer(Modifier.height(24.dp))
                         Box(Modifier.width(48.dp).height(1.dp).background(scheme.outlineVariant))
                         Spacer(Modifier.height(20.dp))
-                        if (word.meaning.isNotBlank()) Text(word.meaning, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        if (meaning.isNotBlank()) Text(meaning, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         TextButton(onClick = { lookUp = word }) { Text("Full meaning") }
                         val from = listOf(word.source, word.app).filter { it.isNotBlank() }.joinToString(" · ")
                         if (from.isNotBlank()) Text(from, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
