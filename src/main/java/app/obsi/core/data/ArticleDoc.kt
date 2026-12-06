@@ -242,15 +242,25 @@ object ArticleDoc {
                     "hr" -> { endBlock(); sb.append("· · ·\n\n"); styles += Styled((sb.length - 7) until (sb.length - 2), "rule") }
                     "table" -> {
                         endBlock()
-                        for (tr in n.select("tr")) {
-                            val cells = tr.children().filter { it.tagName() == "td" || it.tagName() == "th" }
-                            if (cells.isEmpty()) continue
+                        // Each row is one line of text, its cells split by "  |  ", so search, Listen and
+                        // highlights still read the words. A "tablerow" mark lets the page draw them as a grid.
+                        val rows = n.select("tr").map { tr -> tr to tr.children().filter { it.tagName() == "td" || it.tagName() == "th" } }.filter { it.second.isNotEmpty() }
+                        rows.forEachIndexed { r, (_, cells) ->
                             startBlock()
+                            val r0 = sb.length
                             cells.forEachIndexed { i, c ->
                                 if (i > 0) { val d0 = sb.length; sb.append("  |  "); styles += Styled(d0 until sb.length, "bullet") }
+                                // An empty cell still needs a place in the row.
+                                val c0 = sb.length
                                 inline(c)
+                                if (sb.length == c0) { startBlock(); sb.append(' ') }
                             }
+                            val head = cells.all { it.tagName() == "th" }
+                            val flags = (if (head) 1 else 0) or (if (r == 0) 2 else 0) or (if (r == rows.lastIndex) 4 else 0)
+                            if (sb.length > r0) styles += Styled(r0 until sb.length, "tablerow", level = flags)
                             endBlock()
+                            // Rows touch: one line break between them, not a blank line.
+                            if (r < rows.lastIndex && sb.endsWith("\n\n")) sb.setLength(sb.length - 1)
                         }
                     }
                     "a", "em", "i", "strong", "b", "code", "span", "sup", "sub", "br" -> inline(n)

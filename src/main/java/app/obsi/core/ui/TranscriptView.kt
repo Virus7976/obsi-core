@@ -205,6 +205,12 @@ private class PageText(context: Context) : TextView(context) {
             val a = maxOf(start, l.getLineStart(line))
             val b = minOf(end, visibleEnd)
             if (b <= a) continue
+            // A table row is drawn as a picture of its cells, so its letters have no place on the line: mark the whole row.
+            val sp = l.text as? Spanned
+            if (sp != null && sp.getSpans(a, b, TableRowSpan::class.java).isNotEmpty()) {
+                out += android.graphics.RectF(l.getLineLeft(line), l.getLineTop(line).toFloat(), l.getLineRight(line), l.getLineBottom(line).toFloat())
+                continue
+            }
             val x0 = l.getPrimaryHorizontal(a)
             val x1 = if (b >= visibleEnd) l.getLineRight(line) else l.getPrimaryHorizontal(b)
             if (x1 <= x0) continue
@@ -1577,6 +1583,23 @@ private object ArticleSpans {
                 "link" -> { set(ForegroundColorSpan(s.accent), a, b); set(android.text.style.UnderlineSpan(), a, b) }
             }
         }
+        // Tables: the rows that follow each other make one grid, with the same columns.
+        // A row with a line break or a picture in it cannot be one span, so that table stays as text.
+        if (imageWidth > 0) {
+            val rows = styles.filter { it.kind == "tablerow" && it.range.last < n }.sortedBy { it.range.first }
+            var k = 0
+            while (k < rows.size) {
+                var e = k
+                while (e + 1 < rows.size && rows[e + 1].range.first <= rows[e].range.last + 2) e++
+                val group = rows.subList(k, e + 1)
+                val plain = group.all { st -> (st.range.first..st.range.last).none { sp[it] == '\n' || sp[it] == Styled.IMAGE_CHAR } }
+                if (plain) {
+                    val grid = TableGrid(sp, group.map { it.range.first to it.range.last + 1 }, group.map { it.level and 1 != 0 }, imageWidth, s, density)
+                    group.forEachIndexed { r, st -> set(TableRowSpan(grid, r), st.range.first, st.range.last + 1) }
+                }
+                k = e + 1
+            }
+        }
         // A picture place with no entry failed to load: it takes no room at all.
         var i = sp.indexOf(Styled.IMAGE_CHAR)
         while (i >= 0) {
@@ -1660,6 +1683,140 @@ private class QuoteBar(private val color: Int, private val density: Float, priva
         c.drawRect(x.toFloat(), top.toFloat(), x + 3 * density, bottom.toFloat(), p)
         p.color = old
         p.style = oldStyle
+    }
+}
+
+/**
+ * One table, drawn as a grid like Obsidian draws it. Each row of text stays in the page, so search, Listen and
+ * the word count still read it, but [TableRowSpan] draws the row as cells with lines between them. Every row of
+ * a table shares these columns, which are as wide as their words need, to fill the page.
+ */
+private class TableGrid(
+    private val text: Spanned,
+    /** Where each row's text starts and ends in [text]. */
+    private val rows: List<Pair<Int, Int>>,
+    private val header: List<Boolean>,
+    private val width: Int,
+    private val s: ReaderStyle,
+    private val density: Float,
+) {
+    private val pad = 8 * density
+    private var builtFor = -1f
+    private var layouts: List<List<android.text.StaticLayout>> = emptyList()
+    var heights: IntArray = IntArray(0)
+        private set
+    var colX: FloatArray = FloatArray(1)
+        private set
+
+    /** The cells of one row, as text ranges, split at the "  |  " between them. */
+    private fun cells(r: Int): List<Pair<Int, Int>> {
+        val (a, b) = rows[r]
+        val out = ArrayList<Pair<Int, Int>>()
+        var at = a
+        while (true) {
+            val d = android.text.TextUtils.indexOf(text, "  |  ", at, b)
+            if (d < 0) break
+            out += at to d
+            at = d + 5
+        }
+        out += at to b
+        return out
+    }
+
+    /** A cell's text with the marks inside it (bold, italic, links), but none of the page's own spans. */
+    private fun cellText(a: Int, b: Int, bold: Boolean): CharSequence {
+        val sb = SpannableStringBuilder(text.subSequence(a, b))
+        for (o in sb.getSpans(0, sb.length, Any::class.java)) {
+            if (o is ReplacementSpan || o is android.text.style.ParagraphStyle || o is android.text.style.LineHeightSpan || o is RelativeSizeSpan) sb.removeSpan(o)
+        }
+        if (bold) sb.setSpan(StyleSpan(Typeface.BOLD), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return sb
+    }
+
+    /** Works out the columns and every cell's lines, once for each text size. */
+    fun build(paint: Paint) {
+        if (builtFor == paint.textSize && layouts.isNotEmpty()) return
+        builtFor = paint.textSize
+        val tp = TextPaint(paint).apply { textSize = paint.textSize * 0.88f; color = s.textColor }
+        val all = rows.indices.map { cells(it) }
+        val cols = all.maxOf { it.size }
+        // How wide each column would like to be: its longest cell on one line, and at least its longest word.
+        val want = FloatArray(cols)
+        val least = FloatArray(cols)
+        all.forEachIndexed { r, row ->
+            row.forEachIndexed { c, (a, b) ->
+                val t = cellText(a, b, header[r])
+                val bp = if (header[r]) TextPaint(tp).apply { typeface = Typeface.create(typeface, Typeface.BOLD) } else tp
+                want[c] = maxOf(want[c], android.text.Layout.getDesiredWidth(t, bp))
+                least[c] = maxOf(least[c], t.toString().split(' ').maxOf { bp.measureText(it) })
+            }
+        }
+        val inner = width - cols * 2 * pad
+        val w = FloatArray(cols) { maxOf(least[it].coerceAtMost(inner / cols * 1.6f), 40 * density) }
+        // Room left over goes to the columns that want more, by how much more they want.
+        val spare = inner - w.sum()
+        val more = FloatArray(cols) { (want[it] - w[it]).coerceAtLeast(0f) }
+        val moreSum = more.sum()
+        if (spare > 0 && moreSum > 0) for (c in 0 until cols) w[c] += minOf(more[c], spare * more[c] / moreSum)
+        // Fill the page exactly: shrink or stretch every column by the same share.
+        val scale = inner / w.sum()
+        for (c in 0 until cols) w[c] *= scale
+        colX = FloatArray(cols + 1)
+        for (c in 0 until cols) colX[c + 1] = colX[c] + w[c] + 2 * pad
+        layouts = all.mapIndexed { r, row ->
+            (0 until cols).map { c ->
+                val t: CharSequence = row.getOrNull(c)?.let { (a, b) -> cellText(a, b, header[r]) } ?: ""
+                android.text.StaticLayout.Builder.obtain(t, 0, t.length, tp, w[c].toInt().coerceAtLeast(1))
+                    .setIncludePad(false).setLineSpacing(0f, 1.1f).build()
+            }
+        }
+        heights = IntArray(rows.size) { r -> (layouts[r].maxOf { it.height } + 2 * pad).toInt() }
+    }
+
+    /** Draws row [r] to fill its line, from [top] to [bottom], so the rows meet with no gap. */
+    fun draw(canvas: Canvas, r: Int, x: Float, top: Float, bottom: Float, paint: Paint) {
+        build(paint)
+        val h = bottom - top
+        val lift = ((h - heights[r]) / 2).coerceAtLeast(0f)
+        val right = x + colX.last()
+        if (header[r]) {
+            val fill = Paint().apply { color = (s.mutedColor and 0x00FFFFFF) or 0x1F000000 }
+            canvas.drawRect(x, top, right, top + h, fill)
+        }
+        // Lines: across the top of the first row, under every row, and between the columns.
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = (s.mutedColor and 0x00FFFFFF) or 0x73000000
+            strokeWidth = maxOf(1f, density)
+        }
+        val half = line.strokeWidth / 2
+        if (r == 0) canvas.drawLine(x, top + half, right, top + half, line)
+        canvas.drawLine(x, top + h - half, right, top + h - half, line)
+        for ((c, cx) in colX.withIndex()) {
+            val lx = x + cx + if (c == 0) half else if (c == colX.lastIndex) -half else 0f
+            canvas.drawLine(lx, top, lx, top + h, line)
+        }
+        layouts[r].forEachIndexed { c, l ->
+            canvas.save()
+            canvas.translate(x + colX[c] + pad, top + lift + pad)
+            l.draw(canvas)
+            canvas.restore()
+        }
+    }
+}
+
+/** One row of a [TableGrid]: as wide as the page and as tall as its tallest cell. */
+private class TableRowSpan(private val grid: TableGrid, private val row: Int) : ReplacementSpan() {
+    override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+        grid.build(paint)
+        if (fm != null) {
+            val h = grid.heights[row]
+            fm.ascent = -h; fm.top = -h; fm.descent = 0; fm.bottom = 0
+        }
+        return grid.colX.last().toInt()
+    }
+
+    override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+        grid.draw(canvas, row, x, top.toFloat(), bottom.toFloat(), paint)
     }
 }
 
