@@ -1,0 +1,13 @@
+<!-- "Look up a word" on the app icon's menu: a magnifier on the Obsi purple. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#FF5B47B0"
+        android:pathData="M24,0a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M21.5,13a8.5,8.5 0,0 1,6.86 13.52l5.56,5.56a1.5,1.5 0,0 1,-2.12 2.12l-5.56,-5.56A8.5,8.5 0,1 1,21.5 13zM21.5,16a5.5,5.5 0,1 0,0 11a5.5,5.5 0,0 0,0 -11z" />
+</vector>

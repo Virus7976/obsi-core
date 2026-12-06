@@ -167,6 +167,13 @@ fun LookupSheet(
         result = runCatching { Lookup.find(current, lang) }.getOrNull()
         loading = false
     }
+    // Only when nothing is found: the words the spelling may have meant.
+    var guesses by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(current, loading) {
+        guesses = emptyList()
+        val r = result
+        if (!loading && r != null && r.parts.isEmpty() && r.wiki == null) guesses = runCatching { app.obsi.core.data.WordSearch.suggest(current) }.getOrDefault(emptyList())
+    }
     var similar by remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(current) { similar = emptyList(); similar = runCatching { Lookup.similar(current) }.getOrDefault(emptyList()) }
     // The short plain meaning that goes on the card when you save the word.
@@ -233,8 +240,17 @@ fun LookupSheet(
             }
             val r = result
             if (!loading && (r == null || (r.parts.isEmpty() && r.wiki == null))) item("none") {
-                Text(if (r == null) "Could not reach the dictionary. Check the internet." else "No meaning found for \"$current\".",
-                    Modifier.padding(horizontal = 24.dp, vertical = 24.dp), color = scheme.onSurfaceVariant)
+                Column(Modifier.padding(horizontal = 24.dp, vertical = 24.dp)) {
+                    Text(if (r == null) "Could not reach the dictionary. Check the internet." else "No meaning found for \"$current\".", color = scheme.onSurfaceVariant)
+                    // A slip in the spelling: the words you may have meant. A tap looks one up here.
+                    val meant = guesses.filter { !it.equals(current, true) }.take(5)
+                    if (r != null && meant.isNotEmpty()) {
+                        Text("Did you mean", Modifier.padding(top = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.titleSmall, color = scheme.primary)
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            meant.forEach { g -> androidx.compose.material3.SuggestionChip(onClick = { trail += current; current = g }, label = { Text(g) }) }
+                        }
+                    }
+                }
             }
             // Words with about the same meaning, under the first group of meanings. A tap looks one up here.
             fun similarItem() {

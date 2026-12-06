@@ -68,6 +68,15 @@
             </intent-filter>
         </activity>
 
+        <!-- The dictionary on its own: the app icon's "Look up a word". -->
+        <activity
+            android:name="app.obsi.core.ui.DictionaryActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- The phone's graphics chip runs an AI model much faster. Not every phone has these. -->
         <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <uses-native-library android:name="libOpenCL.so" android:required="false" />

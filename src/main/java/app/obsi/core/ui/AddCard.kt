@@ -41,9 +41,11 @@ import app.obsi.core.data.Vocabulary
 import app.obsi.core.obsidian.ObsiFolder
 
 /**
- * Add to Review by hand, like Anki's Add. Word: type it, see its meaning, save it. Card: a front and a back.
- * Quote: the words and where they are from. The sheet stays open, so you can add many in a row.
+ * Add to Review by hand, like Anki's Add. Word: type it (spelled however), pick it, see its meaning and
+ * save it. Card: a front and a back. Quote: the words and where they are from. The sheet stays open, so
+ * you can add many in a row. A word's meaning opens in place of the sheet, and closing it comes back here.
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun AddCardSheet(onDismiss: () -> Unit, onOpenUrl: (String) -> Unit, startWith: String = "word") {
     val ctx = LocalContext.current
@@ -53,14 +55,12 @@ fun AddCardSheet(onDismiss: () -> Unit, onOpenUrl: (String) -> Unit, startWith: 
     var front by rememberSaveable { mutableStateOf("") }
     var back by rememberSaveable { mutableStateOf("") }
     var said by remember { mutableStateOf("") }
-    var lookUp by remember { mutableStateOf<String?>(null) }
+    var lookUp by rememberSaveable { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(kind) { said = ""; runCatching { focus.requestFocus() } }
 
     fun add() {
         val f = front.trim().replace(Regex("\\s+"), " ")
         if (f.isBlank()) return
-        if (kind == "word") { lookUp = f; return }
         val have = vocab.get(f)
         if (have != null) { said = "You already have this one."; return }
         vocab.put(
@@ -68,59 +68,53 @@ fun AddCardSheet(onDismiss: () -> Unit, onOpenUrl: (String) -> Unit, startWith: 
             else VocabWord(f, "learning", source = back.trim(), app = app.obsi.core.Brand.app.title, kind = "quote"),
         )
         front = ""; back = ""
-        said = "Added. It comes up in Review."
+        said = if (kind == "card") "Card added. It comes up in Review." else "Quote added. It comes up in Review."
         runCatching { focus.requestFocus() }
     }
 
-    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    val w = lookUp
+    if (w != null) {
+        LookupSheet(w, onOpenUrl = onOpenUrl, onDismiss = {
+            lookUp = null
+            if (vocab.get(w) != null) { front = ""; said = "\"$w\" saved. It comes up in Review." }
+        })
+        return
+    }
+
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    LaunchedEffect(kind) { state.awaitOpen(); runCatching { focus.requestFocus() } }
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = state) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
             Text("Add to Review", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("word" to "Word", "card" to "Card", "quote" to "Quote").forEach { (id, label) ->
-                    FilterChip(selected = kind == id, onClick = { kind = id }, label = { Text(label) })
+                    FilterChip(selected = kind == id, onClick = { if (kind != id) { kind = id; front = ""; back = ""; said = "" } }, label = { Text(label) })
                 }
             }
             Spacer(Modifier.height(12.dp))
-            val (first, second) = when (kind) {
-                "word" -> "Word" to null
-                "card" -> "Front" to "Back"
-                else -> "Quote" to "From (optional)"
-            }
-            OutlinedTextField(
-                front, { front = it; said = "" }, Modifier.fillMaxWidth().focusRequester(focus),
-                label = { Text(first) }, singleLine = kind == "word", minLines = if (kind == "word") 1 else 2,
-                keyboardOptions = KeyboardOptions(
-                    capitalization = if (kind == "word") KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
-                    imeAction = if (kind == "word") ImeAction.Search else ImeAction.Default,
-                ),
-                keyboardActions = KeyboardActions(onSearch = { add() }),
-            )
-            if (second != null) {
+            if (said.isNotBlank()) Text(said, Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = scheme.primary)
+            if (kind == "word") {
+                WordPicker(front, { front = it; said = "" }, onPick = { lookUp = it }, focus = focus)
+            } else {
+                OutlinedTextField(
+                    front, { front = it; said = "" }, Modifier.fillMaxWidth().focusRequester(focus),
+                    label = { Text(if (kind == "card") "Front" else "Quote") }, minLines = 2,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
-                    back, { back = it; said = "" }, Modifier.fillMaxWidth(), label = { Text(second) },
+                    back, { back = it; said = "" }, Modifier.fillMaxWidth(), label = { Text(if (kind == "card") "Back" else "From (optional)") },
                     minLines = if (kind == "card") 2 else 1,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 )
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = ::add, enabled = front.isNotBlank() && (kind != "card" || back.isNotBlank()),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) { Text(if (kind == "card") "Add card" else "Add quote") }
             }
-            Spacer(Modifier.height(12.dp))
-            Button(
-                onClick = ::add, enabled = front.isNotBlank() && (kind != "card" || back.isNotBlank()),
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) { Text(if (kind == "word") "Look up" else if (kind == "card") "Add card" else "Add quote") }
-            if (said.isNotBlank()) Text(said, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = scheme.primary)
-            Spacer(Modifier.height(16.dp))
-            val s = (ctx.applicationContext as? ObsiHost)?.settings?.value
-            val where = CardsNote.path(s?.let { ObsiFolder.root(it) } ?: ObsiFolder.DEFAULT)
-            Text(
-                "On a computer, write cards in $where. A line like Front :: Back is a card. A line that starts with > is a quote.",
-                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
-            )
         }
-    }
-    lookUp?.let { w ->
-        LookupSheet(w, onOpenUrl = onOpenUrl, onDismiss = { lookUp = null; if (vocab.get(w) != null) { front = ""; said = "Saved. It comes up in Review." } })
     }
 }
 

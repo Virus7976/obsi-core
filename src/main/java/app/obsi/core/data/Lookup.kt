@@ -45,7 +45,7 @@ object Lookup {
 
     private fun enc(s: String) = URLEncoder.encode(s.replace(' ', '_'), "UTF-8").replace("+", "%20")
 
-    private fun get(url: String): String? = runCatching {
+    internal fun get(url: String): String? = runCatching {
         http.newCall(Request.Builder().url(url).header("User-Agent", "ObsiReader/1.0 (Android; reading app)").build()).execute().use { r ->
             if (r.isSuccessful) r.body?.string() else null
         }
