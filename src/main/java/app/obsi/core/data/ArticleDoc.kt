@@ -174,9 +174,12 @@ object ArticleDoc {
                     "blockquote" -> {
                         endBlock()
                         val s0 = sb.length
+                        val before = styles.size
                         block(n, depth, inQuote = true)
                         endBlock()
-                        if (sb.length > s0) styles += Styled(s0 until (sb.length - 2).coerceAtLeast(s0 + 1), "quote")
+                        // Paragraphs inside already have their quote line: one more over all of them drew two lines.
+                        val marked = (before until styles.size).any { styles[it].kind == "quote" }
+                        if (!marked && sb.length > s0) styles += Styled(s0 until (sb.length - 2).coerceAtLeast(s0 + 1), "quote")
                     }
                     "pre" -> {
                         endBlock()
