@@ -119,6 +119,24 @@ import kotlinx.coroutines.launch
 
 // ---------- look up ----------
 
+/** The first meaning of [word], small, under a meaning that only points to it. A tap opens the word. */
+@Composable
+private fun OtherMeaning(word: String, lang: String, onOpen: () -> Unit) {
+    val meaning by androidx.compose.runtime.produceState("", word) {
+        value = runCatching { Lookup.find(word, lang) }.getOrNull()?.parts?.firstOrNull()?.senses?.firstOrNull()?.html?.let { Lookup.stripTags(it) }.orEmpty()
+    }
+    if (meaning.isBlank()) return
+    val scheme = MaterialTheme.colorScheme
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = scheme.primary, fontWeight = FontWeight.SemiBold)) { append(word) }
+            append(": "); append(meaning)
+        },
+        Modifier.padding(top = 6.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpen).padding(vertical = 2.dp),
+        style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
+    )
+}
+
 /**
  * A word's meanings, right where you read: hear it, save it to your vocabulary, its meanings from
  * Wiktionary with their examples, a Wikipedia summary (with a picture when there is one), and quick
@@ -243,6 +261,10 @@ fun LookupSheet(
                                     Text("${i + 1}", Modifier.width(22.dp), style = MaterialTheme.typography.bodyLarge, color = scheme.primary)
                                     Column(Modifier.weight(1f)) {
                                         Text(AnnotatedString.fromHtml(sense.html, links, onLink), style = MaterialTheme.typography.bodyLarge)
+                                        // "In a didactic manner" or "past of run": what that other word means, right here.
+                                        val bare = Lookup.stripTags(sense.html)
+                                        val other = (Lookup.pointsTo(bare)?.second ?: Lookup.formOf(bare))?.takeIf { !it.equals(current, true) }
+                                        if (other != null) OtherMeaning(other, lang) { trail += current; current = other }
                                         sense.examples.forEach { ex ->
                                             Text(AnnotatedString.fromHtml(ex, links, onLink), Modifier.padding(top = 4.dp),
                                                 style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic), color = scheme.onSurfaceVariant)

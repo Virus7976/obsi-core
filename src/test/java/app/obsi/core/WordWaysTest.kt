@@ -66,6 +66,21 @@ class WordWaysTest {
         assertTrue(WordWays.parseTatoeba("not json").isEmpty())
     }
 
+    @Test fun aMeaningThatOnlyPointsToAnotherWordIsFollowed() {
+        assertEquals("In a didactic way" to "didactic", Lookup.pointsTo("In a didactic manner."))
+        assertEquals("in a candid way" to "candid", Lookup.pointsTo("in a candid manner; frankly."))
+        assertEquals("The quality of being kind" to "kind", Lookup.pointsTo("The quality of being kind."))
+        assertNull(Lookup.pointsTo("Patient self-control; restraint and tolerance under provocation."))
+        assertNull(Lookup.pointsTo("In a hurry, people forget things."))
+        assertEquals(
+            "In a didactic way: instructive or intended to teach or demonstrate, especially with regard to morality.",
+            Lookup.joinMeaning("In a didactic way", Lookup.parsePlain(
+                """[{"word":"didactic","defs":["adj\tInstructive or intended to teach or demonstrate, especially with regard to morality. ","adj\tExcessively moralizing. "]}]""",
+                "didactic",
+            )),
+        )
+    }
+
     @Test fun eachReviewOfAHighlightHidesADifferentWord() {
         val text = "Marcus Aurelius wrote the Meditations while leading armies along the Danube frontier."
         val first = Cloze.pick(text)

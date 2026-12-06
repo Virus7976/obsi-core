@@ -91,8 +91,31 @@ object Lookup {
         val firstMeaning = first?.senses?.firstOrNull()?.html?.let { stripTags(it) }.orEmpty()
         val base = formOf(firstMeaning) ?: w
         val text = get("https://api.datamuse.com/words?sp=${URLEncoder.encode(base, "UTF-8")}&md=d&max=1") ?: return@withContext ""
-        parsePlain(text, base, first?.name.orEmpty()).also { plainCache[w] = it }
+        val p = parsePlain(text, base, first?.name.orEmpty())
+        // "In a didactic manner" says nothing alone: add what "didactic" means.
+        val (lead, other) = pointsTo(p) ?: return@withContext p.also { plainCache[w] = it }
+        if (other == base) return@withContext p.also { plainCache[w] = it }
+        val more = get("https://api.datamuse.com/words?sp=${URLEncoder.encode(other, "UTF-8")}&md=d&max=1")?.let { parsePlain(it, other) }.orEmpty()
+        (if (more.isBlank() || pointsTo(more) != null) p else joinMeaning(lead, more)).also { plainCache[w] = it }
     }
+
+    private val pointsToRegex = Regex(
+        "(?i)^((?:in an? |the (?:state|quality|condition|fact) of being )([a-z][a-z'-]*)(?: manner| way| fashion)?)\\s*(?:[.;].*)?$",
+    )
+
+    /**
+     * When a meaning only points to another word, like "In a didactic manner." or "The quality of being kind.":
+     * the words to keep ("In a didactic way") and the other word ("didactic"). Null for a real meaning.
+     */
+    fun pointsTo(meaning: String): Pair<String, String>? {
+        val m = pointsToRegex.find(meaning.trim()) ?: return null
+        val lead = m.groupValues[1].replace(Regex("(?i) (manner|fashion)$"), " way")
+        return lead to m.groupValues[2].lowercase()
+    }
+
+    /** "In a didactic way" and the meaning of "didactic", as one short meaning. */
+    fun joinMeaning(lead: String, other: String): String =
+        (lead.replaceFirstChar { it.uppercase() } + ": " + other.replaceFirstChar { it.lowercase() }).take(220)
 
     private val formOfRegex = Regex(
         "(?i)\\b(?:plural|participle|gerund|past|tense|third-person|singular|comparative|superlative|inflection|form|spelling)\\b[^.;]*?\\bof\\s+([a-z][a-z'-]*)\\s*[.;]?\\s*$",
