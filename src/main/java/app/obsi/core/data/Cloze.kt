@@ -37,14 +37,29 @@ object Cloze {
         "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
     )
 
-    fun pick(text: String): Gap? {
+    fun pick(text: String): Gap? = picks(text).firstOrNull()
+
+    /**
+     * The gap for this review of a highlight. The first time it is the best pick ([first], when one was made, like
+     * the AI's). After that each review hides a different key word of the best few, so you remember the whole
+     * highlight and not the one gap. [turn] counts the reviews.
+     */
+    fun turn(text: String, first: Gap?, turn: Int): Gap? {
+        val all = picks(text)
+        val list = (listOfNotNull(first) + all.filter { g -> first == null || g.end <= first.start || g.start >= first.end }).take(3)
+        if (list.isEmpty()) return null
+        return list[Math.floorMod(turn, list.size)]
+    }
+
+    /** The good parts to hide, best first, none on top of another. */
+    fun picks(text: String): List<Gap> {
         // A comma or dot between digits stays in the word: "10,000", "3.5".
         val words = Regex("""[\p{L}\p{N}](?:[\p{L}\p{N}'’-]|(?<=\d)[.,](?=\d))*""").findAll(text).toList()
-        if (words.size < 5) return null
+        if (words.size < 5) return emptyList()
         // A bare date or list of numbers, like "(16 October 1854 – 30 November 1900)", has nothing to think
         // about: hiding a part of it is a guess, not a memory. It needs at least three real words around it.
         val real = words.count { m -> val w = m.value.lowercase(); w.none { it.isDigit() } && w !in stop && w !in months && w.length >= 3 }
-        if (real < 3) return null
+        if (real < 3) return emptyList()
         data class Cand(val s: Int, val e: Int, val score: Double)
         val cands = ArrayList<Cand>()
         words.forEachIndexed { i, m ->
@@ -66,8 +81,11 @@ object Cloze {
                 text.substring(m.range.last + 1, next.range.first).isBlank()
             ) cands += Cand(m.range.first, next.range.last + 1, score + 8)
         }
-        val best = cands.maxByOrNull { it.score } ?: return null
-        return Gap(best.s, best.e)
+        val out = ArrayList<Gap>()
+        for (c in cands.sortedByDescending { it.score }) {
+            if (out.none { c.s < it.end && c.e > it.start }) out += Gap(c.s, c.e)
+        }
+        return out
     }
 
     /** [phrase] in [text], when it is really there. */

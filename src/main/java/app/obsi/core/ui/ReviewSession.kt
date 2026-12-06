@@ -196,6 +196,8 @@ fun ReviewSession(
     var revealed by remember { mutableStateOf(false) }
     val undo = remember { androidx.compose.runtime.mutableStateListOf<Undo>() }
     var studied by remember { mutableIntStateOf(0) }
+    // Words answered in this session, and if you knew them, so the end can name one to use today.
+    var practised by remember { mutableStateOf(emptyList<Pair<VocabWord, Boolean>>()) }
     var menu by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var editCard by remember { mutableStateOf<VocabWord?>(null) }
@@ -211,6 +213,10 @@ fun ReviewSession(
     androidx.compose.runtime.LaunchedEffect(piles.total, recall) {
         if (recall) Cloze.improve(context, (piles.learning + piles.due + piles.new).take(20).filter { it.value.word == null }.map { it.value.highlight.id to it.value.highlight.text })
     }
+    // New sentences for the words to come, found before they show, so the card does not change under you.
+    androidx.compose.runtime.LaunchedEffect(piles.total) {
+        (piles.due + piles.learning).take(15).mapNotNull { it.value.word }.filter { !it.own }.forEach { runCatching { WordWays.fetch(context, it.word) } }
+    }
 
     fun move() { current = null; revealed = false; clock = System.currentTimeMillis() }
     fun answer(grade: Int) {
@@ -224,6 +230,7 @@ fun ReviewSession(
             val w = vocab.get(item.value.word.word) ?: item.value.word
             undo += Undo(item.id, null, w)
             vocab.schedule(w.key, app.obsi.core.data.ReviewCards.answer(cardMap[item.id], item.id, grade, System.currentTimeMillis()))
+            if (!w.own) practised = practised.filter { it.first.key != w.key } + (w to (grade != app.obsi.core.data.ReviewCards.AGAIN))
         } else {
             undo += Undo(item.id, cards.cards.value[item.id])
             cards.answer(item.id, grade)
@@ -335,7 +342,9 @@ fun ReviewSession(
                         app.obsi.core.data.ReviewQueue.build(items, cardMap, clock, settings.reviewNewPerDay, settings.reviewMaxPerDay, extraNew + 10_000).new.size
                     }
                     val anyPicked = items.any { it.external || VocabReview.isWord(it.id) || cardMap[it.id]?.let { c -> c.chosen && !c.dropped } == true }
-                    Done(studied, piles.learningLater, more, anyPicked, onMore = { extraNew += 10 }, onAdd = { adding = true }, onBack = onBack)
+                    // One word to use today: one you forgot first, as it needs it most, or else the last one.
+                    val useToday = (practised.firstOrNull { !it.second } ?: practised.lastOrNull())?.first?.word
+                    Done(studied, piles.learningLater, more, anyPicked, useToday, onMore = { extraNew += 10 }, onAdd = { adding = true }, onBack = onBack)
                 }
             }
         } else {
@@ -356,7 +365,23 @@ fun ReviewSession(
                 val now = vocab.everything().firstOrNull { it.key == w.key }
                 if (now != null && !now.gone && now.meaning != p) vocab.put(now.copy(meaning = p))
             }
-            val gap = remember(h.id, recall) { if (asQuote && recall && h.text.isNotBlank()) Cloze.saved(context, h.id, h.text) ?: Cloze.pick(h.text) else null }
+            val card = cardMap[cur.first.id]
+            // Each review hides a different key word, so you remember the whole highlight, not one gap.
+            val turn = if (card?.kind == app.obsi.core.data.ReviewCard.REVIEW) card.step else 0
+            val gap = remember(h.id, recall, turn) { if (asQuote && recall && h.text.isNotBlank()) Cloze.turn(h.text, Cloze.saved(context, h.id, h.text), turn) else null }
+            // A word asks a new way each review. Picked once for the card on screen, so it does not change while you think.
+            val way = remember(h.id, card?.step, card?.kind) {
+                if (word == null || asQuote || ownKind == "card") null
+                else WordWays.pick(card, word.meaning.isNotBlank(), !WordWays.kept(context, word.word).isNullOrEmpty())
+            }
+            val example = remember(h.id, way, card?.step) {
+                if (word == null || way == null) null else WordWays.exampleFor(WordWays.kept(context, word.word).orEmpty(), word.context, card)
+            }
+            val ask = when {
+                way != null -> WordWays.ask(if (way == WordWays.Way.NEW_SENTENCE && example == null) WordWays.Way.MEANING else way)
+                gap != null -> "Which word is missing?"
+                else -> null
+            }
             val tone = item.from?.let { Color(it.color) } ?: HighlightColors.getOrNull(h.color)?.ui?.let { Color(it) } ?: scheme.primary
             val quote = h.text.ifBlank { note }
             val long = quote.length > 220
@@ -386,13 +411,18 @@ fun ReviewSession(
                     Modifier.fillMaxSize().verticalScroll(remember(h.id) { androidx.compose.foundation.ScrollState(0) }).padding(start = 24.dp, end = 24.dp, top = lift, bottom = 28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Top,
                 ) {
+                    // What to do with this card, so each one is a small task and not only something to look at.
+                    if (ask != null) {
+                        Text(ask, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Spacer(Modifier.height(18.dp))
+                    }
                     if (word != null && ownKind == "card") Text(
                         h.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         style = MaterialTheme.typography.headlineSmall.copy(
                             fontFamily = FontFamily(Font(CoreR.font.newsreader)),
                             fontSize = if (long) 21.sp else 26.sp, lineHeight = if (long) 31.sp else 37.sp,
                         ),
-                    ) else if (word != null && !asQuote) WordFront(word, scheme.primary) else Text(
+                    ) else if (word != null && !asQuote) WordFront(word, way ?: WordWays.Way.MEANING, example, word.meaning.ifBlank { meaning }, scheme.primary) else Text(
                         shownQuote, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         style = MaterialTheme.typography.headlineSmall.copy(
                             fontFamily = FontFamily(Font(CoreR.font.newsreader)),
@@ -409,7 +439,19 @@ fun ReviewSession(
                         Spacer(Modifier.height(24.dp))
                         Box(Modifier.width(48.dp).height(1.dp).background(scheme.outlineVariant))
                         Spacer(Modifier.height(20.dp))
-                        if (meaning.isNotBlank()) Text(meaning, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        // From the meaning: the answer is the word, in the sentence it was in.
+                        if (way == WordWays.Way.WHICH_WORD) {
+                            Text(word.word, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily(Font(CoreR.font.newsreader)), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = scheme.primary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            if (word.context.isNotBlank()) {
+                                Spacer(Modifier.height(12.dp))
+                                Text(markForms(word.context, word.word, scheme.primary), style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily(Font(CoreR.font.newsreader)), fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, lineHeight = 26.sp), color = scheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            }
+                        } else if (meaning.isNotBlank()) Text(meaning, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        // Your own sentence, said out loud: here is one to check it against.
+                        if (way == WordWays.Way.USE_IT) (example ?: word.context.takeIf { it.isNotBlank() })?.let { ex ->
+                            Spacer(Modifier.height(14.dp))
+                            Text(markForms(ex, word.word, scheme.primary), style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily(Font(CoreR.font.newsreader)), fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, lineHeight = 26.sp), color = scheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        }
                         TextButton(onClick = { lookUp = word }) { Text("Full meaning") }
                         val from = listOf(word.source, word.app).filter { it.isNotBlank() }.joinToString(" · ")
                         if (from.isNotBlank()) Text(from, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -484,21 +526,45 @@ fun ReviewSession(
     }
 }
 
-/** The front of a word card: the word, and the sentence it was in with the word marked. */
+/**
+ * The front of a word card, asked the [way] picked for this review: the word and its sentence, the word in a new
+ * [example] sentence, the [meaning] with a gap where the word goes, or the word alone.
+ */
 @Composable
-private fun WordFront(w: VocabWord, mark: Color) {
-    Text(
-        w.word, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily(Font(CoreR.font.newsreader)), fontSize = 34.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
-    )
-    if (w.context.isNotBlank()) {
-        Spacer(Modifier.height(16.dp))
-        Text(
-            markWord(w.context, w.word, mark), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily(Font(CoreR.font.newsreader)), fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, fontSize = 19.sp, lineHeight = 28.sp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+private fun WordFront(w: VocabWord, way: WordWays.Way, example: String?, meaning: String, mark: Color) {
+    val serif = FontFamily(Font(CoreR.font.newsreader))
+    val sentence = MaterialTheme.typography.bodyLarge.copy(fontFamily = serif, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, fontSize = 19.sp, lineHeight = 28.sp)
+    val center = androidx.compose.ui.text.style.TextAlign.Center
+    if (way == WordWays.Way.WHICH_WORD && meaning.isNotBlank()) {
+        Text(meaning, textAlign = center, style = MaterialTheme.typography.headlineSmall.copy(fontFamily = serif, fontSize = 24.sp, lineHeight = 33.sp))
+        val gapped = WordWays.blank(w.context, w.word)
+        if (gapped != null) {
+            Spacer(Modifier.height(16.dp))
+            Text(gapped, textAlign = center, style = sentence, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
     }
+    Text(w.word, textAlign = center, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = serif, fontSize = 34.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
+    val shown = when (way) {
+        WordWays.Way.USE_IT -> null
+        WordWays.Way.NEW_SENTENCE -> example ?: w.context
+        else -> w.context
+    }
+    if (!shown.isNullOrBlank()) {
+        Spacer(Modifier.height(16.dp))
+        Text(markForms(shown, w.word, mark), textAlign = center, style = sentence, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** [text] with [word] and its forms ("deceived" for "deceive") in bold, in [color]. */
+private fun markForms(text: String, word: String, color: Color) = androidx.compose.ui.text.buildAnnotatedString {
+    var at = 0
+    for (r in WordWays.find(text, word)) {
+        append(text.substring(at, r.first))
+        withStyle(androidx.compose.ui.text.SpanStyle(color = color, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, fontStyle = androidx.compose.ui.text.font.FontStyle.Normal)) { append(text.substring(r.first, r.last + 1)) }
+        at = r.last + 1
+    }
+    append(text.substring(at))
 }
 
 @Composable
@@ -521,7 +587,7 @@ private fun AnswerButton(label: String, wait: String, tone: Color, modifier: Mod
 }
 
 @Composable
-private fun Done(studied: Int, learningLater: Long?, moreNew: Int, anyPicked: Boolean, onMore: () -> Unit, onAdd: () -> Unit, onBack: () -> Unit) {
+private fun Done(studied: Int, learningLater: Long?, moreNew: Int, anyPicked: Boolean, useToday: String?, onMore: () -> Unit, onAdd: () -> Unit, onBack: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
@@ -550,6 +616,19 @@ private fun Done(studied: Int, learningLater: Long?, moreNew: Int, anyPicked: Bo
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
+        // Review keeps a word. Using it is what makes it come to you in real life.
+        if (useToday != null) {
+            Spacer(Modifier.height(24.dp))
+            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Use one today", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    Text(useToday, style = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily(Font(CoreR.font.newsreader)), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
+                    Spacer(Modifier.height(6.dp))
+                    Text("Say it or write it in a sentence of your own today.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            }
+        }
         Spacer(Modifier.height(24.dp))
         if (moreNew > 0) FilledTonalButton(onClick = onMore) { Text("Study ${minOf(moreNew, 10)} more new") }
         TextButton(onClick = onAdd) { Text("Add a card") }
