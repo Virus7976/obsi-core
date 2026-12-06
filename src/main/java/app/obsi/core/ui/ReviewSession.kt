@@ -251,7 +251,8 @@ fun ReviewSession(
         } else if (item.value.topic != null) {
             val t = topics.firstOrNull { it.id == item.value.topic.id } ?: item.value.topic
             undo += Undo(item.id, t.card, topic = t)
-            saveTopic(t, app.obsi.core.data.ReviewCards.answer(cardMap[item.id], item.id, grade, System.currentTimeMillis()))
+            // The note's path as its id, as the plugin grades it, so both give the same day.
+            saveTopic(t, app.obsi.core.data.ReviewCards.answer(t.card, t.id, grade, System.currentTimeMillis()))
         } else if (item.value.word != null) {
             val w = vocab.get(item.value.word.word) ?: item.value.word
             undo += Undo(item.id, null, w)
