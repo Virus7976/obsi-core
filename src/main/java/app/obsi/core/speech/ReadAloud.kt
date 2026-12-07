@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -920,6 +921,8 @@ class ReadAloud private constructor(private val app: Context) {
                 _keeps.update { it + (d.id to KeepState(d.id, v.id, 0, pieces.size, running = true)) }
                 try {
                     for (p in pieces) {
+                        // Making a piece blocks and never looks at Stop. Look here, before each one and after it.
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         val n = sha1("${v.id}|${p.text}")
                         val have = listOf("m4a", "mp3", "wav").any { File(dir, "$n.$it").exists() }
                         if (!have) {
@@ -932,6 +935,7 @@ class ReadAloud private constructor(private val app: Context) {
                             var tries = 0
                             val (src, ws) = run {
                                 while (true) {
+                                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                     try { return@run audio(d.id, p.text, v) } catch (e: IOException) {
                                         if (++tries >= 4) throw e
                                         delay(2000L * tries)
@@ -946,8 +950,11 @@ class ReadAloud private constructor(private val app: Context) {
                             ws?.let { File(dir, "$n.json").writeText(json.encodeToString(ListSerializer(WordTime.serializer()), it)) }
                         }
                         done++
+                        // Stopped while this piece was made: keep the piece, but do not say "running" again.
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         _keeps.update { it + (d.id to KeepState(d.id, v.id, done, pieces.size, running = true)) }
                     }
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     // The title said before it in a queue, so that plays with no internet too. Not counted.
                     spokenTitle(d).takeIf { it.isNotBlank() }?.let { t ->
                         val n = sha1("${v.id}|$t")
