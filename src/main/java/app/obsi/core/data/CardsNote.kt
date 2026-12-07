@@ -64,6 +64,27 @@ object CardsNote {
                 if (quote.length >= 3) out += VocabWord(quote, "learning", source = from, addedAt = now, app = "Obsidian", kind = "quote")
                 continue
             }
+            val raw = line.removePrefix("- ").removePrefix("* ")
+            // A cloze, as in Anki: one card for each number, with that part hidden. Before "::", which it contains.
+            if (cloze.containsMatchIn(raw)) {
+                val whole = plain(raw.replace(cloze) { it.groupValues[2] })
+                for (p in clozeParts(raw)) {
+                    val cue = plain(p.first)
+                    if (cue.isNotBlank() && p.second.isNotBlank()) out += VocabWord(cue, "learning", context = whole, meaning = plain(p.second), addedAt = now, app = "Obsidian", kind = "card")
+                }
+                i++; continue
+            }
+            // "Front ::: Back" asks both ways: two cards.
+            val two = line.indexOf(":::")
+            if (two > 0) {
+                val front = plain(raw.substring(0, raw.indexOf(":::")))
+                val back = plain(line.substring(two + 3))
+                if (front.isNotBlank() && back.isNotBlank()) {
+                    out += VocabWord(front, "learning", meaning = back, addedAt = now, app = "Obsidian", kind = "card")
+                    out += VocabWord(back, "learning", meaning = front, addedAt = now, app = "Obsidian", kind = "card")
+                }
+                i++; continue
+            }
             val at = line.indexOf("::")
             if (at > 0) {
                 val front = plain(line.substring(0, at).removePrefix("- ").removePrefix("* "))
@@ -73,6 +94,24 @@ object CardsNote {
             i++
         }
         return out.distinctBy { it.key }
+    }
+
+    private val cloze = Regex("\\{\\{c(\\d+)::(.*?)(?:::(.*?))?\\}\\}")
+
+    /**
+     * One question for each cloze number, as Anki does: c1 and c2 are two questions, two c1 are one. Each is
+     * the line with that number hidden as "[…]" (or "[hint]") and the others shown, and what was hidden.
+     */
+    fun clozeParts(line: String): List<Pair<String, String>> {
+        val nums = cloze.findAll(line).map { it.groupValues[1].toInt() }.toSortedSet()
+        return nums.map { n ->
+            val answers = ArrayList<String>()
+            val cue = line.replace(cloze) { m ->
+                if (m.groupValues[1].toInt() != n) m.groupValues[2]
+                else { answers += m.groupValues[2]; if (m.groupValues[3].isNotEmpty()) "[${m.groupValues[3]}]" else "[…]" }
+            }
+            cue to answers.joinToString(", ")
+        }
     }
 
     /** The ones in [found] that are not in [have] yet, removed ones too, so a deleted card stays deleted. */

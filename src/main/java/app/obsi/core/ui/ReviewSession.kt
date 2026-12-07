@@ -482,6 +482,11 @@ fun ReviewSession(
                         Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
                         Spacer(Modifier.height(20.dp))
                         Text(word.meaning, style = MaterialTheme.typography.titleMedium.copy(lineHeight = 28.sp), color = scheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        // A cloze card: the whole sentence, with nothing hidden.
+                        if (word.context.isNotBlank()) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(word.context, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily(Font(CoreR.font.newsreader)), fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, lineHeight = 26.sp), color = scheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        }
                     } else if (revealed && word != null && !asQuote) {
                         Spacer(Modifier.height(24.dp))
                         Box(Modifier.width(48.dp).height(1.dp).background(scheme.outlineVariant))

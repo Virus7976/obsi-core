@@ -88,4 +88,22 @@ class CardsNoteTest {
         assertEquals(null, Lookup.formOf("Patient self-control; restraint and tolerance under provocation."))
         assertEquals(null, Lookup.formOf("The action of forbearing"))
     }
+
+    @Test fun aClozeLineIsOneCardForEachNumber() {
+        val got = CardsNote.parse("- {{c1::Paris}} is the capital of {{c2::France::a country}}.\n{{c1::Mitochondria}} make energy, and {{c1::ATP}} carries it.")
+        assertEquals(
+            listOf(
+                Triple("[…] is the capital of France.", "Paris", "Paris is the capital of France."),
+                Triple("Paris is the capital of [a country].", "France", "Paris is the capital of France."),
+                Triple("[…] make energy, and […] carries it.", "Mitochondria, ATP", "Mitochondria make energy, and ATP carries it."),
+            ),
+            got.map { Triple(it.word, it.meaning, it.context) },
+        )
+        assertTrue(got.all { it.kind == "card" })
+    }
+
+    @Test fun aThreeColonCardAsksBothWays() {
+        val got = CardsNote.parse("Hola ::: Hello\nCat :: Gato")
+        assertEquals(listOf("Hola" to "Hello", "Hello" to "Hola", "Cat" to "Gato"), got.map { it.word to it.meaning })
+    }
 }
