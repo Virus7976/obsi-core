@@ -38,7 +38,12 @@ class TextIndex(
     /** Forget an item, after its transcript changed. */
     fun drop(id: String) = cache.remove(id)
 
-    private fun load(id: String, isFile: Boolean): Text? {
+    /** One lock per item, so two searches at once read a big book once, not twice. */
+    private val locks = ConcurrentHashMap<String, Any>()
+
+    private fun load(id: String, isFile: Boolean): Text? = synchronized(locks.getOrPut(id) { Any() }) { loadNow(id, isFile) }
+
+    private fun loadNow(id: String, isFile: Boolean): Text? {
         val st = if (isFile) file(id).takeIf { it.exists() }?.lastModified() ?: stamp(id) else stamp(id)
         if (stamps[id] != st) { cache.remove(id); stamps[id] = st }
         cache[id]?.let { return it }
@@ -68,22 +73,35 @@ class TextIndex(
     /** One thing to look in: its id, and true when it is a file or page (places are words), not a transcript. */
     class Item(val id: String, val isFile: Boolean)
 
-    fun search(query: String, items: List<Item>, perItem: Int = 3, limit: Int = 60): List<Found> {
+    /**
+     * Reads the text of [items] now, so the first search does not wait for it. Call it when search opens,
+     * off the main thread. [alive] false stops it.
+     */
+    fun warm(items: List<Item>, alive: () -> Boolean = { true }) {
+        for (v in items) { if (!alive()) return; runCatching { load(v.id, v.isFile) } }
+    }
+
+    /**
+     * [alive] is asked before each item: false stops the search, so letters typed after it do not wait for
+     * a search no one wants any more.
+     */
+    fun search(query: String, items: List<Item>, perItem: Int = 3, limit: Int = 60, alive: () -> Boolean = { true }): List<Found> {
         val q = query.trim().replace(Regex("\\s+"), " ")
         if (q.length < 3) return emptyList()
         val out = ArrayList<Found>()
         for (v in items) {
+            if (!alive()) return out
             val t = load(v.id, v.isFile) ?: continue
             var from = 0
             var n = 0
             while (n < perItem) {
-                val i = t.body.indexOf(q, from, ignoreCase = true)
+                val i = find(t.body, q, from)
                 if (i < 0) break
                 // The place: the last start at or before the match.
                 var k = java.util.Arrays.binarySearch(t.starts, i)
                 if (k < 0) k = -k - 2
                 // A file's place is its word: the spaces before the match. A transcript's is its line's time.
-                val at = if (v.isFile) t.body.substring(0, i).count { it == ' ' }.toDouble() else t.places.getOrElse(k.coerceAtLeast(0)) { 0.0 }
+                val at = if (v.isFile) wordAt(t, k, i) else t.places.getOrElse(k.coerceAtLeast(0)) { 0.0 }
                 val a = (i - 50).coerceAtLeast(0).let { s -> t.body.lastIndexOf(' ', s).let { if (it < 0 || i - it > 70) s else it + 1 } }
                 val b = (i + q.length + 70).coerceAtMost(t.body.length)
                 val snippet = (if (a > 0) "…" else "") + t.body.substring(a, b).trim() + (if (b < t.body.length) "…" else "")
@@ -94,5 +112,32 @@ class TextIndex(
             }
         }
         return out
+    }
+
+    /**
+     * Where [q] is in [body] from [from], case not counted; -1 when it is not. The same as indexOf with
+     * ignoreCase, but that one compares at every letter of a whole book. This jumps to each place the first
+     * letter is (small or capital), which the phone finds fast, and compares only there.
+     */
+    internal fun find(body: String, q: String, from: Int): Int {
+        if (q.isEmpty()) return from.coerceAtMost(body.length)
+        val lo = q[0].lowercaseChar()
+        val up = q[0].uppercaseChar()
+        var a = body.indexOf(lo, from)
+        var b = if (up == lo) -1 else body.indexOf(up, from)
+        while (a >= 0 || b >= 0) {
+            val at = if (b < 0 || (a in 0 until b)) a else b
+            if (body.regionMatches(at, q, 0, q.length, ignoreCase = true)) return at
+            if (at == a) a = body.indexOf(lo, at + 1) else b = body.indexOf(up, at + 1)
+        }
+        return -1
+    }
+
+    /** The number of the word at [i]: the count kept at the start before it, and the spaces from there. */
+    private fun wordAt(t: Text, k: Int, i: Int): Double {
+        val at = k.coerceIn(0, t.starts.size - 1)
+        var w = t.places[at]
+        for (j in t.starts[at] until i) if (t.body[j] == ' ') w++
+        return w
     }
 }
