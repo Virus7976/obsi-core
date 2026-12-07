@@ -23,11 +23,12 @@ object CardsNote {
     /** Where the note is, like "Obsi/Cards.md". */
     fun path(obsiRoot: String) = "$obsiRoot/$NAME"
 
-    private val link = Regex("\\[([^\\]]*)]\\(([^)]*)\\)")
-    private val wiki = Regex("\\[\\[(?:[^\\]|]*\\|)?([^\\]]*)]]")
+    private val link = Regex("(!?)\\[([^\\]]*)]\\(([^)]*)\\)")
+    private val wiki = Regex("(!?)\\[\\[(?:[^\\]|]*\\|)?([^\\]]*)]]")
 
-    /** Markdown down to plain words: links to their names, marks and bold taken off. */
-    private fun plain(s: String) = s.replace(link) { it.groupValues[1] }.replace(wiki) { it.groupValues[1] }
+    /** Markdown down to plain words: links to their names, marks and bold taken off. Pictures ("![[x.png]]") stay, as in the plugin. */
+    private fun plain(s: String) = s.replace(link) { if (it.groupValues[1].isNotEmpty()) it.value else it.groupValues[2] }
+        .replace(wiki) { if (it.groupValues[1].isNotEmpty()) it.value else it.groupValues[2] }
         .replace("==", "").replace("**", "").replace(Regex("\\s+"), " ").trim()
 
     private fun isSource(line: String) = line.startsWith("—") || line.startsWith("– ") || line.startsWith("-- ") || line.startsWith("~ ")

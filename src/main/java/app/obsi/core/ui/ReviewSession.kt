@@ -456,13 +456,17 @@ fun ReviewSession(
                     if (topic != null) Text(
                         topic.title, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily(Font(CoreR.font.newsreader)), fontSize = 30.sp, lineHeight = 38.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
-                    ) else if (word != null && ownKind == "card") Text(
-                        h.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontFamily = FontFamily(Font(CoreR.font.newsreader)),
-                            fontSize = if (long) 21.sp else 26.sp, lineHeight = if (long) 31.sp else 37.sp,
-                        ),
-                    ) else if (word != null && !asQuote) WordFront(word, way ?: WordWays.Way.MEANING, example, word.meaning.ifBlank { meaning }, scheme.primary) else Text(
+                    ) else if (word != null && ownKind == "card") {
+                        // Pictures in the card ("![[heron.png]]") show above its words.
+                        CardPictures(h.text)
+                        Text(
+                            app.obsi.core.data.CardImages.text(h.text), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontFamily = FontFamily(Font(CoreR.font.newsreader)),
+                                fontSize = if (long) 21.sp else 26.sp, lineHeight = if (long) 31.sp else 37.sp,
+                            ),
+                        )
+                    } else if (word != null && !asQuote) WordFront(word, way ?: WordWays.Way.MEANING, example, word.meaning.ifBlank { meaning }, scheme.primary) else Text(
                         shownQuote, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         style = MaterialTheme.typography.headlineSmall.copy(
                             fontFamily = FontFamily(Font(CoreR.font.newsreader)),
@@ -481,7 +485,8 @@ fun ReviewSession(
                         Spacer(Modifier.height(24.dp))
                         Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
                         Spacer(Modifier.height(20.dp))
-                        Text(word.meaning, style = MaterialTheme.typography.titleMedium.copy(lineHeight = 28.sp), color = scheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        CardPictures(word.meaning)
+                        Text(app.obsi.core.data.CardImages.text(word.meaning), style = MaterialTheme.typography.titleMedium.copy(lineHeight = 28.sp), color = scheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         // A cloze card: the whole sentence, with nothing hidden.
                         if (word.context.isNotBlank()) {
                             Spacer(Modifier.height(12.dp))

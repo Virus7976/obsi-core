@@ -161,7 +161,7 @@ private fun WordRow(w: VocabWord, onClick: () -> Unit) {
     ) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(w.word, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(app.obsi.core.data.CardImages.text(w.word).ifBlank { "Picture card" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (w.known) Icon(Icons.Rounded.TaskAlt, "Known", Modifier.padding(start = 6.dp).size(16.dp), tint = scheme.primary)
             }
             if (w.meaning.isNotBlank()) Text(w.meaning, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
