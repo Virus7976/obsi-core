@@ -62,10 +62,18 @@ object WordSearch {
         rankRemote(t, sounds.orEmpty(), starts.orEmpty()).also { cache[t] = it }
     }
 
-    /** Spelling fixes first (close and common), then the words that start like it. */
+    /**
+     * Spelling fixes first (close and common), then the words that start like it. A real word you typed stays
+     * first: "posterity" is not changed to the more common "prosperity". It is a misspelling only when the fix
+     * is used far more (50 times or more), as "receive" is next to "recieve".
+     */
     fun rankRemote(typed: String, sounds: List<Pair<String, Double>>, starts: List<String>): List<String> {
         val room = if (typed.length >= 8) 3 else 2
-        val fixes = sounds.filter { (w, f) -> f >= 0.1 && distance(typed, w.lowercase()) <= room }.sortedByDescending { it.second }.map { it.first }
+        val close = sounds.filter { (w, f) -> f >= 0.1 && distance(typed, w.lowercase()) <= room }.sortedByDescending { it.second }
+        val mine = sounds.firstOrNull { it.first.equals(typed, true) }?.second ?: 0.0
+        val top = close.firstOrNull { !it.first.equals(typed, true) }?.second ?: 0.0
+        val real = mine > 0 && mine * 50 >= top
+        val fixes = (if (real) listOf(sounds.first { it.first.equals(typed, true) }.first) else emptyList()) + close.map { it.first }
         return (fixes + starts).distinctBy { it.lowercase() }.take(8)
     }
 

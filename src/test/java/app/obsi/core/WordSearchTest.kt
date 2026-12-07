@@ -35,6 +35,9 @@ class WordSearchTest {
     @Test fun aRealWordYouTypedStaysFirst() {
         // A rare real word is not a common sound-alike, so it comes from the words that start like it.
         assertEquals("fugacious", WordSearch.best("fugacious", emptyList(), WordSearch.rankRemote("fugacious", listOf("fugacious" to 0.01), listOf("fugacious", "fugaciousness"))))
+        // A real word is not swapped for a more common one that sounds like it (what Datamuse gives for "posterity").
+        val post = listOf("posterity" to 2.04, "peace treaty" to 2.5, "prosperity" to 10.9, "pastorate" to 0.28, "austerity" to 1.4, "hostility" to 9.6)
+        assertEquals("posterity", WordSearch.best("posterity", emptyList(), WordSearch.rankRemote("posterity", post, listOf("posterity", "posterities", "prosperity"))))
         // A saved word you typed exactly wins, even over a longer saved word.
         assertEquals("candid", WordSearch.best("candid", WordSearch.local("candid", saved), listOf("candidate")))
         // A word you are still typing: the dictionary's first guess, not your longer saved word.
