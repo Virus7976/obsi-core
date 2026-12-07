@@ -121,16 +121,30 @@ object CardsNote {
         return found.filter { it.key !in keys }
     }
 
-    /** Reads the note and adds what is new. How many were added. Nothing happens with no vault or no note. */
+    /**
+     * The cards whose line was in the note last time and is gone now: deleted in Obsidian, so they go here too.
+     * A card that was never in the note (made on the phone, or changed here) is not in [before], so it stays.
+     */
+    fun deleted(before: Set<String>, now: Set<String>): Set<String> = before - now
+
+    /** Reads the note, adds what is new and removes what was deleted from it. How many were added. Nothing happens with no vault or no note. */
     suspend fun pull(context: Context): Int = withContext(Dispatchers.IO) {
         runCatching {
             val s = (context.applicationContext as? ObsiHost)?.settings?.value ?: return@runCatching 0
             val dir = VaultNotes.folder(context, s, ObsiFolder.root(s), false) ?: return@runCatching 0
             val f = dir.findFile(NAME)?.takeIf { it.isFile } ?: return@runCatching 0
             val text = context.contentResolver.openInputStream(f.uri)!!.bufferedReader().use { it.readText() }
+            // An empty read (a sync half done) must not take every card away.
+            if (text.isBlank()) return@runCatching 0
             val vocab = Vocabulary.get(context)
-            val add = fresh(parse(text), vocab.everything())
+            val found = parse(text)
+            val add = fresh(found, vocab.everything())
             add.forEach { vocab.put(it) }
+            val prefs = context.getSharedPreferences("obsi_cards_note", Context.MODE_PRIVATE)
+            val now = found.mapTo(HashSet()) { it.key }
+            val gone = deleted(prefs.getStringSet("seen", null).orEmpty(), now)
+            vocab.everything().filter { !it.gone && it.key in gone }.forEach { vocab.remove(it.word) }
+            prefs.edit().putStringSet("seen", now).apply()
             add.size
         }.getOrDefault(0)
     }

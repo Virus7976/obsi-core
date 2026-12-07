@@ -106,4 +106,12 @@ class CardsNoteTest {
         val got = CardsNote.parse("Hola ::: Hello\nCat :: Gato")
         assertEquals(listOf("Hola" to "Hello", "Hello" to "Hola", "Cat" to "Gato"), got.map { it.word to it.meaning })
     }
+
+    @Test fun aLineDeletedInObsidianTakesItsCardsAway() {
+        val before = CardsNote.parse("Cat :: Gato\nHola ::: Hello\n{{c1::Paris}} is in {{c2::France}}.").map { it.key }.toSet()
+        val after = CardsNote.parse("Cat :: Gato\n").map { it.key }.toSet()
+        assertEquals(setOf("hola", "hello", "[…] is in france.", "paris is in […]."), CardsNote.deleted(before, after))
+        // The first time (nothing seen yet), nothing is taken away.
+        assertTrue(CardsNote.deleted(emptySet(), after).isEmpty())
+    }
 }
