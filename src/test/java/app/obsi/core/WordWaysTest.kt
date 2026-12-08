@@ -72,6 +72,7 @@ class WordWaysTest {
         assertEquals("The quality of being kind" to "kind", Lookup.pointsTo("The quality of being kind."))
         assertNull(Lookup.pointsTo("Patient self-control; restraint and tolerance under provocation."))
         assertNull(Lookup.pointsTo("In a hurry, people forget things."))
+        assertEquals("In a pedagogical way" to "pedagogical", Lookup.pointsTo("In a pedagogical manner, like a pedagogue."))
         assertEquals(
             "In a didactic way: instructive or intended to teach or demonstrate, especially with regard to morality.",
             Lookup.joinMeaning("In a didactic way", Lookup.parsePlain(

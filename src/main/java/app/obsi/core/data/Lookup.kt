@@ -100,7 +100,7 @@ object Lookup {
     }
 
     private val pointsToRegex = Regex(
-        "(?i)^((?:in an? |the (?:state|quality|condition|fact) of being )([a-z][a-z'-]*)(?: manner| way| fashion)?)\\s*(?:[.;].*)?$",
+        "(?i)^((?:in an? |the (?:state|quality|condition|fact) of being )([a-z][a-z'-]*)( manner| way| fashion)?)\\s*([.;,].*)?$",
     )
 
     /**
@@ -109,6 +109,8 @@ object Lookup {
      */
     fun pointsTo(meaning: String): Pair<String, String>? {
         val m = pointsToRegex.find(meaning.trim()) ?: return null
+        // "In a pedagogical manner, like a pedagogue." points; "In a hurry, people forget." does not.
+        if (m.groupValues[4].startsWith(",") && m.groupValues[3].isEmpty()) return null
         val lead = m.groupValues[1].replace(Regex("(?i) (manner|fashion)$"), " way")
         return lead to m.groupValues[2].lowercase()
     }
