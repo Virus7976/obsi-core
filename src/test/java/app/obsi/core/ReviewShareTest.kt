@@ -58,4 +58,38 @@ class ReviewShareTest {
         assertEquals(listOf("a"), ReviewShare.picked(all, cards).map { it.id })
         assertEquals("Article", ReviewShare.picked(all, cards).first().title)
     }
+
+    @Test fun fuzzyKeepsOtherTopicsAndCanBeTakenBack() {
+        val one = ReviewShare.withFuzzy(null, "p1", "Heart.md", 100, 100)
+        val two = ReviewShare.withFuzzy(one, "p1", "Lungs.md", 200, 200)
+        val back = ReviewShare.withFuzzy(two, "p1", "Lungs.md", 0, 300)
+        assertEquals(setOf("Heart.md", "Lungs.md"), back.items.keys)
+        assertEquals("100", back.items["Heart.md"]!!.data.toString().substringAfter(":").trimEnd('}'))
+        assertEquals("0", back.items["Lungs.md"]!!.data.toString().substringAfter(":").trimEnd('}'))
+        assertEquals(300L, back.items["Lungs.md"]!!.at)
+    }
+
+    @Test fun aTopicFromAnOldFileStillReadsAndPicturesAreKept() {
+        val old = storeJson.decodeFromString(WritingTopic.serializer(), """{"id":"a","title":"A"}""")
+        assertEquals(emptyList<String>(), old.images)
+        val pics = storeJson.decodeFromString(WritingTopic.serializer(), """{"id":"a","images":["Attachments/h.png"]}""")
+        assertEquals(listOf("Attachments/h.png"), pics.images)
+    }
+
+    @Test fun aTopicWrittenAboutTodayIsNotLookedAtOnThePhone() {
+        val now = 100L * 86_400_000L
+        val today = WritingTopic("a", card = ReviewCard("a", lastAt = now - 3_600_000L))
+        val before = WritingTopic("b", card = ReviewCard("b", lastAt = now - 2 * 86_400_000L))
+        val never = WritingTopic("c")
+        assertEquals(listOf("b"), ReviewShare.toLook(listOf(today, before, never), now).map { it.id })
+    }
+
+    @Test fun theFirstLookIsHalfwayBetweenWritingSessions() {
+        val day = 86_400_000L
+        val t = WritingTopic("a", card = ReviewCard("a", due = 10 * day, lastAt = 2 * day, state = 2, stability = 8.0, step = 2))
+        val c = ReviewShare.firstLook(t, "topic:a")
+        assertEquals(6 * day, c.due)
+        assertEquals("topic:a", c.id)
+        assertEquals(8.0, c.stability, 0.0)
+    }
 }

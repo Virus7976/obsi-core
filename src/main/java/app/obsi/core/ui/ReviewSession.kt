@@ -89,7 +89,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** One answer, so Undo can put it back. */
-private class Undo(val id: String, val previous: app.obsi.core.data.ReviewCard?, val word: VocabWord? = null, val topic: WritingTopic? = null)
+private class Undo(val id: String, val previous: app.obsi.core.data.ReviewCard?, val word: VocabWord? = null, val topic: WritingTopic? = null, val fuzzy: Boolean = false)
 
 /** One highlight to review, with what the card shows about where it came from. */
 class ReviewEntry(
@@ -173,8 +173,13 @@ fun ReviewSession(
     // an answer the counts were worked out from the old schedule and jumped, and the same card could come back.
     // Notes you write about in Obsidian, the ones you started. Their schedule is in the vault, shared with the plugin.
     var topics by remember { mutableStateOf<List<WritingTopic>>(emptyList()) }
-    val cardMap = remember(highlightCards, words, clock, topics) {
-        cards.cards.value + VocabReview.cards(vocab.words.value) + topics.associate { ReviewEntry.TOPIC + it.id to it.card!!.copy(id = ReviewEntry.TOPIC + it.id, chosen = true) }
+    // A topic here is a quick look, with its own small schedule on this phone. The writing date in Obsidian never changes.
+    var glances by remember { mutableStateOf(ReviewShare.glances(context)) }
+    val cardMap = remember(highlightCards, words, clock, topics, glances) {
+        cards.cards.value + VocabReview.cards(vocab.words.value) + topics.associate { t ->
+            val id = ReviewEntry.TOPIC + t.id
+            id to (glances[t.id] ?: ReviewShare.firstLook(t, id)).copy(id = id, chosen = true)
+        }
     }
     val wordItems = remember(words, clock) { VocabReview.items(vocab.words.value) { ReviewEntry.of(it) } }
     // Notes changed here, shown at once.
@@ -191,7 +196,7 @@ fun ReviewSession(
         runCatching { SharedVocab.pull(context) }
         // Cards written on a computer, in the Cards note of the vault.
         runCatching { CardsNote.pull(context) }
-        topics = ReviewShare.started(ReviewShare.topics(context))
+        topics = ReviewShare.toLook(ReviewShare.topics(context), System.currentTimeMillis())
         others = SharedReview.fromOthers(context).map { ReviewEntry.of(it) }; loaded = true
     }
     val own = remember(changes) { due() }
@@ -236,10 +241,9 @@ fun ReviewSession(
 
     fun move() { current = null; revealed = false; clock = System.currentTimeMillis() }
     /** A topic's new schedule: kept here at once, and written to the vault for the plugin and other devices. */
-    fun saveTopic(t: WritingTopic, card: app.obsi.core.data.ReviewCard) {
-        val c = card.copy(id = t.id)
-        topics = topics.map { if (it.id == t.id) it.copy(card = c) else it }
-        scope.launch { ReviewShare.grade(context, t, c) }
+    fun saveTopic(t: WritingTopic, card: app.obsi.core.data.ReviewCard?) {
+        ReviewShare.setGlance(context, t.id, card)
+        glances = ReviewShare.glances(context)
     }
     fun answer(grade: Int) {
         val (item, _) = current ?: return
@@ -249,10 +253,13 @@ fun ReviewSession(
             scope.launch { SharedReview.act(context, other, if (grade == app.obsi.core.data.ReviewCards.AGAIN) "again" else "keep") }
             doneOthers = doneOthers + item.id
         } else if (item.value.topic != null) {
-            val t = topics.firstOrNull { it.id == item.value.topic.id } ?: item.value.topic
-            undo += Undo(item.id, t.card, topic = t)
-            // The note's path as its id, as the plugin grades it, so both give the same day.
-            saveTopic(t, app.obsi.core.data.ReviewCards.answer(t.card, t.id, grade, System.currentTimeMillis()))
+            val t = item.value.topic
+            val now = System.currentTimeMillis()
+            val fuzzy = grade == app.obsi.core.data.ReviewCards.AGAIN
+            undo += Undo(item.id, glances[t.id], topic = t, fuzzy = fuzzy)
+            saveTopic(t, app.obsi.core.data.ReviewCards.answer(cardMap[item.id], item.id, grade, now))
+            // Fuzzy: the plugin puts it first in your next writing list, to write about on the computer.
+            if (fuzzy) scope.launch { ReviewShare.fuzzy(context, t.id, now) }
         } else if (item.value.word != null) {
             val w = vocab.get(item.value.word.word) ?: item.value.word
             undo += Undo(item.id, null, w)
@@ -273,10 +280,10 @@ fun ReviewSession(
             scope.launch { SharedReview.act(context, other, if (stop) "drop" else "later") }
             doneOthers = doneOthers + item.id
         } else if (item.value.topic != null) {
-            val t = topics.firstOrNull { it.id == item.value.topic.id } ?: item.value.topic
-            undo += Undo(item.id, t.card, topic = t)
+            val t = item.value.topic
+            undo += Undo(item.id, glances[t.id], topic = t)
             val c = cardMap[item.id] ?: ReviewCard(item.id)
-            // Stop takes it out of Review here and in the plugin. The note stays.
+            // Stop takes it out of the quick look here. Obsidian still asks you to write about it.
             saveTopic(t, if (stop) c.copy(dropped = true) else c.copy(buriedUntil = app.obsi.core.data.ReviewCards.nextDayStart(System.currentTimeMillis())))
         } else if (item.value.word != null) {
             val w = vocab.get(item.value.word.word) ?: item.value.word
@@ -307,7 +314,7 @@ fun ReviewSession(
             IconButton(onClick = { adding = true }) { Icon(Icons.Rounded.Add, "Add") }
             IconButton(enabled = undo.isNotEmpty(), onClick = {
                 val u = undo.removeAt(undo.lastIndex)
-                if (u.topic != null) { u.previous?.let { saveTopic(u.topic, it) } }
+                if (u.topic != null) { saveTopic(u.topic, u.previous); if (u.fuzzy) scope.launch { ReviewShare.fuzzy(context, u.topic.id, 0L) } }
                 else if (u.word != null) vocab.restore(u.word) else cards.restore(u.id, u.previous)
                 val back = items.firstOrNull { it.id == u.id }
                 current = back?.let { it to ((if (u.word != null) u.word.card else u.previous)?.kind?.let { k -> if (k == app.obsi.core.data.ReviewCard.NEW) app.obsi.core.data.ReviewQueue.NEW else if (k == app.obsi.core.data.ReviewCard.REVIEW) app.obsi.core.data.ReviewQueue.DUE else app.obsi.core.data.ReviewQueue.LEARN } ?: app.obsi.core.data.ReviewQueue.NEW) }
@@ -348,7 +355,7 @@ fun ReviewSession(
                         onClick = { skip(stop = false) },
                     )
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { if (isTopic) MenuText("Stop reviewing this one", "It stops coming up here and in Obsidian. The note stays.") else if (isWord && !ownCard) MenuText("I know this word", "It moves to Known and stops coming up.") else if (ownCard) MenuText("I know this one", "It stops coming up. It stays in Vocabulary.") else MenuText("Stop reviewing this one", "It never comes back to Review. The highlight stays.") },
+                        text = { if (isTopic) MenuText("Stop reviewing this one", "It stops coming up here. Obsidian still asks you to write about it.") else if (isWord && !ownCard) MenuText("I know this word", "It moves to Known and stops coming up.") else if (ownCard) MenuText("I know this one", "It stops coming up. It stays in Vocabulary.") else MenuText("Stop reviewing this one", "It never comes back to Review. The highlight stays.") },
                         leadingIcon = { Icon(if (isWord) Icons.Rounded.Check else Icons.Rounded.Block, null) },
                         onClick = { skip(stop = true) },
                     )
@@ -414,7 +421,7 @@ fun ReviewSession(
                 if (word == null || way == null) null else WordWays.exampleFor(WordWays.kept(context, word.word).orEmpty(), word.context, card)
             }
             val ask = when {
-                topic != null -> "Explain it out loud"
+                topic != null -> "What do you remember?"
                 way != null -> WordWays.ask(if (way == WordWays.Way.NEW_SENTENCE && example == null) WordWays.Way.MEANING else way)
                 gap != null -> "Which word is missing?"
                 else -> null
@@ -478,7 +485,8 @@ fun ReviewSession(
                         Spacer(Modifier.height(24.dp))
                         Box(Modifier.width(48.dp).height(1.dp).background(scheme.outlineVariant))
                         Spacer(Modifier.height(20.dp))
-                        // What the note says, to check what you said against it.
+                        // The note's pictures, then what it says.
+                        if (topic.images.isNotEmpty()) CardPictures(topic.images.joinToString(" ") { "![[" + it + "]]" })
                         if (topic.text.isNotBlank()) Text(topic.text, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Start)
                         if (topic.vault.isNotBlank() && topic.path.isNotBlank()) TextButton(onClick = { openTopic(context, topic) }) { Text("Open in Obsidian") }
                     } else if (revealed && word != null && ownKind == "card") {
@@ -540,14 +548,14 @@ fun ReviewSession(
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).height(64.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!revealed) {
                     FilledTonalButton(onClick = { revealed = true }, modifier = Modifier.fillMaxSize(), shape = RoundedCornerShape(16.dp)) {
-                        Text("Show answer", style = MaterialTheme.typography.titleMedium)
+                        Text(if (topic != null) "Show note" else "Show answer", style = MaterialTheme.typography.titleMedium)
                     }
                 } else {
                     val now = clock
                     val c = cardMap[cur.first.id]
                     val externalCard = item.from != null
-                    AnswerButton("Again", if (externalCard) "" else app.obsi.core.data.ReviewCards.preview(c, cur.first.id, app.obsi.core.data.ReviewCards.AGAIN, now), LearnRed, Modifier.weight(1f)) { answer(app.obsi.core.data.ReviewCards.AGAIN) }
-                    AnswerButton("Good", if (externalCard) "" else app.obsi.core.data.ReviewCards.preview(c, cur.first.id, app.obsi.core.data.ReviewCards.GOOD, now), DueGreen, Modifier.weight(1f)) { answer(app.obsi.core.data.ReviewCards.GOOD) }
+                    AnswerButton(if (topic != null) "Fuzzy" else "Again", if (externalCard) "" else app.obsi.core.data.ReviewCards.preview(c, cur.first.id, app.obsi.core.data.ReviewCards.AGAIN, now), LearnRed, Modifier.weight(1f)) { answer(app.obsi.core.data.ReviewCards.AGAIN) }
+                    AnswerButton(if (topic != null) "Got it" else "Good", if (externalCard) "" else app.obsi.core.data.ReviewCards.preview(c, cur.first.id, app.obsi.core.data.ReviewCards.GOOD, now), DueGreen, Modifier.weight(1f)) { answer(app.obsi.core.data.ReviewCards.GOOD) }
                 }
             }
         }

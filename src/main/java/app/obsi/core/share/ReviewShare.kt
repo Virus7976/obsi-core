@@ -31,6 +31,8 @@ data class WritingTopic(
     val vault: String = "",
     /** Its review schedule. Null until you first wrote about it. */
     val card: ReviewCard? = null,
+    /** The pictures in the note (or that heading's part): their paths in the vault, like "Attachments/heart.png". */
+    val images: List<String> = emptyList(),
 )
 
 /** One highlight you picked to memorize, as the Spaced Writing plugin reads it. */
@@ -55,7 +57,9 @@ data class PickedFile(val v: Int = 1, val app: String = "", val device: String =
  * - The highlights you picked to memorize go to Obsi/<App>/Review/picked-<device>.json, so the plugin can
  *   show them. Their schedules are already in the vault, in the "review" sync files.
  * - The notes you write about in the plugin come from Obsi/<any>/Sync/topics-<device>.json. Review shows the
- *   ones you started writing about as "Explain it out loud". A grade here goes to this app's own topics file.
+ *   ones you started writing about, for a quick look: Got it or Fuzzy. That look has its own small schedule on
+ *   this phone and never changes the writing schedule. Fuzzy goes to Obsi/<App>/Sync/fuzzy-<device>.json, and
+ *   the plugin puts that topic first in your next writing list.
  *
  * For each topic the newest change wins, like every other synced thing. Each device writes only its own files.
  */
@@ -115,6 +119,13 @@ object ReviewShare {
         return best.filter { (id, v) -> (gone[id] ?: -1L) < v.first }.values.map { it.second }.sortedBy { it.id }
     }
 
+    /**
+     * The topics for a quick look on the phone: started, not stopped, and not written about in the last 20 hours.
+     * The phone keeps a topic in your head between writing sessions; it does not ask again what you just wrote.
+     */
+    fun toLook(topics: List<WritingTopic>, now: Long): List<WritingTopic> =
+        started(topics).filter { (it.card?.lastAt ?: 0L) < now - 20 * 3_600_000L }
+
     /** The topics you started writing about, which Review can show. Not the ones you stopped. */
     fun started(topics: List<WritingTopic>): List<WritingTopic> = topics.filter { t -> t.card?.let { !it.dropped && it.lastAt > 0 } == true }
 
@@ -134,6 +145,52 @@ object ReviewShare {
     fun withTopic(old: SyncFile?, device: String, topic: WritingTopic, now: Long): SyncFile {
         val items = (old?.items ?: emptyMap()) + (topic.id to SyncEntry(now, storeJson.encodeToJsonElement(WritingTopic.serializer(), topic)))
         return SyncFile(1, device, Brand.app.title, now, items, old?.gone ?: emptyMap())
+    }
+
+    // ---------- the quick look on the phone ----------
+
+    private fun glancePrefs(c: Context) = c.getSharedPreferences("obsi_topic_glance1", Context.MODE_PRIVATE)
+
+    /** The quick-look schedule of every topic on this phone, by topic id. Not the writing schedule. */
+    fun glances(context: Context): Map<String, ReviewCard> = glancePrefs(context).all.mapNotNull { (k, v) ->
+        (v as? String)?.let { runCatching { storeJson.decodeFromString(ReviewCard.serializer(), it) }.getOrNull() }?.let { k to it }
+    }.toMap()
+
+    /**
+     * The quick look before the first one: halfway between your last writing and the next, so the phone fills
+     * the gap between writing sessions. It starts from what the writing schedule knows about your memory, so
+     * Got it brings it back in days, not minutes.
+     */
+    fun firstLook(t: WritingTopic, id: String): ReviewCard {
+        val w = t.card ?: return ReviewCard(id)
+        val mid = w.lastAt + ((w.due - w.lastAt) / 2).coerceAtLeast(0L)
+        return w.copy(id = id, due = mid, chosen = true, dropped = false, buriedUntil = 0L)
+    }
+
+    /** Keeps a topic's quick-look schedule. Null takes it away, as for an undo of the first look. */
+    fun setGlance(context: Context, id: String, card: ReviewCard?) {
+        glancePrefs(context).edit().apply { if (card == null) remove(id) else putString(id, storeJson.encodeToString(ReviewCard.serializer(), card)) }.apply()
+    }
+
+    /** [old] with topic [id] marked Fuzzy at [at] (0 takes the mark away), written at [now]. */
+    fun withFuzzy(old: SyncFile?, device: String, id: String, at: Long, now: Long): SyncFile {
+        val items = (old?.items ?: emptyMap()) + (id to SyncEntry(now, kotlinx.serialization.json.buildJsonObject { put("at", kotlinx.serialization.json.JsonPrimitive(at)) }))
+        return SyncFile(1, device, Brand.app.title, now, items, old?.gone ?: emptyMap())
+    }
+
+    /** Tells the plugin you were fuzzy on [id] at [at], so it puts it first in your next writing list. 0 takes it back. */
+    suspend fun fuzzy(context: Context, id: String, at: Long) = withContext(Dispatchers.IO) {
+        runCatching {
+            val s = settings(context) ?: return@runCatching
+            val me = DeviceSync.device(context)
+            val name = "fuzzy-$me.json"
+            val dir = VaultNotes.folder(context, s, ObsiFolder.of(s, "Sync"), true) ?: return@runCatching
+            val f = dir.findFile(name)
+            val old = f?.let { runCatching { context.contentResolver.openInputStream(it.uri)!!.bufferedReader().use { r -> storeJson.decodeFromString(SyncFile.serializer(), r.readText()) } }.getOrNull() }
+            val text = storeJson.encodeToString(SyncFile.serializer(), withFuzzy(old, me, id, at, System.currentTimeMillis()))
+            val out = f ?: dir.createFile("application/octet-stream", name) ?: return@runCatching
+            context.contentResolver.openOutputStream(out.uri, "wt")!!.use { it.write(text.toByteArray()) }
+        }
     }
 
     /** Saves a grade for [topic] given in Review: its new [card] goes to this app's topics file. */
