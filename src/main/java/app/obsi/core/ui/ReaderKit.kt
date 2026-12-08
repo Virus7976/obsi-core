@@ -393,12 +393,15 @@ internal fun markWord(text: String, word: String, color: Color) = buildAnnotated
 class TextTools {
     var lookup by mutableStateOf<Pair<String, String>?>(null)
     var translate by mutableStateOf<String?>(null)
+    var coach by mutableStateOf<CoachAsk?>(null)
+    internal var paint: (Int, Int, Int) -> Unit = { _, _, _ -> }
 
-    /** Offers Look up, Translate and Search on picked words. [onFind] finds words in the whole text. */
+    /** Offers Look up, Translate, Search and Which colour? on picked words. [onFind] finds words in the whole text. */
     fun attach(tv: TranscriptView, onFind: ((String) -> Unit)? = null) {
         tv.onLookUp = { word, sentence -> lookup = word to sentence }
         tv.onTranslate = { translate = it }
         tv.onFindText = onFind
+        tv.onCoach = { a, b, text, around -> paint = { f, l, c -> tv.onPaint(f, l, c) }; coach = CoachAsk(a, b, text, around) }
     }
 }
 
@@ -412,6 +415,7 @@ fun TextToolsSheets(tools: TextTools, source: String, sourceId: String, lang: St
         LookupSheet(word, sentence, source, sourceId, lang.ifBlank { "en" }, onOpenUrl = { tools.lookup = null; onOpenUrl(it) }, onDismiss = { tools.lookup = null })
     }
     tools.translate?.let { t -> TranslateSheet(t, onOpenUrl = { tools.translate = null; onOpenUrl(it) }, onDismiss = { tools.translate = null }) }
+    tools.coach?.let { c -> ColourCoachSheet(c, onPaint = tools.paint, onDismiss = { tools.coach = null }) }
 }
 
 /** Opens a link in the phone's browser. */

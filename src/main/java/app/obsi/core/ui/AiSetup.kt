@@ -292,6 +292,32 @@ fun AiPanel() {
                 else "When you save, an empty field like Big Idea is written for you from your highlights. You can change it before you save.",
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
             )
+
+            // ---- the colour helper in the text menu
+            Label("Which colour?")
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(scheme.surfaceContainerHigh).padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(true to "On", false to "Off").forEach { (id, label) ->
+                    val on = c.coach == id
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (on) scheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { store.update { it.copy(coach = id) } }.padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal),
+                            color = if (on) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Text(
+                if (c.coach) "Pick some words, then tap Which colour? in the menu. You guess first, then it tells you the colour and why."
+                else "Which colour? is not in the text menu.",
+                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+            )
         }
 
         // ---- transcripts: only the app that makes them (ObsiTube gets YouTube's own)

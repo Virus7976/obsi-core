@@ -128,6 +128,8 @@ data class AiConfig(
     val tagIdeas: String = "auto",
     /** Fields you fill by hand when you save (like "Big Idea"): "ask" waits for a tap, "auto" fills an empty one by itself. */
     val fillIns: String = "ask",
+    /** "Which colour?" in the text menu: explains which highlight colour picked words get, and why. */
+    val coach: Boolean = true,
     /** The model on the phone: "auto" is used when no service works (no internet, or the service fails), "off" never. */
     val onPhone: String = "auto",
     val updatedAt: Long = 0L,

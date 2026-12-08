@@ -844,6 +844,12 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** Set to offer Translate on picked words. */
     var onTranslate: ((String) -> Unit)? = null
 
+    /**
+     * Set to offer Which colour? on picked words: what highlight job they do, and why. Gets the first and
+     * last word, their text and the paragraph around them. Shown only while the helper is on and AI works.
+     */
+    var onCoach: ((Int, Int, String, String) -> Unit)? = null
+
     /** Set to offer Edit on picked words, to fix a wrong word. Gets the first and last word and their text. */
     var onEditWords: ((Int, Int, String) -> Unit)? = null
 
@@ -1383,6 +1389,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
             menu.add(Menu.NONE, ID_COLOR + currentColor, 0, "Highlight")
                 .setIcon(dot(HighlightColors.getOrNull(currentColor)?.ui ?: HighlightColors.first().ui))
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
+            // First in the extra items, so it is never cut off at the bottom of the list.
+            if (onCoach != null && app.obsi.core.ai.ColourCoach.shown(context)) menu.add(Menu.NONE, ID_COACH, 2, "Which colour?")
             menu.add(Menu.NONE, ID_SENTENCE, 2, "Sentence").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
             menu.add(Menu.NONE, ID_PARAGRAPH, 3, "Paragraph").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
             // Read aloud from the first picked word.
@@ -1430,6 +1438,14 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 }
                 ID_FIND -> range?.let { onFindText?.invoke(d.plainText(it.first, it.last).trim()) }
                 ID_TRANSLATE -> range?.let { onTranslate?.invoke(d.plainText(it.first, it.last).trim()) }
+                ID_COACH -> range?.let { r0 ->
+                    // A colour is for a sentence or a part of one, not a lone word: one or two words grow to their sentence.
+                    val r = if (r0.last - r0.first < 2) {
+                        expand("sentence")
+                        d.wordsInSelection(tv.selectionStart.coerceAtLeast(0), tv.selectionEnd.coerceAtLeast(0)) ?: r0
+                    } else r0
+                    onCoach?.invoke(r.first, r.last, d.plainText(r.first, r.last).trim(), paragraphAround(tv.selectionStart, tv.selectionEnd))
+                }
                 ID_EDIT -> range?.let { onEditWords?.invoke(it.first, it.last, d.plainText(it.first, it.last).trim()) }
                 ID_PLACE -> range?.let { onSetPlace?.invoke(it.first) }
                 else -> if (item.itemId >= ID_COLOR && item.itemId < ID_COLOR + HighlightColors.size && range != null) {
@@ -1461,6 +1477,16 @@ class TranscriptView(context: Context) : ScrollView(context) {
         var b = at
         while (b < t.length && b - at < 300 && t[b] !in stops) b++
         return t.subSequence(a, (b + 1).coerceAtMost(t.length)).toString().trim()
+    }
+
+    /** The paragraph the picked words are in, cut to about 600 letters around them. */
+    private fun paragraphAround(start: Int, end: Int): String {
+        val t = tv.text ?: return ""
+        val a0 = minOf(start, end).coerceIn(0, t.length)
+        val b0 = maxOf(start, end).coerceIn(0, t.length)
+        val a = t.lastIndexOf('\n', (a0 - 1).coerceAtLeast(0)).let { if (it < 0 || a0 == 0) 0 else it + 1 }.coerceAtLeast(a0 - 300)
+        val b = t.indexOf('\n', b0).let { if (it < 0) t.length else it }.coerceAtMost(b0 + 300)
+        return t.subSequence(a, b).toString().trim()
     }
 
     /** Grow the selection to a whole sentence or paragraph. */
@@ -1518,6 +1544,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         const val ID_TRANSLATE = 209
         const val ID_EDIT = 210
         const val ID_PLACE = 211
+        const val ID_COACH = 212
         const val MATCH = 0x66FFD54F
         const val MATCH_NOW = 0xCCFF9800.toInt()
     }
