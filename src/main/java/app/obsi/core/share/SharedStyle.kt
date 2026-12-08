@@ -57,7 +57,12 @@ object SharedStyle {
     @Volatile
     var source: (() -> ObsiStyle?)? = null
 
-    internal fun cursor(): Cursor = MatrixCursor(arrayOf("json"), 1).apply {
+    // The look follows the sync choices in Settings: off, or an app left out, and it is not shared.
+    private fun sharesWith(other: app.obsi.core.ObsiApp?) =
+        other == null || SharedSettings.source?.invoke()?.let { SharedSettings.sharesWith(it, other) } ?: true
+
+    internal fun cursor(caller: String? = null): Cursor = MatrixCursor(arrayOf("json"), 1).apply {
+        if (!sharesWith(caller?.let { app.obsi.core.ObsiApp.ofPackage(it) })) return@apply
         runCatching { source?.invoke() }.getOrNull()?.let { addRow(arrayOf<Any>(storeJson.encodeToString(ObsiStyle.serializer(), it))) }
     }
 
@@ -74,7 +79,8 @@ object SharedStyle {
 
     /** Takes the newest look from the other apps, if it is newer than this app's. True when it changed. */
     suspend fun pull(context: Context, settings: SettingsStore): Boolean = withContext(Dispatchers.IO) {
-        val all = others(context)
+        if (!settings.value.syncSettings) return@withContext false
+        val all = Brand.others.filter { SharedSettings.sharesWith(settings.value, it) && it.installed(context) }.mapNotNull { read(context, it) }
         var changed = false
         // A whole look first, then a newer light-or-dark change from an app with its own look.
         for (newest in listOfNotNull(all.filter { it.full }.maxByOrNull { it.at }, all.filter { !it.full }.maxByOrNull { it.at })) {

@@ -288,6 +288,13 @@ data class AppSettings(
     val ignoredVersion: String = "",
     val installMethod: String = "system", // system | shizuku | adb
     val lastUpdateCheck: Long = 0L,
+    // settings shared with the other Obsi apps
+    /** When a shared setting was last changed by hand, in any app. The newest one wins. */
+    val settingsAt: Long = 0L,
+    /** Share settings with the other Obsi apps. */
+    val syncSettings: Boolean = true,
+    /** Apps left out of sharing, by [app.obsi.core.ObsiApp] name. */
+    val syncSkip: List<String> = emptyList(),
 ) {
     /**
      * The vault name that has a folder behind it. A template may say "Liam's Git Vault" while the folder

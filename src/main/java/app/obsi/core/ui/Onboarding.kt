@@ -92,6 +92,7 @@ fun OnboardingScreen(pitch: String, steps: List<OnboardingStep>, onDone: () -> U
         others = SharedSetup.fromOthers(context)
         locked = SharedSetup.lockedOut(context)
         // Take the look you already chose in another Obsi app, before you see a single page.
+        app.obsi.core.share.SharedSettings.pull(context, host.settings)
         app.obsi.core.share.SharedStyle.pull(context, host.settings)
     }
 

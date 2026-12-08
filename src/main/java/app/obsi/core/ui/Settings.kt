@@ -44,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -197,6 +198,7 @@ fun SettingsScreen(
         SettingsEntry("review", "Review", "Memorize the quotes you pick", androidx.compose.material.icons.Icons.Rounded.Notifications),
         SettingsEntry("playback", "Playback and captions", "Autoplay, background, muting", Icons.Rounded.PlayCircle),
         SettingsEntry("lock", "Lock screen", "The player when the screen is off", Icons.Rounded.Lock),
+        SettingsEntry("sync", "Sync settings", "The same settings in every Obsi app", Icons.Rounded.Sync),
         SettingsEntry("backup", "Backup", "Save every Obsi app to one file", androidx.compose.material.icons.Icons.Rounded.Backup),
         SettingsEntry("ai", "AI service", "Optional. Find by meaning and tag ideas", Icons.Rounded.Key),
         SettingsEntry("updates", "Updates", "Check for and install new versions", Icons.Rounded.SystemUpdate),
@@ -276,7 +278,7 @@ fun SettingsScreen(
                 )
                 if (query.isNotBlank() && !listOf(
                         SettingsKeys.look, SettingsKeys.reading, SettingsKeys.highlights, SettingsKeys.updates,
-                        SettingsKeys.obsidian, SettingsKeys.review, SettingsKeys.vocabulary, *(if (isTube) arrayOf(SettingsKeys.lock, SettingsKeys.playback, *(if (isYouTube) arrayOf(SettingsKeys.advanced) else emptyArray())) else emptyArray()),
+                        SettingsKeys.obsidian, SettingsKeys.review, SettingsKeys.vocabulary, SettingsKeys.sync, SettingsKeys.backup, SettingsKeys.ai, *(if (isTube) arrayOf(SettingsKeys.lock, SettingsKeys.playback, *(if (isYouTube) arrayOf(SettingsKeys.advanced) else emptyArray())) else emptyArray()),
                     ).any { hit(it) }
                 ) {
                     Text("Nothing matches \"$query\"", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -455,8 +457,9 @@ fun SettingsScreen(
 
             if (show("weekly", "weekly note week periodic notes calendar journals templater template summary obsidian")) item { Group("Weekly note") { WeeklyPanel() } }
             if (show("export", "export save share file markdown csv spreadsheet json html opml highlights library feeds print")) item { ExportGroup() }
-            if (show("backup", "backup restore save file new phone export import move automatic daily sync device tablet same library")) item { Group("Backup") { BackupPanel() } }
-            if (show("ai", "ai service key model openrouter openai anthropic claude gemini groq mistral deepseek ollama grok transcript meaning find tags")) item { Group("AI service") { AiPanel() } }
+            if (show("sync", SettingsKeys.sync)) item { Group("Sync settings") { SyncPanel(s, ::set) } }
+            if (show("backup", SettingsKeys.backup)) item { Group("Backup") { BackupPanel() } }
+            if (show("ai", SettingsKeys.ai)) item { Group("AI service") { AiPanel() } }
             if (show("updates", SettingsKeys.updates)) item { UpdateGroup(s, ::set) }
 
             // ---------- obsidian ----------
@@ -872,9 +875,32 @@ private object SettingsKeys {
     const val updates = "updates update version install installer android shizuku wireless adb pair pairing code port check on its own sources github repo token mirror skip release"
     const val obsidian = "obsidian obsi folder root where when i tap clip open save file copy share vaults vault folder reindex index tags notes search fill prefill existing already saved always every automatic auto properties property templates template new import export presets clipper settings reset"
     const val lock = "lock screen lockscreen player cover minimal words background blurred theme colour black clock date transcript spoken highlight button display over other apps overlay permission"
+    const val sync = "sync share same settings every all obsi apps one file copy other apps together link"
+    const val backup = "backup restore save file new phone export import move automatic daily sync device tablet same library"
+    const val ai = "ai service key model openrouter openai anthropic claude gemini groq mistral deepseek ollama grok transcript meaning find tags"
     const val review = "review round cards limit how many reminder daily notification highlight again remember spaced old quote remind morning evening time"
     const val playback = "playback pause type typing note captions start playing open a video background audio screen off notification keep screen on"
     const val advanced = "advanced client version android ios vr youtube innertube"
+}
+
+// ---------- sync settings ----------
+
+/** Share settings with the other Obsi apps: on or off, and which apps. */
+@Composable
+private fun SyncPanel(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) {
+    val ctx = LocalContext.current
+    val apps = remember { Brand.others.filter { it.installed(ctx) } }
+    SwitchRow("Same settings in every Obsi app", "Change a setting here and your other Obsi apps change too.", s.syncSettings) { v -> set { it.copy(syncSettings = v) } }
+    if (s.syncSettings) {
+        if (apps.isEmpty()) Text("No other Obsi apps on this phone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+        apps.forEach { a ->
+            SwitchRow(a.title, null, a.name !in s.syncSkip) { v -> set { it.copy(syncSkip = if (v) it.syncSkip - a.name else (it.syncSkip + a.name).distinct()) } }
+        }
+        if (apps.isNotEmpty()) FilledTonalButton(
+            onClick = { set { it.copy(settingsAt = System.currentTimeMillis()) } },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        ) { Text("Send these settings to the others now") }
+    }
 }
 
 // ---------- palette maker ----------

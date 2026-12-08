@@ -290,7 +290,7 @@ fun MarginaliaTheme(settings: AppSettings, content: @Composable () -> Unit) {
         val host = appCtx as? app.obsi.core.ObsiHost
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main)
         val o = androidx.lifecycle.LifecycleEventObserver { _, e ->
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME && host != null) scope.launch { app.obsi.core.share.SharedStyle.pull(appCtx, host.settings) }
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME && host != null) scope.launch { app.obsi.core.share.SharedSettings.pull(appCtx, host.settings); app.obsi.core.share.SharedStyle.pull(appCtx, host.settings) }
         }
         owner.lifecycle.addObserver(o)
         onDispose { owner.lifecycle.removeObserver(o); scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }

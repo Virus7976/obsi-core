@@ -116,9 +116,11 @@ class SettingsStore(context: Context) : JsonFileStore<AppSettings>(File(context.
     /** A change made here. A new look is stamped, so the other Obsi apps take it too. */
     fun update(block: (AppSettings) -> AppSettings) {
         _state.update { old ->
-            val new = block(old)
-            if (app.obsi.core.share.ObsiStyle.of(old).sameLook(app.obsi.core.share.ObsiStyle.of(new))) new
-            else new.copy(styleAt = System.currentTimeMillis())
+            var new = block(old)
+            if (!app.obsi.core.share.ObsiStyle.of(old).sameLook(app.obsi.core.share.ObsiStyle.of(new))) new = new.copy(styleAt = System.currentTimeMillis())
+            // A shared setting changed here, so the other Obsi apps take it too.
+            if (app.obsi.core.share.SharedSettings.differ(old, new)) new = new.copy(settingsAt = System.currentTimeMillis())
+            new
         }
         persist(_state.value)
     }
