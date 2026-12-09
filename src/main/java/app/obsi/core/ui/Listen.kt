@@ -838,6 +838,11 @@ fun ListenSettings(engine: ReadAloud, items: List<OfflineItem>, onBack: () -> Un
                     SwitchRow("Light up each word", "The word being read is marked on the page.", highlight) { highlight = it; p.highlightWords = it }
                     SwitchRow("Follow along", "The page scrolls with the voice.", follow) { follow = it; p.followAlong = it }
                     SwitchRow("Say the title", "In Up next, each article starts with its title, so you hear where a new one begins.", sayTitle) { sayTitle = it; p.sayTitle = it }
+                    val host = androidx.compose.ui.platform.LocalContext.current.applicationContext as? app.obsi.core.ObsiHost
+                    if (host != null) {
+                        val app by host.settings.state.collectAsState()
+                        SwitchRow("Pause while I type a note", "Reading waits while you write a note on a highlight, then carries on.", app.pauseWhileNoting) { v -> host.settings.update { it.copy(pauseWhileNoting = v) } }
+                    }
                 }
             }
             else -> {
