@@ -318,6 +318,32 @@ fun AiPanel() {
                 else "Which colour? is not in the text menu.",
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
             )
+
+            // ---- a note in the vault for each saved word, like the Spaced Writing plugin
+            Label("Word notes")
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(scheme.surfaceContainerHigh).padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(true to "On", false to "Off").forEach { (id, label) ->
+                    val on = c.wordNotes == id
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (on) scheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { store.update { it.copy(wordNotes = id) } }.padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal),
+                            color = if (on) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Text(
+                if (c.wordNotes) "Each word you save gets its own note in your vault's Words folder: every meaning, how to use it, common mistakes and close words. Made once per word. A note that is already there is never changed."
+                else "No word notes are made here. Spaced Writing on your computer can still make them.",
+                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+            )
         }
 
         // ---- transcripts: only the app that makes them (ObsiTube gets YouTube's own)

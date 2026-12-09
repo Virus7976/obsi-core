@@ -130,6 +130,8 @@ data class AiConfig(
     val fillIns: String = "ask",
     /** "Which colour?" in the text menu: explains which highlight colour picked words get, and why. */
     val coach: Boolean = true,
+    /** Word notes: a note in the vault's Words folder for each word you save in this app, like the Spaced Writing plugin makes. */
+    val wordNotes: Boolean = true,
     /** The model on the phone: "auto" is used when no service works (no internet, or the service fails), "off" never. */
     val onPhone: String = "auto",
     val updatedAt: Long = 0L,
