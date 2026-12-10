@@ -1,0 +1,77 @@
+---
+tags:
+  - vocab
+  - ai-made
+word: cardinal
+pos: adjective, noun
+say: "ˈkɑːdɪnəl"
+dateCreated: 2026-12-09
+madeBy: deepseek-chat
+---
+
+> [!abstract] The meaning you are learning
+> most important
+
+## Meanings
+
+1. *adjective*: Of the greatest importance. [^dict]
+    - "A cardinal rule."
+2. *noun*: A senior priest. [^ai]
+
+## How to use it
+
+- Before a noun: a cardinal sin.
+
+## Close words
+
+- **chief**: plainer
+
+## Roots
+
+From Latin cardo, hinge. [^dict]
+
+## Examples
+
+- Rule one is cardinal.
+
+## Sources
+
+[^dict]: From the dictionary: [Wiktionary, "cardinal"](https://en.wiktionary.org/wiki/cardinal), read through dictionaryapi.dev on 2026-12-09. AI may have put it in plainer words. The example under each meaning is from AI.
+[^ai]: Written by AI (deepseek-chat) on 2026-12-09, from what it knows, not from a source it can point to. How to use it, Common mistakes, Close words and Examples are all from AI. Check anything that matters.
+=====
+---
+tags:
+  - vocab
+  - ai-made
+word: cardinal
+pos: adjective, noun
+say: "ˈkɑːdɪnəl"
+dateCreated: 2026-12-09
+madeBy: deepseek-chat
+---
+
+## Meanings
+
+1. *adjective*: Of the greatest importance. [^ai]
+    - "A cardinal rule."
+2. *noun*: A senior priest. [^ai]
+
+## How to use it
+
+- Before a noun: a cardinal sin.
+
+## Close words
+
+- **chief**: plainer
+
+## Roots
+
+From Latin cardo, hinge. [^ai]
+
+## Examples
+
+- Rule one is cardinal.
+
+## Sources
+
+[^ai]: Written by AI (deepseek-chat) on 2026-12-09, from what it knows, not from a source it can point to. How to use it, Common mistakes, Close words and Examples are all from AI. Check anything that matters.

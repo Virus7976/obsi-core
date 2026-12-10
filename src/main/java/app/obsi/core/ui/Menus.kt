@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
@@ -119,11 +120,13 @@ fun DrawerMenu(
             enter = expandVertically(LocalSpring.current.spec(), expandFrom = from) + fadeIn(),
             exit = shrinkVertically(shrinkTowards = from) + fadeOut(),
         ) {
+            // One calm look for every menu: one width, a soft shadow and a hairline edge, like a system menu.
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shadowElevation = 6.dp,
-                modifier = modifier.widthIn(min = 200.dp, max = 320.dp),
+                shadowElevation = 8.dp,
+                border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = modifier.widthIn(min = 248.dp, max = 296.dp),
             ) {
                 Column(Modifier.heightIn(max = maxH).verticalScroll(rememberScrollState()).padding(vertical = 6.dp), content = content)
             }
@@ -143,30 +146,44 @@ fun MenuItem(
     leadingIcon: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
-    contentPadding: PaddingValues = PaddingValues(start = 16.dp, end = 12.dp),
+    contentPadding: PaddingValues = PaddingValues(start = 16.dp, end = 16.dp),
 ) {
     val scheme = MaterialTheme.colorScheme
+    // A system menu row: 44dp tall, a small quiet icon, the name in plain tight type, a value or check at the end.
     Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = enabled, onClick = onClick)
-            .padding(contentPadding).padding(vertical = 8.dp).alpha(if (enabled) 1f else 0.38f),
+        modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled = enabled, onClick = onClick)
+            .padding(contentPadding).padding(vertical = 6.dp).alpha(if (enabled) 1f else 0.38f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leadingIcon != null) {
             CompositionLocalProvider(LocalContentColor provides scheme.onSurfaceVariant) {
-                androidx.compose.foundation.layout.Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) { leadingIcon() }
+                androidx.compose.foundation.layout.Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { leadingIcon() }
             }
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(14.dp))
         }
         Column(Modifier.weight(1f)) {
             CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
-                ProvideTextStyle(MaterialTheme.typography.bodyLarge) { text() }
+                ProvideTextStyle(MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp, letterSpacing = 0.sp, lineHeight = 20.sp)) { text() }
             }
         }
         if (trailingIcon != null) {
             Spacer(Modifier.width(12.dp))
-            CompositionLocalProvider(LocalContentColor provides scheme.onSurfaceVariant) { trailingIcon() }
+            CompositionLocalProvider(LocalContentColor provides scheme.onSurfaceVariant) {
+                ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(letterSpacing = 0.sp)) {
+                    androidx.compose.foundation.layout.Box(Modifier.heightIn(max = 20.dp), contentAlignment = Alignment.Center) { trailingIcon() }
+                }
+            }
         }
     }
+}
+
+/** The line between groups in a menu: a hairline, the same in every Obsi menu. */
+@Composable
+fun MenuDivider() {
+    androidx.compose.material3.HorizontalDivider(
+        Modifier.padding(vertical = 5.dp), thickness = 0.5.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+    )
 }
 
 /**

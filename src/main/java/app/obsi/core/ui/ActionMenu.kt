@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -32,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** One quick button at the top of a ⋮ menu. [key] is what the Quick buttons page stores. */
 class QuickAction(
@@ -79,23 +81,24 @@ fun ColumnScope.ActionMenu(
             IconButton(onClick = { setPage(null) }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
             Text(shownPage?.title ?: "Quick buttons", style = MaterialTheme.typography.titleMedium)
         }
-        HorizontalDivider(Modifier.padding(bottom = 4.dp), color = scheme.outlineVariant.copy(alpha = 0.4f))
+        MenuDivider()
     }
     when {
         page == null -> {
             val shown = picked.mapNotNull { k -> quick.firstOrNull { it.key == k } }.take(MAX_QUICK)
             if (shown.isNotEmpty()) {
-                Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    shown.forEach { q -> MenuTile(q.label, q.icon, q.on, q.enabled) { q.run() } }
+                // The quick buttons share the whole row, however many there are, like the buttons at the top of a system menu.
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    shown.forEach { q -> MenuTile(q.label, q.icon, q.on, q.enabled, Modifier.weight(1f)) { q.run() } }
                 }
-                HorizontalDivider(Modifier.padding(vertical = 4.dp), color = scheme.outlineVariant.copy(alpha = 0.4f))
+                MenuDivider()
             }
             always.mapNotNull { k -> quick.firstOrNull { it.key == k } }.filter { q -> shown.none { it.key == q.key } }.forEach { q ->
                 MenuItem(text = { Text(q.rowLabel) }, leadingIcon = { Icon(q.icon, null) }, enabled = q.enabled, onClick = q.run)
             }
             main { setPage(it) }
-            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = scheme.outlineVariant.copy(alpha = 0.4f))
-            MenuGroupRow("Quick buttons", Icons.Rounded.Tune, "Pick the buttons at the top") { setPage(customise) }
+            MenuDivider()
+            MenuGroupRow("Edit quick buttons", Icons.Rounded.Tune, "") { setPage(customise) }
         }
         page == customise -> {
             Text(
@@ -154,10 +157,10 @@ fun MenuActionRow(title: String, about: String, icon: ImageVector, onClick: () -
 
 /** A square quick button: an icon over a short name, filled while it is on. */
 @Composable
-fun MenuTile(label: String, icon: ImageVector, on: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+fun MenuTile(label: String, icon: ImageVector, on: Boolean, enabled: Boolean = true, modifier: Modifier = Modifier.width(68.dp), onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Column(
-        Modifier.size(width = 68.dp, height = 64.dp).clip(RoundedCornerShape(16.dp))
+        modifier.height(60.dp).clip(RoundedCornerShape(14.dp))
             .background(if (on) scheme.primaryContainer else scheme.surfaceContainerHighest)
             .clickable(enabled = enabled, onClickLabel = label, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
@@ -167,8 +170,8 @@ fun MenuTile(label: String, icon: ImageVector, on: Boolean, enabled: Boolean = t
             on -> scheme.onPrimaryContainer
             else -> scheme.onSurface
         }
-        Icon(icon, null, Modifier.size(22.dp), tint = tint)
-        Spacer(Modifier.height(4.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
+        Icon(icon, null, Modifier.size(20.dp), tint = tint)
+        Spacer(Modifier.height(5.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp), color = tint, maxLines = 1)
     }
 }
