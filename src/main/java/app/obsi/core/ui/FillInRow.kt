@@ -20,9 +20,9 @@ import app.obsi.core.ai.Ai
 import app.obsi.core.ai.FillIn
 import kotlinx.coroutines.launch
 
-/** Only fields that hold words get it: not tags, dates, numbers or checkboxes. */
+/** Only fields that hold words, or a list of words (like Topics), get it: not tags, dates, numbers or checkboxes. */
 fun canFillIn(name: String, type: String): Boolean =
-    type in setOf("", "text") && !name.equals("tags", true) && !name.equals("aliases", true)
+    type in setOf("", "text", "multitext") && !name.equals("tags", true) && !name.equals("aliases", true)
 
 /**
  * Under a field you fill when you save, like "Big Idea". "When I tap" shows a small Write it for me
@@ -30,7 +30,7 @@ fun canFillIn(name: String, type: String): Boolean =
  * Shows nothing when no AI works right now.
  */
 @Composable
-fun FillInRow(field: String, value: String, vars: Map<String, String>, onFill: (String) -> Unit, modifier: Modifier = Modifier) {
+fun FillInRow(field: String, value: String, vars: Map<String, String>, onFill: (String) -> Unit, modifier: Modifier = Modifier, list: Boolean = false) {
     val ctx = LocalContext.current
     val ai by remember { Ai.store(ctx) }.state.collectAsState()
     val usable by Ai.usable.collectAsState()
@@ -49,7 +49,7 @@ fun FillInRow(field: String, value: String, vars: Map<String, String>, onFill: (
         scope.launch {
             runCatching {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                    FillIn.write(ctx, field, title, vars["author"].orEmpty(), highlights, vars["transcript"]?.ifBlank { null } ?: vars["content"].orEmpty())
+                    FillIn.write(ctx, field, title, vars["author"].orEmpty(), highlights, vars["transcript"]?.ifBlank { null } ?: vars["content"].orEmpty(), list)
                 }
             }.onSuccess { if (now.isBlank()) fill(it) }.onFailure { failed = true }
             busy = false
@@ -58,7 +58,7 @@ fun FillInRow(field: String, value: String, vars: Map<String, String>, onFill: (
     // By themselves: once, for an empty field. A failure waits for a tap.
     LaunchedEffect(field, auto) {
         if (!auto || now.isNotBlank()) return@LaunchedEffect
-        FillIn.cached(ctx, field, title, highlights)?.let { fill(it); return@LaunchedEffect }
+        FillIn.cached(ctx, FillIn.keyField(field, list), title, highlights)?.let { fill(it); return@LaunchedEffect }
         write()
     }
     if (value.isNotBlank() && !busy) return

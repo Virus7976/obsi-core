@@ -39,10 +39,35 @@ object FillIn {
         return s.replace(Regex("""\s+"""), " ").trim()
     }
 
+    /** A list field is kept apart from a text field of the same name. */
+    fun keyField(field: String, list: Boolean) = if (list) "list:$field" else field
+
+    /** A list reply as the field holds it: up to 4 short items, joined with commas. */
+    internal fun tidyList(reply: String, field: String): String =
+        tidy(reply.replace(Regex("""[\r\n]+"""), ","), field).split(',', ';')
+            .map { it.trim().removePrefix("-").removePrefix("#").trim().trim('"', '.') }
+            .filter { it.isNotEmpty() && it.length <= 40 }
+            .distinctBy { it.lowercase() }.take(4).joinToString(",")
+
     suspend fun write(
-        context: Context, field: String, title: String, author: String, highlights: String, text: String,
+        context: Context, field: String, title: String, author: String, highlights: String, text: String, list: Boolean = false,
     ): String = withContext(Dispatchers.IO) {
-        cached(context, field, title, highlights)?.let { return@withContext it }
+        cached(context, keyField(field, list), title, highlights)?.let { return@withContext it }
+        if (list) {
+            val reply = Ai.ask(
+                context,
+                "You fill in one list field of a person's note about something they read or watched. The field is \"$field\". " +
+                    "Give 2 to 4 short items for it, one to three words each, lower case unless a name. " +
+                    "Their highlights show what they cared about; lean on them. " +
+                    "Reply with the items only, separated by commas: no label, no numbers, no #.",
+                input(title, author, highlights, text),
+                fast = true, maxTokens = 60,
+            )
+            val out = tidyList(reply, field)
+            if (out.isBlank()) throw AiException("Nothing came back. Try again.")
+            prefs(context).edit().putString(key(keyField(field, true), title, highlights), out).apply()
+            return@withContext out
+        }
         val reply = Ai.ask(
             context,
             "You fill in one field of a person's note about something they read or watched. The field is \"$field\". " +

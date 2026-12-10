@@ -543,7 +543,7 @@ fun AskPanel(
             fields.forEach { p ->
                 Column {
                     TypedField(p.property.name, p.type, p.value, { onValue(p, it) }, vars, vault, insert = { f -> vars[f.key].orEmpty() })
-                    if (canFillIn(p.property.name, p.type)) FillInRow(p.property.name, p.value, vars, { onValue(p, it) })
+                    if (canFillIn(p.property.name, p.type)) FillInRow(p.property.name, p.value, vars, { onValue(p, it) }, list = p.type == "multitext")
                 }
             }
         }

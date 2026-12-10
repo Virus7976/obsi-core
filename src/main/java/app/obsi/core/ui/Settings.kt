@@ -200,7 +200,7 @@ fun SettingsScreen(
         SettingsEntry("lock", "Lock screen", "The player when the screen is off", Icons.Rounded.Lock),
         SettingsEntry("sync", "Sync settings", "The same settings in every Obsi app", Icons.Rounded.Sync),
         SettingsEntry("backup", "Backup", "Save every Obsi app to one file", androidx.compose.material.icons.Icons.Rounded.Backup),
-        SettingsEntry("ai", "AI service", "Optional. Find by meaning and tag ideas", Icons.Rounded.Key),
+        SettingsEntry("ai", "AI service", "Optional. Tag ideas, fill in fields, word notes", Icons.Rounded.Key),
         SettingsEntry("updates", "Updates", "Check for and install new versions", Icons.Rounded.SystemUpdate),
         SettingsEntry("whatsnew", "What's new", "What changed in each version", Icons.Rounded.NewReleases),
         SettingsEntry("advanced", "Advanced", "Caption client versions", Icons.Rounded.Tune),
@@ -877,7 +877,7 @@ private object SettingsKeys {
     const val lock = "lock screen lockscreen player cover minimal words background blurred theme colour black clock date transcript spoken highlight button display over other apps overlay permission"
     const val sync = "sync share same settings every all obsi apps one file copy other apps together link"
     const val backup = "backup restore save file new phone export import move automatic daily sync device tablet same library"
-    const val ai = "ai service key model openrouter openai anthropic claude gemini groq mistral deepseek ollama grok transcript meaning find tags which colour color highlight helper coach learn"
+    const val ai = "ai service key model openrouter openai anthropic claude gemini groq mistral deepseek ollama grok transcript meaning find tags which colour color highlight helper coach learn fill fields big idea topics write automatic auto word notes vocab"
     const val review = "review round cards limit how many reminder daily notification highlight again remember spaced old quote remind morning evening time"
     const val playback = "playback pause type typing note captions start playing open a video background audio screen off notification keep screen on"
     const val advanced = "advanced client version android ios vr youtube innertube"

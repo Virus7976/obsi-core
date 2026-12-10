@@ -374,7 +374,7 @@ fun SavePanel(
             note.properties.filter { it.property.id in askIds }.forEach { p ->
                 Column {
                     TypedField(p.property.name, p.type, p.value, { setValue(p, it) }, vars, key, insert = { f -> vars[f.key].orEmpty() })
-                    if (canFillIn(p.property.name, p.type)) FillInRow(p.property.name, p.value, vars, { setValue(p, it) })
+                    if (canFillIn(p.property.name, p.type)) FillInRow(p.property.name, p.value, vars, { setValue(p, it) }, list = p.type == "multitext")
                 }
             }
             mine.forEach { p ->

@@ -288,8 +288,8 @@ fun AiPanel() {
                 }
             }
             Text(
-                if (c.fillIns == "ask") "A Write it for me button sits under each field you fill in when you save, like Big Idea. Nothing is sent until you tap it."
-                else "When you save, an empty field like Big Idea is written for you from your highlights. You can change it before you save.",
+                if (c.fillIns == "ask") "A Write it for me button sits under each field you fill in when you save, like Big Idea or Topics. Nothing is sent until you tap it."
+                else "When you save, every empty field like Big Idea or Topics is filled in for you from your highlights. You can change it before you save.",
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
             )
 
