@@ -884,9 +884,14 @@ class TranscriptView(context: Context) : ScrollView(context) {
         return layout.getLineTop(layout.getLineForOffset(d.words[word].charStart)) + tv.paddingTop
     }
 
+    /** How much of the bottom of the view a bar covers, in pixels. A word behind it is out of sight. */
+    var bottomCover = 0
+
     fun isVisible(word: Int): Boolean {
         val y = yOfWord(word) ?: return true
-        return y >= scrollY - dp(20) && y <= scrollY + height - dp(60)
+        // The whole line must be clear of the bar, not only its top edge.
+        val line = tv.lineHeight
+        return y >= scrollY - dp(20) && y + line <= scrollY + height - maxOf(dp(24), bottomCover)
     }
 
     /** True when the word sits in the upper part of the view, clear of whatever is docked under the text. */
