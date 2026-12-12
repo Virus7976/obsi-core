@@ -29,6 +29,8 @@ data class SharedHighlight(
     val tags: List<String> = emptyList(),
     /** The highlight's own id, for review. */
     val key: String = "",
+    /** What is going on around it (Highlight.about). Only in this app, not shared with the other apps. */
+    val about: String = "",
 )
 
 /**

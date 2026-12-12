@@ -344,6 +344,35 @@ fun AiPanel() {
                 else "No word notes are made here. Spaced Writing on your computer can still make them.",
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
             )
+
+            // ---- context under each highlight, so a quote still makes sense later
+            Label("Highlight context")
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(scheme.surfaceContainerHigh).padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf("full" to "Full", "short" to "Short", "off" to "Off").forEach { (id, label) ->
+                    val on = c.highlightContext == id
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (on) scheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { store.update { it.copy(highlightContext = id) } }.padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal),
+                            color = if (on) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Text(
+                when (c.highlightContext) {
+                    "off" -> "Highlights get no context."
+                    "short" -> "Each new highlight gets one or two sentences on who is speaking and what it is about. Made once, from the text before it."
+                    else -> "Each new highlight gets a short paragraph: who is speaking, what is happening, what led to it and why it matters. Made once, from the text before it."
+                },
+                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+            )
         }
 
         // ---- transcripts: only the app that makes them (ObsiTube gets YouTube's own)

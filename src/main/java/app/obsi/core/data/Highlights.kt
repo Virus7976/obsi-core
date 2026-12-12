@@ -14,6 +14,12 @@ object Highlights {
      * sentence or a paragraph so they read well. Null when the highlight is not found in the text.
      */
     fun around(doc: TranscriptDoc, h: Highlight, chars: Int = 350): Pair<String, String>? {
+        val r = charRange(doc, h) ?: return null
+        return aroundText(doc.text, r.first, r.last + 1, chars)
+    }
+
+    /** Where [h] is in [doc]'s text, by its words, or by its text when the words are not known. Null when not found. */
+    fun charRange(doc: TranscriptDoc, h: Highlight): IntRange? {
         val text = doc.text
         var s = -1; var e = -1
         if (h.w0 >= 0 && h.w1 < doc.words.size && h.w0 <= h.w1) { s = doc.words[h.w0].charStart; e = doc.words[h.w1].charEnd }
@@ -22,8 +28,7 @@ object Highlights {
             val at = text.replace('\n', ' ').indexOf(probe)
             if (at >= 0) { s = at; e = (at + h.text.trim().length).coerceAtMost(text.length) }
         }
-        if (s < 0 || e <= s) return null
-        return aroundText(text, s, e, chars)
+        return if (s < 0 || e <= s) null else s until e
     }
 
     /** [around] for plain text: what comes before [start] and after [end]. */

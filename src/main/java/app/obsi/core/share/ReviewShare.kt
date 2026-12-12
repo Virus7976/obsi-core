@@ -46,6 +46,8 @@ data class PickedHighlight(
     val title: String = "",
     val place: String = "",
     val created: Long = 0L,
+    /** What is going on around it, written by AI. The plugin shows it under the quote. */
+    val about: String = "",
 )
 
 @Serializable
@@ -87,7 +89,7 @@ object ReviewShare {
     /** The highlights you picked to memorize and did not stop: those [cards] say are chosen and not dropped. */
     fun picked(all: List<SharedHighlight>, cards: Map<String, ReviewCard>): List<PickedHighlight> =
         all.filter { h -> h.key.isNotBlank() && (h.text.isNotBlank() || h.note.isNotBlank()) && cards[h.key]?.let { it.chosen && !it.dropped } == true }
-            .map { PickedHighlight(it.key, it.text, it.note, it.itemTitle, it.place, it.created) }
+            .map { PickedHighlight(it.key, it.text, it.note, it.itemTitle, it.place, it.created, it.about) }
             .sortedBy { it.id }
 
     private fun writePicked(context: Context, cards: Map<String, ReviewCard>) {

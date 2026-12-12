@@ -132,6 +132,8 @@ data class AiConfig(
     val coach: Boolean = true,
     /** Word notes: a note in the vault's Words folder for each word you save in this app, like the Spaced Writing plugin makes. */
     val wordNotes: Boolean = true,
+    /** Context under each highlight, written once by AI from the text before it: "full", "short" or "off". */
+    val highlightContext: String = "full",
     /** The model on the phone: "auto" is used when no service works (no internet, or the service fails), "off" never. */
     val onPhone: String = "auto",
     val updatedAt: Long = 0L,

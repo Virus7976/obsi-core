@@ -45,6 +45,8 @@ data class Highlight(
     val tags: List<String> = emptyList(),
     /** How it is drawn: 0 a coloured fill, 1 an underline, 2 a wavy underline. */
     val style: Int = 0,
+    /** What is going on around it, written once by AI from the text before it (see HighlightContext). Empty when none. */
+    val about: String = "",
 )
 
 /**
