@@ -373,6 +373,24 @@ fun AiPanel() {
                 },
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
             )
+            if (c.highlightContext != "off") {
+                val running by app.obsi.core.ai.HighlightContext.past.collectAsState()
+                val result by app.obsi.core.ai.HighlightContext.pastResult.collectAsState()
+                val made by app.obsi.core.ai.HighlightContext.made.collectAsState()
+                val left = remember(made, running) { app.obsi.core.ai.HighlightContext.missing().size }
+                val r = running
+                when {
+                    r != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Text("Adding context: ${r.done + r.failed} of ${r.total}", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    left > 0 -> OutlinedButton(onClick = { app.obsi.core.ai.HighlightContext.addPast(ctx) }) {
+                        Text(if (left == 1) "Add context to 1 past highlight" else "Add context to $left past highlights")
+                    }
+                }
+                if (r == null && result.isNotBlank()) Text(result, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
         }
 
         // ---- transcripts: only the app that makes them (ObsiTube gets YouTube's own)

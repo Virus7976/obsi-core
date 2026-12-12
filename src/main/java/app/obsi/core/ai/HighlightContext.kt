@@ -1,5 +1,6 @@
 package app.obsi.core.ai
 
+import app.obsi.core.share.ReviewShare
 import android.content.Context
 import app.obsi.core.data.Highlight
 import app.obsi.core.data.Highlights
@@ -68,6 +69,52 @@ object HighlightContext {
         scope.launch { changes.debounce(6000).collect { runCatching { run(app) } } }
     }
 
+    /** Adding context to past highlights: how many are done, of how many. Null when it is not running. */
+    data class Progress(val done: Int, val total: Int, val failed: Int = 0)
+    val past = kotlinx.coroutines.flow.MutableStateFlow<Progress?>(null)
+    /** What the last run on past highlights did, for Settings to say. Empty before the first. */
+    val pastResult = kotlinx.coroutines.flow.MutableStateFlow("")
+
+    /** The highlights with words and no context yet, by item, in reading order: each book's summaries are made once. */
+    fun missing(): List<Pair<Item, Highlight>> = host?.items().orEmpty().flatMap { item ->
+        item.highlights.filter { it.about.isBlank() && it.text.isNotBlank() }.sortedBy { it.startSec }.map { item to it }
+    }
+
+    /** Context for every past highlight that has none, one by one, in the background. Settings shows [past]. */
+    fun addPast(context: Context) {
+        val app = context.applicationContext
+        if (past.value != null || !allowed(app)) return
+        val todo = missing()
+        if (todo.isEmpty()) return
+        past.value = Progress(0, todo.size)
+        pastResult.value = ""
+        scope.launch {
+            var done = 0
+            var failed = 0
+            for ((item, x) in todo) {
+                if (!allowed(app)) break
+                val ok = lock.withLock {
+                    // It may have got one meanwhile, from the sheet or another device.
+                    if (host?.items()?.firstOrNull { it.id == item.id }?.highlights?.firstOrNull { it.id == x.id }?.about?.isNotBlank() == true) return@withLock true
+                    val about = runCatching { make(app, item, x) }.getOrNull()?.takeIf { it.isNotBlank() } ?: return@withLock false
+                    made.value = made.value + (key(item.id, x.id) to about)
+                    host?.save(item.id, x.id, about)
+                    true
+                }
+                if (ok) done++ else failed++
+                past.value = Progress(done, todo.size, failed)
+            }
+            ReviewShare.refresh(app)
+            pastResult.value = when {
+                failed == 0 -> "Added context to ${plural(done)}."
+                else -> "Added context to ${plural(done)}. ${plural(failed).replaceFirstChar { it.uppercase() }} could not be done: their text was not found, or AI did not answer."
+            }
+            past.value = null
+        }
+    }
+
+    private fun plural(n: Int) = if (n == 1) "1 highlight" else "$n highlights"
+
     /** You opened this highlight: make its context now if it has none. */
     fun want(context: Context, itemId: String, highlightId: String) {
         val app = context.applicationContext
@@ -75,7 +122,7 @@ object HighlightContext {
     }
 
     /** True when the app may ask AI now: it is set up, not turned off here, and a service (not the phone's small model) answers. */
-    private fun allowed(context: Context): Boolean {
+    fun allowed(context: Context): Boolean {
         val c = Ai.store(context).state.value
         return c.highlightContext != "off" && Ai.usable.value && c.service != null && c.ready
     }
@@ -100,6 +147,7 @@ object HighlightContext {
             made.value = made.value + (k to about)
             h.save(item.id, x.id, about)
         }
+        if (todo.isNotEmpty()) ReviewShare.refresh(context)
     }
 
     /** The context for [h] in [item]. Null when its text or place is not found. */

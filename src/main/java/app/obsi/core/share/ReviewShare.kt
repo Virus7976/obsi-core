@@ -75,6 +75,7 @@ object ReviewShare {
     fun start(context: Context, cards: ReviewCards) {
         if (started) return
         started = true
+        cardsRef = cards
         val app = context.applicationContext
         scope.launch { cards.cards.debounce(4000).collect { runCatching { writePicked(app, it) } } }
         runCatching {
@@ -82,6 +83,15 @@ object ReviewShare {
                 override fun onStart(owner: androidx.lifecycle.LifecycleOwner) { scope.launch { runCatching { writePicked(app, cards.cards.value) } } }
             })
         }
+    }
+
+    @Volatile private var cardsRef: ReviewCards? = null
+
+    /** Writes the picked-highlights file now, so a change to a highlight (like new context) reaches the plugin. */
+    fun refresh(context: Context) {
+        val cards = cardsRef ?: return
+        val app = context.applicationContext
+        scope.launch { kotlinx.coroutines.delay(1500); runCatching { writePicked(app, cards.cards.value) } }
     }
 
     private fun settings(context: Context): AppSettings? = (context.applicationContext as? ObsiHost)?.settings?.value
