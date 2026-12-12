@@ -223,8 +223,11 @@ object HighlightContext {
     }
 
     /** The context as it goes into a vault note, under the quote. Empty when there is none. */
-    fun markdown(about: String): String =
-        if (about.isBlank()) "" else "> [!info] Context\n> " + about.trim().replace(Regex("""\s*\n\s*"""), " ")
+    fun markdown(about: String, style: String = "box"): String {
+        if (about.isBlank() || style == "off") return ""
+        val one = about.trim().replace(Regex("""\s*\n\s*"""), " ")
+        return if (style == "text") "**Context:** $one" else "> [!info] Context\n> $one"
+    }
 
     private fun squash(s: String) = s.lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
 
@@ -233,7 +236,8 @@ object HighlightContext {
      * context is not yet. [items] is each highlight's text and context. Also how many were added.
      * A note saved before the context was made gets it the next time it is updated.
      */
-    fun mergeInto(body: String, items: List<Pair<String, String>>): Pair<String, Int> {
+    fun mergeInto(body: String, items: List<Pair<String, String>>, style: String = "box"): Pair<String, Int> {
+        if (style == "off") return body to 0
         val lines = body.split("\n").toMutableList()
         var added = 0
         for ((text, about) in items) {
@@ -246,7 +250,7 @@ object HighlightContext {
             if (i < 0) continue
             var end = i
             if (lines[i].trimStart().startsWith(">")) while (end + 1 < lines.size && lines[end + 1].trimStart().startsWith(">")) end++
-            val block = (listOf("") + markdown(about).split("\n")).toMutableList()
+            val block = (listOf("") + markdown(about, style).split("\n")).toMutableList()
             if (end + 1 < lines.size && lines[end + 1].isNotBlank()) block += ""
             lines.addAll(end + 1, block)
             added++

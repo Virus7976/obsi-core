@@ -211,6 +211,8 @@ data class AppSettings(
     val autoClip: Boolean = false,
     /** A clipped book or article puts new highlights and notes into its note by itself, a few seconds later. */
     val keepNotesUpdated: Boolean = true,
+    /** How a highlight's AI context goes into the note: "box" (an info callout), "text" (a plain line) or "off". */
+    val contextInNote: String = "box",
     /** A daily nudge with one old highlight. */
     val reviewReminder: Boolean = false,
     val reviewHour: Int = 9,

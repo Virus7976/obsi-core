@@ -57,4 +57,12 @@ class HighlightContextTest {
         assertEquals(0, m)
         assertEquals(out, again)
     }
+
+    @Test fun theNoteSettingPicksTheLook() {
+        assertEquals("**Context:** A b.", HighlightContext.markdown("A b.", "text"))
+        assertEquals("", HighlightContext.markdown("A b.", "off"))
+        val body = "> Quote one [↗]()\n"
+        assertEquals(body to 0, HighlightContext.mergeInto(body, listOf("Quote one" to "Why."), "off"))
+        assertEquals("> Quote one [↗]()\n\n**Context:** Why.\n", HighlightContext.mergeInto(body, listOf("Quote one" to "Why."), "text").first)
+    }
 }

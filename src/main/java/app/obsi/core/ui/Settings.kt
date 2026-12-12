@@ -662,6 +662,23 @@ fun SettingsScreen(
                         "Save by itself when a video ends", "Only if it has highlights. A new note asks for your details first.",
                         onClick = { set { it.copy(autoClip = !it.autoClip) } },
                     ) { Switch(checked = s.autoClip, onCheckedChange = { v -> set { it.copy(autoClip = v) } }) }
+                    var ctxMenu by remember { mutableStateOf(false) }
+                    val ctxChoices = listOf("box" to "In a box", "text" to "As a line", "off" to "Leave it out")
+                    Box {
+                        ListRow(
+                            "Highlight context", ctxChoices.firstOrNull { it.first == s.contextInNote }?.second ?: "In a box",
+                            onClick = { ctxMenu = true },
+                        )
+                        DrawerMenu(ctxMenu, { ctxMenu = false }, shape = menuShape, containerColor = scheme.surfaceContainerHigh) {
+                            ctxChoices.forEach { (k, label) ->
+                                MenuItem(
+                                    text = { Text(label) },
+                                    trailingIcon = { if (s.contextInNote == k) Icon(Icons.Rounded.Check, "Chosen", tint = scheme.primary) },
+                                    onClick = { ctxMenu = false; set { it.copy(contextInNote = k) } },
+                                )
+                            }
+                        }
+                    }
                     ListRow(
                         "Fill the sheet from my note", "When the ${Brand.noun} is already in your vault, start from what that note has.",
                         onClick = { set { it.copy(prefillExisting = !it.prefillExisting) } },
