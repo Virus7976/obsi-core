@@ -71,8 +71,7 @@ internal fun OnPhoneSection() {
         }
     }
 
-    Label("On this phone")
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(scheme.surfaceContainerHigh)) {
+    Section("On this phone", footer = s.problem ?: "A model on the phone works with no internet. Nothing leaves the phone.") {
         // ---- Gemini Nano, built into some newer phones
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -143,47 +142,29 @@ internal fun OnPhoneSection() {
             }
         }
     }
-    s.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.error) }
-
-    if (s.ready) {
-        // ---- when the phone answers
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(scheme.surfaceContainerHigh).padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            listOf("auto" to "Use it", "off" to "Don't use it").forEach { (id, label) ->
-                val on = c.onPhone == id
-                Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (on) scheme.secondaryContainer else Color.Transparent)
-                        .clickable { store.update { it.copy(onPhone = id) } }.padding(vertical = 11.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        label, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal),
-                        color = if (on) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        Text(
+    if (s.ready) Section("Phone model") {
+        SwitchListRow(
+            "Use it",
             if (c.onPhone == "off") "The model on this phone is not used."
-            else if (c.ready) "Used when ${c.service?.title ?: "the service"} does not work, like with no internet. Nothing leaves the phone."
-            else "Used for all AI. Nothing leaves the phone.",
-            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalButton(enabled = !testing && c.onPhone != "off", onClick = {
+            else if (c.ready) "When the service does not work, like with no internet." else "For all AI.",
+            c.onPhone != "off",
+        ) { v -> store.update { it.copy(onPhone = if (v) "auto" else "off") } }
+        RowDivider()
+        ListRow(
+            "Test it", test?.second ?: "Asks the phone model a short question.",
+            subtitleColor = when (test?.first) { true -> scheme.primary; false -> scheme.error; null -> Color.Unspecified },
+        ) {
+            if (testing) CircularProgressIndicator(Modifier.size(20.dp).padding(end = 4.dp), strokeWidth = 2.dp)
+            else TextButton(enabled = c.onPhone != "off", onClick = {
                 testing = true; test = null
                 scope.launch {
-                    test = runCatching { Ai.testPhone(ctx) }.fold({ true to "It works. The phone says: \"${it.take(80)}\"" }, { false to (it.message ?: "It did not work.") })
+                    test = runCatching { Ai.testPhone(ctx) }.fold({ true to "It works: \"${it.take(60)}\"" }, { false to (it.message ?: "It did not work.") })
                     testing = false
                 }
-            }) { Text(if (testing) "Testing…" else "Test it") }
-            if (testing) { Spacer(Modifier.width(12.dp)); CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
+            }) { Text("Test") }
         }
-        test?.let { (ok, text) -> Text(text, style = MaterialTheme.typography.bodyMedium, color = if (ok) scheme.primary else scheme.error) }
-        LinkedApps()
     }
+    if (s.ready) Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { LinkedApps() }
 }
 
 /**

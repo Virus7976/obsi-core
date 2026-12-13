@@ -59,11 +59,14 @@ enum class AiProvider(
     val speechModel: String = "",
     /** What a key looks like, as a hint in the box. */
     val keyHint: String = "",
+    /** A stronger model for big jobs, like linking every highlight of a book. Blank: the everyday model. */
+    val bigModel: String = "",
 ) {
     OpenRouter(
         "openrouter", "OpenRouter", "One key for models from every company. Also makes transcripts. Pay as you go.",
         "https://openrouter.ai/api/v1", "https://openrouter.ai/settings/keys",
-        defaultModel = "google/gemini-2.5-flash", prefer = listOf("gemini-2.5-flash", "claude-haiku", "gpt-5-mini"), speechModel = "openai/whisper-large-v3", keyHint = "sk-or-…",
+        defaultModel = "anthropic/claude-haiku-5.5", prefer = listOf("claude-haiku-5", "gemini-3.5-flash", "gpt-5-mini"), speechModel = "openai/whisper-large-v3", keyHint = "sk-or-…",
+        bigModel = "anthropic/claude-sonnet-5.5",
     ),
     Anthropic(
         "anthropic", "Anthropic", "Claude models, from the company that makes them.",
@@ -73,7 +76,7 @@ enum class AiProvider(
     OpenAi(
         "openai", "OpenAI", "GPT models. Also makes transcripts.",
         "https://api.openai.com/v1", "https://platform.openai.com/api-keys",
-        prefer = listOf("gpt-5-mini", "gpt-5", "gpt-4.1-mini", "gpt-4o-mini"), speechModel = "whisper-1", keyHint = "sk-…",
+        prefer = listOf("gpt-5-mini", "gpt-5", "gpt-4.1-mini", "gpt-4o-mini"), speechModel = "whisper-1", keyHint = "sk-…", bigModel = "gpt-5",
     ),
     Google(
         "google", "Google Gemini", "Gemini models. Has a free tier.",
@@ -121,6 +124,13 @@ data class AiConfig(
     val provider: String = "",
     val keys: Map<String, String> = emptyMap(),
     val models: Map<String, String> = emptyMap(),
+    /** The model for big jobs, per service. Blank: the service's own pick, else the everyday model. */
+    val bigModels: Map<String, String> = emptyMap(),
+    /**
+     * A job that uses another service than [provider]: job id (see [AiJob]) to that service's id.
+     * The model is that service's model for the job. Missing: the job uses [provider].
+     */
+    val jobServices: Map<String, String> = emptyMap(),
     val urls: Map<String, String> = emptyMap(),
     /** The service that makes transcripts. Blank: the same as [provider] when it can, else none. */
     val speechProvider: String = "",
@@ -141,6 +151,17 @@ data class AiConfig(
     val service: AiProvider? get() = AiProvider.of(provider)
     fun key(p: AiProvider): String = keys[p.id].orEmpty().trim()
     fun model(p: AiProvider): String = models[p.id].orEmpty().ifBlank { p.defaultModel }
+    fun bigModel(p: AiProvider): String = bigModels[p.id].orEmpty().ifBlank { p.bigModel }.ifBlank { model(p) }
+
+    /** True when [p] has what it needs to answer: a key (when it needs one), an address and a model. */
+    fun usableService(p: AiProvider): Boolean = (!p.needsKey || key(p).isNotBlank()) && (!p.needsUrl || url(p).isNotBlank()) && model(p).isNotBlank()
+
+    /** The service and model that do [job]. Its own service when that one is set up, else the main one. */
+    fun route(job: AiJob): Pair<AiProvider, String>? {
+        val own = AiProvider.of(jobServices[job.id].orEmpty())?.takeIf { usableService(it) }
+        val p = own ?: service?.takeIf { usableService(it) } ?: return null
+        return p to if (job == AiJob.Big) bigModel(p) else model(p)
+    }
     fun url(p: AiProvider): String = urls[p.id].orEmpty().ifBlank { p.baseUrl }.trim().trimEnd('/')
 
     /** A service picked and ready to use. */
@@ -151,6 +172,12 @@ data class AiConfig(
         val p = AiProvider.of(speechProvider) ?: service?.takeIf { it.makesTranscripts }
         return p?.takeIf { it.makesTranscripts && (!it.needsKey || key(it).isNotBlank()) }
     }
+}
+
+/** The jobs AI does, each of which can use its own service and model. */
+enum class AiJob(val id: String, val title: String, val blurb: String) {
+    Everyday("everyday", "Everyday", "Tag ideas, filling in fields, word notes."),
+    Big("big", "Big jobs", "Linking all the highlights of a book, video or lesson."),
 }
 
 /** A model a service offers. */
@@ -297,7 +324,7 @@ object Ai {
      * One question, one answer. [system] says how to answer, [user] is the question with its sources.
      * [fast] asks for a quick answer, for small jobs like picking a word. [jsonOut] asks for JSON only.
      */
-    suspend fun ask(context: Context, system: String, user: String, fast: Boolean = false, jsonOut: Boolean = false, maxTokens: Int = 16000): String =
+    suspend fun ask(context: Context, system: String, user: String, fast: Boolean = false, jsonOut: Boolean = false, maxTokens: Int = 16000, big: Boolean = false): String =
         withContext(Dispatchers.IO) {
             val c = store(context).value
             val p = c.service
@@ -306,11 +333,12 @@ object Ai {
             val phone = usePhone && OnPhone.state.value.ready
             // 1. The service, when it is set up and the internet is up (a server at home needs no internet).
             var failed: AiException? = null
-            if (p != null && c.ready && (online || p.needsUrl)) {
+            val (rp, model) = c.route(if (big) AiJob.Big else AiJob.Everyday) ?: (p to "")
+            if (rp != null && model.isNotBlank() && (online || rp.needsUrl)) {
                 try {
-                    return@withContext when (p.style) {
-                        AiStyle.Anthropic -> anthropic(c, p, system, user, fast, maxTokens)
-                        AiStyle.OpenAi -> openAi(c, p, system, user, jsonOut, maxTokens)
+                    return@withContext when (rp.style) {
+                        AiStyle.Anthropic -> anthropic(c, rp, system, user, fast, maxTokens, model)
+                        AiStyle.OpenAi -> openAi(c, rp, system, user, jsonOut, maxTokens, model)
                     }.trim().let { if (jsonOut) stripFence(it) else it }
                 } catch (e: AiException) { failed = e }
             }
@@ -327,10 +355,10 @@ object Ai {
         }
 
     /** A short test, so the setup page can say it works. */
-    suspend fun test(context: Context): String = withContext(Dispatchers.IO) {
+    suspend fun test(context: Context, service: AiProvider? = null): String = withContext(Dispatchers.IO) {
         val c = store(context).value
-        val p = c.service ?: throw AiException("Pick a service first.")
-        if (!c.ready) throw AiException("Finish setting up the service first.")
+        val p = service ?: c.service ?: throw AiException("Pick a service first.")
+        if (!c.usableService(p)) throw AiException("Finish setting up ${p.title} first.")
         val sys = "Answer in at most five words."; val q = "Say hello to a new user of a learning app."
         when (p.style) {
             AiStyle.Anthropic -> anthropic(c, p, sys, q, true, 300)
@@ -341,8 +369,7 @@ object Ai {
     /** A short test of the model on the phone. */
     suspend fun testPhone(context: Context): String = OnPhone.ask(context, "Answer in at most five words.", "Say hello to a new user of a learning app.", 40).trim()
 
-    private fun openAi(c: AiConfig, p: AiProvider, system: String, user: String, jsonOut: Boolean, maxTokens: Int): String {
-        val model = c.model(p)
+    private fun openAi(c: AiConfig, p: AiProvider, system: String, user: String, jsonOut: Boolean, maxTokens: Int, model: String = c.model(p)): String {
         val body = buildJsonObject {
             put("model", model)
             put("messages", buildJsonArray {
@@ -370,8 +397,7 @@ object Ai {
         return text
     }
 
-    private fun anthropic(c: AiConfig, p: AiProvider, system: String, user: String, fast: Boolean, maxTokens: Int): String {
-        val model = c.model(p)
+    private fun anthropic(c: AiConfig, p: AiProvider, system: String, user: String, fast: Boolean, maxTokens: Int, model: String = c.model(p)): String {
         val current = listOf("claude-opus-5", "claude-sonnet-5", "claude-haiku-5", "claude-fable", "claude-mythos").any { model.startsWith(it) }
         // These models can decline a request; with fallbacks the service retries on a model that can answer.
         val fallbacks = listOf("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5").any { model == it }

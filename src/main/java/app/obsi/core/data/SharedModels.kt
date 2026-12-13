@@ -45,9 +45,15 @@ data class Highlight(
     val tags: List<String> = emptyList(),
     /** How it is drawn: 0 a coloured fill, 1 an underline, 2 a wavy underline. */
     val style: Int = 0,
-    /** What is going on around it, written once by AI from the text before it (see HighlightContext). Empty when none. */
+    /** What is going on around it and why it matters, written by AI once the book is done (see HighlightContext). Empty when none. */
     val about: String = "",
+    /** Other highlights of the same book, video or lesson that this one clearly connects to, with why. */
+    val links: List<HighlightLink> = emptyList(),
 )
+
+/** A link from one highlight to another in the same item: its [id], and one sentence on why they connect. */
+@Serializable
+data class HighlightLink(val id: String, val why: String = "")
 
 /**
  * The marker colours. In the note a colour is a coloured circle right after the opening marks.
@@ -227,6 +233,8 @@ data class AppSettings(
     val reviewRecall: Boolean = true,
     /** Playback waits while a note on a highlight is being typed. */
     val pauseWhileNoting: Boolean = true,
+    /** A new highlight opens its note with the keyboard up, so you can say or type why right away. */
+    val noteAfterHighlight: Boolean = false,
     val recentSearches: List<String> = emptyList(),
     // obsidian
     val saveBehavior: String = "addToObsidian", // addToObsidian | saveFile | copyToClipboard | share

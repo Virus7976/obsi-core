@@ -419,6 +419,7 @@ fun SettingsScreen(
             if (show("highlights", SettingsKeys.highlights)) item { Group("Highlights") {
                 SwitchRow("Highlighter", "Hold a line, drag to take more.", s.highlighterEnabled) { v -> set { it.copy(highlighterEnabled = v) } }
                 SwitchRow("Always show highlights", null, s.alwaysShowHighlights) { v -> set { it.copy(alwaysShowHighlights = v) } }
+                SwitchRow("Write a note right away", "A new highlight opens its note with the keyboard up. Tap the keyboard's mic to say why.", s.noteAfterHighlight) { v -> set { it.copy(noteAfterHighlight = v) } }
                 SwitchRow(
                     "Highlights replace the content",
                     "When on, the note body is your highlights. When off, it is the " + (if (isTube) "transcript." else "article."),
@@ -459,7 +460,7 @@ fun SettingsScreen(
             if (show("export", "export save share file markdown csv spreadsheet json html opml highlights library feeds print")) item { ExportGroup() }
             if (show("sync", SettingsKeys.sync)) item { Group("Sync settings") { SyncPanel(s, ::set) } }
             if (show("backup", SettingsKeys.backup)) item { Group("Backup") { BackupPanel() } }
-            if (show("ai", SettingsKeys.ai)) item { Group("AI service") { AiPanel() } }
+            if (show("ai", SettingsKeys.ai)) item { AiPanel() }
             if (show("updates", SettingsKeys.updates)) item { UpdateGroup(s, ::set) }
 
             // ---------- obsidian ----------
