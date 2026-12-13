@@ -39,9 +39,15 @@ fun rememberPicturesReady(built: ArticleDoc.Built?, imageWidth: Int, waitMs: Lon
         coroutineScope {
             list.forEach { (at, url) ->
                 launch(Dispatchers.IO) {
-                    val req = coil3.request.ImageRequest.Builder(ctx).data(url).size(imageWidth).allowHardware(false).build()
-                    val r = loader.execute(req)
-                    val bmp = (r as? coil3.request.SuccessResult)?.image?.let { img -> runCatching { img.toBitmap() }.getOrNull() }
+                    // A picture that cannot load, or is too big for the phone's memory, is left out. It never stops the app.
+                    val bmp = try {
+                        val req = coil3.request.ImageRequest.Builder(ctx).data(url).size(imageWidth).allowHardware(false).build()
+                        (loader.execute(req) as? coil3.request.SuccessResult)?.image?.toBitmap()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        null
+                    }
                     if (bmp != null) got[at] = bmp else failed += at
                 }
             }
