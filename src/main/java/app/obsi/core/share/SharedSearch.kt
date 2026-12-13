@@ -54,7 +54,7 @@ object SharedSearch {
         if (words.isEmpty()) return emptyList()
         return all.mapNotNull { h ->
             val own = (h.text + " " + h.note + " " + h.tags.joinToString(" ") + " " + h.itemTitle).lowercase()
-            val hay = own + " " + h.about.lowercase()
+            val hay = own + " " + h.headline.lowercase() + " " + h.about.lowercase()
             if (!words.all { it in hay }) return@mapNotNull null
             val score = 50.0 + (if (h.text.lowercase().contains(query.lowercase())) 30 else 0) - (if (words.all { it in own }) 0 else 15)
             SharedHit(h.app, "highlight", h.itemTitle, h.place, h.text.ifBlank { h.note }.take(200), h.itemId, h.at, score, h.color)

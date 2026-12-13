@@ -141,7 +141,7 @@ fun HighlightsLibrary(
                 (tagSel.isEmpty() || e.h.tags.any { t -> tagSel.any { it.equals(t, true) } }) &&
                 (!onlyNotes || e.h.note.isNotBlank()) &&
                 tokens.all { t ->
-                    e.h.text.contains(t, true) || e.h.note.contains(t, true) || e.h.about.contains(t, true) ||
+                    e.h.text.contains(t, true) || e.h.note.contains(t, true) || e.h.about.contains(t, true) || e.h.headline.contains(t, true) ||
                         e.h.tags.any { g -> g.contains(t.removePrefix("#"), true) } ||
                         e.video.title.contains(t, true) || e.video.author.contains(t, true)
                 }
@@ -357,7 +357,7 @@ private fun HighlightCard(
                         },
                         contentPadding = PaddingValues(0.dp), modifier = Modifier.height(32.dp),
                     ) {
-                        Text(if (aroundOpen) "Hide context" else "Context", style = MaterialTheme.typography.labelMedium)
+                        Text(if (aroundOpen) "Hide text around" else "Text around", style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 if (e.h.note.isNotBlank()) Text(
@@ -365,6 +365,7 @@ private fun HighlightCard(
                     style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = if (e.h.text.isNotBlank()) 8.dp else 0.dp, end = 12.dp),
                 )
+                HighlightAbout(e.video.id, e.h, Modifier.padding(top = 8.dp, end = 12.dp), all = e.video.highlights, lines = 2, quiet = true)
                 if (e.h.tags.isNotEmpty()) Text(
                     e.h.tags.joinToString("  ") { "#$it" },
                     style = MaterialTheme.typography.labelMedium, color = scheme.primary,

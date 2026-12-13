@@ -125,7 +125,7 @@ class ReviewEntry(
 
         /** Another app's due highlight, as a card. */
         fun of(h: SharedHighlight) = ReviewEntry(
-            Highlight(id = h.app.name + ":" + h.key, startSec = 0.0, endSec = 0.0, text = h.text, note = h.note, createdAt = h.created, tags = h.tags),
+            Highlight(id = h.app.name + ":" + h.key, startSec = 0.0, endSec = 0.0, text = h.text, note = h.note, createdAt = h.created, tags = h.tags, about = h.about, headline = h.headline),
             h.itemId, h.itemTitle, h.place, h,
         )
     }
@@ -538,6 +538,10 @@ fun ReviewSession(
                                 style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             )
+                        }
+                        if (h.about.isNotBlank()) {
+                            Spacer(Modifier.height(20.dp))
+                            HighlightAbout(item.itemId, h, lines = 4, quiet = true)
                         }
                     }
                   }

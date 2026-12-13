@@ -71,7 +71,7 @@ class HighlightContextTest {
         assertTrue(ask.contains("H1 (10% in): \"They must interest you, Dorian.\"\n   Reader's note: manipulation"))
         assertTrue(ask.contains("H2 (50% in)"))
         assertTrue(ask.contains("The reader's tags: power"))
-        assertTrue(ask.endsWith("Write the context, links and tags for: H1, H2"))
+        assertTrue(ask.endsWith("Write the title, context, links and tags for: H1, H2"))
         assertTrue(HighlightContext.webSystem("book").contains("If you are not sure, do not link"))
     }
 
@@ -136,5 +136,20 @@ class HighlightContextTest {
         assertEquals("It echoes another highlight.", HighlightContext.unlabel("It echoes H12."))
         assertEquals("Both. Same idea.", HighlightContext.unlabel("Both (H2, H3). Same idea."))
         assertEquals("H2O is water.", HighlightContext.unlabel("H2O is water."))
+    }
+
+    @Test fun aHeadlineIsReadAndHeadsTheContextBox() {
+        val reply = """{"highlights":[{"h":"H1","title":"  \"Winston breaks up with Julia.\" ","context":"Winston ends it with Julia in the shop."}]}"""
+        val got = HighlightContext.parse(reply, mapOf("H1" to "a"))
+        assertEquals("Winston breaks up with Julia", got.getValue("a").headline)
+        val x = h("a", "q", about = "Winston ends it.").copy(headline = "Winston breaks up with Julia")
+        assertTrue(HighlightContext.markdown(x, listOf(x)).startsWith("> [!context] Winston breaks up with Julia\n> Winston ends it."))
+        assertTrue(HighlightContext.markdown(x, listOf(x), "text").startsWith("**Context:** **Winston breaks up with Julia.** Winston ends it."))
+        // No headline: the box keeps its old title.
+        assertTrue(HighlightContext.markdown(h("a", "q", about = "Y."), emptyList()).startsWith("> [!context] Context\n"))
+        // A headline survives the merge as the context it replaces.
+        val headed = HighlightContext.markdown(x, listOf(x))
+        assertEquals(10, HighlightContext.headline("one two three four five six seven eight nine ten eleven twelve").split(' ').size)
+        assertTrue(headed.contains("^hl-"))
     }
 }

@@ -49,6 +49,8 @@ data class Highlight(
     val about: String = "",
     /** Other highlights of the same book, video or lesson that this one clearly connects to, with why. */
     val links: List<HighlightLink> = emptyList(),
+    /** A few words on what the highlight is about, like "Winston breaks up with Julia". Written by AI with [about]. */
+    val headline: String = "",
 )
 
 /** A link from one highlight to another in the same item: its [id], and one sentence on why they connect. */

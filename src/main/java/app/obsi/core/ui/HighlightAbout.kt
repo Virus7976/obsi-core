@@ -19,12 +19,15 @@ import androidx.compose.ui.unit.dp
 import app.obsi.core.data.Highlight
 
 /**
- * The context of a highlight, under it in its note sheet: what was going on and why it matters, written by AI
- * once you were done with the book. Nothing is asked here: while you read, you have the context yourself.
- * Three lines; a tap shows all of it, with the highlights it links to.
+ * The context of a highlight: its few-word headline, then what was going on and why it matters, written by AI
+ * once you were done with the item. Shown in the note sheet, the highlight lists and Review.
+ * [lines] lines; a tap shows all of it, with the highlights it links to. [onLink] makes a link go to its highlight.
  */
 @Composable
-fun HighlightAbout(itemId: String, h: Highlight, modifier: Modifier = Modifier, all: List<Highlight> = emptyList()) {
+fun HighlightAbout(
+    itemId: String, h: Highlight, modifier: Modifier = Modifier, all: List<Highlight> = emptyList(),
+    lines: Int = 3, quiet: Boolean = false, onLink: ((Highlight) -> Unit)? = null,
+) {
     if (h.about.isBlank()) return
     var open by remember(h.id) { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
@@ -32,20 +35,35 @@ fun HighlightAbout(itemId: String, h: Highlight, modifier: Modifier = Modifier, 
         modifier.fillMaxWidth().animateContentSize().clickable(onClickLabel = if (open) "Show less" else "Show all") { open = !open }
             .padding(horizontal = 4.dp, vertical = 2.dp),
     ) {
-        Text("Context", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = scheme.onSurfaceVariant)
+        val head = h.headline.isNotBlank()
         Text(
-            h.about, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface,
-            maxLines = if (open) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
+            if (head) h.headline else "Context",
+            style = (if (head) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelMedium).copy(fontWeight = FontWeight.SemiBold),
+            color = if (head) scheme.onSurface else scheme.onSurfaceVariant,
+        )
+        Text(
+            h.about, style = MaterialTheme.typography.bodyMedium, color = if (quiet) scheme.onSurfaceVariant else scheme.onSurface,
+            maxLines = if (open) Int.MAX_VALUE else lines, overflow = TextOverflow.Ellipsis,
+        )
+        if (h.links.isNotEmpty() && !open) Text(
+            if (h.links.size == 1) "1 link" else "${h.links.size} links",
+            Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium, color = scheme.primary,
         )
         if (open && h.links.isNotEmpty()) {
             Text("Linked", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = scheme.onSurfaceVariant)
             val pool = all.ifEmpty { app.obsi.core.ai.HighlightContext.host?.items()?.firstOrNull { it.id == itemId }?.highlights.orEmpty() }
             h.links.forEach { l ->
-                val to = pool.firstOrNull { it.id == l.id }?.text?.trim()?.split(Regex("""\s+"""))?.let { w -> w.take(8).joinToString(" ") + if (w.size > 8) "…" else "" }
-                Text(
-                    (if (to != null) "\u201C$to\u201D " else "") + l.why,
-                    Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface,
-                )
+                val target = pool.firstOrNull { it.id == l.id }
+                val to = target?.text?.trim()?.split(Regex("""\s+"""))?.let { w -> w.take(8).joinToString(" ") + if (w.size > 8) "…" else "" }
+                val name = target?.headline?.takeIf { it.isNotBlank() }
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 4.dp)
+                        .then(if (onLink != null && target != null) Modifier.clickable(onClickLabel = "Go to this highlight") { onLink(target) } else Modifier)
+                        .padding(vertical = 4.dp),
+                ) {
+                    Text(name ?: (if (to != null) "\u201C$to\u201D" else "Another highlight"), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = if (onLink != null && target != null) scheme.primary else scheme.onSurface)
+                    if (l.why.isNotBlank()) Text(l.why, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                }
             }
         }
     }

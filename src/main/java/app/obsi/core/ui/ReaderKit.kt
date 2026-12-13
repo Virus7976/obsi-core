@@ -500,7 +500,7 @@ fun MarksSheet(
     fun hit(vararg fields: String) = tokens.all { t -> fields.any { it.lowercase().contains(t) } }
     val allMarks = highlights.filter { it.w0 >= 0 }.sortedBy { it.w0 }
     val used = allMarks.map { it.color }.distinct().sorted()
-    val shownMarks = allMarks.filter { (colors.isEmpty() || it.color in colors) && (!onlyNotes || it.note.isNotBlank()) && hit(it.text, it.note, it.tags.joinToString(" ")) }
+    val shownMarks = allMarks.filter { (colors.isEmpty() || it.color in colors) && (!onlyNotes || it.note.isNotBlank()) && hit(it.text, it.note, it.tags.joinToString(" "), it.headline, it.about) }
     val shownBooks = bookmarks.sortedBy { it.word }.filter { hit(it.label) }
     SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
@@ -590,6 +590,7 @@ fun MarksSheet(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(scheme.surfaceContainerHighest).padding(horizontal = 10.dp, vertical = 6.dp),
                                 style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
                             )
+                            HighlightAbout("", h, all = highlights, lines = 2, quiet = true, onLink = { onGoWord(it.w0) })
                             val meta = listOf(place(h), h.tags.joinToString(" ") { "#$it" },
                                 if (h.createdAt > 0) java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(h.createdAt)) else "")
                                 .filter { it.isNotBlank() }

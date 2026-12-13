@@ -50,7 +50,7 @@ object HighlightContext {
     )
 
     /** What AI made for one highlight. [tags] is empty when the highlight had tags already. */
-    class Made(val about: String, val links: List<HighlightLink>, val tags: List<String>)
+    class Made(val about: String, val links: List<HighlightLink>, val tags: List<String>, val headline: String = "")
 
     /** What the app gives: its items, the text of one, your tags, and where the web goes. */
     interface Host {
@@ -284,7 +284,7 @@ object HighlightContext {
                 }.onFailure { lastError = it }.getOrNull() ?: continue
                 parse(reply, byLabel).forEach { (id, m) ->
                     val had = item.highlights.firstOrNull { it.id == id }
-                    got[id] = Made(m.about, m.links.filter { it.id != id }, if (had?.tags.isNullOrEmpty()) m.tags else emptyList())
+                    got[id] = Made(m.about, m.links.filter { it.id != id }, if (had?.tags.isNullOrEmpty()) m.tags else emptyList(), m.headline)
                 }
             }
             if (got.isEmpty()) error(lastError?.message?.let { "AI did not answer: $it" } ?: "AI gave no usable answer. Try again, or pick a stronger model for big jobs.")
@@ -313,7 +313,7 @@ object HighlightContext {
             val back = links.getOrPut(l.id) { mutableListOf() }
             if (back.none { it.id == from }) back += HighlightLink(from, l.why)
         }
-        return made.mapValues { (id, m) -> Made(m.about, links[id].orEmpty().distinctBy { it.id }.take(3), m.tags) }
+        return made.mapValues { (id, m) -> Made(m.about, links[id].orEmpty().distinctBy { it.id }.take(3), m.tags, m.headline) }
     }
 
     /** AI's JSON answer, by highlight id. Links to highlights that are not in the list are dropped. */
@@ -333,9 +333,16 @@ object HighlightContext {
             }.distinctBy { it.id }.take(3)
             val tags = runCatching { o["tags"]!!.jsonArray }.getOrDefault(emptyList()).mapNotNull { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
                 .map { it.trim().removePrefix("#").lowercase().replace(Regex("""[^\p{L}\p{N}/_-]+"""), "-").trim('-') }.filter { it.isNotEmpty() }.distinct().take(3)
-            if (about.isNotBlank()) out[id] = Made(about, links, tags)
+            if (about.isNotBlank()) out[id] = Made(about, links, tags, headline(o.str("title")))
         }
         return out
+    }
+
+    /** The few words that head a highlight's context: one line, no full stop, short. */
+    internal fun headline(raw: String): String {
+        val one = unlabel(tidy(raw)).replace(Regex("""\s+"""), " ").trim().trim('"', '\u201C', '\u201D').trimEnd('.', ' ')
+        val words = one.split(' ').filter { it.isNotEmpty() }
+        return if (words.size > 10) words.take(10).joinToString(" ") + "…" else one
     }
 
     /** Takes out the H1, H2 labels the AI saw, which mean nothing in a note: "(H2)" goes, a bare H2 becomes "another highlight". */
@@ -405,6 +412,8 @@ object HighlightContext {
         "A reader finished a ${what(kind)} and highlighted passages in it. Much later, maybe a year from now, they will look at a highlight " +
             "without the ${what(kind)} in front of them. They need to know what it was about and how it connects to their other highlights. " +
             "For each highlight you are asked about, give:\n" +
+            "- title: 3 to 7 words that say what happens or what the idea is, like a heading a person scans: \"Winston breaks up with Julia\". " +
+            "Name the people or the idea. No full stop.\n" +
             "- context: 3 to 5 plain sentences. Where it is in the ${what(kind)}, who is speaking and to whom, what is going on, and why it matters in the whole ${what(kind)}. " +
             "If the reader wrote a note, keep their thought in mind, but do not repeat the note. Do not repeat the passage. " +
             "They will search for it later, so make it easy to find: name every person, place and thing in full (never only he, she, it or this), " +
@@ -416,7 +425,7 @@ object HighlightContext {
             "- tags: 0 to 3 short tags for the topic of the highlight, the way a person files ideas (habits, leadership), not words from the passage. " +
             "Use the reader's own tags when one fits; make a new one only when none does.\n" +
             "Use only what you are given. Plain English. Answer with JSON only, like this: " +
-            "{\"highlights\":[{\"h\":\"H1\",\"context\":\"...\",\"links\":[{\"to\":\"H4\",\"why\":\"...\"}],\"tags\":[\"...\"]}]}"
+            "{\"highlights\":[{\"h\":\"H1\",\"title\":\"...\",\"context\":\"...\",\"links\":[{\"to\":\"H4\",\"why\":\"...\"}],\"tags\":[\"...\"]}]}"
 
     internal fun webAsk(item: Item, full: String, story: String, list: String, want: List<String>, windows: List<Pair<String, String>>, known: List<String>): String =
         "Title: ${item.title}" + (if (item.author.isNotBlank()) "\nBy: ${item.author}" else "") +
@@ -424,7 +433,7 @@ object HighlightContext {
             "\n\nAll the reader's highlights, in order:\n$list" +
             windows.joinToString("") { (lab, w) -> "\n\nThe text around $lab:\n$w" } +
             (if (known.isNotEmpty()) "\n\nThe reader's tags: " + known.joinToString(", ") else "") +
-            "\n\nWrite the context, links and tags for: " + want.joinToString(", ")
+            "\n\nWrite the title, context, links and tags for: " + want.joinToString(", ")
 
     internal fun overviewSystem(kind: String) =
         "A reader finished a ${what(kind)}. You get their highlights, each with its context and its links. " +
@@ -466,10 +475,11 @@ object HighlightContext {
         if (h.about.isBlank() || style == "off") return ""
         val one = h.about.trim().replace(Regex("""\s*\n\s*"""), " ")
         val links = linkLine(h, all)
+        val head = h.headline.replace(Regex("""\s+"""), " ").trim()
         return if (style == "text") {
-            "**Context:** $one ^${blockId(h)}" + (if (links.isNotBlank()) "\n\n**Linked:** $links" else "")
+            "**Context:** " + (if (head.isNotEmpty()) "**$head.** " else "") + "$one ^${blockId(h)}" + (if (links.isNotBlank()) "\n\n**Linked:** $links" else "")
         } else {
-            "> [!context] Context\n> $one" + (if (links.isNotBlank()) "\n>\n> **Linked:** $links" else "") + "\n\n^${blockId(h)}"
+            "> [!context] ${head.ifEmpty { "Context" }}\n> $one" + (if (links.isNotBlank()) "\n>\n> **Linked:** $links" else "") + "\n\n^${blockId(h)}"
         }
     }
 
