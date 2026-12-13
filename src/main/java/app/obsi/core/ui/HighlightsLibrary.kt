@@ -141,7 +141,7 @@ fun HighlightsLibrary(
                 (tagSel.isEmpty() || e.h.tags.any { t -> tagSel.any { it.equals(t, true) } }) &&
                 (!onlyNotes || e.h.note.isNotBlank()) &&
                 tokens.all { t ->
-                    e.h.text.contains(t, true) || e.h.note.contains(t, true) ||
+                    e.h.text.contains(t, true) || e.h.note.contains(t, true) || e.h.about.contains(t, true) ||
                         e.h.tags.any { g -> g.contains(t.removePrefix("#"), true) } ||
                         e.video.title.contains(t, true) || e.video.author.contains(t, true)
                 }

@@ -1,5 +1,8 @@
 package app.obsi.core.ai
 
+import app.obsi.core.Jobs
+import app.obsi.core.R
+
 import android.content.Context
 import app.obsi.core.data.Highlight
 import app.obsi.core.data.HighlightLink
@@ -129,23 +132,61 @@ object HighlightContext {
         }.take(3)
         for (item in todo) {
             p.edit().putString("tried:${item.id}", "${sig(item)}:${now / 86_400_000L}").apply()
-            runCatching { link(context, item) }
+            runOne(context, item, byYou = false)
         }
     }
 
     /** Links one item now, from its menu, whether or not it is done. */
     fun makeNow(context: Context, itemId: String) {
         val app = context.applicationContext
-        scope.launch {
-            val item = host?.items()?.firstOrNull { it.id == itemId } ?: return@launch
-            val ok = runCatching { link(app, item) }.getOrDefault(false)
-            toast(app, if (ok) "Context is ready for ${item.title.take(40)}." else "Could not make the context. Check Settings, AI.")
+        val item = host?.items()?.firstOrNull { it.id == itemId } ?: return
+        if (item.id in working.value) return
+        // Shows at once, before the wait for another item's turn.
+        val job = Jobs.start(app, tag(item), title(item), if (lock.isLocked) "Waiting for the item before it…" else "Starting…", icon = R.drawable.obsi_ic_model)
+        if (!allowed(app)) { job.failed("AI is not set up for big jobs. See Settings, AI service."); return }
+        scope.launch { runOne(app, item, byYou = true, job = job) }
+    }
+
+    private fun tag(item: Item) = "web:${item.id}"
+    private fun title(item: Item) = "Context for ${item.title.ifBlank { "this ${what(item.kind)}" }.take(60)}"
+
+    /** Links one item as its own job: a notification and a card that show each step, then what it made. */
+    private suspend fun runOne(context: Context, item: Item, byYou: Boolean, job: Jobs.Tracker? = null): Boolean {
+        val j = job ?: Jobs.start(context, tag(item), title(item), byYou = byYou, icon = R.drawable.obsi_ic_model)
+        return runCatching { link(context, item) { step, done, total -> j.step(step, done, total) } }
+            .onSuccess { j.done(it.said()) }
+            .onFailure { j.failed(it.message ?: "It did not work.") }
+            .isSuccess
+    }
+
+    /** What one run made, to say when it ends. */
+    data class Summary(val highlights: Int, val links: Int, val tags: Int, val missed: Int) {
+        fun said(): String = buildString {
+            append(if (highlights == 1) "1 highlight got context" else "$highlights highlights got context")
+            append(if (links == 1) ", 1 link" else ", $links links")
+            if (tags > 0) append(if (tags == 1) " and tags on 1" else " and tags on $tags")
+            append(".")
+            if (missed > 0) append(if (missed == 1) " 1 was not found in the text." else " $missed were not found in the text.")
         }
     }
 
-    private fun toast(context: Context, text: String) {
-        android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show() }
+    // ---------- what a menu says ----------
+
+    enum class Status { Missing, Made, Changed, Working }
+
+    /**
+     * Where [itemId]'s context stands, for its menus: not made yet, made and up to date, made but its highlights
+     * or notes changed since, or being made now.
+     */
+    fun status(itemId: String): Status {
+        if (itemId in working.value) return Status.Working
+        val web = webs.value[itemId] ?: return Status.Missing
+        val item = host?.items()?.firstOrNull { it.id == itemId } ?: return Status.Made
+        return if (web.sig == sig(item)) Status.Made else Status.Changed
     }
+
+    /** When [itemId]'s context was made, or 0. */
+    fun madeAt(itemId: String): Long = webs.value[itemId]?.madeAt ?: 0L
 
     // ---------- past items, from Settings ----------
 
@@ -164,15 +205,21 @@ object HighlightContext {
         if (todo.isEmpty()) return
         past.value = Progress(0, todo.size)
         pastResult.value = ""
+        val job = Jobs.start(app, "web:past", "Linking past items", "${todo.size} to do", icon = R.drawable.obsi_ic_model)
         scope.launch {
             var done = 0
             var failed = 0
-            for (item in todo) {
+            for ((n, item) in todo.withIndex()) {
                 if (!allowed(app)) break
-                if (runCatching { link(app, item) }.getOrDefault(false)) done++ else failed++
+                val name = item.title.take(40)
+                val ok = runCatching {
+                    link(app, item) { step, d, t -> job.step("${n + 1} of ${todo.size}: $name · $step", n * 100 + (if (t > 0) d * 100 / t else 0), todo.size * 100) }
+                }.isSuccess
+                if (ok) done++ else failed++
                 past.value = Progress(done, todo.size, failed)
             }
             pastResult.value = if (failed == 0) "Linked ${items(done)}." else "Linked ${items(done)}. ${items(failed).replaceFirstChar { it.uppercase() }} could not be done: the text was not found, or AI did not answer."
+            if (done == 0 && failed > 0) job.failed(pastResult.value) else job.done(pastResult.value)
             past.value = null
         }
     }
@@ -181,40 +228,56 @@ object HighlightContext {
 
     // ---------- making the web ----------
 
-    /** Makes and saves the web of [item]. False when nothing was made. */
-    private suspend fun link(context: Context, item: Item): Boolean = lock.withLock {
-        val h = host ?: return@withLock false
-        if (!allowed(context)) return@withLock false
+    /**
+     * Makes and saves the web of [item], and says each step to [report]: what it is doing, and how far it is.
+     * Throws with a plain reason when nothing was made.
+     */
+    private suspend fun link(context: Context, item: Item, report: (String, Int, Int) -> Unit = { _, _, _ -> }): Summary = lock.withLock {
+        val h = host ?: error("The app is still starting. Try again.")
+        if (!allowed(context)) error("AI is not set up for big jobs. See Settings, AI service.")
         working.value = working.value + item.id
         try {
-            val doc = h.doc(item.id) ?: return@withLock false
+            report("Reading the ${what(item.kind)}", 0, 0)
+            val doc = h.doc(item.id) ?: error("The text of this ${what(item.kind)} is not on the phone. Open it once, then try again.")
             val text = doc.text
-            val placed = item.highlights.filter { it.text.isNotBlank() }
+            val all = item.highlights.filter { it.text.isNotBlank() }
+            val placed = all
                 .mapNotNull { x -> Highlights.charRange(doc, x)?.let { x to it } }
                 .sortedBy { it.second.first }
-            if (placed.isEmpty()) return@withLock false
+            if (placed.isEmpty()) error("The highlights were not found in the text.")
             val label = placed.mapIndexed { i, (x, _) -> x.id to "H${i + 1}" }.toMap()
             val byLabel = label.entries.associate { (k, v) -> v to k }
             val whole = text.length <= WHOLE
-            val story = if (whole) "" else storySoFar(context, item, text, (text.length + PART - 1) / PART)
+            val parts = if (whole) 0 else (text.length + PART - 1) / PART
+            val groups = placed.chunked(GROUP)
+            // Steps: each part summed up, each group of highlights, then the overview.
+            val steps = parts + groups.size + 1
+            val story = if (whole) "" else storySoFar(context, item, text, parts) { i -> report("Summing up part ${i + 1} of $parts", i, steps) }
             val list = listing(placed.map { it.first }, label, text.length, placed.map { it.second.first })
             val known = h.knownTags().distinct().take(150)
             val got = HashMap<String, Made>()
-            for (group in placed.chunked(GROUP)) {
+            var lastError: Throwable? = null
+            for ((g, group) in groups.withIndex()) {
+                val from = g * GROUP + 1
+                report(
+                    if (placed.size == 1) "Reading the highlight" else if (placed.size <= GROUP) "Linking ${placed.size} highlights" else "Linking highlights $from to ${from + group.size - 1} of ${placed.size}",
+                    parts + g, steps,
+                )
                 val windows = if (whole) emptyList() else group.map { (x, r) -> label.getValue(x.id) to window(text, r) }
                 val reply = runCatching {
                     Ai.ask(
                         context, webSystem(item.kind), webAsk(item, if (whole) text else "", story, list, group.map { label.getValue(it.first.id) }, windows, known),
                         jsonOut = true, maxTokens = 400 * group.size + 300, big = true,
                     )
-                }.getOrNull() ?: continue
+                }.onFailure { lastError = it }.getOrNull() ?: continue
                 parse(reply, byLabel).forEach { (id, m) ->
                     val had = item.highlights.firstOrNull { it.id == id }
                     got[id] = Made(m.about, m.links.filter { it.id != id }, if (had?.tags.isNullOrEmpty()) m.tags else emptyList())
                 }
             }
-            if (got.isEmpty()) return@withLock false
+            if (got.isEmpty()) error(lastError?.message?.let { "AI did not answer: $it" } ?: "AI gave no usable answer. Try again, or pick a stronger model for big jobs.")
             val linked = symmetric(got)
+            report("Writing how they fit together", steps - 1, steps)
             // The overview reads what was just written, so it costs little.
             val overview = runCatching {
                 tidy(Ai.ask(context, overviewSystem(item.kind), overviewAsk(item, story, placed.map { it.first }, label, linked), maxTokens = 600, big = true))
@@ -224,7 +287,8 @@ object HighlightContext {
             webs.value = webs.value + (item.id to Web(tokens, sig(item), System.currentTimeMillis()))
             runCatching { webFile(context).writeText(Json.encodeToString(websSerializer, webs.value)) }
             ReviewShare.refresh(context)
-            true
+            report("Saving to your notes", steps, steps)
+            Summary(linked.size, linked.values.sumOf { it.links.size } / 2, linked.values.count { it.tags.isNotEmpty() }, all.size - placed.size)
         } finally {
             working.value = working.value - item.id
         }
@@ -271,7 +335,7 @@ object HighlightContext {
     private fun JsonObject.str(k: String) = runCatching { this[k]!!.jsonPrimitive.contentOrNull.orEmpty() }.getOrDefault("")
 
     /** A summary of the first [parts] parts of the text, each made once and kept on the phone. */
-    private suspend fun storySoFar(context: Context, item: Item, text: String, parts: Int): String {
+    private suspend fun storySoFar(context: Context, item: Item, text: String, parts: Int, onPart: (Int) -> Unit = {}): String {
         val file = File(File(context.filesDir, "highlight-context").also { it.mkdirs() }, item.id.hashCode().toString(16) + ".json")
         val kept = runCatching { Json.decodeFromString(MapSerializer(String.serializer(), String.serializer()), file.readText()) }.getOrDefault(emptyMap()).toMutableMap()
         var prev = ""
@@ -280,6 +344,7 @@ object HighlightContext {
             val k = "$i:${part.hashCode()}"
             val have = kept[k]
             if (have != null) { prev = have; continue }
+            onPart(i)
             val next = tidy(Ai.ask(context, summarySystem(item.kind), summaryAsk(item, prev, part, i), maxTokens = 700))
             if (next.isBlank()) break
             prev = next
@@ -329,12 +394,15 @@ object HighlightContext {
             "without the ${what(kind)} in front of them. They need to know what it was about and how it connects to their other highlights. " +
             "For each highlight you are asked about, give:\n" +
             "- context: 3 to 5 plain sentences. Where it is in the ${what(kind)}, who is speaking and to whom, what is going on, and why it matters in the whole ${what(kind)}. " +
-            "If the reader wrote a note, keep their thought in mind, but do not repeat the note. Do not repeat the passage.\n" +
+            "If the reader wrote a note, keep their thought in mind, but do not repeat the note. Do not repeat the passage. " +
+            "They will search for it later, so make it easy to find: name every person, place and thing in full (never only he, she, it or this), " +
+            "and say what the passage is about in the plain everyday words a person would type to find it, like jealousy, power or how habits form.\n" +
             "- links: other highlights from the list that this one clearly connects to. Link only when the text shows the connection: " +
             "one answers, repeats, contradicts, develops, causes or results from the other, or both name the same event, person or idea in a specific way. " +
             "A shared general theme is not enough. If you are not sure, do not link. Most highlights have no link or one; never more than 3. " +
             "\"why\" is one short sentence that names the connection.\n" +
-            "- tags: 0 to 3 short tags for the idea of the highlight. Use the reader's own tags when one fits; make a new one only when none does.\n" +
+            "- tags: 0 to 3 short tags for the topic of the highlight, the way a person files ideas (habits, leadership), not words from the passage. " +
+            "Use the reader's own tags when one fits; make a new one only when none does.\n" +
             "Use only what you are given. Plain English. Answer with JSON only, like this: " +
             "{\"highlights\":[{\"h\":\"H1\",\"context\":\"...\",\"links\":[{\"to\":\"H4\",\"why\":\"...\"}],\"tags\":[\"...\"]}]}"
 
@@ -377,7 +445,11 @@ object HighlightContext {
             (if (to != null) "[[#^${blockId(to)}|${short(to).replace("|", "/").replace("]", "")}]]" else short(null)) + ": " + l.why
         }
 
-    /** A highlight's context and links as they go into the note, under the quote. Empty when it has none. */
+    /**
+     * A highlight's context and links as they go into the note, after the quote and the person's own note.
+     * Box style is a `[!context]` callout: its own type, so Clips and Obsidian search can tell it from the
+     * person's words. Empty when it has none.
+     */
     fun markdown(h: Highlight, all: List<Highlight>, style: String = "box"): String {
         if (h.about.isBlank() || style == "off") return ""
         val one = h.about.trim().replace(Regex("""\s*\n\s*"""), " ")
@@ -385,7 +457,7 @@ object HighlightContext {
         return if (style == "text") {
             "**Context:** $one ^${blockId(h)}" + (if (links.isNotBlank()) "\n\n**Linked:** $links" else "")
         } else {
-            "> [!info] Context\n> $one" + (if (links.isNotBlank()) "\n>\n> **Linked:** $links" else "") + "\n\n^${blockId(h)}"
+            "> [!context] Context\n> $one" + (if (links.isNotBlank()) "\n>\n> **Linked:** $links" else "") + "\n\n^${blockId(h)}"
         }
     }
 
@@ -407,69 +479,83 @@ object HighlightContext {
 
     private fun squash(s: String) = s.lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
 
-    /** Where a context block starts and ends right after line [after], skipping blank lines. Null when there is none. */
-    private fun contextBlock(lines: List<String>, after: Int): IntRange? {
-        var j = after + 1
-        while (j < lines.size && lines[j].isBlank()) j++
-        if (j >= lines.size) return null
-        val first = lines[j].trim()
-        var end: Int
-        when {
-            first.startsWith("> [!info] Context") -> {
-                end = j
-                while (end + 1 < lines.size && lines[end + 1].trimStart().startsWith(">")) end++
-                // The block id line after it.
-                var k = end + 1
-                while (k < lines.size && lines[k].isBlank()) k++
-                if (k < lines.size && lines[k].trim().matches(Regex("""\^hl-[a-z0-9]+"""))) end = k
-            }
-            first.startsWith("**Context:**") -> {
-                end = j
-                var k = end + 1
-                while (k < lines.size && lines[k].isBlank()) k++
-                if (k < lines.size && lines[k].trim().startsWith("**Linked:**")) end = k
-            }
-            else -> return null
-        }
-        return j..end
+    /** A line that starts a context callout: today's `[!context]`, or the `[!info] Context` of older versions. */
+    private fun calloutStart(l: String): Boolean {
+        val t = l.trim()
+        return t.startsWith("> [!context]") || t.startsWith("> [!info] Context")
     }
 
+    /** A line that is part of a context block, in any style or version. */
+    private val ownLine = Regex("""^\s*(\*\*Context:\*\*|\*\*Linked:\*\*|\^hl-[a-z0-9]+\s*$)""")
+
+    /** A line where a new part of the note starts: a heading, a rule or a code fence. */
+    private val partStart = Regex("""^(#{1,6}\s|---\s*$|\s*```)""")
+
     /**
-     * [body] with each highlight's context and links under its quote, put in or brought up to date, and the
-     * "How these fit together" before the first quote. Also how many places changed.
+     * [body] with each highlight's context and links after its quote and the person's note, put in, brought up
+     * to date, or moved there from where older versions put it (right under the quote). The "How these fit
+     * together" goes before the first quote. Also how many places changed.
      */
     fun mergeInto(body: String, itemId: String, all: List<Highlight>, style: String = "box"): Pair<String, Int> {
         if (style == "off") return body to 0
         val lines = body.split("\n").toMutableList()
         var changed = 0
-        var firstQuote = Int.MAX_VALUE
         fun quoteAt(text: String): Int {
             val probe = squash(text.trim().lineSequence().first()).take(40)
             if (probe.isEmpty()) return -1
             return lines.indexOfFirst { it.trimStart().startsWith(">") && !it.contains("[!") && squash(it).contains(probe) }
                 .takeIf { it >= 0 } ?: lines.indexOfFirst { !it.trimStart().startsWith(">") && squash(it).contains(probe) && !it.startsWith("**") }
         }
-        for (h in all) {
-            if (h.text.isBlank()) continue
-            val i = quoteAt(h.text)
-            if (i < 0) continue
+        val shown = all.filter { it.text.isNotBlank() }
+        var firstQuote = Int.MAX_VALUE
+        // Last quote first, so the places of the ones above do not move.
+        val placed = shown.map { it to quoteAt(it.text) }.filter { it.second >= 0 }.sortedByDescending { it.second }
+        for ((h, i) in placed) {
             firstQuote = minOf(firstQuote, i)
             val want = markdown(h, all, style)
-            if (want.isBlank()) continue
+            // The quote's own lines: a > quote runs on; a one-line layout is just that line.
             var end = i
-            if (lines[i].trimStart().startsWith(">")) while (end + 1 < lines.size && lines[end + 1].trimStart().startsWith(">") && !lines[end + 1].contains("[!")) end++
-            val old = contextBlock(lines, end)
-            if (old != null) {
-                val have = lines.subList(old.first, old.last + 1).joinToString("\n")
-                if (have.trim() == want.trim()) continue
-                for (k in old.last downTo old.first) lines.removeAt(k)
-                lines.addAll(old.first, want.split("\n"))
-            } else {
-                val block = (listOf("") + want.split("\n")).toMutableList()
-                if (end + 1 < lines.size && lines[end + 1].isNotBlank()) block += ""
-                lines.addAll(end + 1, block)
+            if (lines[i].trimStart().startsWith(">")) while (end + 1 < lines.size && lines[end + 1].trimStart().startsWith(">") && !calloutStart(lines[end + 1])) end++
+            // This highlight's part of the note: up to the next quote, heading or rule.
+            val starts = placed.map { it.second }.filter { it > i }
+            var stop = (starts.minOrNull() ?: lines.size)
+            for (k in end + 1 until stop) if (partStart.containsMatchIn(lines[k])) { stop = k; break }
+            // Take out any context block in that part, wherever it is.
+            val before = lines.subList(end + 1, stop).joinToString("\n")
+            val stop0 = stop
+            val size0 = lines.size
+            var k = end + 1
+            var removed = false
+            while (k < stop) {
+                val l = lines[k]
+                when {
+                    calloutStart(l) -> {
+                        var e = k
+                        while (e + 1 < stop && lines[e + 1].trimStart().startsWith(">")) e++
+                        for (r in e downTo k) lines.removeAt(r)
+                        stop -= e - k + 1; removed = true
+                    }
+                    ownLine.containsMatchIn(l) -> { lines.removeAt(k); stop--; removed = true }
+                    else -> k++
+                }
             }
-            changed++
+            if (removed) {
+                // Two blank lines left where a block was become one.
+                var r = end + 1
+                while (r < stop) {
+                    if (lines[r].isBlank() && r + 1 < stop && lines[r + 1].isBlank()) { lines.removeAt(r); stop-- } else r++
+                }
+            }
+            if (want.isNotBlank()) {
+                // After the last line of the person's note and tags.
+                var last = stop - 1
+                while (last > end && lines[last].isBlank()) last--
+                val block = (listOf("") + want.split("\n")).toMutableList()
+                if (last + 1 < lines.size && lines[last + 1].isNotBlank()) block += ""
+                lines.addAll(last + 1, block)
+            }
+            val after = lines.subList(end + 1, stop0 + (lines.size - size0)).joinToString("\n")
+            if (before.trimEnd() != after.trimEnd()) changed++
         }
         // The overview: brought up to date where it is, else put before the first quote.
         val over = overviewMarkdown(itemId, all, style)

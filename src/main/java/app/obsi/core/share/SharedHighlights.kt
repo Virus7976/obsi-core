@@ -29,7 +29,7 @@ data class SharedHighlight(
     val tags: List<String> = emptyList(),
     /** The highlight's own id, for review. */
     val key: String = "",
-    /** What is going on around it (Highlight.about). Only in this app, not shared with the other apps. */
+    /** What is going on around it (Highlight.about), so search in every app finds it by its context too. */
     val about: String = "",
 )
 
@@ -43,12 +43,12 @@ object SharedHighlights {
     @Volatile
     var source: (() -> List<SharedHighlight>)? = null
 
-    private val columns = arrayOf("item_id", "item_title", "text", "note", "color", "at", "place", "created", "tags", "key")
+    private val columns = arrayOf("item_id", "item_title", "text", "note", "color", "at", "place", "created", "tags", "key", "about")
 
     fun authority(app: ObsiApp) = "${app.pkg}.obsi"
 
     internal fun cursor(rows: List<SharedHighlight>): Cursor = MatrixCursor(columns, rows.size).apply {
-        rows.forEach { addRow(arrayOf<Any>(it.itemId, it.itemTitle, it.text, it.note, it.color, it.at, it.place, it.created, it.tags.joinToString("\u001f"), it.key)) }
+        rows.forEach { addRow(arrayOf<Any>(it.itemId, it.itemTitle, it.text, it.note, it.color, it.at, it.place, it.created, it.tags.joinToString("\u001f"), it.key, it.about)) }
     }
 
     /** The highlights of the other Obsi apps on this phone. An app that is missing or old gives none. */
@@ -74,6 +74,8 @@ object SharedHighlights {
                     created = c.getLong(c.getColumnIndexOrThrow("created")),
                     tags = s("tags").split('\u001f').filter { it.isNotBlank() },
                     key = if (c.getColumnIndex("key") >= 0) s("key") else "",
+                    // Older apps do not send it.
+                    about = if (c.getColumnIndex("about") >= 0) s("about") else "",
                 )
             }
             out

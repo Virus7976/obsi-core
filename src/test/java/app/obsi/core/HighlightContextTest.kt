@@ -74,7 +74,7 @@ class HighlightContextTest {
         val b = h("B2", "Youth is the one thing worth having.", about = "Lord Henry's creed.", links = listOf(HighlightLink("A1", "Both show his pull.")))
         val all = listOf(a, b)
         assertEquals(
-            "> [!info] Context\n> Lord Henry teases Dorian.\n>\n> **Linked:** [[#^hl-b2|Youth is the one thing worth…]]: Both show his pull.\n\n^hl-a1",
+            "> [!context] Context\n> Lord Henry teases Dorian.\n>\n> **Linked:** [[#^hl-b2|Youth is the one thing worth…]]: Both show his pull.\n\n^hl-a1",
             HighlightContext.markdown(a, all, "box"),
         )
         assertEquals(
@@ -84,12 +84,12 @@ class HighlightContextTest {
         assertEquals("", HighlightContext.markdown(a, all, "off"))
     }
 
-    @Test fun anOldContextIsReplacedNotDoubled() {
+    @Test fun anOldContextUnderTheQuoteMovesAfterTheNote() {
         val body = "# Book\n\n> ==🟡They must interest you, Dorian.== [↗]()\n\n> [!info] Context\n> Old words from the first version.\n\nMy own note.\n"
         val a = h("A1", "They must interest you, Dorian.", about = "New words.")
         val (out, n) = HighlightContext.mergeInto(body, "b1", listOf(a), "box")
         assertEquals(1, n)
-        assertEquals("# Book\n\n> ==🟡They must interest you, Dorian.== [↗]()\n\n> [!info] Context\n> New words.\n\n^hl-a1\n\nMy own note.\n", out)
+        assertEquals("# Book\n\n> ==🟡They must interest you, Dorian.== [↗]()\n\nMy own note.\n\n> [!context] Context\n> New words.\n\n^hl-a1\n", out)
         val (again, m) = HighlightContext.mergeInto(out, "b1", listOf(a), "box")
         assertEquals(0, m)
         assertEquals(out, again)
@@ -101,6 +101,23 @@ class HighlightContextTest {
         assertEquals(1, n)
         assertEquals("> Quote one [↗]()\n\n**Context:** Why. ^hl-q1\n", out)
         assertEquals(body to 0, HighlightContext.mergeInto(body, "b1", listOf(h("q1", "Quote one", about = "Why.")), "off"))
+    }
+
+    @Test fun eachQuoteKeepsItsNoteAndTagsAndGetsItsOwnContext() {
+        val body = "> ==One.== [↗]()\n\n**Context:** Old one. ^hl-a\n\nNote one. #idea\n\n> ==Two.== [↗]()\n\nNote two.\n\n## Vocabulary\n- word\n"
+        val a = h("a", "One.", about = "New one.")
+        val b = h("b", "Two.", about = "New two.")
+        val (out, n) = HighlightContext.mergeInto(body, "x", listOf(a, b), "text")
+        assertEquals(2, n)
+        assertEquals(
+            "> ==One.== [↗]()\n\nNote one. #idea\n\n**Context:** New one. ^hl-a\n\n> ==Two.== [↗]()\n\nNote two.\n\n**Context:** New two. ^hl-b\n\n## Vocabulary\n- word\n",
+            out,
+        )
+        // From a line to a box: the line goes, the box comes, nothing doubled.
+        val (boxed, _) = HighlightContext.mergeInto(out, "x", listOf(a, b), "box")
+        assertFalse(boxed.contains("**Context:**"))
+        assertEquals(2, Regex("""\[!context]""").findAll(boxed).count())
+        assertEquals(boxed, HighlightContext.mergeInto(boxed, "x", listOf(a, b), "box").first)
     }
 
     @Test fun tidyTakesOffLabelsAndQuotes() {

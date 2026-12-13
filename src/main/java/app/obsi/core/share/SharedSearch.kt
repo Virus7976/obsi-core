@@ -48,14 +48,16 @@ object SharedSearch {
         return highlights(q, runCatching { SharedHighlights.source?.invoke() }.getOrNull().orEmpty().map { it.copy(app = Brand.app) })
     }
 
-    /** Highlights whose words, note or tags have every word of [query]. */
+    /** Highlights whose words, note, tags or context have every word of [query]. A match in the words or note ranks first. */
     fun highlights(query: String, all: List<SharedHighlight>, limit: Int = 30): List<SharedHit> {
         val words = query.lowercase().split(' ').filter { it.isNotBlank() }
         if (words.isEmpty()) return emptyList()
         return all.mapNotNull { h ->
-            val hay = (h.text + " " + h.note + " " + h.tags.joinToString(" ") + " " + h.itemTitle).lowercase()
+            val own = (h.text + " " + h.note + " " + h.tags.joinToString(" ") + " " + h.itemTitle).lowercase()
+            val hay = own + " " + h.about.lowercase()
             if (!words.all { it in hay }) return@mapNotNull null
-            SharedHit(h.app, "highlight", h.itemTitle, h.place, h.text.ifBlank { h.note }.take(200), h.itemId, h.at, 50.0 + (if (h.text.lowercase().contains(query.lowercase())) 30 else 0), h.color)
+            val score = 50.0 + (if (h.text.lowercase().contains(query.lowercase())) 30 else 0) - (if (words.all { it in own }) 0 else 15)
+            SharedHit(h.app, "highlight", h.itemTitle, h.place, h.text.ifBlank { h.note }.take(200), h.itemId, h.at, score, h.color)
         }.sortedByDescending { it.score }.take(limit)
     }
 

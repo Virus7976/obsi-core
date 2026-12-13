@@ -20,6 +20,8 @@ object WorkNotice {
     private const val CHANNEL = "work"
     private const val ID = 7400
     private val lastPost = HashMap<String, Long>()
+    /** A job's own icon, like the AI chip. Kept so its "done" notice keeps it, not a download arrow. */
+    private val icons = HashMap<String, Int>()
 
     private fun manager(ctx: Context): NotificationManager? {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -28,7 +30,7 @@ object WorkNotice {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return null
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Background work", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Progress of saving audio and downloading updates"
+                description = "Progress of long jobs, like making context, saving audio and downloading updates"
                 setShowBadge(false)
             })
         }
@@ -49,7 +51,9 @@ object WorkNotice {
             }
 
     /** Shows how far a job is. [total] 0 shows a bar that only moves. At most a few posts a second. */
-    fun progress(ctx: Context, tag: String, title: String, text: String, done: Int, total: Int) {
+    fun progress(ctx: Context, tag: String, title: String, text: String, done: Int, total: Int, icon: Int = 0) {
+        Jobs.put(tag, title, text, done, total, Jobs.State.Running)
+        if (icon != 0) synchronized(icons) { icons[tag] = icon }
         val now = SystemClock.uptimeMillis()
         synchronized(lastPost) {
             if (done in 1 until total && now - (lastPost[tag] ?: 0L) < 400) return
@@ -57,18 +61,18 @@ object WorkNotice {
         }
         val nm = manager(ctx) ?: return
         val n = builder(ctx, title, text)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(if (icon != 0) icon else android.R.drawable.stat_sys_download)
             .setOngoing(true)
             .setProgress(total, done.coerceAtMost(total), total <= 0)
             .build()
         nm.notify(tag, ID, n)
     }
 
-    /** The job is done. The notice stays a few seconds, then goes. */
-    fun done(ctx: Context, tag: String, title: String, text: String) = end(ctx, tag, title, text, android.R.drawable.stat_sys_download_done, 6_000)
+    /** The job is done. The notice says what it did and stays until it is tapped or swiped away. */
+    fun done(ctx: Context, tag: String, title: String, text: String) = Jobs.put(tag, title, text, 1, 1, Jobs.State.Done).let { end(ctx, tag, title, text, (synchronized(icons) { icons.remove(tag) } ?: android.R.drawable.stat_sys_download_done), 0) }
 
     /** The job stopped. The notice says why and stays until it is swiped away. */
-    fun failed(ctx: Context, tag: String, title: String, text: String) = end(ctx, tag, title, text, android.R.drawable.stat_notify_error, 0)
+    fun failed(ctx: Context, tag: String, title: String, text: String) = Jobs.put(tag, title, text, 0, 0, Jobs.State.Failed).let { end(ctx, tag, title, text, android.R.drawable.stat_notify_error, 0) }
 
     private fun end(ctx: Context, tag: String, title: String, text: String, icon: Int, timeout: Long) {
         synchronized(lastPost) { lastPost.remove(tag) }
@@ -81,6 +85,7 @@ object WorkNotice {
 
     /** Takes the notice away, for a job that was stopped on purpose. */
     fun cancel(ctx: Context, tag: String) {
+        Jobs.remove(tag)
         synchronized(lastPost) { lastPost.remove(tag) }
         ctx.getSystemService(NotificationManager::class.java)?.cancel(tag, ID)
     }

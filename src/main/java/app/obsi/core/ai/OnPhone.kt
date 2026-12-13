@@ -196,15 +196,26 @@ object OnPhone {
                         finishDownload(ctx, null); break
                     }
                     DownloadManager.STATUS_FAILED -> { finishDownload(ctx, "The download did not finish. Check the Wi-Fi and try again."); break }
-                    else -> _state.update { it.copy(downloading = if (total > 0) got.toFloat() / total else 0f) }
+                    else -> {
+                        _state.update { it.copy(downloading = if (total > 0) got.toFloat() / total else 0f) }
+                        // The phone's download manager posts the notification; this is the app's own card.
+                        app.obsi.core.Jobs.put(JOB, "Downloading the AI model", if (total > 0) "${got / 1_000_000} of ${total / 1_000_000} MB · Wi-Fi only" else "Waiting for Wi-Fi", (got / 1024).toInt(), (total / 1024).toInt().coerceAtLeast(0), app.obsi.core.Jobs.State.Running)
+                    }
                 }
                 delay(1000)
             }
         }
     }
 
-    private suspend fun finishDownload(c: Context, problem: String?) {
+    private const val JOB = "phone-model"
+
+    private suspend fun finishDownload(c: Context, problem: String?, stopped: Boolean = false) {
         prefs(c).edit().remove("download").remove("downloadFile").apply()
+        when {
+            stopped -> app.obsi.core.Jobs.remove(JOB)
+            problem != null -> app.obsi.core.Jobs.put(JOB, "AI model not downloaded", problem, 0, 0, app.obsi.core.Jobs.State.Failed)
+            else -> app.obsi.core.Jobs.put(JOB, "AI model ready", "AI now works on this phone with no internet.", 1, 1, app.obsi.core.Jobs.State.Done)
+        }
         _state.update { it.copy(downloading = null, problem = problem) }
         check(c)
     }
@@ -213,7 +224,7 @@ object OnPhone {
         val id = prefs(c).getLong("download", -1L)
         if (id >= 0) (c.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).remove(id)
         watching?.cancel()
-        scope.launch { dir(c).listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() }; finishDownload(c, null) }
+        scope.launch { dir(c).listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() }; finishDownload(c, null, stopped = true) }
     }
 
     /** Copies a model file the person already has (a .litertlm file) into the app. */
