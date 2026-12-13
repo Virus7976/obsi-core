@@ -183,6 +183,13 @@ fun AiPanel() {
                     onClick = { jobService = job },
                 ) { Icon(Icons.Rounded.ChevronRight, null, tint = scheme.onSurfaceVariant) }
             }
+            // Thinking: only a service that can be told to think or not.
+            if (c.route(AiJob.Big)?.first == AiProvider.DeepSeek) {
+                RowDivider()
+                SwitchListRow("Think on big jobs", "It thinks before it writes context. Better links, more tokens. Small jobs never think.", c.thinkBig) { v ->
+                    store.update { it.copy(thinkBig = v) }
+                }
+            }
             // Transcripts: only the app that makes them (ObsiTube gets YouTube's own).
             if (Brand.app == ObsiApp.Learn) {
                 RowDivider()

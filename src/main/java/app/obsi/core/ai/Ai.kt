@@ -146,6 +146,8 @@ data class AiConfig(
     val highlightContext: String = "full",
     /** The model on the phone: "auto" is used when no service works (no internet, or the service fails), "off" never. */
     val onPhone: String = "auto",
+    /** Big jobs think before they answer, where the service can (DeepSeek). Better links, more tokens. Small jobs never do. */
+    val thinkBig: Boolean = true,
     val updatedAt: Long = 0L,
 ) {
     val service: AiProvider? get() = AiProvider.of(provider)
@@ -338,7 +340,7 @@ object Ai {
                 try {
                     return@withContext when (rp.style) {
                         AiStyle.Anthropic -> anthropic(c, rp, system, user, fast, maxTokens, model)
-                        AiStyle.OpenAi -> openAi(c, rp, system, user, jsonOut, maxTokens, model)
+                        AiStyle.OpenAi -> openAi(c, rp, system, user, jsonOut, maxTokens, model, think = big && c.thinkBig)
                     }.trim().let { if (jsonOut) stripFence(it) else it }
                 } catch (e: AiException) { failed = e }
             }
@@ -369,10 +371,10 @@ object Ai {
     /** A short test of the model on the phone. */
     suspend fun testPhone(context: Context): String = OnPhone.ask(context, "Answer in at most five words.", "Say hello to a new user of a learning app.", 40).trim()
 
-    private fun openAi(c: AiConfig, p: AiProvider, system: String, user: String, jsonOut: Boolean, maxTokens: Int, model: String = c.model(p)): String {
+    private fun openAi(c: AiConfig, p: AiProvider, system: String, user: String, jsonOut: Boolean, maxTokens: Int, model: String = c.model(p), think: Boolean = false): String {
         // An empty answer gets one more try. A thinking model can spend the whole budget thinking: more room.
         // JSON mode can send nothing at all (DeepSeek says so in its docs): ask once more without it.
-        val first = openAiOnce(c, p, system, user, jsonOut, maxTokens, model)
+        val first = openAiOnce(c, p, system, user, jsonOut, maxTokens, model, think)
         if (first.text.isNotBlank()) return first.text
         // A thinking model's thinking counts against the budget and can be many thousand tokens on a long text.
         val room = when {
@@ -380,15 +382,22 @@ object Ai {
             first.cut -> minOf(maxOf(maxTokens * 3, maxTokens + 4000), 8000)
             else -> maxTokens
         }
-        val again = openAiOnce(c, p, system, user, jsonOut && (first.cut || first.thought), room, model)
+        val again = openAiOnce(c, p, system, user, jsonOut && (first.cut || first.thought), room, model, think)
         if (again.text.isNotBlank()) return again.text
         throw AiException("${p.title} sent an empty answer. Try again, or pick another model.")
     }
 
+    /** Room for a thinking model's thinking, on top of the answer's own budget. */
+    private const val THINK_ROOM = 16000
+
     /** One answer. [cut]: the model stopped at the token limit. [thought]: it thought, and ran out before it answered. */
     internal class Reply(val text: String, val cut: Boolean, val thought: Boolean = false)
 
-    private fun openAiOnce(c: AiConfig, p: AiProvider, system: String, user: String, jsonOut: Boolean, maxTokens: Int, model: String): Reply {
+    private fun openAiOnce(c: AiConfig, p: AiProvider, system: String, user: String, jsonOut: Boolean, maxTokens: Int, model: String, think: Boolean = false): Reply {
+        // DeepSeek's models think first unless told not to, and the thinking counts against the budget.
+        // Big jobs (context for a whole book) think, with room for it on top. Small jobs answer straight away.
+        val deepThink = p == AiProvider.DeepSeek && think
+        val budget = if (deepThink) maxTokens + THINK_ROOM else maxTokens
         val body = buildJsonObject {
             put("model", model)
             put("messages", buildJsonArray {
@@ -396,7 +405,8 @@ object Ai {
                 add(buildJsonObject { put("role", "user"); put("content", user) })
             })
             // OpenAI's newer models take only max_completion_tokens. The others take max_tokens.
-            if (p == AiProvider.OpenAi) put("max_completion_tokens", maxTokens) else put("max_tokens", maxTokens)
+            if (p == AiProvider.OpenAi) put("max_completion_tokens", budget) else put("max_tokens", budget)
+            if (p == AiProvider.DeepSeek) put("thinking", buildJsonObject { put("type", if (deepThink) "enabled" else "disabled") })
             if (jsonOut && p in setOf(AiProvider.OpenAi, AiProvider.OpenRouter, AiProvider.Groq, AiProvider.Google, AiProvider.Mistral, AiProvider.DeepSeek, AiProvider.XAi)) {
                 put("response_format", buildJsonObject { put("type", "json_object") })
             }
