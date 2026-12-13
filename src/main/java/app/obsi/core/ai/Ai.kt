@@ -370,6 +370,25 @@ object Ai {
     suspend fun testPhone(context: Context): String = OnPhone.ask(context, "Answer in at most five words.", "Say hello to a new user of a learning app.", 40).trim()
 
     private fun openAi(c: AiConfig, p: AiProvider, system: String, user: String, jsonOut: Boolean, maxTokens: Int, model: String = c.model(p)): String {
+        // An empty answer gets one more try. A thinking model can spend the whole budget thinking: more room.
+        // JSON mode can send nothing at all (DeepSeek says so in its docs): ask once more without it.
+        val first = openAiOnce(c, p, system, user, jsonOut, maxTokens, model)
+        if (first.text.isNotBlank()) return first.text
+        // A thinking model's thinking counts against the budget and can be many thousand tokens on a long text.
+        val room = when {
+            first.thought -> maxOf(maxTokens * 4, 16000).coerceAtMost(32000)
+            first.cut -> minOf(maxOf(maxTokens * 3, maxTokens + 4000), 8000)
+            else -> maxTokens
+        }
+        val again = openAiOnce(c, p, system, user, jsonOut && (first.cut || first.thought), room, model)
+        if (again.text.isNotBlank()) return again.text
+        throw AiException("${p.title} sent an empty answer. Try again, or pick another model.")
+    }
+
+    /** One answer. [cut]: the model stopped at the token limit. [thought]: it thought, and ran out before it answered. */
+    internal class Reply(val text: String, val cut: Boolean, val thought: Boolean = false)
+
+    private fun openAiOnce(c: AiConfig, p: AiProvider, system: String, user: String, jsonOut: Boolean, maxTokens: Int, model: String): Reply {
         val body = buildJsonObject {
             put("model", model)
             put("messages", buildJsonArray {
@@ -385,16 +404,25 @@ object Ai {
         val req = Request.Builder().url(c.url(p) + "/chat/completions")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .apply { auth(this, c, p) }.build()
-        val o = json.parseToJsonElement(call(req, p)).jsonObject
-        val choice = o["choices"]?.jsonArray?.firstOrNull()?.jsonObject ?: throw AiException("${p.title} sent an empty answer. Try again.")
+        return reply(call(req, p))
+    }
+
+    /** The answer's text out of a chat reply, and whether it stopped at the token limit. */
+    internal fun reply(raw: String): Reply {
+        val o = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return Reply("", false)
+        val choice = o["choices"]?.jsonArray?.firstOrNull()?.jsonObject ?: return Reply("", false)
         val content = choice["message"]?.jsonObject?.get("content")
         val text = when (content) {
             is JsonPrimitive -> content.contentOrNull.orEmpty()
             is JsonArray -> content.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }.joinToString("")
             else -> ""
         }
-        if (text.isBlank()) throw AiException("${p.title} sent an empty answer. Try again, or pick another model.")
-        return text
+        val cut = choice["finish_reason"]?.jsonPrimitive?.contentOrNull == "length"
+        val message = choice["message"]?.jsonObject
+        val thought = text.isBlank() && listOf("reasoning_content", "reasoning").any { k ->
+            (message?.get(k) as? JsonPrimitive)?.contentOrNull?.isNotBlank() == true
+        }
+        return Reply(text, cut, thought)
     }
 
     private fun anthropic(c: AiConfig, p: AiProvider, system: String, user: String, fast: Boolean, maxTokens: Int, model: String = c.model(p)): String {
