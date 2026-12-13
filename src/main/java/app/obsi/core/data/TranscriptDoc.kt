@@ -27,6 +27,8 @@ class TranscriptDoc(
     val headings: List<IntRange>,
     /** Character ranges of the small timestamps. */
     val stamps: List<IntRange>,
+    /** Character ranges the page shows but a copy leaves out, like footnote numbers: "sulcus.20" copies as "sulcus.". */
+    val skip: List<IntRange> = emptyList(),
 ) {
     /** The word that contains [c], or the next one after it. -1 if there is none. */
     fun wordAtChar(c: Int): Int {
@@ -91,7 +93,9 @@ class TranscriptDoc(
         for (i in i0..i1) {
             if (words[i].noise) continue
             if (sb.isNotEmpty()) sb.append(' ')
-            sb.append(text, words[i].charStart, words[i].charEnd)
+            val w = words[i]
+            if (skip.isEmpty()) { sb.append(text, w.charStart, w.charEnd); continue }
+            for (c in w.charStart until w.charEnd) if (skip.none { c in it }) sb.append(text[c])
         }
         return sb.toString()
     }

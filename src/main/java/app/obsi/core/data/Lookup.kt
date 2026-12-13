@@ -124,8 +124,20 @@ object Lookup {
         (lead.replaceFirstChar { it.uppercase() } + ": " + other.replaceFirstChar { it.lowercase() }).take(220)
 
     private val formOfRegex = Regex(
-        "(?i)\\b(?:plural|participle|gerund|past|tense|third-person|singular|comparative|superlative|inflection|form|spelling)\\b[^.;]*?\\bof\\s+([a-z][a-z'-]*)\\s*[.;]?\\s*$",
+        "(?i)\\b(?:plural|participle|gerund|past|tense|third-person|singular|comparative|superlative|inflection|form|spelling)\\b[^.;]*?\\bof\\s+(\\p{L}[\\p{L}'-]*)\\s*(?:[.;]|:[^.;]*\\.?)?\\s*$",
     )
+
+    /**
+     * When every meaning in the word's own language is only a form of one other word ("plural of brassière"),
+     * that word. Null when there is any real meaning: "left" is also a direction, so it stays.
+     */
+    fun onlyFormOf(r: Result): String? {
+        val lang = r.parts.firstOrNull()?.language ?: return null
+        val senses = r.parts.filter { it.language == lang }.flatMap { it.senses }
+        if (senses.isEmpty()) return null
+        val bases = senses.map { formOf(stripTags(it.html)) ?: return null }.distinct()
+        return bases.singleOrNull()
+    }
 
     /** "simple past of run" is "run". Null when the meaning is a real meaning. */
     fun formOf(meaning: String): String? = formOfRegex.find(meaning.trim())?.groupValues?.get(1)?.lowercase()

@@ -89,4 +89,21 @@ class LookupTest {
         assertEquals("Synonym of bra.", Lookup.stripTags(sense.html))
         assertEquals(false, ".mw-parser" in sense.html)
     }
+
+    @Test fun aWordThatIsOnlyAFormOpensItsBaseWord() {
+        fun r(vararg defs: String) = Lookup.Result("w", listOf(Lookup.Part("Noun", "English", defs.map { Lookup.Sense(it, emptyList()) })), null)
+        assertEquals("brassière", Lookup.onlyFormOf(r("<i>plural</i> of <a href=\"/wiki/brassi%C3%A8re\">brassière</a>")))
+        assertEquals("brassy", Lookup.onlyFormOf(r("comparative form of brassy: more brassy")))
+        assertEquals(null, Lookup.onlyFormOf(r("plural of run", "A real meaning about running.")))
+        assertEquals(null, Lookup.onlyFormOf(r("A real meaning.")))
+        assertEquals(null, Lookup.onlyFormOf(Lookup.Result("w", emptyList(), null)))
+    }
+
+    @Test fun footnoteMarksStayOutOfHighlightText() {
+        val html = "<p>The cleft is the intermammary sulcus.<sup><a href=\"#fn:20\">20</a></sup> Area is 5 m<sup>2</sup> wide.<sup>[3]</sup></p>"
+        val doc = app.obsi.core.data.ArticleDoc.build(html).doc
+        val all = doc.plainText(0, doc.words.lastIndex)
+        assertEquals("The cleft is the intermammary sulcus. Area is 5 m2 wide.", all)
+        assertEquals("sulcus.", doc.plainText(5, 5))
+    }
 }

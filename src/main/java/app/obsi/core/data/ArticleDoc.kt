@@ -50,6 +50,7 @@ object ArticleDoc {
         val headings = ArrayList<IntRange>()
         val styles = ArrayList<Styled>()
         val images = ArrayList<Pair<Int, String>>()
+        val skip = ArrayList<IntRange>()
 
         var paraStart = -1
         var paraFirst = -1
@@ -112,7 +113,12 @@ object ArticleDoc {
                         "em", "i" -> styles += Styled(s0 until e, "em")
                         "strong", "b" -> styles += Styled(s0 until e, "strong")
                         "code" -> styles += Styled(s0 until e, "code")
-                        "sup" -> styles += Styled(s0 until e, "sup")
+                        "sup" -> {
+                            styles += Styled(s0 until e, "sup")
+                            // Only a mark that links to its note, or sits in brackets: "m<sup>2</sup>" stays.
+                            val mark = sb.substring(s0, e).trim()
+                            if (footnote.matches(mark) && (n.selectFirst("a") != null || mark.startsWith("["))) skip += s0 until e
+                        }
                     }
                 }
             }
@@ -310,9 +316,13 @@ object ArticleDoc {
             paras = paras.map { if (it.charEnd > text.length) it.copy(charEnd = text.length) else it },
             headings = headings.map(::fit).filter { !it.isEmpty() },
             stamps = emptyList(),
+            skip = skip.map(::fit).filter { !it.isEmpty() },
         )
         return Built(doc, styles.map { it.copy(range = fit(it.range)) }.filter { !it.range.isEmpty() }, images.filter { it.first < text.length })
     }
+
+    /** A footnote mark: "20", "[3]", "[a]", "[note 1]", "343379380" (marks run together), "*". */
+    private val footnote = Regex("""\[?(?:\d{1,12}|[a-z]|note \d{1,3}|[*†‡])\]?(?:,?\s?\[?\d{1,4}\]?)*""", RegexOption.IGNORE_CASE)
 
     private val blockTags = setOf("p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "blockquote", "pre", "figure", "img", "table", "hr", "div", "section", "article", "comment", "cbody")
 }
