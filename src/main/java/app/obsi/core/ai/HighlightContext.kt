@@ -36,8 +36,8 @@ import java.io.File
  * highlights it clearly connects to, and tags when it has none. The item gets a short "How these fit together".
  *
  * Nothing runs while you read: you have the context then. It is for later, when you look back.
- * It runs by itself when you finish, or when you have not opened the item for [IDLE_DAYS] days, or when you
- * ask from the item's menu ([makeNow]). A long book is summed up once, part by part, and the summary is kept.
+ * It runs by itself an hour after you finish, or when you have not opened the item for [IDLE_DAYS] days, or when
+ * you ask from the item's menu ([makeNow]). After that, only [IDLE_DAYS] days of rest makes it again. A long book is summed up once, part by part, and the summary is kept.
  */
 object HighlightContext {
     /** A book, article, video or lesson, with its highlights. [kind] is said to AI. */
@@ -79,9 +79,13 @@ object HighlightContext {
     /** Highlights per question. */
     internal const val GROUP = 10
     const val IDLE_DAYS = 14
+    /** After you finish an item, this long with it closed before its first context, so the last highlights are in. */
+    internal const val FINISHED_WAIT = 3_600_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
+    /** One sweep at a time: the hourly look and a change can come together. */
+    private val sweeping = Mutex()
     private var started = false
     private var appContext: Context? = null
     private fun prefs(c: Context) = c.getSharedPreferences("obsi_highlight_web1", Context.MODE_PRIVATE)
@@ -98,7 +102,9 @@ object HighlightContext {
         webs.value = runCatching { Json.decodeFromString(websSerializer, webFile(app).readText()) }.getOrDefault(emptyMap())
         val p = prefs(app)
         if (p.getLong("since", 0L) == 0L) p.edit().putLong("since", System.currentTimeMillis()).apply()
-        scope.launch { changes.debounce(10_000).collect { runCatching { sweep(app) } } }
+        scope.launch { changes.debounce(10_000).collect { sweeping.withLock { runCatching { sweep(app) } } } }
+        // A finished item comes due an hour later with nothing changing, so look again each hour while the app runs.
+        scope.launch { while (true) { kotlinx.coroutines.delay(FINISHED_WAIT); sweeping.withLock { runCatching { sweep(app) } } } }
     }
 
     /** True when AI may run: this feature is on, and a service (not the phone's small model) answers. */
@@ -113,9 +119,15 @@ object HighlightContext {
     /** The item has highlights and no web, or a web made from other highlights or notes. */
     fun needs(item: Item): Boolean = item.highlights.any { it.text.isNotBlank() } && webs.value[item.id]?.sig != sig(item)
 
-    /** You are done with it: finished, or not opened for [IDLE_DAYS] days. */
-    internal fun due(item: Item, now: Long = System.currentTimeMillis()): Boolean =
-        item.done || (item.opened > 0 && now - item.opened > IDLE_DAYS * 86_400_000L)
+    /**
+     * You are done with it. Not opened for [IDLE_DAYS] days, or finished and left for an hour the first time.
+     * A finished item that has context already waits [IDLE_DAYS] days like any other, so reading it again
+     * never makes context after each new highlight.
+     */
+    internal fun due(item: Item, now: Long = System.currentTimeMillis(), made: Boolean = webs.value.containsKey(item.id)): Boolean {
+        if (item.opened > 0 && now - item.opened > IDLE_DAYS * 86_400_000L) return true
+        return item.done && !made && (item.opened <= 0 || now - item.opened > FINISHED_WAIT)
+    }
 
     /** Links the items that are due, a few at a time. Only items with highlights made since this feature came. */
     private suspend fun sweep(context: Context) {

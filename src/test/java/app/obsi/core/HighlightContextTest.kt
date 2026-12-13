@@ -42,7 +42,13 @@ class HighlightContextTest {
         val now = 100L * 86_400_000L
         val hs = listOf(h("a", "q"))
         assertFalse(HighlightContext.due(HighlightContext.Item("x", "T", "", "book", hs), now))
-        assertTrue(HighlightContext.due(HighlightContext.Item("x", "T", "", "book", hs, done = true), now))
+        assertTrue(HighlightContext.due(HighlightContext.Item("x", "T", "", "book", hs, done = true), now, made = false))
+        // Finished, but you read it a minute ago: the last highlights may still come.
+        assertFalse(HighlightContext.due(HighlightContext.Item("x", "T", "", "book", hs, done = true, opened = now - 60_000L), now, made = false))
+        assertTrue(HighlightContext.due(HighlightContext.Item("x", "T", "", "book", hs, done = true, opened = now - 2 * 3_600_000L), now, made = false))
+        // Finished and it has context: reading it again waits 14 days, like any book.
+        assertFalse(HighlightContext.due(HighlightContext.Item("x", "T", "", "book", hs, done = true, opened = now - 2 * 86_400_000L), now, made = true))
+        assertTrue(HighlightContext.due(HighlightContext.Item("x", "T", "", "book", hs, done = true, opened = now - 15 * 86_400_000L), now, made = true))
         assertTrue(HighlightContext.due(HighlightContext.Item("x", "T", "", "book", hs, opened = now - 15 * 86_400_000L), now))
         assertFalse(HighlightContext.due(HighlightContext.Item("x", "T", "", "book", hs, opened = now - 3 * 86_400_000L), now))
     }
