@@ -218,6 +218,23 @@ fun AiPanel() {
                 store.update { it.copy(highlightContext = if (v) "full" else "off") }
             }
             if (c.highlightContext != "off") {
+                RowDivider()
+                ListRow(
+                    "Highlight colours",
+                    when (c.colourFix) {
+                        "fix" -> "AI changes a wrong colour by itself. Undo is under the highlight."
+                        "off" -> "AI leaves your colours alone."
+                        else -> "AI shows a better colour under the highlight. One tap takes it."
+                    },
+                ) {
+                    MenuChip(
+                        listOf(MenuChoice("suggest", "Suggest"), MenuChoice("fix", "Fix by itself"), MenuChoice("off", "Off")),
+                        c.colourFix,
+                        { v -> store.update { it.copy(colourFix = v) } },
+                    )
+                }
+            }
+            if (c.highlightContext != "off") {
                 val running by app.obsi.core.ai.HighlightContext.past.collectAsState()
                 val result by app.obsi.core.ai.HighlightContext.pastResult.collectAsState()
                 val webs by app.obsi.core.ai.HighlightContext.webs.collectAsState()

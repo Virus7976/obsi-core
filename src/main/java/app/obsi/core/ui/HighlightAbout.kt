@@ -1,7 +1,16 @@
 package app.obsi.core.ui
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,6 +26,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.obsi.core.data.Highlight
+import app.obsi.core.data.HighlightColors
+import app.obsi.core.ai.ColourCoach
+import app.obsi.core.ai.HighlightContext
 
 /**
  * The context of a highlight: its few-word headline, then what was going on and why it matters, written by AI
@@ -45,6 +57,7 @@ fun HighlightAbout(
             h.about, style = MaterialTheme.typography.bodyMedium, color = if (quiet) scheme.onSurfaceVariant else scheme.onSurface,
             maxLines = if (open) Int.MAX_VALUE else lines, overflow = TextOverflow.Ellipsis,
         )
+        HighlightColourLine(itemId, h)
         if (h.links.isNotEmpty() && !open) Text(
             if (h.links.size == 1) "1 link" else "${h.links.size} links",
             Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium, color = scheme.primary,
@@ -66,5 +79,28 @@ fun HighlightAbout(
                 }
             }
         }
+    }
+}
+
+/**
+ * The colour AI checked while it made the context: a better colour to take with one tap, or the colour it
+ * changed, with Undo. Nothing when the colour is fine, or when this list cannot change highlights.
+ */
+@Composable
+fun HighlightColourLine(itemId: String, h: Highlight, modifier: Modifier = Modifier) {
+    val host = HighlightContext.host ?: return
+    if (itemId.isBlank()) return
+    val idea = h.colourIdea.takeIf { it in HighlightColors.indices && it != h.color }
+    val was = h.colourWas.takeIf { it in HighlightColors.indices && it != h.color }
+    val c = idea ?: was ?: return
+    val scheme = MaterialTheme.colorScheme
+    Row(modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(12.dp).clip(CircleShape).background(Color(HighlightColors[c].ui)))
+        Text(
+            if (idea != null) "${HighlightColors[c].name} · ${ColourCoach.jobs.getOrNull(c)?.word.orEmpty()} fits better"
+            else "Was ${HighlightColors[c].name}. AI changed the colour.",
+            Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
+        )
+        TextButton(onClick = { host.recolour(itemId, mapOf(h.id to c)) }) { Text(if (idea != null) "Use it" else "Undo") }
     }
 }

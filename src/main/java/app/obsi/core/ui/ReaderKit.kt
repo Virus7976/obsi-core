@@ -501,6 +501,8 @@ fun MarksSheet(
     /** Your reading place before each big move, newest first. Tapping one goes there and makes it your place. */
     earlier: List<Bookmark> = emptyList(),
     onUseEarlier: (Bookmark) -> Unit = {},
+    /** The item these are from, so a colour AI picked can be taken here. */
+    itemId: String = "",
 ) {
     val scheme = MaterialTheme.colorScheme
     var notes by remember { mutableStateOf(startOnNotes) }
@@ -530,6 +532,14 @@ fun MarksSheet(
                         leadingIcon = { Box(Modifier.size(12.dp).clip(CircleShape).background(Color(c.ui))) })
                 }
                 if (allMarks.any { it.note.isNotBlank() }) FilterChip(onlyNotes, { onlyNotes = !onlyNotes }, { Text("With notes") })
+            }
+        }
+        // Colours AI thinks fit better: take them all with one tap. Each one also has its own Use it.
+        val ideas = allMarks.filter { it.colourIdea in HighlightColors.indices && it.colourIdea != it.color }
+        val host = app.obsi.core.ai.HighlightContext.host
+        if (notes && ideas.isNotEmpty() && host != null && itemId.isNotBlank()) {
+            TextButton(onClick = { host.recolour(itemId, ideas.associate { it.id to it.colourIdea }) }, Modifier.padding(horizontal = 12.dp)) {
+                Text(if (ideas.size == 1) "Use 1 better colour" else "Use ${ideas.size} better colours")
             }
         }
         LazyColumn(Modifier.fillMaxWidth().heightIn(min = 240.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 32.dp)) {
@@ -601,7 +611,7 @@ fun MarksSheet(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(scheme.surfaceContainerHighest).padding(horizontal = 10.dp, vertical = 6.dp),
                                 style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
                             )
-                            HighlightAbout("", h, all = highlights, lines = 2, quiet = true, onLink = { onGoWord(it.w0) })
+                            HighlightAbout(itemId, h, all = highlights, lines = 2, quiet = true, onLink = { onGoWord(it.w0) })
                             val meta = listOf(place(h), h.tags.joinToString(" ") { "#$it" },
                                 if (h.createdAt > 0) java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(h.createdAt)) else "")
                                 .filter { it.isNotBlank() }

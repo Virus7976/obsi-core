@@ -11,16 +11,22 @@ import kotlinx.coroutines.withContext
  * Point, Peril, Proof, Precise, Path, Ponder. Each answer is kept on the phone, so a passage is asked once.
  */
 object ColourCoach {
-    /** The six jobs, in the order of [HighlightColors]. */
-    class Job(val word: String, val question: String)
+    /** The six jobs, in the order of [HighlightColors]: the word, the question it answers, what it marks, and words that give it away. */
+    class Job(val word: String, val question: String, val marks: String = "", val signals: String = "")
 
     val jobs = listOf(
-        Job("Point", "What is the author trying to teach me?"),
-        Job("Peril", "What should I be careful about?"),
-        Job("Proof", "How do I know this? What does it look like?"),
-        Job("Precise", "What does this mean, exactly?"),
-        Job("Path", "How does this connect to something else?"),
-        Job("Ponder", "What does this make me think or wonder?"),
+        Job("Point", "What is the author trying to teach me?",
+            "The main idea. One sentence you could put on a flashcard, never a whole paragraph.", "in short, therefore, this means"),
+        Job("Peril", "What should I be careful about?",
+            "A warning, a limit, an exception or a common mistake. Not just \"important\".", "however, but, unless, except, myth"),
+        Job("Proof", "How do I know this? What does it look like?",
+            "An example, a study, a story or numbers that show an idea at work.", "for example, a study found, consider, dates"),
+        Job("Precise", "What does this mean, exactly?",
+            "A word and its meaning, or how two look-alike ideas differ.", "is defined as, refers to, known as, unlike"),
+        Job("Path", "How does this connect to something else?",
+            "Cause and effect, a comparison, or a link to another idea. Can you say \"A causes B\" or \"A is like B\"?", "because, leads to, as a result, similar to"),
+        Job("Ponder", "What does this make me think or wonder?",
+            "About you, not the author: where you are confused, disagree, want to look it up or use it. Add a short note.", "your own question or idea"),
     )
 
     /** An answer: the colour (an index into [HighlightColors]; -1 means leave it blank) and why. */

@@ -51,6 +51,10 @@ data class Highlight(
     val links: List<HighlightLink> = emptyList(),
     /** A few words on what the highlight is about, like "Winston breaks up with Julia". Written by AI with [about]. */
     val headline: String = "",
+    /** The colour AI thinks fits better, while you have not taken it: an index into [HighlightColors], -1 for none. */
+    val colourIdea: Int = -1,
+    /** The colour this had before AI changed it, so you can undo it: -1 when AI did not change it. */
+    val colourWas: Int = -1,
 )
 
 /** A link from one highlight to another in the same item: its [id], and one sentence on why they connect. */

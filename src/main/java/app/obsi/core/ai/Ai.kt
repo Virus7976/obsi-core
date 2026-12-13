@@ -148,6 +148,8 @@ data class AiConfig(
     val onPhone: String = "auto",
     /** Big jobs think before they answer, where the service can (DeepSeek). Better links, more tokens. Small jobs never do. */
     val thinkBig: Boolean = true,
+    /** Highlight colours, checked while context is made: "suggest" shows a better colour to take, "fix" changes it (with Undo), "off" never. */
+    val colourFix: String = "suggest",
     val updatedAt: Long = 0L,
 ) {
     val service: AiProvider? get() = AiProvider.of(provider)

@@ -5,6 +5,7 @@ import app.obsi.core.R
 
 import android.content.Context
 import app.obsi.core.data.Highlight
+import app.obsi.core.data.HighlightColors
 import app.obsi.core.data.HighlightLink
 import app.obsi.core.data.Highlights
 import app.obsi.core.data.TranscriptDoc
@@ -50,7 +51,7 @@ object HighlightContext {
     )
 
     /** What AI made for one highlight. [tags] is empty when the highlight had tags already. */
-    class Made(val about: String, val links: List<HighlightLink>, val tags: List<String>, val headline: String = "")
+    class Made(val about: String, val links: List<HighlightLink>, val tags: List<String>, val headline: String = "", val colour: Int = -1)
 
     /** What the app gives: its items, the text of one, your tags, and where the web goes. */
     interface Host {
@@ -60,7 +61,23 @@ object HighlightContext {
         fun saveWeb(itemId: String, made: Map<String, Made>)
         /** The tags you use, so AI picks from them first. */
         fun knownTags(): List<String> = emptyList()
+        /** Sets highlight colours, by highlight id, and clears their colour idea and undo. */
+        fun recolour(itemId: String, colours: Map<String, Int>) {}
     }
+
+    /**
+     * What AI made, put into a highlight. Its colour, by [mode]: "suggest" keeps an idea to take, "fix" changes
+     * the colour and keeps the old one for Undo, "off" leaves it. A colour the same as now changes nothing.
+     */
+    fun apply(h: Highlight, m: Made, mode: String): Highlight {
+        val base = h.copy(about = m.about, headline = m.headline, links = m.links, tags = if (h.tags.isEmpty()) m.tags else h.tags)
+        val c = m.colour
+        if (c !in HighlightColors.indices || c == h.color || mode == "off") return base.copy(colourIdea = -1)
+        return if (mode == "fix") base.copy(color = c, colourWas = h.color, colourIdea = -1) else base.copy(colourIdea = c)
+    }
+
+    /** The colour setting, for [apply]. */
+    fun colourMode(context: Context): String = Ai.store(context).value.colourFix
 
     @Volatile var host: Host? = null
 
@@ -265,7 +282,8 @@ object HighlightContext {
             // Steps: each part summed up, each group of highlights, then the overview.
             val steps = parts + groups.size + 1
             val story = if (whole) "" else storySoFar(context, item, text, parts) { i -> report("Summing up part ${i + 1} of $parts", i, steps) }
-            val list = listing(placed.map { it.first }, label, text.length, placed.map { it.second.first })
+            val colours = colourMode(context) != "off"
+            val list = listing(placed.map { it.first }, label, text.length, placed.map { it.second.first }, colours)
             val known = h.knownTags().distinct().take(150)
             val got = HashMap<String, Made>()
             var lastError: Throwable? = null
@@ -278,13 +296,13 @@ object HighlightContext {
                 val windows = if (whole) emptyList() else group.map { (x, r) -> label.getValue(x.id) to window(text, r) }
                 val reply = runCatching {
                     Ai.ask(
-                        context, webSystem(item.kind), webAsk(item, if (whole) text else "", story, list, group.map { label.getValue(it.first.id) }, windows, known),
+                        context, webSystem(item.kind, colours), webAsk(item, if (whole) text else "", story, list, group.map { label.getValue(it.first.id) }, windows, known),
                         jsonOut = true, maxTokens = 400 * group.size + 300, big = true,
                     )
                 }.onFailure { lastError = it }.getOrNull() ?: continue
                 parse(reply, byLabel).forEach { (id, m) ->
                     val had = item.highlights.firstOrNull { it.id == id }
-                    got[id] = Made(m.about, m.links.filter { it.id != id }, if (had?.tags.isNullOrEmpty()) m.tags else emptyList(), m.headline)
+                    got[id] = Made(m.about, m.links.filter { it.id != id }, if (had?.tags.isNullOrEmpty()) m.tags else emptyList(), m.headline, m.colour)
                 }
             }
             if (got.isEmpty()) error(lastError?.message?.let { "AI did not answer: $it" } ?: "AI gave no usable answer. Try again, or pick a stronger model for big jobs.")
@@ -313,7 +331,14 @@ object HighlightContext {
             val back = links.getOrPut(l.id) { mutableListOf() }
             if (back.none { it.id == from }) back += HighlightLink(from, l.why)
         }
-        return made.mapValues { (id, m) -> Made(m.about, links[id].orEmpty().distinctBy { it.id }.take(3), m.tags, m.headline) }
+        return made.mapValues { (id, m) -> Made(m.about, links[id].orEmpty().distinctBy { it.id }.take(3), m.tags, m.headline, m.colour) }
+    }
+
+    /** "Red", "Peril" or "red (Peril)" is 1. Anything else, like "None", is -1. */
+    internal fun colourOf(word: String): Int {
+        val w = word.trim().split(Regex("""[^\p{L}]+""")).firstOrNull { it.isNotBlank() } ?: return -1
+        return HighlightColors.indexOfFirst { it.name.equals(w, true) }.takeIf { it >= 0 }
+            ?: ColourCoach.jobs.indexOfFirst { it.word.equals(w, true) }
     }
 
     /** AI's JSON answer, by highlight id. Links to highlights that are not in the list are dropped. */
@@ -333,7 +358,7 @@ object HighlightContext {
             }.distinctBy { it.id }.take(3)
             val tags = runCatching { o["tags"]!!.jsonArray }.getOrDefault(emptyList()).mapNotNull { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
                 .map { it.trim().removePrefix("#").lowercase().replace(Regex("""[^\p{L}\p{N}/_-]+"""), "-").trim('-') }.filter { it.isNotEmpty() }.distinct().take(3)
-            if (about.isNotBlank()) out[id] = Made(about, links, tags, headline(o.str("title")))
+            if (about.isNotBlank()) out[id] = Made(about, links, tags, headline(o.str("title")), colourOf(o.str("colour")))
         }
         return out
     }
@@ -394,10 +419,11 @@ object HighlightContext {
             "\n\nPart ${i + 1} of the text:\n" + part
 
     /** Every highlight, numbered, with where it is and the reader's note, so links can reach any of them. */
-    internal fun listing(hs: List<Highlight>, label: Map<String, String>, length: Int, at: List<Int>): String =
+    internal fun listing(hs: List<Highlight>, label: Map<String, String>, length: Int, at: List<Int>, colours: Boolean = false): String =
         hs.mapIndexed { i, x ->
             val pct = if (length > 0) (100L * at[i] / length).toInt() else 0
-            label.getValue(x.id) + " ($pct% in): \"" + x.text.trim().replace(Regex("""\s+"""), " ").take(300) + "\"" +
+            label.getValue(x.id) + " ($pct% in" + (if (colours) ", " + (HighlightColors.getOrNull(x.color)?.name ?: "Yellow") else "") + "): \"" +
+                x.text.trim().replace(Regex("""\s+"""), " ").take(300) + "\"" +
                 (if (x.note.isNotBlank()) "\n   Reader's note: " + x.note.trim().replace(Regex("""\s+"""), " ").take(300) else "")
         }.joinToString("\n")
 
@@ -408,7 +434,15 @@ object HighlightContext {
         return text.substring(a, b)
     }
 
-    internal fun webSystem(kind: String) =
+    /** The colour jobs, for the colour check while context is made. Short: it is sent with every group. */
+    private val COLOUR_RULES =
+        "- colour: the highlight colour that fits the job these words do. The reader's colour is in the list; give it back when it fits. " +
+            "Yellow = the core idea taught. Red = a warning, limit, exception or mistake. Green = an example, study, story or numbers. " +
+            "Blue = a term and its meaning, or a difference between two ideas. Purple = cause and effect, a comparison or a link to another idea. " +
+            "Orange = the reader's own question or doubt (keep Orange when they wrote a note). Check the others before Yellow. " +
+            "Change it only when another colour clearly fits better.\n"
+
+    internal fun webSystem(kind: String, colours: Boolean = false) =
         "A reader finished a ${what(kind)} and highlighted passages in it. Much later, maybe a year from now, they will look at a highlight " +
             "without the ${what(kind)} in front of them. They need to know what it was about and how it connects to their other highlights. " +
             "For each highlight you are asked about, give:\n" +
@@ -424,8 +458,10 @@ object HighlightContext {
             "\"why\" is one short sentence that names the connection.\n" +
             "- tags: 0 to 3 short tags for the topic of the highlight, the way a person files ideas (habits, leadership), not words from the passage. " +
             "Use the reader's own tags when one fits; make a new one only when none does.\n" +
+            (if (colours) COLOUR_RULES else "") +
             "Use only what you are given. Plain English. Answer with JSON only, like this: " +
-            "{\"highlights\":[{\"h\":\"H1\",\"title\":\"...\",\"context\":\"...\",\"links\":[{\"to\":\"H4\",\"why\":\"...\"}],\"tags\":[\"...\"]}]}"
+            "{\"highlights\":[{\"h\":\"H1\",\"title\":\"...\",\"context\":\"...\",\"links\":[{\"to\":\"H4\",\"why\":\"...\"}],\"tags\":[\"...\"]" +
+            (if (colours) ",\"colour\":\"Red\"" else "") + "}]}"
 
     internal fun webAsk(item: Item, full: String, story: String, list: String, want: List<String>, windows: List<Pair<String, String>>, known: List<String>): String =
         "Title: ${item.title}" + (if (item.author.isNotBlank()) "\nBy: ${item.author}" else "") +
