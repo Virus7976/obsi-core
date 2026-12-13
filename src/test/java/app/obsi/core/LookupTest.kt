@@ -59,6 +59,11 @@ class LookupTest {
     @Test fun cleanWord() {
         assertEquals("forties", Lookup.clean("  “forties,” "))
         assertEquals("don't", Lookup.clean("don't."))
+        assertEquals("cleavage", Lookup.clean("cleavage382383"))
+        assertEquals("do", Lookup.clean("do.343379380"))
+        assertEquals("brassières", Lookup.clean("brassières,"))
+        assertEquals("1943", Lookup.clean("1943"))
+        assertEquals("COVID-19", Lookup.clean("COVID-19"))
     }
 
     @Test fun speedReading() {
@@ -67,5 +72,21 @@ class LookupTest {
         assertEquals(300L, speedDelay("pause,", 300))
         assertEquals(1, focusLetter("word"))
         assertEquals(0, focusLetter("a"))
+    }
+
+    @Test fun aSpellingFixIsOnlyARealOtherWord() {
+        assertEquals("brassiere", app.obsi.core.ai.Spelling.pick("{\"word\": \"brassiere\"}", "brassier"))
+        assertEquals("receive", app.obsi.core.ai.Spelling.pick("```json\n{\"word\": \"receive.\"}\n```", "recieve"))
+        assertEquals(null, app.obsi.core.ai.Spelling.pick("{\"word\": \"Brassier\"}", "brassier"))
+        assertEquals(null, app.obsi.core.ai.Spelling.pick("{\"word\": \"cleavage 382\"}", "cleavage382"))
+        assertEquals(null, app.obsi.core.ai.Spelling.pick("I think you mean brassiere", "brassier"))
+        assertEquals(null, app.obsi.core.ai.Spelling.pick("{\"word\": \"a b c d\"}", "x"))
+    }
+
+    @Test fun aStyleBlockIsNotPartOfAMeaning() {
+        val text = "{\"en\":[{\"partOfSpeech\":\"Noun\",\"language\":\"English\",\"definitions\":[{\"definition\":\"Synonym of <a>bra</a>.<style data-mw-deduplicate=\\\"x\\\">.mw-parser-output .defdate{font-size:smaller}</style>\"}]}]}"
+        val sense = Lookup.parseWiktionary(text).single().senses.single()
+        assertEquals("Synonym of bra.", Lookup.stripTags(sense.html))
+        assertEquals(false, ".mw-parser" in sense.html)
     }
 }

@@ -42,6 +42,10 @@ object Lookup {
     /** Words to look up: punctuation off the ends, at most a few words. */
     fun clean(text: String): String =
         text.trim().trim { !it.isLetterOrDigit() && it != '\'' && it != '-' }.replace(Regex("\\s+"), " ").take(80)
+            // Footnote numbers stick to the word before them: "cleavage382383" and "do.343" are "cleavage" and "do".
+            .replace(footnote, "")
+
+    private val footnote = Regex("(?<=\\p{Ll}{2})[.,;:!?]?\\d+$")
 
     private fun enc(s: String) = URLEncoder.encode(s.replace(' ', '_'), "UTF-8").replace("+", "%20")
 
@@ -164,7 +168,8 @@ object Lookup {
             (root[code] as? JsonArray).orEmpty().mapNotNull { e ->
                 val o = e as? JsonObject ?: return@mapNotNull null
                 val senses = (o["definitions"] as? JsonArray).orEmpty().mapNotNull { d ->
-                    val def = (d as? JsonObject)?.get("definition")?.jsonPrimitive?.content?.trim().orEmpty()
+                    // A dated meaning carries a <style> block: its CSS is not words.
+                    val def = (d as? JsonObject)?.get("definition")?.jsonPrimitive?.content?.replace(styleBlock, "")?.trim().orEmpty()
                     if (stripTags(def).isBlank()) return@mapNotNull null
                     val ex = (d.jsonObject["examples"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.content.trim().takeIf { s -> s.isNotBlank() } }
                     Sense(def, ex.take(3))
@@ -185,7 +190,9 @@ object Lookup {
         Wiki(o["title"]?.jsonPrimitive?.content.orEmpty(), extract, picture, url, o["type"]?.jsonPrimitive?.content == "disambiguation")
     }.getOrNull()
 
-    fun stripTags(html: String) = html.replace(Regex("<[^>]+>"), "").replace("&nbsp;", " ").trim()
+    private val styleBlock = Regex("(?is)<style\\b.*?</style>")
+
+    fun stripTags(html: String) = html.replace(styleBlock, "").replace(Regex("<[^>]+>"), "").replace("&nbsp;", " ").trim()
 
     /** Where "Search the web" goes. */
     fun webSearches(word: String): List<Pair<String, String>> {

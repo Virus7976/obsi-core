@@ -172,7 +172,12 @@ fun LookupSheet(
     LaunchedEffect(current, loading) {
         guesses = emptyList()
         val r = result
-        if (!loading && r != null && r.parts.isEmpty() && r.wiki == null) guesses = runCatching { app.obsi.core.data.WordSearch.suggest(current) }.getOrDefault(emptyList())
+        if (!loading && r != null && r.parts.isEmpty() && r.wiki == null) {
+            // The word you held is spelled wrong: AI says the word that was meant, and it opens here, with Back to the first.
+            val fixed = if (trail.isEmpty()) runCatching { app.obsi.core.ai.Spelling.fix(ctx, current, context) }.getOrNull() else null
+            if (fixed != null) { trail += current; current = fixed; return@LaunchedEffect }
+            guesses = runCatching { app.obsi.core.data.WordSearch.suggest(current) }.getOrDefault(emptyList())
+        }
     }
     var similar by remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(current) { similar = emptyList(); similar = runCatching { Lookup.similar(current) }.getOrDefault(emptyList()) }
