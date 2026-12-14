@@ -655,12 +655,12 @@ fun SettingsScreen(
                             }
                         }
                     }
-    if (!isTube) ListRow(
+    ListRow(
                         "Keep clipped notes up to date", "New highlights and notes go into the note a few seconds later.",
                         onClick = { set { it.copy(keepNotesUpdated = !it.keepNotesUpdated) } },
                     ) { Switch(checked = s.keepNotesUpdated, onCheckedChange = { v -> set { it.copy(keepNotesUpdated = v) } }) }
-    if (isTube) ListRow(
-                        "Save by itself when a video ends", "Only if it has highlights. A new note asks for your details first.",
+    ListRow(
+                        "Save by itself", "Your first highlight makes the note. New highlights go into it after." + (if (isTube) " A new note asks for your details first." else ""),
                         onClick = { set { it.copy(autoClip = !it.autoClip) } },
                     ) { Switch(checked = s.autoClip, onCheckedChange = { v -> set { it.copy(autoClip = v) } }) }
                     var ctxMenu by remember { mutableStateOf(false) }

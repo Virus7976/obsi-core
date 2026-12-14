@@ -5,6 +5,7 @@ import app.obsi.core.R
 
 import android.content.Context
 import app.obsi.core.data.Highlight
+import app.obsi.core.search.MeaningIndex
 import app.obsi.core.data.HighlightColors
 import app.obsi.core.data.HighlightLink
 import app.obsi.core.data.Highlights
@@ -115,6 +116,7 @@ object HighlightContext {
         if (started) return
         started = true
         val app = context.applicationContext
+        MeaningIndex.start(context.applicationContext)
         appContext = app
         webs.value = runCatching { Json.decodeFromString(websSerializer, webFile(app).readText()) }.getOrDefault(emptyMap())
         val p = prefs(app)

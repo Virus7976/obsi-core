@@ -255,6 +255,9 @@ fun AiPanel() {
             }
         }
 
+        // ---- search, as in the Clips plugin
+        SearchSetup()
+
         // ---- the model on the phone
         OnPhoneSection()
     }

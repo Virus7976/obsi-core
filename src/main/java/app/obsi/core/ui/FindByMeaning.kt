@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
  * and each opens where it is, in its own app.
  */
 fun LazyListScope.findByMeaning(query: String) {
-    if (query.trim().length < 3) return
+    if (query.trim().length < 2) return
     item(key = "find-by-meaning") { FindByMeaning(query) }
 }
 
@@ -58,54 +58,46 @@ fun LazyListScope.findByMeaning(query: String) {
 private fun FindByMeaning(query: String) {
     val ctx = LocalContext.current
     remember { Ai.store(ctx) }
-    val usable by Ai.usable.collectAsState()
-    if (!usable) return
-    val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
-    var found by remember(query) { mutableStateOf(Meaning.cached(query)) }
-    var busy by remember(query) { mutableStateOf(false) }
-    var error by remember(query) { mutableStateOf<String?>(null) }
-    fun run() {
-        busy = true; error = null
-        scope.launch {
-            runCatching { Meaning.find(ctx, query) }.onSuccess { found = it }.onFailure { error = it.message ?: "Could not search. Try again." }
-            busy = false
-        }
+    // Your highlights in every Obsi app on this phone, searched the way the Clips plugin does.
+    var rows by remember { mutableStateOf(emptyList<app.obsi.core.share.SharedHighlight>()) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val own = runCatching { app.obsi.core.share.SharedHighlights.source?.invoke() }.getOrNull().orEmpty().map { it.copy(app = app.obsi.core.Brand.app) }
+        rows = own + app.obsi.core.share.SharedHighlights.fromOthers(ctx)
     }
-
+    val byKey = remember(rows) { rows.withIndex().associate { (i, h) -> "${h.app.name}:${h.key.ifBlank { "$i" }}:$i" to h } }
+    val pool = remember(byKey) {
+        byKey.map { (k, h) -> app.obsi.core.search.SearchItem(k, h.text, h.note, listOf(h.headline, h.about).filter { it.isNotBlank() }.joinToString("\n"), h.itemTitle, h.tags, h.place) }
+    }
+    val view = app.obsi.core.search.rememberClipSearch(query, pool)
+    if (pool.isEmpty()) return
+    val parts = listOf("Found by AI" to view.deep, "Close in meaning" to view.near).filter { it.second.isNotEmpty() }
+    if (parts.isEmpty() && !view.canDeeper && !view.looking && !view.deeperDone && view.waking.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(22.dp)).background(scheme.surfaceContainer).animateContentSize()) {
-        val f = found
+        parts.forEach { (title, hits) ->
+            Text(title, Modifier.padding(start = 18.dp, top = 12.dp, bottom = 2.dp), style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+            hits.take(if (title == "Found by AI") 40 else 12).forEach { hit -> byKey[hit.item.id]?.let { OtherHighlightRow(it) } }
+        }
         when {
-            f != null -> {
-                Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (f.hits.isEmpty()) "Nothing you saved matches this idea yet" else "Matches the idea",
-                        style = MaterialTheme.typography.labelLarge, color = scheme.primary, modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = { Meaning.forget(query); found = null }) { Icon(Icons.Rounded.Close, "Close", Modifier.size(20.dp), tint = scheme.onSurfaceVariant) }
-                }
-                Column(Modifier.padding(bottom = 8.dp)) {
-                    f.hits.forEach { h -> SharedHitRow(h, "") { Links.openIn(ctx, h.app, h.itemId, h.at) } }
-                }
-            }
-            busy -> Looking()
-            else -> Row(
-                Modifier.fillMaxWidth().clickable { run() }.padding(horizontal = 18.dp, vertical = 15.dp),
+            view.looking -> Looking()
+            view.waking == "getting" -> Note("Getting the meaning model…")
+            view.canDeeper -> Row(
+                Modifier.fillMaxWidth().clickable { view.deeper() }.padding(horizontal = 18.dp, vertical = 15.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Find by meaning", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-                    Text(
-                        error ?: "Your highlights and passages about this idea, even in other words",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (error != null) scheme.error else scheme.onSurfaceVariant,
-                    )
+                    Text("Search deeper with AI", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Text("AI reads your highlights and finds the ones about this, even in other words", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 }
-                Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Find by meaning", tint = scheme.primary)
+                Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Search deeper with AI", tint = scheme.primary)
             }
+            view.deeperDone && view.deep.isEmpty() -> Note(if (view.error.isNotBlank()) "AI did not answer. " + view.error else "AI found nothing more.")
         }
     }
 }
+
+@Composable
+private fun Note(text: String) = Text(text, Modifier.padding(18.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 /** Three soft lines while it looks: the shape of what is coming, no spinner. */
 @Composable

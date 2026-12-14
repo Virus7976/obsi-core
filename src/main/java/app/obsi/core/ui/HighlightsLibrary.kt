@@ -135,18 +135,34 @@ fun HighlightsLibrary(
     val oneVideo = remember(all) { all.map { it.video.id }.distinct().size <= 1 }
     val tokens = remember(query) { query.trim().split(' ').filter { it.isNotEmpty() } }
     val tagCounts = remember(all) { all.flatMap { it.h.tags }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(12).map { it.key } }
-    val shown = remember(all, tokens, onlyNotes, colors, tagSel) {
+    val filtered = remember(all, onlyNotes, colors, tagSel) {
         all.filter { e ->
             (colors.isEmpty() || e.h.color in colors) &&
                 (tagSel.isEmpty() || e.h.tags.any { t -> tagSel.any { it.equals(t, true) } }) &&
-                (!onlyNotes || e.h.note.isNotBlank()) &&
-                tokens.all { t ->
-                    e.h.text.contains(t, true) || e.h.note.contains(t, true) || e.h.about.contains(t, true) || e.h.headline.contains(t, true) ||
-                        e.h.tags.any { g -> g.contains(t.removePrefix("#"), true) } ||
-                        e.video.title.contains(t, true) || e.video.author.contains(t, true)
-                }
+                (!onlyNotes || e.h.note.isNotBlank())
         }
     }
+    // Highlights from ObsiRead and Obsi Bible, when they are on this phone.
+    val others = rememberOtherHighlights()
+    var allApps by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+    val othersFiltered = remember(others, allApps, onlyNotes, tagSel, colors) {
+        if (!allApps || colors.isNotEmpty()) emptyList()
+        else others.filter { (!onlyNotes || it.note.isNotBlank()) && tagSel.all { t -> t in it.tags } }
+    }
+    // Search works as in the Clips plugin: close word matches, AI's finds, close in meaning, loose matches.
+    val searching = query.isNotBlank()
+    val byKey = remember(filtered, othersFiltered) {
+        filtered.associateBy { "o:" + it.video.id + ":" + it.h.id } to othersFiltered.withIndex().associate { (i, h) -> "x:" + h.app.name + ":" + h.key.ifBlank { "$i" } + ":" + i to h }
+    }
+    val pool = remember(byKey) {
+        byKey.first.map { (k, e) ->
+            app.obsi.core.search.SearchItem(k, e.h.text, e.h.note, listOf(e.h.headline, e.h.about).filter { it.isNotBlank() }.joinToString("\n"), e.video.title, e.h.tags, e.video.author)
+        } + byKey.second.map { (k, h) ->
+            app.obsi.core.search.SearchItem(k, h.text, h.note, listOf(h.headline, h.about).filter { it.isNotBlank() }.joinToString("\n"), h.itemTitle, h.tags, h.place)
+        }
+    }
+    val view = app.obsi.core.search.rememberClipSearch(query, pool)
+    val shown = if (!searching) filtered else (view.strong + view.deep + view.near + view.loose).mapNotNull { byKey.first[it.item.id] }
     val groups = remember(shown, byVideo, oldest) {
         if (!byVideo) emptyList()
         else shown.groupBy { it.video.id }.values
@@ -159,13 +175,7 @@ fun HighlightsLibrary(
         shown.sortedWith((if (oldest) byTime else byTime.reversed()).thenBy { it.h.startSec })
     }
 
-    // Highlights from ObsiRead and Obsi Bible, when they are on this phone.
-    val others = rememberOtherHighlights()
-    var allApps by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
-    val othersShown = remember(others, query, allApps, onlyNotes, tagSel, colors) {
-        if (!allApps || colors.isNotEmpty()) emptyList()
-        else others.matching(query).filter { (!onlyNotes || it.note.isNotBlank()) && tagSel.all { t -> t in it.tags } }
-    }
+    val othersShown = if (searching) emptyList() else othersFiltered
 
     // A new search or filter starts at the top.
     val list = rememberLazyListState()
@@ -264,7 +274,20 @@ fun HighlightsLibrary(
             }
             Spacer(Modifier.height(8.dp))
 
-            if (shown.isEmpty() && othersShown.isEmpty()) {
+            if (searching && view.empty && all.isNotEmpty()) {
+                SearchEmpty(view, onClear = { query = "" })
+            } else if (searching) LazyColumn(
+                Modifier.weight(1f), state = list,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                searchSections(view, card = { hit ->
+                    val e = byKey.first[hit.item.id]
+                    val o = byKey.second[hit.item.id]
+                    if (e != null) HighlightCard(e, tokens, showSource = !oneVideo, placeText = place(e.video, e.h), onOpen = { openAt(e) }, onCopy = { copy(e, it) }, onDelete = { delete(e) }, context = context?.let { f -> suspend { f(e.video, e.h) } })
+                    else if (o != null) Surface(shape = RoundedCornerShape(18.dp), color = scheme.surfaceContainer) { OtherHighlightRow(o) }
+                })
+            } else if (shown.isEmpty() && othersShown.isEmpty()) {
                 Text(
                     if (all.isEmpty()) emptyHint
                     else "Nothing matches. Clear the search or a filter.",

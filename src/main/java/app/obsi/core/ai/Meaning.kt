@@ -28,7 +28,7 @@ object Meaning {
     data class Found(val query: String, val hits: List<SharedHit>)
 
     /** Offered for a search of three letters or more, when an AI service is set up. */
-    fun offered(query: String): Boolean = query.trim().length >= 3 && Ai.readyNow
+    fun offered(query: String): Boolean = query.trim().length >= 2 && (Ai.readyNow || app.obsi.core.search.MeaningIndex.state.value != app.obsi.core.search.MeaningIndex.State.Off)
 
     private val cache = HashMap<String, Found>()
     fun cached(q: String): Found? = cache[q.trim().lowercase()]
