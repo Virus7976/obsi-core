@@ -1392,7 +1392,11 @@ class TranscriptView(context: Context) : ScrollView(context) {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> fingerDown = true
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> fingerDown = false
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                fingerDown = false
+                // The finger lifted after a scroll: the menu comes back once the page settles.
+                if (liveMode != null) { removeCallbacks(revealMenu); postDelayed(revealMenu, 300) }
+            }
         }
         if (ev.actionMasked == MotionEvent.ACTION_DOWN && autoSpeed > 0f) { stopAutoScroll(); onAutoScrollStop() }
         return super.dispatchTouchEvent(ev)
@@ -1418,6 +1422,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** The menu comes back where the picked words are, once the page stops scrolling. */
     private val revealMenu = Runnable {
         if (liveMode == null) return@Runnable
+        // Still scrolling with a finger: wait for it to lift.
+        if (fingerDown) return@Runnable
         val r = selectionRect()
         // A pick scrolled off screen keeps its menu hidden until it is back in view.
         if (r.height() > 0) selMenu?.reveal(r)
@@ -1427,13 +1433,12 @@ class TranscriptView(context: Context) : ScrollView(context) {
     private val menuScroll = android.view.ViewTreeObserver.OnScrollChangedListener {
         val m = selMenu ?: return@OnScrollChangedListener
         val mode = liveMode ?: return@OnScrollChangedListener
-        // You scrolled the page yourself: the pick ends and its menu fades away, so nothing gets in the way.
-        if (fingerDown) { mode.finish(); return@OnScrollChangedListener }
-        if (!m.showing) return@OnScrollChangedListener
-        // A handle dragged to the edge scrolls the page: the menu waits, then comes back by the words.
+        if (!m.showing || mode !== liveMode) return@OnScrollChangedListener
+        // Like Android's own menu: the words stay picked, the menu fades while the page moves, and it comes
+        // back by the words once the page stops and the finger is off.
         m.hide()
         removeCallbacks(revealMenu)
-        postDelayed(revealMenu, 250)
+        postDelayed(revealMenu, 300)
     }
 
     override fun onAttachedToWindow() {
