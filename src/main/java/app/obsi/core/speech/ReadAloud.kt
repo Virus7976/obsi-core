@@ -928,7 +928,12 @@ class ReadAloud private constructor(private val app: Context) {
                         if (!have) {
                             WorkNotice.progress(app, tag, "Saving audio", "${d.title} · ${done + 1} of ${pieces.size}", done, pieces.size)
                             made++
-                            if (prefs.wifiOnly && onMobileData()) throw IOException("Waiting for Wi-Fi.")
+                            // Wi-Fi only and on mobile data: wait here, on show, until Wi-Fi comes back. Then go on.
+                            while (prefs.wifiOnly && onMobileData()) {
+                                WorkNotice.progress(app, tag, "Saving audio", "${d.title} · Waiting for Wi-Fi", done, pieces.size)
+                                delay(15_000)
+                            }
+                            WorkNotice.progress(app, tag, "Saving audio", "${d.title} · ${done + 1} of ${pieces.size}", done, pieces.size)
                             // Listening comes first: wait while the player needs its next sentences.
                             while (liveMaking.get() > 0) delay(250)
                             // A dropped connection is common on a phone: try again a few times before giving up.
@@ -1014,9 +1019,12 @@ class ReadAloud private constructor(private val app: Context) {
         _keeps.update { m -> m[docId]?.let { m + (docId to it.copy(done = 0, error = null)) } ?: m }
     }
 
+    /** True on mobile data. Wi-Fi counts as Wi-Fi even when the phone marks it as metered. */
     private fun onMobileData(): Boolean {
         val cm = app.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
-        return cm.isActiveNetworkMetered
+        val c = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        if (c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) return false
+        return c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) || cm.isActiveNetworkMetered
     }
 
     /** Deletes every bit of kept audio. */
