@@ -636,6 +636,9 @@ class TranscriptView(context: Context) : ScrollView(context) {
     override fun onDetachedFromWindow() {
         cancelHold()
         stopAutoScroll()
+        viewTreeObserver.removeOnScrollChangedListener(menuScroll)
+        removeCallbacks(revealMenu)
+        selMenu?.dismiss()
         super.onDetachedFromWindow()
     }
 
@@ -1405,6 +1408,29 @@ class TranscriptView(context: Context) : ScrollView(context) {
     private var selMenu: SelectionMenu? = null
     private var liveMode: ActionMode? = null
 
+    /** The menu comes back where the picked words are, once the page stops scrolling. */
+    private val revealMenu = Runnable {
+        if (liveMode == null) return@Runnable
+        val r = selectionRect()
+        // A pick scrolled off screen keeps its menu hidden until it is back in view.
+        if (r.height() > 0) selMenu?.reveal(r)
+    }
+
+    /** Any scroll on the page moves the words away from the menu. It hides until the page holds still. */
+    private val menuScroll = android.view.ViewTreeObserver.OnScrollChangedListener {
+        val m = selMenu ?: return@OnScrollChangedListener
+        if (liveMode == null || !m.showing) return@OnScrollChangedListener
+        m.hide()
+        removeCallbacks(revealMenu)
+        postDelayed(revealMenu, 250)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        viewTreeObserver.addOnScrollChangedListener(menuScroll)
+    }
+
+
     /** The picked words, in window pixels, for placing the menu. */
     private fun selectionRect(): android.graphics.Rect {
         val l = tv.layout ?: return android.graphics.Rect()
@@ -1489,7 +1515,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 .map { selectionItem(it.itemId, it.title.toString()) }
             menu.clear()
             liveMode = mode
-            val m = selMenu ?: SelectionMenu(this@TranscriptView, onOutside = { liveMode?.finish() }) { id -> liveMode?.let { act(it, id) } }.also { selMenu = it }
+            val m = selMenu ?: SelectionMenu(this@TranscriptView) { id -> liveMode?.let { act(it, id) } }.also { selMenu = it }
             post { if (liveMode === mode) m.show(picks, selectionRect()) }
             return true
         }
