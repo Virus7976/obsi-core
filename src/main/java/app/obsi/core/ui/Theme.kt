@@ -254,7 +254,7 @@ fun readerFamily(setting: String, customPath: String = ""): FontFamily = when (s
 
 private fun TextStyle.with(f: FontFamily) = copy(fontFamily = f)
 
-private fun typography(custom: FontFamily?): Typography {
+internal fun typography(custom: FontFamily?): Typography {
     val d = Typography()
     val display = custom ?: DisplayFont
     val body = custom ?: SansFont

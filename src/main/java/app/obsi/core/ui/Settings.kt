@@ -411,6 +411,7 @@ fun SettingsScreen(
                 SwitchRow("Show the video", "Off means listen only. You can switch it on in the reader.", s.pinPlayer) { v -> set { it.copy(pinPlayer = v) } }
                 SwitchRow("Mark the current line", "A red bar follows the spoken line.", s.highlightActiveLine) { v -> set { it.copy(highlightActiveLine = v) } }
                 SwitchRow("Follow along", "Scroll the transcript as the video plays.", s.autoScroll) { v -> set { it.copy(autoScroll = v) } }
+                SwitchRow("Tap a word to play from it", "Off: hold a word, then tap Play here.", s.tapWordToPlay) { v -> set { it.copy(tapWordToPlay = v) } }
                 SwitchRow("Show timestamps", null, s.showTimestamps) { v -> set { it.copy(showTimestamps = v) } }
                 }
             } }

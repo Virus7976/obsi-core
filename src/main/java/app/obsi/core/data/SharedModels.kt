@@ -191,6 +191,8 @@ data class AppSettings(
     val pinPlayer: Boolean = true,
     val highlightActiveLine: Boolean = true,
     val autoScroll: Boolean = false,
+    /** A tap on a word plays from it. Off: hold the word and pick Play here. */
+    val tapWordToPlay: Boolean = false,
     val showTimestamps: Boolean = true,
     // highlighting
     val highlighterEnabled: Boolean = true,

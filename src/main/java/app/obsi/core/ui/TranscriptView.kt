@@ -1,6 +1,20 @@
 package app.obsi.core.ui
 
 import app.obsi.core.*
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ShortText
+import androidx.compose.material.icons.rounded.Subject
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.FormatColorReset
 import app.obsi.core.data.*
 import app.obsi.core.obsidian.*
 import app.obsi.core.ui.*
@@ -828,6 +842,12 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** Set to offer "Listen from here" on picked words. Gets where the first picked word starts in the text. */
     var onListenFrom: ((Int) -> Unit)? = null
 
+    /** The text follows a video. Holding a word offers Play here. */
+    var playable = false
+
+    /** A tap on a word plays from it. Off, only Play here in the hold menu does. */
+    var tapPlays = true
+
     /** Called when a picture is held down. Gets where the picture sits in the text and its address. Return true
      * to say it was handled, so the words under the finger are not picked. */
     var onImageLongPress: ((at: Int, url: String?) -> Boolean)? = null
@@ -1177,7 +1197,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 if (e.x < edge) { page(false); return false }
                 if (e.x > width - edge) { page(true); return false }
             }
-            if (w >= 0 && !onTapWord(w)) onSeek(d.words[w].start)
+            if (w >= 0 && !onTapWord(w) && tapPlays) onSeek(d.words[w].start)
             return false
         }
     })
@@ -1382,6 +1402,54 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** The verse in the words picked now, if any. */
     private var verse: String? = null
 
+    private var selMenu: SelectionMenu? = null
+    private var liveMode: ActionMode? = null
+
+    /** The picked words, in window pixels, for placing the menu. */
+    private fun selectionRect(): android.graphics.Rect {
+        val l = tv.layout ?: return android.graphics.Rect()
+        val a = minOf(tv.selectionStart, tv.selectionEnd).coerceAtLeast(0)
+        val b = maxOf(tv.selectionStart, tv.selectionEnd).coerceAtLeast(0)
+        val la = l.getLineForOffset(a)
+        val lb = l.getLineForOffset(b)
+        val loc = IntArray(2)
+        tv.getLocationInWindow(loc)
+        val ox = loc[0] + tv.totalPaddingLeft
+        val oy = loc[1] + tv.totalPaddingTop
+        val left = if (la == lb) l.getPrimaryHorizontal(a) else (la..lb).minOf { l.getLineLeft(it) }
+        val right = if (la == lb) l.getPrimaryHorizontal(b) else (la..lb).maxOf { l.getLineRight(it) }
+        // Only the part on screen counts, so a long pick still gets its menu in view.
+        val view = IntArray(2).also { getLocationInWindow(it) }
+        val top = (oy + l.getLineTop(la)).coerceAtLeast(view[1])
+        val bottom = (oy + l.getLineBottom(lb)).coerceAtMost(view[1] + height)
+        return android.graphics.Rect(ox + left.toInt(), top, ox + right.toInt(), bottom.coerceAtLeast(top))
+    }
+
+    private fun selectionItem(id: Int, label: String): SelectionItem {
+        val i = androidx.compose.material.icons.Icons.Rounded
+        return when {
+            id >= ID_COLOR && id < ID_COLOR + HighlightColors.size ->
+                SelectionItem(id, label, null, dot = androidx.compose.ui.graphics.Color((HighlightColors.getOrNull(id - ID_COLOR) ?: HighlightColors.first()).ui))
+            else -> SelectionItem(id, label, when (id) {
+                ID_PLAY -> i.PlayArrow
+                ID_LISTEN -> i.Headphones
+                ID_NOTE -> i.EditNote
+                ID_LOOKUP -> i.TravelExplore
+                ID_COPY -> i.ContentCopy
+                ID_SENTENCE -> i.ShortText
+                ID_PARAGRAPH -> i.Subject
+                ID_PLACE -> i.BookmarkAdd
+                ID_COACH -> i.Palette
+                ID_FIND -> i.Search
+                ID_TRANSLATE -> i.Translate
+                ID_EDIT -> i.Edit
+                ID_BIBLE -> i.MenuBook
+                ID_ERASE -> i.FormatColorReset
+                else -> null
+            })
+        }
+    }
+
     private fun selectionCallback() = object : ActionMode.Callback2() {
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
             if (style?.highlighterOn == false) return false
@@ -1400,6 +1468,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
             menu.add(Menu.NONE, ID_PARAGRAPH, 3, "Paragraph").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
             // Read aloud from the first picked word.
             if (onListenFrom != null) menu.add(Menu.NONE, ID_LISTEN, 1, "Listen").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            if (playable) menu.add(Menu.NONE, ID_PLAY, 1, "Play here").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             menu.add(Menu.NONE, ID_COPY, 4, "Copy")
             if (onNote != null) menu.add(Menu.NONE, ID_NOTE, 1, "Note").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
             if (onLookUp != null) menu.add(Menu.NONE, ID_LOOKUP, 1, "Look up").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
@@ -1414,15 +1483,29 @@ class TranscriptView(context: Context) : ScrollView(context) {
             // Only when there is a highlight here to take off.
             val here = doc?.wordsInSelection(tv.selectionStart.coerceAtLeast(0), tv.selectionEnd.coerceAtLeast(0))
             if (here != null && here.any { colors.getOrElse(it) { -1 } >= 0 }) menu.add(Menu.NONE, ID_ERASE, 4, "Remove highlight")
+            // The same buttons, drawn in the Obsi look instead of Android's grey bar.
+            val picks = (0 until menu.size()).map { menu.getItem(it) }
+                .sortedBy { MENU_ORDER.indexOf(if (it.itemId >= ID_COLOR && it.itemId < ID_COLOR + HighlightColors.size) ID_COLOR else it.itemId).let { i -> if (i < 0) 99 else i } }
+                .map { selectionItem(it.itemId, it.title.toString()) }
+            menu.clear()
+            liveMode = mode
+            val m = selMenu ?: SelectionMenu(this@TranscriptView) { id -> liveMode?.let { act(it, id) } }.also { selMenu = it }
+            post { if (liveMode === mode) m.show(picks, selectionRect()) }
             return true
         }
 
-        override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+            // Android may add its own buttons here. Only the Obsi menu shows.
+            menu.clear()
+            return true
+        }
 
-        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean = act(mode, id)
+
+        fun act(mode: ActionMode, id: Int): Boolean {
             val d = doc ?: return false
             val range = d.wordsInSelection(tv.selectionStart.coerceAtLeast(0), tv.selectionEnd.coerceAtLeast(0))
-            when (item.itemId) {
+            when (id) {
                 ID_SENTENCE -> { expand("sentence"); mode.invalidateContentRect(); return true }
                 ID_PARAGRAPH -> { expand("paragraph"); mode.invalidateContentRect(); return true }
                 ID_COPY -> {
@@ -1432,6 +1515,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
                     }
                 }
                 ID_ERASE -> range?.let { onErase(it.first, it.last) }
+                ID_PLAY -> range?.let { r -> d.words.getOrNull(heldWord.takeIf { it in r } ?: r.first)?.let { w -> onSeek(w.start) } }
                 ID_LISTEN -> range?.let { r -> d.words.getOrNull(r.first)?.let { w -> onListenFrom?.invoke(w.charStart) } }
                 ID_BIBLE -> verse?.let { app.obsi.core.link.VerseRefs.open(context, it) }
                 ID_NOTE -> range?.let { onNote?.invoke(it.first, it.last) }
@@ -1453,9 +1537,9 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 }
                 ID_EDIT -> range?.let { onEditWords?.invoke(it.first, it.last, d.plainText(it.first, it.last).trim()) }
                 ID_PLACE -> range?.let { onSetPlace?.invoke(it.first) }
-                else -> if (item.itemId >= ID_COLOR && item.itemId < ID_COLOR + HighlightColors.size && range != null) {
+                else -> if (id >= ID_COLOR && id < ID_COLOR + HighlightColors.size && range != null) {
                     tv.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
-                    onPaint(range.first, range.last, item.itemId - ID_COLOR)
+                    onPaint(range.first, range.last, id - ID_COLOR)
                 }
             }
             mode.finish()
@@ -1463,12 +1547,15 @@ class TranscriptView(context: Context) : ScrollView(context) {
         }
 
         override fun onDestroyActionMode(mode: ActionMode) {
+            if (liveMode === mode) { liveMode = null; selMenu?.dismiss() }
             val t = tv.text
             if (t is Spannable) Selection.removeSelection(t)
         }
 
         override fun onGetContentRect(mode: ActionMode, view: View, outRect: android.graphics.Rect) {
             super.onGetContentRect(mode, view, outRect)
+            // A handle was dragged or the pick grew: the menu follows the words.
+            if (liveMode === mode) post { selMenu?.move(selectionRect()) }
         }
     }
 
@@ -1550,6 +1637,10 @@ class TranscriptView(context: Context) : ScrollView(context) {
         const val ID_EDIT = 210
         const val ID_PLACE = 211
         const val ID_COACH = 212
+        const val ID_PLAY = 213
+
+        /** The order in the Obsi menu. The first four are the big buttons. */
+        val MENU_ORDER = listOf(ID_COLOR, ID_PLAY, ID_LISTEN, ID_NOTE, ID_LOOKUP, ID_COPY, ID_SENTENCE, ID_PARAGRAPH, ID_PLACE, ID_COACH, ID_FIND, ID_TRANSLATE, ID_EDIT, ID_BIBLE, ID_ERASE)
         const val MATCH = 0x66FFD54F
         const val MATCH_NOW = 0xCCFF9800.toInt()
     }
