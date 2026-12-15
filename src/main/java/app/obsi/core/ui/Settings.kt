@@ -201,6 +201,7 @@ fun SettingsScreen(
         SettingsEntry("sync", "Sync settings", "The same settings in every Obsi app", Icons.Rounded.Sync),
         SettingsEntry("backup", "Backup", "Save every Obsi app to one file", androidx.compose.material.icons.Icons.Rounded.Backup),
         SettingsEntry("ai", "AI service", "Optional. Tag ideas, fill in fields, word notes", Icons.Rounded.Key),
+        SettingsEntry("permissions", "Permissions", "What Android lets the app do", Icons.Rounded.Lock),
         SettingsEntry("updates", "Updates", "Check for and install new versions", Icons.Rounded.SystemUpdate),
         SettingsEntry("whatsnew", "What's new", "What changed in each version", Icons.Rounded.NewReleases),
         SettingsEntry("advanced", "Advanced", "Caption client versions", Icons.Rounded.Tune),
@@ -799,6 +800,12 @@ fun SettingsScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            } }
+
+            // ---------- permissions ----------
+            if (show("permissions", "permissions permission notifications background battery install updates overlay lock screen allow remind reminder ask")) item { Group("Permissions") {
+                PermissionList()
+                SwitchRow("Remind me", "When one is off, ask each time the app opens.", s.askPermissions) { v -> set { it.copy(askPermissions = v) } }
             } }
 
             // ---------- lock screen ----------

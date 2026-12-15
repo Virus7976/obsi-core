@@ -179,8 +179,10 @@ private fun changes(body: String): String? {
 fun WhatsNewAfterUpdate() {
     val ctx = LocalContext.current
     var notes by remember { mutableStateOf(emptyList<ReleaseNotes.Note>()) }
-    LaunchedEffect(Unit) { notes = withContext(Dispatchers.IO) { ReleaseNotes.unseen(ctx) } }
-    if (notes.isEmpty()) return
+    var loaded by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { notes = withContext(Dispatchers.IO) { ReleaseNotes.unseen(ctx) }; loaded = true }
+    // What changed comes first. Missing permissions are asked for after it.
+    if (notes.isEmpty()) { if (loaded) PermissionsNag(); return }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     fun close() { ReleaseNotes.markSeen(ctx); notes = emptyList() }
     SmoothSheet(onDismissRequest = ::close, sheetState = sheet) {

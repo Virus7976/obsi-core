@@ -267,6 +267,8 @@ data class AppSettings(
     val centreWide: Boolean = true,
     /** True once the first-run walk-through was finished or skipped. */
     val onboarded: Boolean = false,
+    /** Ask again, each time the app opens, for a permission that is still off. */
+    val askPermissions: Boolean = true,
     val recentTags: List<String> = emptyList(),
     /** Added to every clip, whatever the template says. */
     val autoTags: List<String> = emptyList(),

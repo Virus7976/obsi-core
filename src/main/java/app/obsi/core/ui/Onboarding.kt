@@ -96,7 +96,7 @@ fun OnboardingScreen(pitch: String, steps: List<OnboardingStep>, onDone: () -> U
         app.obsi.core.share.SharedStyle.pull(context, host.settings)
     }
 
-    val titles = listOf("Welcome", "Your vault") + steps.map { it.title } + "Ready"
+    val titles = listOf("Welcome", "Your vault", "Permissions") + steps.map { it.title } + "Ready"
     var page by remember { mutableIntStateOf(0) }
     val last = titles.lastIndex
     fun finish() { host.settings.update { it.copy(onboarded = true) }; onDone() }
@@ -121,12 +121,17 @@ fun OnboardingScreen(pitch: String, steps: List<OnboardingStep>, onDone: () -> U
                 when (p) {
                     0 -> Welcome(pitch, installed.map { it.title })
                     1 -> VaultStep(settings, others, locked)
+                    2 -> {
+                        Text("Permissions", style = MaterialTheme.typography.headlineMedium)
+                        Text("Turn these on so ${Brand.name} works when the app is closed. Tap Allow, then come back.", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
+                        PermissionList()
+                    }
                     last -> {
                         Text("You are set", style = MaterialTheme.typography.headlineMedium)
                         Text("Everything here is in Settings too, so you can change it later.", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
                     }
                     else -> {
-                        val s = steps[p - 2]
+                        val s = steps[p - 3]
                         Text(s.title, style = MaterialTheme.typography.headlineMedium)
                         s.content()
                     }
@@ -136,7 +141,7 @@ fun OnboardingScreen(pitch: String, steps: List<OnboardingStep>, onDone: () -> U
         Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (page > 0) TextButton(onClick = { page-- }) { Text("Back") }
             Spacer(Modifier.weight(1f))
-            val stepReady = page !in 2 until last || steps[page - 2].ready()
+            val stepReady = page !in 3 until last || steps[page - 3].ready()
             Button(onClick = { if (page == last) finish() else page++ }, enabled = stepReady) {
                 Text(when (page) { 0 -> "Start"; last -> "Open ${Brand.name}"; else -> "Next" })
             }

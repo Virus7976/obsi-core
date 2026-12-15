@@ -180,6 +180,10 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
         val id = showId.intValue
         // 0 not decided, 1 above the words, 2 under them, 3 inside a long pick that fills the screen.
         val side = remember(id) { mutableIntStateOf(0) }
+        // The card's height with the list shut, and whether the list opens upward. Above the words near the top of
+        // the screen there is no room for the list, so it opens down, over the words, and the row stays put.
+        val shutH = remember(id) { mutableIntStateOf(0) }
+        val listUp = remember(id) { mutableStateOf(true) }
         val d = view.resources.displayMetrics.density
         if (t == 0f && !visible) return
         Layout(
@@ -194,7 +198,7 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
                         // It grows out of the picked words, like the other Obsi menus.
                         transformOrigin = TransformOrigin(0.5f, if (side.intValue == 1) 1f else 0f)
                     },
-                ) { Card(up = side.intValue == 1) }
+                ) { Card(up = side.intValue == 1 && listUp.value) }
             },
         ) { ms, c ->
             val loc = IntArray(2).also { view.getLocationInWindow(it) }
@@ -209,6 +213,7 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
             if (side.intValue == 0) {
                 // The card with the list shut, to see where it fits.
                 val shut = ms[0].minIntrinsicHeight(w)
+                shutH.intValue = shut
                 side.intValue = when {
                     top - gap - shut >= edge -> 1
                     bottom + handles + shut <= h - edge -> 2
@@ -216,10 +221,13 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
                     // its top, as Android's own menu does.
                     else -> 3
                 }
+                listUp.value = top - gap - shut - edge >= (LIST_ROOM.value * d).toInt()
             }
+            val down = side.intValue == 1 && !listUp.value
+            val rowTop = top - gap - shutH.intValue
             val inside = (top + (16 * d).toInt()).coerceIn(edge, (h - edge).coerceAtLeast(edge))
             val room = when (side.intValue) {
-                1 -> top - gap - edge
+                1 -> if (down) h - rowTop - edge else top - gap - edge
                 2 -> h - bottom - handles - edge
                 else -> h - inside - edge
             }.coerceAtLeast((120 * d).toInt())
@@ -227,7 +235,7 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
             layout(w, h) {
                 val x = (a.centerX() - loc[0] - p.width / 2).coerceIn(0, (w - p.width).coerceAtLeast(0))
                 val y = when (side.intValue) {
-                    1 -> top - gap - p.height
+                    1 -> if (down) rowTop else top - gap - p.height
                     2 -> bottom + handles
                     else -> inside
                 }.coerceIn(0, (h - p.height).coerceAtLeast(0))
@@ -332,5 +340,7 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
 
         /** The tallest the More list gets before it scrolls. */
         val LIST_MAX = 280.dp
+        /** Room the list needs above the card to open upward. With less, it opens down. */
+        val LIST_ROOM = 200.dp
     }
 }
