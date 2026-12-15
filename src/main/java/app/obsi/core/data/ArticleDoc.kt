@@ -35,6 +35,18 @@ object ArticleDoc {
         return build(html, title, byline, lead).also { synchronized(recent) { recent[key] = it } }
     }
 
+    /**
+     * The pictures between a highlight's first word [w0] and last word [w1], in page order. [chars] is the
+     * selection it was made from: a selection that runs over a picture into the next line keeps the picture.
+     */
+    fun picturesIn(built: Built, w0: Int, w1: Int, chars: IntRange = IntRange.EMPTY): List<String> {
+        val words = built.doc.words
+        if (w0 < 0 || w1 < w0 || w1 > words.lastIndex) return emptyList()
+        val from = if (chars.isEmpty()) words[w0].charStart else minOf(words[w0].charStart, chars.first)
+        val to = if (chars.isEmpty()) words[w1].charEnd else maxOf(words[w1].charEnd, chars.last)
+        return built.images.filter { it.first in from..to }.map { it.second }
+    }
+
     /** Stands in for a picture in the text. The reader draws the picture there. */
     const val IMAGE_CHAR = Styled.IMAGE_CHAR
 

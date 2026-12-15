@@ -45,6 +45,8 @@ data class Highlight(
     val tags: List<String> = emptyList(),
     /** How it is drawn: 0 a coloured fill, 1 an underline, 2 a wavy underline. */
     val style: Int = 0,
+    /** The pictures the highlight goes around, as their links. They go into the note under the quote. */
+    val pictures: List<String> = emptyList(),
     /** What is going on around it and why it matters, written by AI once the book is done (see HighlightContext). Empty when none. */
     val about: String = "",
     /** Other highlights of the same book, video or lesson that this one clearly connects to, with why. */

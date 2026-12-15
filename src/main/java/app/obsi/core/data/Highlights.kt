@@ -77,6 +77,10 @@ object Highlights {
             run?.let { it to h.color }
         }
 
+    /** A highlight's pictures as Markdown, one under the other. Empty when it has none. */
+    fun picturesMarkdown(pictures: List<String>): String =
+        pictures.joinToString("\n") { "![](" + it.replace(" ", "%20") + ")" }
+
     /** Each highlight's words and colour, longest first, so one inside another is drawn on top of it. */
     fun runs(words: List<Word>, highlights: List<Highlight>): List<HighlightRun> =
         highlights.mapNotNull { h ->
@@ -93,7 +97,7 @@ object Highlights {
         return if (idx.isEmpty()) null else idx.first()..idx.last()
     }
 
-    private fun make(words: List<Word>, text: (Int, Int) -> String, i0: Int, i1: Int, color: Int, note: String = "", style: Int = 0) = Highlight(
+    private fun make(words: List<Word>, text: (Int, Int) -> String, i0: Int, i1: Int, color: Int, note: String = "", style: Int = 0, pictures: List<String> = emptyList()) = Highlight(
         id = UUID.randomUUID().toString(),
         startSec = words[i0].start,
         endSec = words.getOrNull(i1 + 1)?.start ?: (words[i1].start + 1.0),
@@ -104,19 +108,20 @@ object Highlights {
         w0 = i0,
         w1 = i1,
         createdAt = System.currentTimeMillis(),
+        pictures = pictures,
     )
 
     /**
      * Highlight words i0..i1 in [color]. A highlight made inside or across another one is its own highlight,
      * and the other one is left as it was. The exact same words highlighted again only change colour.
      */
-    fun apply(current: List<Highlight>, words: List<Word>, text: (Int, Int) -> String, i0: Int, i1: Int, color: Int, style: Int = 0): List<Highlight> {
+    fun apply(current: List<Highlight>, words: List<Word>, text: (Int, Int) -> String, i0: Int, i1: Int, color: Int, style: Int = 0, pictures: (Int, Int) -> List<String> = { _, _ -> emptyList() }): List<Highlight> {
         if (words.isEmpty()) return current
         val lo = minOf(i0, i1).coerceIn(words.indices)
         val hi = maxOf(i0, i1).coerceIn(words.indices)
         val same = current.firstOrNull { (if (it.w0 >= 0) it.w0..it.w1 else wordsOf(it, words)) == lo..hi }
         if (same != null) return current.map { if (it.id == same.id) it.copy(color = color, style = style) else it }
-        return (current + make(words, text, lo, hi, color, style = style)).sortedWith(order)
+        return (current + make(words, text, lo, hi, color, style = style, pictures = pictures(lo, hi))).sortedWith(order)
     }
 
     /** Take highlights off words i0..i1. A highlight that is only partly erased is split into pieces. */

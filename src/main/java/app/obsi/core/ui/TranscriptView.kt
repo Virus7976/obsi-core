@@ -344,6 +344,9 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** Seek to this many seconds. */
     var onSeek: (Double) -> Unit = {}
 
+    /** The characters the last highlight was made from, so a picture at its edge goes with it. */
+    var paintChars: IntRange = IntRange.EMPTY
+
     /** Paint words [first, last] in colour [color]. */
     var onPaint: (first: Int, last: Int, color: Int) -> Unit = { _, _, _ -> }
 
@@ -1601,12 +1604,14 @@ class TranscriptView(context: Context) : ScrollView(context) {
                         expand("sentence")
                         d.wordsInSelection(tv.selectionStart.coerceAtLeast(0), tv.selectionEnd.coerceAtLeast(0)) ?: r0
                     } else r0
+                    paintChars = minOf(tv.selectionStart, tv.selectionEnd).coerceAtLeast(0) until maxOf(tv.selectionStart, tv.selectionEnd).coerceAtLeast(0)
                     onCoach?.invoke(r.first, r.last, d.plainText(r.first, r.last).trim(), paragraphAround(tv.selectionStart, tv.selectionEnd))
                 }
                 ID_EDIT -> range?.let { onEditWords?.invoke(it.first, it.last, d.plainText(it.first, it.last).trim()) }
                 ID_PLACE -> range?.let { onSetPlace?.invoke(it.first) }
                 else -> if (id >= ID_COLOR && id < ID_COLOR + HighlightColors.size && range != null) {
                     tv.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+                    paintChars = minOf(tv.selectionStart, tv.selectionEnd).coerceAtLeast(0) until maxOf(tv.selectionStart, tv.selectionEnd).coerceAtLeast(0)
                     onPaint(range.first, range.last, id - ID_COLOR)
                 }
             }

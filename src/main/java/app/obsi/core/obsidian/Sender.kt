@@ -69,6 +69,41 @@ object Sender {
         true
     }.getOrDefault(false)
 
+    /** Pictures bigger than this stay out of the vault, which is often kept in git. */
+    private const val MAX_PICTURE = 5L * 1024 * 1024
+
+    /**
+     * A note can show pictures that live only on this phone, like a book's pictures (file:// links). Obsidian
+     * cannot see those, so each one is copied into "Attachments" next to the note, once, and the note points
+     * at the copy. Pictures from the web stay links. [folder] is the note's folder in the vault.
+     */
+    fun withVaultPictures(context: Context, treeUri: String, folder: String, markdown: String): String {
+        val found = Regex("!\\[([^\\]]*)]\\((file:[^)\\s]+)\\)").findAll(markdown).toList()
+        if (found.isEmpty() || treeUri.isBlank()) return markdown
+        val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUri)) ?: return markdown
+        val parts = folder.split("/").filter { it.isNotBlank() } + "Attachments"
+        var dir: DocumentFile? = null
+        var out = markdown
+        for (m in found) {
+            val src = java.io.File(Uri.parse(m.groupValues[2]).path ?: continue)
+            if (!src.isFile || src.length() > MAX_PICTURE) continue
+            // The same picture always gets the same name, so sending a note again makes no second copy.
+            val name = src.parentFile?.name.orEmpty().takeLast(8).let { if (it.isEmpty()) "" else "$it-" } + src.name
+            val d = dir ?: run {
+                var at: DocumentFile = root
+                for (p in parts) at = at.findFile(p)?.takeIf { it.isDirectory } ?: at.createDirectory(p) ?: return out
+                at
+            }.also { dir = it }
+            val ok = d.findFile(name) != null || runCatching {
+                val f = d.createFile("application/octet-stream", name) ?: return@runCatching false
+                context.contentResolver.openOutputStream(f.uri, "w")!!.use { o -> src.inputStream().use { it.copyTo(o) } }
+                true
+            }.getOrDefault(false)
+            if (ok) out = out.replace(m.value, "![[" + (parts + name).joinToString("/") + "]]")
+        }
+        return out
+    }
+
     /** Opens a note in Obsidian. */
     fun openNote(context: Context, vault: String, path: String): Boolean = open(
         context, "obsidian://open?vault=${Uri.encode(vault)}&file=${Uri.encode(path.removeSuffix(".md"))}",
@@ -125,7 +160,8 @@ object Sender {
             }
         }
         return runCatching {
-            context.contentResolver.openOutputStream(target.uri, "wt")!!.bufferedWriter().use { it.write(text) }
+            val withPictures = withVaultPictures(context, treeUri, note.folder, text)
+            context.contentResolver.openOutputStream(target.uri, "wt")!!.bufferedWriter().use { it.write(withPictures) }
             val where = note.folder.split("/").filter { it.isNotBlank() } + target.name.orEmpty().removeSuffix(".md")
             SendResult(true, "Saved ${target.name}.", where.joinToString("/"))
         }.getOrElse { SendResult(false, "Could not write the file.") }
