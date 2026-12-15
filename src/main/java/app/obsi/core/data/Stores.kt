@@ -217,6 +217,8 @@ class PlayQueue(private val settings: SettingsStore) {
 
     fun add(vararg id: String) = set(queueFlow.value + id.filter { it !in queueFlow.value })
     fun playNext(id: String) = set(listOf(id) + queueFlow.value.filter { it != id })
+    /** Puts [ids], in this order, at the front of the queue. What was queued before comes after them. */
+    fun putFirst(ids: List<String>) = set(ids.distinct() + queueFlow.value.filter { it !in ids })
     fun remove(id: String) = set(queueFlow.value - id)
     fun clear() = set(emptyList())
 
