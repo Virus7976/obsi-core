@@ -38,11 +38,25 @@ abstract class JsonFileStore<T>(private val file: File) {
      */
     protected fun readOrNull(): T? = StoreFiles.read(file, backup, ::decode)
 
+    /** The newest value not yet written, or [NOTHING]. */
+    private var pending: Any? = NOTHING
+
+    /**
+     * Writes the newest value. Many quick changes each start a write, and they can run in any order, so
+     * each write takes whatever is newest at that moment. An older value can never land after a newer one.
+     */
     protected fun persist(value: T) {
+        synchronized(this) { pending = value }
         scope.launch {
-            lock.withLock { runCatching { StoreFiles.write(file, backup, encode(value)) } }
+            lock.withLock {
+                val next = synchronized(this@JsonFileStore) { pending.also { pending = NOTHING } }
+                @Suppress("UNCHECKED_CAST")
+                if (next !== NOTHING) runCatching { StoreFiles.write(file, backup, encode(next as T)) }
+            }
         }
     }
+
+    private object NOTHING
 }
 
 /** Saving that survives the phone dying halfway: the new text reaches the disk before it replaces the old. */

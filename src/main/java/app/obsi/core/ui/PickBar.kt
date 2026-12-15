@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -30,7 +33,8 @@ import androidx.compose.ui.unit.dp
 
 /**
  * The bar at the top while you pick several items, like Android's own: how many are picked, then what to do
- * with them. It slides down from the top edge, where it lives.
+ * with them. It slides down from the top edge, where it lives. Pass [onSelectAll] and [onSave] to offer
+ * "Select all" and "Save to a playlist"; they show once one item is picked.
  */
 @Composable
 fun PickBar(
@@ -40,6 +44,8 @@ fun PickBar(
     onQueue: () -> Unit,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
+    onSelectAll: (() -> Unit)? = null,
+    onSave: (() -> Unit)? = null,
 ) {
     // Keep the last count while the bar slides away, so it does not read "0 picked" on the way out.
     val shown = remember { intArrayOf(0) }
@@ -61,7 +67,11 @@ fun PickBar(
                     if (shown[0] == 0) "Tap to pick" else "${shown[0]} picked",
                     Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                 )
-                TextButton(onClick = onQueue, enabled = shown[0] > 0) { Text("Add to queue") }
+                val any = shown[0] > 0
+                if (any && onSelectAll != null) IconButton(onClick = onSelectAll) { Icon(Icons.Rounded.SelectAll, "Select all") }
+                if (any && onSave != null) IconButton(onClick = onSave) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Save to a playlist") }
+                if (onSelectAll != null || onSave != null) IconButton(onClick = onQueue, enabled = any) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue") }
+                else TextButton(onClick = onQueue, enabled = any) { Text("Add to queue") }
                 Button(onClick = onPlay, enabled = shown[0] > 0, shapes = ButtonDefaults.shapes(), modifier = Modifier.padding(end = 4.dp)) { Text("Play") }
             }
         }
