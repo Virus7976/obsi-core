@@ -205,6 +205,8 @@ data class AppSettings(
     val highlightStyle: Int = 0,
     /** A tap on the left or right edge of the page turns a page. */
     val tapToTurn: Boolean = false,
+    /** In a book made of parts (a Bible's books, a novel's parts), the time left is to the end of the part, not the chapter. */
+    val timeLeftInPart: Boolean = false,
     /** The volume keys turn pages while you read. */
     val volumeKeysTurn: Boolean = true,
     /** Screen brightness while reading, 0 to 1. Below 0 follows the phone. */

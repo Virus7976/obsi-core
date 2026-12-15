@@ -271,6 +271,8 @@ private fun BehaviorTab(s: AppSettings, set: ((AppSettings) -> AppSettings) -> U
         CardDivider()
         Toggle("Chapter and page", "The chapter on top and the page at the bottom.", s.pageInfo) { v -> set { it.copy(pageInfo = v) } }
         CardDivider()
+        Toggle("Time left in the part", "In a book made of parts, like a Bible or 1984, the time to the end of the part you are in, not the chapter.", s.timeLeftInPart) { v -> set { it.copy(timeLeftInPart = v) } }
+        CardDivider()
         Toggle("Remember where you read", "After a jump away, a button takes you back. It is also first in Bookmarks.", s.autoBookmark) { v -> set { it.copy(autoBookmark = v) } }
     }
     Card {

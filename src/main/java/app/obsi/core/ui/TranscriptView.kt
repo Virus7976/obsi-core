@@ -707,20 +707,23 @@ class TranscriptView(context: Context) : ScrollView(context) {
             // Opening at a saved place: the text stays hidden until it is there, so the start never flashes by.
             val openWord = if (docChanged) openAt.also { openAt = -1 } else -1
             if (openWord >= 0) tv.alpha = 0f
-            val sp = SpannableStringBuilder(newDoc.text)
-            if (styles.isNotEmpty()) ArticleSpans.apply(sp, styles, images, imageWidth, s, resources.displayMetrics.density, imageUrls)
+            // The looks go on a plain SpannableString first, then all move over at once. Put on the builder one
+            // by one, each new span re-checks every span before it: a whole Bible has 100,000+ and never opened.
+            val base = SpanBatch(newDoc.text)
+            if (styles.isNotEmpty()) ArticleSpans.apply(base, styles, images, imageWidth, s, resources.displayMetrics.density, imageUrls)
             else for (r in newDoc.headings) {
-                sp.setSpan(StyleSpan(Typeface.BOLD), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                sp.setSpan(RelativeSizeSpan(1.18f), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                sp.setSpan(ForegroundColorSpan(s.accent), r.first, r.first + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                base.setSpan(StyleSpan(Typeface.BOLD), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                base.setSpan(RelativeSizeSpan(1.18f), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                base.setSpan(ForegroundColorSpan(s.accent), r.first, r.first + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             for (r in newDoc.stamps) {
-                sp.setSpan(RelativeSizeSpan(0.68f), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                sp.setSpan(ForegroundColorSpan(s.mutedColor), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                base.setSpan(RelativeSizeSpan(0.68f), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                base.setSpan(ForegroundColorSpan(s.mutedColor), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             for (r in newDoc.hidden) {
-                sp.setSpan(HiddenSpan(), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                base.setSpan(HiddenSpan(), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
+            val sp = SpannableStringBuilder(base)
             // Line height goes above each line, so the selection handles and magnifier sit on the text.
             // The font is set first and the line height is put on the text before it is shown. Added after,
             // it was lost when the same view got new text (after Read the page again).
@@ -786,10 +789,12 @@ class TranscriptView(context: Context) : ScrollView(context) {
                         runCatching { android.text.PrecomputedText.create(piece, params) }
                         // The next piece is measured while the screen adds this one. Only one waits at a
                         // time, so its words are still remembered when it is added.
-                        if (last?.await(5, java.util.concurrent.TimeUnit.SECONDS) == false) return@Thread
+                        // It waits as long as the screen needs. Giving up after 5 seconds left a whole Bible half
+                        // added, with the spinner on for good.
+                        while (last?.await(1, java.util.concurrent.TimeUnit.SECONDS) == false) if (token != textToken) return@Thread
                         val added = java.util.concurrent.CountDownLatch(1)
                         post {
-                            if (token == textToken && box === tv.editableText) box.append(piece)
+                            if (token == textToken && box === tv.editableText) appendOnce(box, piece)
                             added.countDown()
                         }
                         last = added
@@ -798,6 +803,29 @@ class TranscriptView(context: Context) : ScrollView(context) {
                     post { if (token == textToken) ready() }
                 }.apply { name = "obsi-measure"; isDaemon = true }.start()
             } else show(sp)
+        }
+    }
+
+    /**
+     * Adds [piece] to the end of the page and lays it out once. Added plainly, Android lays the new text out
+     * again for every span in it that changes size (each verse number in a Bible): 8 seconds a piece, half an
+     * hour for a whole Bible. So the layout's own watcher is taken off while the piece goes in, and then told
+     * about the new text one time.
+     */
+    private fun appendOnce(box: android.text.Editable, piece: CharSequence) {
+        val watcher = box.getSpans(0, box.length, android.text.SpanWatcher::class.java)
+            .singleOrNull { it.javaClass.name.startsWith("android.text.DynamicLayout") } as? android.text.TextWatcher
+        if (watcher == null) { box.append(piece); return }
+        val flags = box.getSpanFlags(watcher)
+        val at = box.length
+        box.removeSpan(watcher)
+        try {
+            box.append(piece)
+        } finally {
+            box.setSpan(watcher, 0, box.length, flags)
+            watcher.onTextChanged(box, at, 0, box.length - at)
+            tv.requestLayout()
+            tv.invalidate()
         }
     }
 
@@ -1739,10 +1767,68 @@ private class SpaceAbove(private val total: Int, private val blank: Int = total)
     }
 }
 
+/**
+ * Spans gathered for a new page, then handed to a SpannableStringBuilder in one go. Android's own Spannable
+ * types look a span up by walking every span, so 100,000 spans (a whole Bible's verse numbers) took minutes.
+ * Here a lookup is one step, and the builder copies them all and sorts once.
+ */
+internal class SpanBatch(private val text: String) : android.text.Spannable {
+    private val spans = ArrayList<Any>()
+    private val starts = ArrayList<Int>()
+    private val ends = ArrayList<Int>()
+    private val flags = ArrayList<Int>()
+    private val index = java.util.IdentityHashMap<Any, Int>()
+
+    override val length get() = text.length
+    override fun get(index: Int) = text[index]
+    override fun subSequence(startIndex: Int, endIndex: Int): CharSequence = text.subSequence(startIndex, endIndex)
+    override fun toString() = text
+
+    override fun setSpan(what: Any, start: Int, end: Int, flags: Int) {
+        val at = index[what]
+        if (at != null) { starts[at] = start; ends[at] = end; this.flags[at] = flags; return }
+        index[what] = spans.size
+        spans += what; starts += start; ends += end; this.flags += flags
+    }
+
+    override fun removeSpan(what: Any) {
+        val at = index[what] ?: return
+        starts[at] = -1; ends[at] = -1
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : Any?> getSpans(start: Int, end: Int, type: Class<T>?): Array<T> {
+        val c = type ?: Any::class.java
+        val out = ArrayList<Any>()
+        for (i in spans.indices) {
+            val s = starts[i]
+            if (s < 0 || !c.isInstance(spans[i])) continue
+            val e = ends[i]
+            if (s <= end && e >= start) out += spans[i]
+        }
+        val arr = java.lang.reflect.Array.newInstance(c, out.size) as Array<T>
+        out.forEachIndexed { i, o -> arr[i] = o as T }
+        return arr
+    }
+
+    override fun getSpanStart(tag: Any) = index[tag]?.let { starts[it] } ?: -1
+    override fun getSpanEnd(tag: Any) = index[tag]?.let { ends[it] } ?: -1
+    override fun getSpanFlags(tag: Any) = index[tag]?.let { flags[it] } ?: 0
+    override fun nextSpanTransition(start: Int, limit: Int, type: Class<*>?): Int {
+        var next = limit
+        for (i in spans.indices) {
+            if (starts[i] < 0 || (type != null && !type.isInstance(spans[i]))) continue
+            if (starts[i] in (start + 1) until next) next = starts[i]
+            if (ends[i] in (start + 1) until next) next = ends[i]
+        }
+        return next
+    }
+}
+
 /** The spans that make an article look like an article. */
 private object ArticleSpans {
     fun apply(
-        sp: SpannableStringBuilder, styles: List<Styled>, images: Map<Int, android.graphics.Bitmap?>,
+        sp: android.text.Spannable, styles: List<Styled>, images: Map<Int, android.graphics.Bitmap?>,
         imageWidth: Int, s: ReaderStyle, density: Float, urls: Map<Int, String> = emptyMap(),
     ) {
         val n = sp.length
