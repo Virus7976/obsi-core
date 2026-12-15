@@ -43,6 +43,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.ComposeView
@@ -65,12 +68,18 @@ class SelectionItem(val id: Int, val label: String, val icon: ImageVector?, val 
  * in a list that opens under them, in the same card, so nothing is cut off. It sits above the words, or under
  * them when there is no room. The selection handles stay usable, because the card covers only itself.
  */
-internal class SelectionMenu(private val host: View, private val onPick: (Int) -> Unit) {
+internal class SelectionMenu(private val host: View, private val onOutside: () -> Unit, private val onPick: (Int) -> Unit) {
     private var popup: PopupWindow? = null
     private val items = mutableStateOf<List<SelectionItem>>(emptyList())
     private val more = mutableStateOf(false)
     private val above = mutableStateOf(true)
+    /** The card is measured and in place, so it may fade in. */
+    private val placed = mutableStateOf(false)
+    /** False while the card fades out before the window goes. */
+    private val shown = mutableStateOf(false)
     private var anchor = Rect()
+    /** The window height with the list shut. Measured once per show. */
+    private var shutHeight = 0
 
     val showing: Boolean get() = popup?.isShowing == true
 
@@ -78,25 +87,53 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
         items.value = list
         more.value = false
         anchor = Rect(at)
-        val p = popup ?: make().also { popup = it }
-        if (!p.isShowing) {
-            // First shown where it will most likely sit. The real size moves it once it is laid out.
-            p.showAtLocation(host, Gravity.NO_GRAVITY, 0, -10_000)
-        }
-        place()
+        placed.value = false
+        shown.value = true
+        shutHeight = 0
+        // A fresh window each time, so its size is measured new, even if the last one is still fading out.
+        popup?.dismiss()
+        val p = make().also { popup = it }
+        // Shown off screen and unsized first. The card measures itself, then the window takes that size once.
+        p.showAtLocation(host, Gravity.NO_GRAVITY, 0, -10_000)
     }
 
-    /** The picked words moved, for example a handle was dragged. */
+    /** The picked words moved, for example a handle was dragged. The window keeps its size; only its place changes. */
     fun move(at: Rect) {
         if (!showing || at == anchor) return
         anchor = Rect(at)
-        place()
+        if (placed.value) place(shutHeight, currentHeight())
     }
 
+    /** Fades the card out, then takes the window away. */
     fun dismiss() {
+        val p = popup ?: return
+        shown.value = false
+        // If the fade never ends, for example the screen went away, the window still goes.
+        host.postDelayed({ if (!shown.value && popup === p) gone() }, 400)
+    }
+
+    private fun gone() {
         popup?.dismiss()
         popup = null
+        placed.value = false
     }
+
+    private fun currentHeight() = popup?.height?.takeIf { it > 0 } ?: shutHeight
+
+    /**
+     * The card has its size with the list shut. The window now takes its full size, room for the More list
+     * included, and keeps it until the menu goes. A window that changes size while it animates jumps.
+     */
+    private fun measured(h: Int) {
+        if (shutHeight > 0 || h <= 0 || !shown.value) return
+        shutHeight = h
+        val d = host.resources.displayMetrics.density
+        val roomForList = if (items.value.size > QUICK) (LIST_MAX.value * d).toInt() + (2 * d).toInt() else 0
+        place(h, h + roomForList)
+        placed.value = true
+    }
+
+    private fun setMore(open: Boolean) { more.value = open }
 
     private fun make(): PopupWindow {
         val view = ComposeView(host.context).apply {
@@ -105,18 +142,19 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
             setViewTreeLifecycleOwner(host.findViewTreeLifecycleOwner())
             setViewTreeSavedStateRegistryOwner(host.findViewTreeSavedStateRegistryOwner())
             setViewTreeViewModelStoreOwner(host.findViewTreeViewModelStoreOwner())
-            setContent { Themed { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Card() } } }
-            addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) place() }
+            setContent { Themed { Frame() } }
         }
         // A set width: a window that wraps its content keeps the width it had when it first opened.
         return PopupWindow(view, windowWidth(), ViewGroup.LayoutParams.WRAP_CONTENT, false).apply {
-            // Not focusable and not outside-touchable: the text and its handles under and around the card still work.
+            // Not focusable and not outside-touchable: the text and its handles around the card still work.
             isTouchable = true
             isOutsideTouchable = false
             isClippingEnabled = false
             elevation = 0f
             setBackgroundDrawable(null)
             inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
+            // No window animation: the card animates itself.
+            animationStyle = 0
         }
     }
 
@@ -125,13 +163,14 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
         return minOf(m.widthPixels, ((340 + 28) * m.density).toInt())
     }
 
-    /** Above the words, centred on them. Under them when the top of the screen is too close. */
-    private fun place() {
+    /**
+     * Above the words, centred on them. Under them when the top of the screen is too close. Which side is
+     * decided once per show, with the list shut, so opening More never makes the card jump to the other side.
+     */
+    private fun place(h: Int, full: Int) {
         val p = popup ?: return
-        val v = p.contentView
         val d = host.resources.displayMetrics.density
         val w = windowWidth()
-        val h = v.height.takeIf { it > 0 } ?: (64 * d).toInt()
         val root = host.rootView
         val screenW = root.width.takeIf { it > 0 } ?: host.resources.displayMetrics.widthPixels
         val screenH = root.height.takeIf { it > 0 } ?: host.resources.displayMetrics.heightPixels
@@ -140,11 +179,14 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
         val top = (48 * d).toInt()
         val margin = (8 * d).toInt()
         val x = (anchor.centerX() - w / 2).coerceIn(margin, (screenW - w - margin).coerceAtLeast(margin))
-        val upY = anchor.top - h - gap
-        val goUp = upY >= top || anchor.bottom + handles + h > screenH - margin
-        val y = (if (goUp) upY else anchor.bottom + handles).coerceIn(top, (screenH - h - margin).coerceAtLeast(top))
-        above.value = goUp
-        p.update(x, y, -1, -1)
+        if (!placed.value) {
+            above.value = anchor.top - h - gap >= top || anchor.bottom + handles + h > screenH - margin
+        }
+        // The window's edge near the words stays put. Where the full height does not fit, the list gets less room.
+        val hh = if (above.value) full.coerceAtMost((anchor.top - gap - top).coerceAtLeast(h))
+            else full.coerceAtMost((screenH - margin - anchor.bottom - handles).coerceAtLeast(h))
+        val y = (if (above.value) anchor.top - gap - hh else anchor.bottom + handles).coerceIn(top, (screenH - hh - margin).coerceAtLeast(top))
+        p.update(x, y, w, hh)
     }
 
     /** The app's colours and type only. The full app theme also fills the page, which would cover the screen. */
@@ -165,41 +207,82 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
         )
     }
 
+    /** The window's content: the card, held against the side near the words. A tap beside it shuts the list. */
+    @Composable
+    private fun Frame() {
+        val up = above.value
+        val visible = placed.value && shown.value
+        val t by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = if (visible) 1f else 0f,
+            animationSpec = androidx.compose.animation.core.tween(if (visible) 180 else 120, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            label = "menu",
+            finishedListener = { v -> if (v == 0f && !shown.value) gone() },
+        )
+        Box(
+            Modifier.fillMaxSize().then(
+                // A tap beside the card: the list shuts, or with it shut, the menu goes, like a tap on the page.
+                Modifier.clickable(interactionSource = null, indication = null) { if (more.value) setMore(false) else onOutside() },
+            ),
+            contentAlignment = if (up) Alignment.BottomCenter else Alignment.TopCenter,
+        ) {
+            Box(
+                Modifier
+                    .onSizeChanged { measured(it.height) }
+                    .graphicsLayer {
+                        alpha = t
+                        val sc = 0.92f + 0.08f * t
+                        scaleX = sc
+                        scaleY = sc
+                        // It grows out of the picked words, like the other Obsi menus.
+                        transformOrigin = TransformOrigin(0.5f, if (up) 1f else 0f)
+                    },
+            ) { Card() }
+        }
+    }
+
     @Composable
     private fun Card() {
         val list = items.value
         val quick = list.take(QUICK)
         val rest = list.drop(QUICK)
         val scheme = MaterialTheme.colorScheme
-        // It grows out of the picked words, like the other Obsi menus.
-        val origin = if (above.value) TransformOrigin(0.5f, 1f) else TransformOrigin(0.5f, 0f)
-        androidx.compose.animation.AnimatedVisibility(
-            visible = list.isNotEmpty(),
-            enter = scaleIn(initialScale = 0.9f, transformOrigin = origin) + fadeIn(),
-            exit = fadeOut(),
+        val listState = androidx.compose.runtime.remember { androidx.compose.animation.core.MutableTransitionState(false) }
+        listState.targetState = more.value
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = scheme.surfaceContainerHigh,
+            shadowElevation = 8.dp,
+            border = androidx.compose.foundation.BorderStroke(0.5.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
+            // Room around the card, so its shadow is not cut off at the window edge.
+            modifier = Modifier.padding(14.dp).widthIn(min = 248.dp, max = 340.dp),
         ) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = scheme.surfaceContainerHigh,
-                shadowElevation = 8.dp,
-                border = androidx.compose.foundation.BorderStroke(0.5.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
-                // Room around the card, so its shadow is not cut off at the window edge.
-                modifier = Modifier.padding(14.dp).widthIn(min = 248.dp, max = 340.dp),
-            ) {
-                Column(Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max)) {
-                    Row(Modifier.padding(horizontal = 6.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        quick.forEach { Big(it, Modifier.width(BUTTON)) { onPick(it.id) } }
-                        if (rest.isNotEmpty()) Big(SelectionItem(-1, if (more.value) "Less" else "More", Icons.Rounded.MoreHoriz), Modifier.width(BUTTON)) { more.value = !more.value }
-                    }
-                    AnimatedVisibility(visible = more.value, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                        Column {
-                            HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
-                            Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
-                                rest.forEach { Small(it) { onPick(it.id) } }
-                            }
-                        }
-                    }
+            Column(Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max)) {
+                // Above the words, the list opens upward, nearest the row; under them, downward.
+                if (above.value) MoreList(listState, rest, divider = false)
+                Row(Modifier.padding(horizontal = 6.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    quick.forEach { Big(it, Modifier.width(BUTTON)) { onPick(it.id) } }
+                    if (rest.isNotEmpty()) Big(SelectionItem(-1, if (more.value) "Less" else "More", Icons.Rounded.MoreHoriz), Modifier.width(BUTTON)) { setMore(!more.value) }
                 }
+                if (!above.value) MoreList(listState, rest, divider = true)
+            }
+        }
+    }
+
+    @Composable
+    private fun MoreList(state: androidx.compose.animation.core.MutableTransitionState<Boolean>, rest: List<SelectionItem>, divider: Boolean) {
+        val scheme = MaterialTheme.colorScheme
+        val spec = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntSize>(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+        AnimatedVisibility(
+            visibleState = state,
+            enter = expandVertically(spec, expandFrom = if (divider) Alignment.Top else Alignment.Bottom) + fadeIn(androidx.compose.animation.core.tween(160, 40)),
+            exit = shrinkVertically(spec, shrinkTowards = if (divider) Alignment.Top else Alignment.Bottom) + fadeOut(androidx.compose.animation.core.tween(100)),
+        ) {
+            Column {
+                if (divider) HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
+                Column(Modifier.heightIn(max = LIST_MAX).verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+                    rest.forEach { Small(it) { onPick(it.id) } }
+                }
+                if (!divider) HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
             }
         }
     }
@@ -247,5 +330,8 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
 
         /** Wide enough for the longest label, Highlight, at the phone's normal text size. */
         val BUTTON = 62.dp
+
+        /** The tallest the More list gets before it scrolls. */
+        val LIST_MAX = 280.dp
     }
 }

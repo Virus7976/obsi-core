@@ -1489,7 +1489,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 .map { selectionItem(it.itemId, it.title.toString()) }
             menu.clear()
             liveMode = mode
-            val m = selMenu ?: SelectionMenu(this@TranscriptView) { id -> liveMode?.let { act(it, id) } }.also { selMenu = it }
+            val m = selMenu ?: SelectionMenu(this@TranscriptView, onOutside = { liveMode?.finish() }) { id -> liveMode?.let { act(it, id) } }.also { selMenu = it }
             post { if (liveMode === mode) m.show(picks, selectionRect()) }
             return true
         }
