@@ -1446,8 +1446,16 @@ class TranscriptView(context: Context) : ScrollView(context) {
         if (r.height() > 0) selMenu?.reveal(r)
     }
 
+    /** Where the words were on screen at the last scroll check. */
+    private val lastWordsAt = IntArray(2)
+
     /** Any scroll on the page moves the words away from the menu. */
     private val menuScroll = android.view.ViewTreeObserver.OnScrollChangedListener {
+        // This hears every scroll in the window, the menu's own list too. Only a move of the words counts.
+        val at = IntArray(2).also { tv.getLocationInWindow(it) }
+        val moved = at[0] != lastWordsAt[0] || at[1] != lastWordsAt[1]
+        lastWordsAt[0] = at[0]; lastWordsAt[1] = at[1]
+        if (!moved) return@OnScrollChangedListener
         val m = selMenu ?: return@OnScrollChangedListener
         val mode = liveMode ?: return@OnScrollChangedListener
         if (!m.showing || mode !== liveMode) return@OnScrollChangedListener
