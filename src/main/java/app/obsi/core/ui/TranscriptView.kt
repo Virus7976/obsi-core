@@ -96,6 +96,14 @@ private class Mark(val start: Int, val end: Int, val color: Int, val kind: Int =
 private class PageText(context: Context) : TextView(context) {
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
 
+    /** Called when the picked words change, for example while a handle is dragged. */
+    var onPickChanged: (() -> Unit)? = null
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        onPickChanged?.invoke()
+    }
+
     /**
      * Android moves the page to show the cursor after each layout. With no text picked, the cursor is at the
      * very start, so a highlight or a new layout threw the page to the top and back. The page is moved by
@@ -563,6 +571,15 @@ class TranscriptView(context: Context) : ScrollView(context) {
             override fun newSpannable(source: CharSequence): Spannable = source as? SpannableStringBuilder ?: SpannableStringBuilder(source)
         })
         tv.customSelectionActionModeCallback = selectionCallback()
+        // A handle is being dragged: like Android's own menu, ours fades, then comes back by the new pick.
+        tv.onPickChanged = {
+            val m = selMenu
+            if (liveMode != null && m != null && m.showing) {
+                m.hide()
+                removeCallbacks(revealMenu)
+                postDelayed(revealMenu, 300)
+            }
+        }
         tv.setPadding(dp(18), dp(10), dp(18), dp(160))
         tv.setOnTouchListener { _, ev ->
             lastTouch = SystemClock.uptimeMillis()

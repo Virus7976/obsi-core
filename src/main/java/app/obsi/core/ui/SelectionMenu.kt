@@ -100,6 +100,8 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
     fun move(at: Rect) {
         if (!showing || at == anchor.value) return
         anchor.value = Rect(at)
+        // The pick grew or shrank: pick the side with room again, unless the list is open.
+        if (!more.value) showId.intValue++
     }
 
     /** The page is scrolling: the card fades out. */
@@ -176,7 +178,8 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
             finishedListener = { v -> if (v == 0f && !shown.value) detach() },
         )
         val id = showId.intValue
-        val side = remember(id) { mutableIntStateOf(0) } // 0 not decided, 1 above, 2 under
+        // 0 not decided, 1 above the words, 2 under them, 3 inside a long pick that fills the screen.
+        val side = remember(id) { mutableIntStateOf(0) }
         val d = view.resources.displayMetrics.density
         if (t == 0f && !visible) return
         Layout(
@@ -189,9 +192,9 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
                         scaleX = sc
                         scaleY = sc
                         // It grows out of the picked words, like the other Obsi menus.
-                        transformOrigin = TransformOrigin(0.5f, if (side.intValue == 2) 0f else 1f)
+                        transformOrigin = TransformOrigin(0.5f, if (side.intValue == 1) 1f else 0f)
                     },
-                ) { Card(up = side.intValue != 2) }
+                ) { Card(up = side.intValue == 1) }
             },
         ) { ms, c ->
             val loc = IntArray(2).also { view.getLocationInWindow(it) }
@@ -206,14 +209,28 @@ internal class SelectionMenu(private val host: View, private val onPick: (Int) -
             if (side.intValue == 0) {
                 // The card with the list shut, to see where it fits.
                 val shut = ms[0].minIntrinsicHeight(w)
-                side.intValue = if (top - gap - shut >= edge || bottom + handles + shut > h) 1 else 2
+                side.intValue = when {
+                    top - gap - shut >= edge -> 1
+                    bottom + handles + shut <= h - edge -> 2
+                    // A long pick fills the screen, with no room on either side: the card sits inside it, near
+                    // its top, as Android's own menu does.
+                    else -> 3
+                }
             }
-            val above = side.intValue == 1
-            val room = (if (above) top - gap - edge else h - bottom - handles).coerceAtLeast((120 * d).toInt())
+            val inside = (top + (16 * d).toInt()).coerceIn(edge, (h - edge).coerceAtLeast(edge))
+            val room = when (side.intValue) {
+                1 -> top - gap - edge
+                2 -> h - bottom - handles - edge
+                else -> h - inside - edge
+            }.coerceAtLeast((120 * d).toInt())
             val p = ms[0].measure(Constraints(maxWidth = w, maxHeight = room))
             layout(w, h) {
                 val x = (a.centerX() - loc[0] - p.width / 2).coerceIn(0, (w - p.width).coerceAtLeast(0))
-                val y = if (above) (top - gap - p.height).coerceAtLeast(0) else (bottom + handles).coerceAtMost((h - p.height).coerceAtLeast(0))
+                val y = when (side.intValue) {
+                    1 -> top - gap - p.height
+                    2 -> bottom + handles
+                    else -> inside
+                }.coerceIn(0, (h - p.height).coerceAtLeast(0))
                 p.place(x, y)
             }
         }
