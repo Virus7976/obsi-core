@@ -24,7 +24,7 @@ data class SearchItem(
     val more: String = "",
 ) {
     /** Everything a typed search looks in, as Clips does. */
-    val haystack: String get() = listOf(text, note, context, source, more, tags.joinToString(" ") { "#$it" }).joinToString("\n")
+    val haystack: String by lazy { listOf(text, note, context, source, more, tags.joinToString(" ") { "#$it" }).joinToString("\n") }
 }
 
 /**

@@ -660,7 +660,7 @@ fun SettingsScreen(
                         onClick = { set { it.copy(keepNotesUpdated = !it.keepNotesUpdated) } },
                     ) { Switch(checked = s.keepNotesUpdated, onCheckedChange = { v -> set { it.copy(keepNotesUpdated = v) } }) }
     ListRow(
-                        "Save by itself", "Your first highlight makes the note. New highlights go into it after." + (if (isTube) " A new note asks for your details first." else ""),
+                        "Save by itself", "Your first highlight makes the note. New highlights go into it after.",
                         onClick = { set { it.copy(autoClip = !it.autoClip) } },
                     ) { Switch(checked = s.autoClip, onCheckedChange = { v -> set { it.copy(autoClip = v) } }) }
                     var ctxMenu by remember { mutableStateOf(false) }
