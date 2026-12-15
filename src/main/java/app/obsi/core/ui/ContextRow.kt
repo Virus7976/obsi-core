@@ -31,3 +31,20 @@ fun contextRow(itemId: String): ContextRow {
         }
     }
 }
+
+/**
+ * The "Make context" row for a ⋮ menu, the same in every app and every reader. Shown only when [itemId] has
+ * highlights and the AI is set up. [onPicked] closes the menu.
+ */
+@Composable
+fun ContextMenuItem(itemId: String, hasHighlights: Boolean, onPicked: () -> Unit = {}) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    if (!hasHighlights || !HighlightContext.allowed(ctx)) return
+    val cr = contextRow(itemId)
+    MenuItem(
+        text = { androidx.compose.material3.Text(cr.label) },
+        leadingIcon = { androidx.compose.material3.Icon(cr.icon, null) },
+        enabled = cr.enabled,
+        onClick = { onPicked(); HighlightContext.makeNow(ctx, itemId) },
+    )
+}
