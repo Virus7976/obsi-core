@@ -1386,7 +1386,14 @@ class TranscriptView(context: Context) : ScrollView(context) {
         removeCallbacks(autoStep)
     }
 
+    /** A finger is on the page. A scroll now is the reader's own, not a handle drag or follow-along. */
+    private var fingerDown = false
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> fingerDown = true
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> fingerDown = false
+        }
         if (ev.actionMasked == MotionEvent.ACTION_DOWN && autoSpeed > 0f) { stopAutoScroll(); onAutoScrollStop() }
         return super.dispatchTouchEvent(ev)
     }
@@ -1416,10 +1423,14 @@ class TranscriptView(context: Context) : ScrollView(context) {
         if (r.height() > 0) selMenu?.reveal(r)
     }
 
-    /** Any scroll on the page moves the words away from the menu. It hides until the page holds still. */
+    /** Any scroll on the page moves the words away from the menu. */
     private val menuScroll = android.view.ViewTreeObserver.OnScrollChangedListener {
         val m = selMenu ?: return@OnScrollChangedListener
-        if (liveMode == null || !m.showing) return@OnScrollChangedListener
+        val mode = liveMode ?: return@OnScrollChangedListener
+        // You scrolled the page yourself: the pick ends and its menu fades away, so nothing gets in the way.
+        if (fingerDown) { mode.finish(); return@OnScrollChangedListener }
+        if (!m.showing) return@OnScrollChangedListener
+        // A handle dragged to the edge scrolls the page: the menu waits, then comes back by the words.
         m.hide()
         removeCallbacks(revealMenu)
         postDelayed(revealMenu, 250)
