@@ -1524,7 +1524,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
             val picks = (0 until menu.size()).map { menu.getItem(it) }
                 .sortedBy { MENU_ORDER.indexOf(if (it.itemId >= ID_COLOR && it.itemId < ID_COLOR + HighlightColors.size) ID_COLOR else it.itemId).let { i -> if (i < 0) 99 else i } }
                 .map { selectionItem(it.itemId, it.title.toString()) }
-            menu.clear()
+            // The items stay in the menu here. Some phones (Samsung) drop a selection whose menu starts empty,
+            // and then no handles show. They are taken out in onPrepareActionMode, so Android's bar stays empty.
             liveMode = mode
             val m = selMenu ?: SelectionMenu(this@TranscriptView) { id -> liveMode?.let { act(it, id) } }.also { selMenu = it }
             post { if (liveMode === mode) m.show(picks, selectionRect()) }
