@@ -3,7 +3,16 @@ package app.obsi.core.data
 import java.util.UUID
 
 /** The words one highlight covers on the page, its colour index, and how it is drawn (see [Highlight.style]). */
-data class HighlightRun(val id: String, val words: IntRange, val color: Int, val style: Int = 0)
+data class HighlightRun(
+    val id: String,
+    val words: IntRange,
+    val color: Int,
+    val style: Int = 0,
+    /** The pictures it goes around, as their links. They are marked in its colour too. */
+    val pictures: List<String> = emptyList(),
+    /** Only a picture: the words are not marked. See [Highlight.picture]. */
+    val pictureOnly: Boolean = false,
+)
 
 /** All the add, recolour and erase rules for highlights, kept apart from the screen so they are easy to test. */
 object Highlights {
@@ -61,6 +70,7 @@ object Highlights {
     fun colorByWord(words: List<Word>, highlights: List<Highlight>): IntArray {
         val out = IntArray(words.size) { -1 }
         for (h in highlights.sortedByDescending { it.endSec - it.startSec }) {
+            if (h.picture) continue
             if (h.w0 >= 0) {
                 for (i in h.w0..minOf(h.w1, words.lastIndex)) out[i] = h.color
             } else {
@@ -72,7 +82,7 @@ object Highlights {
 
     /** The words of each highlight that has a note, with its colour. */
     fun notedRuns(words: List<Word>, highlights: List<Highlight>): List<Pair<IntRange, Int>> =
-        highlights.filter { it.note.isNotBlank() }.mapNotNull { h ->
+        highlights.filter { it.note.isNotBlank() && !it.picture }.mapNotNull { h ->
             val run = if (h.w0 >= 0) h.w0..minOf(h.w1, words.lastIndex) else wordsOf(h, words)
             run?.let { it to h.color }
         }
@@ -85,12 +95,29 @@ object Highlights {
     fun runs(words: List<Word>, highlights: List<Highlight>): List<HighlightRun> =
         highlights.mapNotNull { h ->
             val r = if (h.w0 >= 0) h.w0..minOf(h.w1, words.lastIndex) else wordsOf(h, words)
-            r?.takeIf { !it.isEmpty() }?.let { HighlightRun(h.id, it, h.color, h.style) }
+            r?.takeIf { !it.isEmpty() }?.let { HighlightRun(h.id, it, h.color, h.style, h.pictures, h.picture) }
         }.sortedByDescending { it.words.last - it.words.first }
 
     /** The highlight to open when word [i] is tapped: the shortest one on it, so one inside another can be reached. */
     fun at(highlights: List<Highlight>, i: Int): Highlight? =
-        highlights.filter { it.w0 >= 0 && i in it.w0..it.w1 }.minByOrNull { it.w1 - it.w0 }
+        highlights.filter { it.w0 >= 0 && !it.picture && i in it.w0..it.w1 }.minByOrNull { it.w1 - it.w0 }
+
+    /** The highlight of the picture [url] alone, or null when it has none. */
+    fun ofPicture(highlights: List<Highlight>, url: String): Highlight? = highlights.firstOrNull { it.picture && url in it.pictures }
+
+    /**
+     * Highlights the picture [url] alone, in [color]. [after] is the first word after the picture, which
+     * gives the highlight its place. The text is "Picture", so a list of highlights can name it.
+     */
+    fun addPicture(current: List<Highlight>, words: List<Word>, url: String, after: Int, color: Int): List<Highlight> {
+        if (words.isEmpty() || ofPicture(current, url) != null) return current
+        val w = after.coerceIn(words.indices)
+        val h = make(words, { _, _ -> PICTURE_TEXT }, w, w, color, pictures = listOf(url)).copy(picture = true)
+        return (current + h).sortedWith(order)
+    }
+
+    /** What a highlight of a picture alone says, in lists. */
+    const val PICTURE_TEXT = "Picture"
 
     private fun wordsOf(h: Highlight, words: List<Word>): IntRange? {
         val idx = words.indices.filter { covers(h, it, words[it]) }
@@ -119,7 +146,7 @@ object Highlights {
         if (words.isEmpty()) return current
         val lo = minOf(i0, i1).coerceIn(words.indices)
         val hi = maxOf(i0, i1).coerceIn(words.indices)
-        val same = current.firstOrNull { (if (it.w0 >= 0) it.w0..it.w1 else wordsOf(it, words)) == lo..hi }
+        val same = current.firstOrNull { !it.picture && (if (it.w0 >= 0) it.w0..it.w1 else wordsOf(it, words)) == lo..hi }
         if (same != null) return current.map { if (it.id == same.id) it.copy(color = color, style = style) else it }
         return (current + make(words, text, lo, hi, color, style = style, pictures = pictures(lo, hi))).sortedWith(order)
     }
@@ -130,7 +157,8 @@ object Highlights {
         val out = ArrayList<Highlight>()
         for (h in current) {
             val r = wordsOf(h, words)
-            if (r == null || r.last < i0 || r.first > i1) {
+            // A picture's highlight goes only from the picture's own menu, not by erasing words.
+            if (h.picture || r == null || r.last < i0 || r.first > i1) {
                 out += h
                 continue
             }

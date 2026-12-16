@@ -47,6 +47,11 @@ data class Highlight(
     val style: Int = 0,
     /** The pictures the highlight goes around, as their links. They go into the note under the quote. */
     val pictures: List<String> = emptyList(),
+    /**
+     * Only a picture is highlighted, no words. [pictures] holds it. [w0] and [w1] are the first word after it,
+     * so the highlight has a place in the text. It colours no words, and a tap on that word does not open it.
+     */
+    val picture: Boolean = false,
     /** What is going on around it and why it matters, written by AI once the book is done (see HighlightContext). Empty when none. */
     val about: String = "",
     /** Other highlights of the same book, video or lesson that this one clearly connects to, with why. */

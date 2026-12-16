@@ -151,6 +151,11 @@ private class PageText(context: Context) : TextView(context) {
     var noted: List<Mark> = emptyList()
         set(v) { field = v; refresh() }
 
+    /** Pictures inside a highlight, by their place in the text, with its colour. */
+    var pictureMarks: List<Mark> = emptyList()
+        set(v) { if (field != v) { field = v; refresh() } }
+    private var pictureRects: List<Pair<android.graphics.RectF, Int>> = emptyList()
+
     /** The two ends of the highlight being changed, as character offsets. -1 when no highlight is open. */
     private var pinFrom = -1
     private var pinTo = -1
@@ -261,6 +266,12 @@ private class PageText(context: Context) : TextView(context) {
             if (all.isEmpty()) null else android.graphics.RectF(0f, all.first().top, 0f, all.last().bottom) to m.color
         }
         spokenChars?.let { c -> spoken = lineRects(l, c.first, c.last + 1).firstOrNull() }
+        val sp = l.text as? Spanned
+        pictureRects = if (sp == null) emptyList() else pictureMarks.mapNotNull { m ->
+            val block = sp.getSpans(m.start, m.start + 1, ImageBlock::class.java).firstOrNull() ?: return@mapNotNull null
+            val line = l.getLineForOffset(m.start)
+            block.box(l.getPrimaryHorizontal(m.start), l.getLineBaseline(line)) to m.color
+        }
     }
 
     /**
@@ -338,6 +349,23 @@ private class PageText(context: Context) : TextView(context) {
             canvas.restore()
         }
         super.onDraw(canvas)
+        // A picture inside a highlight: its colour over it and round its edge. Drawn after the picture, or it hides it.
+        if (l != null && pictureRects.isNotEmpty()) {
+            canvas.save()
+            canvas.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat())
+            val r = 14 * dp
+            pictureRects.forEach { (rect, color) ->
+                ink.style = Paint.Style.FILL
+                ink.color = (color and 0x00FFFFFF) or 0x38000000
+                canvas.drawRoundRect(rect, r, r, ink)
+                ink.style = Paint.Style.STROKE
+                ink.strokeWidth = 3 * dp
+                ink.color = color or 0xFF000000.toInt()
+                canvas.drawRoundRect(rect, r, r, ink)
+            }
+            ink.style = Paint.Style.FILL
+            canvas.restore()
+        }
         // On top of the text, so the stem is never hidden by a letter.
         pins()?.let { (a, b) ->
             drawPin(canvas, a, knobAbove = true)
@@ -997,6 +1025,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
             }
             tv.requestLayout()
             tv.invalidate()
+            // A highlight's picture in this piece is a real picture now: mark it.
+            if (ownRuns?.any { it.pictures.isNotEmpty() } == true) drawRuns()
         }
     }
 
@@ -1287,9 +1317,23 @@ class TranscriptView(context: Context) : ScrollView(context) {
         val d = doc ?: return
         val s = style ?: return
         val out = ArrayList<Mark>()
+        val pics = ArrayList<Mark>()
+        val text = tv.text as? Spanned
         for (run in runs) {
             val r = if (run.id == pinned) pinWords ?: run.words else run.words
             val c = run.color
+            // Its pictures: between the word before it and the word after it, so a picture just past either end counts.
+            if (run.pictures.isNotEmpty() && text != null && d.words.isNotEmpty()) {
+                val from = d.words.getOrNull(r.first - 1)?.charEnd ?: 0
+                val to = (d.words.getOrNull(r.last + 1)?.charStart ?: text.length).coerceAtMost(text.length)
+                if (from < to) for (b in text.getSpans(from, to, ImageBlock::class.java)) {
+                    if (b.url != null && b.url in run.pictures) {
+                        val at = text.getSpanStart(b)
+                        pics += Mark(at, at + 1, HighlightColors[c.coerceIn(HighlightColors.indices)].ui.toInt())
+                    }
+                }
+            }
+            if (run.pictureOnly) continue
             var i = r.first.coerceAtLeast(0)
             val last = r.last.coerceAtMost(d.words.lastIndex)
             while (i <= last) {
@@ -1302,6 +1346,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
             }
         }
         tv.highlights = out
+        tv.pictureMarks = pics
         showPins()
     }
 
@@ -2373,6 +2418,13 @@ private class ImageBlock(
             fm.bottom = fm.descent
         }
         return w
+    }
+
+    /** Where the picture is drawn, for a picture that starts at [x] on a line with its baseline at [y]. */
+    fun box(x: Float, y: Int): android.graphics.RectF {
+        val left = x + (w - drawW) / 2f
+        val t = (y - h).toFloat()
+        return android.graphics.RectF(left, t, left + drawW, t + h)
     }
 
     override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {

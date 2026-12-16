@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Link
@@ -54,7 +55,8 @@ import app.obsi.core.obsidian.ObsiFolder
 /**
  * What you can do with a picture in a page. It opens when a picture is held down: look at it closer, keep it on
  * the phone, keep it in your vault, share it, copy it, or copy the address it came from. [onSaid] shows one line
- * about what happened, [onDismiss] closes the sheet.
+ * about what happened, [onDismiss] closes the sheet. [onHighlight], when given, highlights the picture, or
+ * opens its highlight when [highlighted] is true.
  */
 @Composable
 fun PictureSheet(
@@ -63,6 +65,8 @@ fun PictureSheet(
     title: String,
     onSaid: (String) -> Unit,
     onDismiss: () -> Unit,
+    highlighted: Boolean = false,
+    onHighlight: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val settings = LocalSettings.current
@@ -90,6 +94,10 @@ fun PictureSheet(
                     .clickable(onClickLabel = "See the picture on the whole screen") { big = true },
                 contentScale = ContentScale.Fit,
             )
+            if (onHighlight != null) {
+                if (highlighted) SheetRow("Open its highlight", "Add a note, or delete it", Icons.Rounded.BorderColor) { onHighlight(); onDismiss() }
+                else SheetRow("Highlight", "It goes in your note like a quote", Icons.Rounded.BorderColor) { onHighlight(); onDismiss() }
+            }
             SheetRow("See it bigger", icon = Icons.Rounded.OpenInFull) { big = true }
             SheetRow("Save to the phone", "In ${PictureFiles.GALLERY_FOLDER}", Icons.Rounded.Download) {
                 val ok = PictureFiles.saveToPhone(context, bitmap, name) != null
