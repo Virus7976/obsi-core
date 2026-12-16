@@ -86,7 +86,7 @@ private class HiddenSpan : ReplacementSpan() {
 }
 
 /** A piece of a book that is not laid out yet: it takes no room, so it costs almost nothing. */
-private class Waiting : ReplacementSpan() {
+private class Waiting(val index: Int) : ReplacementSpan() {
     override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
         fm?.apply { ascent = 0; descent = 0; top = 0; bottom = 0 }
         return 0
@@ -681,7 +681,11 @@ class TranscriptView(context: Context) : ScrollView(context) {
         holdUrl = null
     }
 
+    /** True while the page is in a window. */
+    @Volatile private var onScreen = false
+
     override fun onDetachedFromWindow() {
+        onScreen = false
         cancelHold()
         stopAutoScroll()
         viewTreeObserver.removeOnScrollChangedListener(menuScroll)
@@ -796,6 +800,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 ready()
             } else {
                 pieceSource = null
+                pieceTaken = null
                 fillersLeft = 0
                 tv.setText(sp, TextView.BufferType.SPANNABLE)
                 ready()
@@ -840,28 +845,40 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 // A piece that ends a paragraph keeps its line break, so each filler is its own paragraph.
                 if (sp[e0 - 1] == '\n') filler[filler.size - 1] = '\n'
                 box.append(String(filler))
-                waits[i] = Waiting().also { box.setSpan(it, s0, e0, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+                waits[i] = Waiting(i).also { box.setSpan(it, s0, e0, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
             }
         }
         // Editable, not Spannable: Android's plain Spannable looks a span up by walking every span.
         tv.setText(box, TextView.BufferType.EDITABLE)
         pieceSource = sp
         pieceSpacing = spacing
+        pieceBounds = bounds.toIntArray()
+        herePiece = home
         fillersLeft = waits.count { it != null }
+        shownChars = (0 until n).filter { waits[it] == null }.sumOf { bounds[it + 1] - bounds[it] }
+        val taken = java.util.concurrent.atomic.AtomicIntegerArray(n).also { t -> for (i in 0 until n) if (waits[i] == null) t.set(i, 1) }
+        pieceTaken = taken
         if (waits.all { it == null }) return
-        val order = ArrayList<Int>()
-        var down = home + 3
-        var up = home - 3
-        while (down < n || up >= 0) {
-            repeat(2) { if (down < n) order += down++ }
-            if (up >= 0) order += up--
-        }
         val params = tv.textMetricsParams
+        // Only the pieces near your place go in, a few ahead and a few behind, as you read. Not the whole
+        // book: every change to the text costs time for each look already in it, so a book filled up in the
+        // background made each later piece slower, and the page stuck while it went on for minutes.
         Thread {
             var last: java.util.concurrent.CountDownLatch? = null
-            for (i in order) {
+            var away = 0
+            while (token == textToken) {
+                // The page was closed: stop after a while, so the book is not kept in memory.
+                if (!onScreen) { if (++away > 50) return@Thread; Thread.sleep(200); continue }
+                away = 0
+                val h = herePiece.coerceIn(0, n - 1)
+                var i = -1
+                for (d in 0..AHEAD) {
+                    if (h + d < n && taken.get(h + d) == 0) { i = h + d; break }
+                    if (d in 1..BEHIND && h - d >= 0 && taken.get(h - d) == 0) { i = h - d; break }
+                }
+                if (i < 0) { Thread.sleep(200); continue }
+                if (!taken.compareAndSet(i, 0, 1)) continue
                 val w = waits[i] ?: continue
-                if (token != textToken) return@Thread
                 val piece = realPiece(sp, bounds[i], bounds[i + 1], spacing)
                 runCatching { android.text.PrecomputedText.create(piece, params) }
                 // Only one piece waits at a time, so its words are still remembered when it goes in.
@@ -881,6 +898,29 @@ class TranscriptView(context: Context) : ScrollView(context) {
 
     /** How many pieces of the book are still filler. */
     private var fillersLeft = 0
+
+    /** Where each piece starts, and the end of the last. */
+    private var pieceBounds = IntArray(0)
+
+    /** Pieces taken to go in (1), by the background thread or by a jump. */
+    private var pieceTaken: java.util.concurrent.atomic.AtomicIntegerArray? = null
+
+    /** The piece at the top of the screen. The background thread puts in the pieces around it. */
+    @Volatile private var herePiece = 0
+
+    /** How many letters of the book hold their real text, to guess the page count until all of it does. */
+    private var shownChars = 0
+
+    /** Notes which piece is at the top of the screen. */
+    private fun trackPiece() {
+        val b = pieceBounds
+        if (fillersLeft <= 0 || b.size < 2) return
+        val layout = tv.layout ?: return
+        val c = layout.getLineStart(layout.getLineForVertical((scrollY - tv.paddingTop).coerceAtLeast(0)))
+        var i = java.util.Arrays.binarySearch(b, c)
+        if (i < 0) i = -i - 2
+        herePiece = i.coerceIn(0, b.size - 2)
+    }
 
     /** A piece of [sp] with its own line-height mark. A mark shared by pieces would be laid out again with each. */
     private fun realPiece(sp: Spanned, s0: Int, e0: Int, spacing: () -> Any): SpannableStringBuilder =
@@ -941,9 +981,13 @@ class TranscriptView(context: Context) : ScrollView(context) {
         val flags = watchers.map { box.getSpanFlags(it) }
         watchers.forEach { box.removeSpan(it) }
         try {
-            // The filler's mark is exclusive and covers just the filler, so replace() takes it off by itself.
+            // The filler's mark comes off first. replace() keeps a mark that covers exactly the text it swaps,
+            // so the new text stayed hidden and took no room, and the book seemed to end there.
+            box.removeSpan(w)
+            pieceTaken?.set(w.index, 1)
             box.replace(s0, e0, piece)
             fillersLeft--
+            shownChars += e0 - s0
         } finally {
             watchers.forEachIndexed { i, x -> box.setSpan(x, 0, box.length, flags[i]) }
             // The layout first, so the TextView sees the new lines.
@@ -1029,6 +1073,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
         moveDrawWindow()
+        trackPiece()
         lastScrollAt = SystemClock.uptimeMillis()
         onScrollDelta(t - oldt)
         // The reader dragged the text away from the spoken word: stop following and offer to sync.
@@ -1549,14 +1594,28 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** Pages, where one page is one screen. Zero before the text is laid out. */
     fun pageCount(): Int {
         if (height <= 0 || tv.height <= 0) return 0
+        // Part of a book is still filler: guess from the part that is laid out.
+        val lay = tv.layout
+        if (fillersLeft > 0 && shownChars > 0 && lay != null) {
+            val all = lay.height.toLong() * tv.length() / shownChars + tv.paddingTop + tv.paddingBottom
+            return ((all + height - 1) / height).toInt().coerceAtLeast(1)
+        }
         return ((tv.height + height - 1) / height).coerceAtLeast(1)
     }
 
     /** The page on screen now, from 1. */
-    fun pageNow(): Int = if (height <= 0) 0 else (scrollY / height + 1).coerceAtMost(pageCount().coerceAtLeast(1))
+    fun pageNow(): Int = when {
+        height <= 0 -> 0
+        fillersLeft > 0 -> pageAt(progress())
+        else -> (scrollY / height + 1).coerceAtMost(pageCount().coerceAtLeast(1))
+    }
 
     /** The page at a place from 0 to 1. */
-    fun pageAt(f: Float): Int = if (height <= 0) 0 else ((maxScroll() * f.coerceIn(0f, 1f)).toInt() / height + 1).coerceAtMost(pageCount().coerceAtLeast(1))
+    fun pageAt(f: Float): Int = when {
+        height <= 0 -> 0
+        fillersLeft > 0 -> ((pageCount() - 1) * f.coerceIn(0f, 1f)).toInt() + 1
+        else -> ((maxScroll() * f.coerceIn(0f, 1f)).toInt() / height + 1).coerceAtMost(pageCount().coerceAtLeast(1))
+    }
 
     /** Where [word] sits, from 0 to 1, or -1 before the text is laid out. */
     fun fractionOfWord(word: Int): Float {
@@ -1673,6 +1732,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         viewTreeObserver.addOnScrollChangedListener(menuScroll)
+        onScreen = true
     }
 
 
@@ -1897,6 +1957,10 @@ class TranscriptView(context: Context) : ScrollView(context) {
 
         /** How many letters of a whole book are added at a time. */
         const val PIECE = 8_000
+
+        /** How many pieces after the one on screen hold their real text, and how many before. */
+        const val AHEAD = 4
+        const val BEHIND = 2
         const val ID_COLOR = 100
         const val ID_ERASE = 200
         const val ID_COPY = 201
