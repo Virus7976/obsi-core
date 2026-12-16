@@ -763,6 +763,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
         lastImages = images
         lastImageUrls = imageUrls
         if (docChanged || styleChanged) {
+            // The text is built again from the pictures as they are now.
+            waitingPictures.clear()
             val keepY = scrollY
             val keepWord = if (!docChanged && scrollY > 0) firstVisibleWord() else -1
             // Opening at a saved place: the text stays hidden until it is there, so the start never flashes by.
@@ -1025,6 +1027,12 @@ class TranscriptView(context: Context) : ScrollView(context) {
             }
             tv.requestLayout()
             tv.invalidate()
+            // Pictures turned on or off while this piece was filler: the piece still has them as they were.
+            if (waitingPictures.isNotEmpty()) {
+                val inside = waitingPictures.subSet(s0, true, s0 + piece.length, false).toList()
+                val density = resources.displayMetrics.density
+                inside.forEach { waitingPictures.remove(it); setPicture(box, it, density, 0L) }
+            }
             // A highlight's picture in this piece is a real picture now: mark it.
             if (ownRuns?.any { it.pictures.isNotEmpty() } == true) drawRuns()
         }
@@ -1068,16 +1076,73 @@ class TranscriptView(context: Context) : ScrollView(context) {
     private fun updatePictures(images: Map<Int, android.graphics.Bitmap?>, urls: Map<Int, String>): Boolean {
         val t = tv.text as? Spannable ?: return false
         val old = lastImages
-        val density = resources.displayMetrics.density
+        val changed = ArrayList<Int>()
         for (i in (old.keys + images.keys)) {
             if (old.containsKey(i) == images.containsKey(i) && old[i] === images[i]) continue
             if (i < 0 || i >= t.length) return false
-            t.getSpans(i, i + 1, ImageBlock::class.java).forEach { t.removeSpan(it) }
-            t.getSpans(i, i + 1, HiddenSpan::class.java).forEach { t.removeSpan(it) }
-            if (images.containsKey(i)) t.setSpan(ImageBlock(images[i], lastImageWidth, density, urls[i]), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            else t.setSpan(HiddenSpan(), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            changed += i
         }
+        lastImages = images
+        lastImageUrls = urls
+        // Each picture put in or taken out costs time for every look in the text, so a book with hundreds
+        // of pictures froze the screen when they were turned on or off. Now only the ones near your place
+        // change at once. The others change when you come near them.
+        waitingPictures.addAll(changed)
+        putNearPictures(above = true)
         return true
+    }
+
+    /** Picture changes not in the text yet, by their place. Far from your place, they wait until you come near. */
+    private val waitingPictures = java.util.TreeSet<Int>()
+
+    /** Until when a picture is still fading in. */
+    private var fadeUntil = 0L
+    private val fadeTick = object : Runnable {
+        override fun run() { tv.invalidate(); if (SystemClock.uptimeMillis() < fadeUntil) postOnAnimation(this) }
+    }
+
+    /** After a scroll stops, the waiting pictures just above the screen go in too. */
+    private val stillPictures = object : Runnable {
+        override fun run() {
+            if (SystemClock.uptimeMillis() - lastScrollAt < 200) postDelayed(this, 150) else putNearPictures(above = true)
+        }
+    }
+
+    /**
+     * Puts in the waiting picture changes on the screen and a few screens below it. With [above], also the
+     * ones just above the screen, and the top line stays where it is. A picture still in a filler piece waits
+     * for its piece.
+     */
+    private fun putNearPictures(above: Boolean) {
+        if (waitingPictures.isEmpty()) return
+        val t = tv.text as? Spannable ?: return
+        val l = tv.layout ?: return
+        val top = (scrollY - tv.paddingTop).coerceAtLeast(0)
+        val first = l.getLineStart(l.getLineForVertical(top))
+        val from = if (above) l.getLineStart(l.getLineForVertical((top - 2 * height).coerceAtLeast(0))) else first
+        val to = l.getLineEnd(l.getLineForVertical(top + 3 * height))
+        val near = waitingPictures.subSet(from, true, to, true).filter { t.getSpans(it, it + 1, Waiting::class.java).isEmpty() }
+        if (near.isEmpty()) return
+        val keep = if (near.first() < first) doc?.let { d -> firstVisibleWord().takeIf { scrollY > 0 && it in d.words.indices }?.let { w -> lineTopOf(d, w)?.let { y -> w to y - scrollY } } } else null
+        val density = resources.displayMetrics.density
+        val now = SystemClock.uptimeMillis()
+        for (i in near) { waitingPictures.remove(i); setPicture(t, i, density, now) }
+        keep?.let { (w, gap) -> doc?.let { d -> lineTopOf(d, w)?.let { y -> scrollTo(0, (y - gap).coerceAtLeast(0)) } } }
+        fadeUntil = now + PICTURE_FADE_MS + 40
+        removeCallbacks(fadeTick)
+        postOnAnimation(fadeTick)
+        if (ownRuns?.any { it.pictures.isNotEmpty() } == true) drawRuns()
+    }
+
+    /** Shows or hides the picture at [i] the way [lastImages] says. A picture shown fades in from [fadeFrom]. */
+    private fun setPicture(t: Spannable, i: Int, density: Float, fadeFrom: Long) {
+        if (i >= t.length) return
+        t.getSpans(i, i + 1, ImageBlock::class.java).forEach { t.removeSpan(it) }
+        t.getSpans(i, i + 1, HiddenSpan::class.java).forEach { t.removeSpan(it) }
+        if (lastImages.containsKey(i)) {
+            val block = ImageBlock(lastImages[i], lastImageWidth, density, lastImageUrls[i]).also { it.fadeFrom = fadeFrom }
+            t.setSpan(block, i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        } else t.setSpan(HiddenSpan(), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 
     /** Moves the part of a long text that is drawn, so it always covers the screen with room to spare. */
@@ -1105,6 +1170,11 @@ class TranscriptView(context: Context) : ScrollView(context) {
         moveDrawWindow()
         trackPiece()
         lastScrollAt = SystemClock.uptimeMillis()
+        if (waitingPictures.isNotEmpty()) {
+            putNearPictures(above = false)
+            removeCallbacks(stillPictures)
+            postDelayed(stillPictures, 250)
+        }
         onScrollDelta(t - oldt)
         // The reader dragged the text away from the spoken word: stop following and offer to sync.
         val now = SystemClock.uptimeMillis()
@@ -2395,6 +2465,9 @@ private class TableRowSpan(private val grid: TableGrid, private val row: Int) : 
 }
 
 /** A picture in the text, as wide as the page allows. A grey box holds its place while it loads. */
+/** How long a picture takes to fade in when it is turned on or arrives. */
+private const val PICTURE_FADE_MS = 220L
+
 private class ImageBlock(
     private val bmp: android.graphics.Bitmap?,
     private val maxW: Int,
@@ -2404,6 +2477,9 @@ private class ImageBlock(
 ) : ReplacementSpan() {
     /** True once the picture has its pixels, so a hold on it opens the picture menu. */
     val loaded: Boolean get() = bmp != null
+
+    /** When it started to fade in. 0: no fade, it was there from the start. */
+    var fadeFrom = 0L
 
     private val w: Int get() = maxW.coerceAtLeast((120 * density).toInt())
     private val drawW: Int get() = if (bmp == null || bmp.width == 0) w else minOf(w, bmp.width * 3)
@@ -2442,7 +2518,8 @@ private class ImageBlock(
         canvas.save()
         val clip = android.graphics.Path().apply { addRoundRect(rect, r, r, android.graphics.Path.Direction.CW) }
         canvas.clipPath(clip)
-        canvas.drawBitmap(bmp, null, rect, Paint(Paint.FILTER_BITMAP_FLAG))
+        val shown = if (fadeFrom == 0L) 1f else ((SystemClock.uptimeMillis() - fadeFrom) / PICTURE_FADE_MS.toFloat()).coerceIn(0f, 1f)
+        canvas.drawBitmap(bmp, null, rect, Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (shown * 255).toInt() })
         canvas.restore()
     }
 }
