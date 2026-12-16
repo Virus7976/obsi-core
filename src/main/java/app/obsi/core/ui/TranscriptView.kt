@@ -832,17 +832,27 @@ class TranscriptView(context: Context) : ScrollView(context) {
      * about the new text one time.
      */
     private fun appendOnce(box: android.text.Editable, piece: CharSequence) {
-        val watcher = box.getSpans(0, box.length, android.text.SpanWatcher::class.java)
-            .singleOrNull { it.javaClass.name.startsWith("android.text.DynamicLayout") } as? android.text.TextWatcher
-        if (watcher == null) { box.append(piece); return }
-        val flags = box.getSpanFlags(watcher)
+        // The TextView's own watcher is taken off too. When a screen reader or any other accessibility
+        // service is on (many Samsung phones), it copies the WHOLE text before each change, to tell the
+        // service what changed: 10 MB a piece for a Bible, and the app ran out of memory.
+        val watchers = box.getSpans(0, box.length, android.text.TextWatcher::class.java).filter {
+            val n = it.javaClass.name
+            n.startsWith("android.text.DynamicLayout") || n.startsWith("android.widget.TextView\$ChangeWatcher")
+        }
+        if (watchers.isEmpty()) { box.append(piece); return }
+        val flags = watchers.map { box.getSpanFlags(it) }
         val at = box.length
-        box.removeSpan(watcher)
+        watchers.forEach { box.removeSpan(it) }
         try {
             box.append(piece)
         } finally {
-            box.setSpan(watcher, 0, box.length, flags)
-            watcher.onTextChanged(box, at, 0, box.length - at)
+            val added = box.length - at
+            watchers.forEachIndexed { i, w -> box.setSpan(w, 0, box.length, flags[i]) }
+            // The layout first, so the TextView sees the new lines.
+            watchers.sortedBy { if (it.javaClass.name.startsWith("android.text.DynamicLayout")) 0 else 1 }.forEach {
+                it.onTextChanged(box, at, 0, added)
+                if (!it.javaClass.name.startsWith("android.text.DynamicLayout")) it.afterTextChanged(box)
+            }
             tv.requestLayout()
             tv.invalidate()
         }
