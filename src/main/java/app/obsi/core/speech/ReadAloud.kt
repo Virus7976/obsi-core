@@ -135,6 +135,48 @@ class ReadAloud private constructor(private val app: Context) {
     @Volatile private var lines: List<Line> = emptyList()
     /** Where each line starts, in letters from the top of what is read. The last entry is the total. */
     @Volatile private var lineStarts: IntArray = IntArray(1)
+
+    /**
+     * The player holds only a window of sentences, not the whole document: one item per sentence for a whole
+     * Bible ran the phone out of memory. [base] is the sentence of the player's first item. The window moves
+     * on as reading goes on, and a jump outside it loads a new one.
+     */
+    private var base = 0
+    private var itemMeta: MediaMetadata = MediaMetadata.EMPTY
+    private var itemDoc = 0
+
+    /** The sentence playing now, or -1. */
+    private val cur: Int get() = if (player.mediaItemCount == 0) -1 else base + player.currentMediaItemIndex
+
+    private fun item(i: Int) = MediaItem.Builder().setUri(Uri.parse("listen://line/$itemDoc/$i")).setMediaId("$i").setMediaMetadata(itemMeta).build()
+
+    /** Gives the player the sentences around [line], and starts at it. */
+    private fun loadWindow(line: Int, posMs: Long = 0L) {
+        base = (line - WINDOW_BEHIND).coerceAtLeast(0)
+        val end = (base + WINDOW).coerceAtMost(lines.size)
+        player.setMediaItems((base until end).map(::item), line - base, posMs)
+    }
+
+    /** Goes to sentence [line]: inside the window by a seek, outside it with a new window. */
+    private fun seekLine(line: Int, posMs: Long = 0L) {
+        if (line < 0 || line >= lines.size) return
+        if (line >= base && line < base + player.mediaItemCount) player.seekTo(line - base, posMs)
+        else { loadWindow(line, posMs); if (player.playbackState == Player.STATE_IDLE) player.prepare() }
+    }
+
+    /** Keeps sentences ready ahead of the voice, and lets go of the ones well behind it. */
+    private fun slideWindow() {
+        val n = player.mediaItemCount
+        if (n == 0) return
+        val at = player.currentMediaItemIndex
+        if (n - at < WINDOW_AHEAD_MIN && base + n < lines.size)
+            player.addMediaItems((base + n until (base + n + WINDOW_STEP).coerceAtMost(lines.size)).map(::item))
+        if (at > WINDOW_BEHIND * 2) {
+            val k = at - WINDOW_BEHIND
+            player.removeMediaItems(0, k)
+            base += k
+        }
+    }
     @Volatile private var lineVoice: SpeakerVoice? = null
     private val words = ConcurrentHashMap<Int, List<WordTime>>()
 
@@ -185,6 +227,8 @@ class ReadAloud private constructor(private val app: Context) {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 // The online voice is back: switch to it between two sentences, not in the middle of one.
                 if (backReady) { backReady = false; switchBack(); return }
+                // After this callback, not inside it: the list changes while the player tells about the last change.
+                main.launch(Dispatchers.Main) { slideWindow() }
                 tick(); makeAhead()
             }
 
@@ -242,7 +286,7 @@ class ReadAloud private constructor(private val app: Context) {
             delay(wait)
             _ui.update { it.copy(retryAt = 0L) }
             // The test is real work: the next sentence is made in the online voice, so it is ready to play.
-            val line = lines.getOrNull(player.currentMediaItemIndex + 1) ?: lines.getOrNull(player.currentMediaItemIndex)
+            val line = cur.let { c -> lines.getOrNull(c + 1) ?: lines.getOrNull(c) }
             val ok = line != null && withContext(Dispatchers.IO) {
                 // Connections kept from before the drop are dead: start fresh ones.
                 runCatching { EdgeVoices.dropConnections(); MicrosoftVoices.dropConnections(); dropCloudConnections() }
@@ -260,7 +304,7 @@ class ReadAloud private constructor(private val app: Context) {
     private fun switchBack() {
         val w = wanted ?: return
         val d = doc ?: return
-        val i = player.currentMediaItemIndex.coerceAtLeast(0)
+        val i = cur.coerceAtLeast(0)
         val l = lines.getOrNull(i)
         val play = player.playWhenReady
         clearWait()
@@ -447,11 +491,10 @@ class ReadAloud private constructor(private val app: Context) {
             .setArtist(listOf(d.source, voice.name).filter { it.isNotBlank() }.joinToString(" · "))
             .setArtworkData(cover(d), MediaMetadata.PICTURE_TYPE_FRONT_COVER)
             .build()
-        val items = pieces.indices.map { i ->
-            MediaItem.Builder().setUri(Uri.parse("listen://line/${d.id.hashCode()}/$i")).setMediaId("$i").setMediaMetadata(meta).build()
-        }
+        itemMeta = meta
+        itemDoc = d.id.hashCode()
         val first = at
-        player.setMediaItems(items, first, 0L)
+        loadWindow(first)
         player.setPlaybackSpeed(prefs.speed)
         _ui.value = _ui.value.copy(
             active = true, docId = d.id, title = d.title, source = d.source, para = pieces[first].para, word = null,
@@ -510,7 +553,7 @@ class ReadAloud private constructor(private val app: Context) {
     /** How far into the whole article the voice is, in ms at normal speed. */
     fun wholePositionMs(): Long {
         val s = lineStarts
-        val i = player.currentMediaItemIndex
+        val i = cur
         if (i < 0 || i + 1 >= s.size) return 0
         val guess = letterMs(s[i + 1] - s[i])
         val dur = player.duration
@@ -527,7 +570,9 @@ class ReadAloud private constructor(private val app: Context) {
     }
 
     private fun minutesLeft(line: Int): Int {
-        val chars = lines.drop(line).sumOf { it.text.length }
+        // From the running sums: adding up every sentence left in a whole Bible on each new sentence was slow.
+        val s = lineStarts
+        val chars = s.last() - s[line.coerceIn(0, s.size - 1)]
         // About 15 letters a second at normal speed.
         return Math.ceil(chars / (15.0 * 60 * prefs.speed)).toInt()
     }
@@ -541,7 +586,7 @@ class ReadAloud private constructor(private val app: Context) {
         if (!_ui.value.active) return
         when {
             player.isPlaying -> player.pause()
-            player.playbackState == Player.STATE_ENDED -> { player.seekTo(0, 0); player.play() }
+            player.playbackState == Player.STATE_ENDED -> { seekLine(0); player.play() }
             player.playbackState == Player.STATE_IDLE -> { player.prepare(); player.play() }
             else -> player.play()
         }
@@ -557,6 +602,7 @@ class ReadAloud private constructor(private val app: Context) {
         clearWait()
         player.stop()
         player.clearMediaItems()
+        base = 0
         doc = null
         lines = emptyList()
         lineStarts = IntArray(1)
@@ -567,28 +613,28 @@ class ReadAloud private constructor(private val app: Context) {
     /** Next sentence. On the last one, the next document in the app's queue. */
     fun next() {
         if (!_ui.value.active) return
-        val i = player.currentMediaItemIndex
-        if (i + 1 < player.mediaItemCount) player.seekTo(i + 1, 0)
+        val i = cur
+        if (i + 1 < lines.size) seekLine(i + 1)
         else doc?.let { advance(it, skipped = true) }
     }
 
     /** Back a sentence. Late in a sentence, back to its start first, like a music player. */
     fun previous() {
         if (!_ui.value.active) return
-        val i = player.currentMediaItemIndex
-        if (player.currentPosition > 2500 || i == 0) player.seekTo(i, 0) else player.seekTo(i - 1, 0)
+        val i = cur
+        if (player.currentPosition > 2500 || i <= 0) seekLine(i.coerceAtLeast(0)) else seekLine(i - 1)
     }
 
     fun seekToPara(p: Int) {
         val i = lines.indexOfFirst { it.para >= p }
-        if (i >= 0) player.seekTo(i, 0)
+        if (i >= 0) seekLine(i)
         tick()
     }
 
     /** Jump to sentence [i] (the progress slider). */
     fun seekToLine(i: Int) {
-        if (!_ui.value.active || player.mediaItemCount == 0) return
-        player.seekTo(i.coerceIn(0, player.mediaItemCount - 1), 0)
+        if (!_ui.value.active || lines.isEmpty()) return
+        seekLine(i.coerceIn(0, lines.size - 1))
         tick()
     }
 
@@ -709,7 +755,7 @@ class ReadAloud private constructor(private val app: Context) {
             val fallback = _voices.value.firstOrNull { it.kind == VoiceKind.PHONE && it.language == v.language }
                 ?: _voices.value.firstOrNull { it.kind == VoiceKind.PHONE }
             if (fallback != null) {
-                val at = paraAt(player.currentMediaItemIndex)
+                val at = paraAt(cur)
                 start(d, at, fallback, play = true)
                 // No error box: the status shows which voice it waits for, and when it tries again.
                 waitFor(v)
@@ -735,12 +781,12 @@ class ReadAloud private constructor(private val app: Context) {
     private fun tick() {
         val u = _ui.value
         if (!u.active) return
-        val i = player.currentMediaItemIndex
+        val i = cur
         val line = lines.getOrNull(i) ?: return
         val t = player.currentPosition / 1000.0
         var ws = words[i]
         if (ws.isNullOrEmpty()) {
-            val dur = player.duration.takeIf { it > 0 && player.currentMediaItemIndex == i }?.div(1000.0)
+            val dur = player.duration.takeIf { it > 0 && cur == i }?.div(1000.0)
             if (dur != null) ws = SpeechTimings.estimateWords(line.text, dur).also { words[i] = it }
         }
         val w = ws?.let { SpeechTimings.wordAt(it, t) }
@@ -770,8 +816,8 @@ class ReadAloud private constructor(private val app: Context) {
     private fun makeAhead() {
         val v = lineVoice ?: return
         if (v.kind == VoiceKind.PHONE) return
-        val from = player.currentMediaItemIndex + 1
-        val todo = lines.drop(from).take(AHEAD)
+        val from = cur + 1
+        val todo = lines.subList(from.coerceIn(0, lines.size), (from + AHEAD).coerceIn(0, lines.size)).toList()
         ahead?.cancel()
         ahead = io.launch {
             for (line in todo) {
@@ -1180,6 +1226,11 @@ class ListenPrefs(context: Context) {
 
 /** Sentences made ahead of the one playing. */
 private const val AHEAD = 6
+/** Sentences the player holds at once, how many it keeps behind the voice, and when and how far the window moves. */
+private const val WINDOW = 300
+private const val WINDOW_BEHIND = 50
+private const val WINDOW_AHEAD_MIN = 60
+private const val WINDOW_STEP = 200
 
 /** How long to wait before trying the online voice again: soon at first, then less often. */
 private val RETRY_STEPS = longArrayOf(15_000, 30_000, 60_000, 120_000, 300_000)
