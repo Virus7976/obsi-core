@@ -765,6 +765,9 @@ class TranscriptView(context: Context) : ScrollView(context) {
         if (docChanged || styleChanged) {
             // The text is built again from the pictures as they are now.
             waitingPictures.clear()
+            picturesTotal = 0
+            removeCallbacks(pictureStep)
+            onPicturesLeft?.invoke(0, 0)
             val keepY = scrollY
             val keepWord = if (!docChanged && scrollY > 0) firstVisibleWord() else -1
             // Opening at a saved place: the text stays hidden until it is there, so the start never flashes by.
@@ -1085,12 +1088,19 @@ class TranscriptView(context: Context) : ScrollView(context) {
         lastImages = images
         lastImageUrls = urls
         // Each picture put in or taken out costs time for every look in the text, so a book with hundreds
-        // of pictures froze the screen when they were turned on or off. Now only the ones near your place
-        // change at once. The others change when you come near them.
+        // of pictures froze the screen when they were turned on or off, and putting them in while the page
+        // moved made scrolling jerky. Now they go in a few at a time, nearest first, only while the page is still.
+        if (waitingPictures.isEmpty()) picturesTotal = 0
         waitingPictures.addAll(changed)
-        putNearPictures(above = true)
+        picturesTotal += changed.size
+        removeCallbacks(pictureStep)
+        pictureStep.run()
         return true
     }
+
+    /** Pictures still to go in, and how many there were: for a progress bar. Called with 0, 0 when all are in. */
+    var onPicturesLeft: ((left: Int, total: Int) -> Unit)? = null
+    private var picturesTotal = 0
 
     /** Picture changes not in the text yet, by their place. Far from your place, they wait until you come near. */
     private val waitingPictures = java.util.TreeSet<Int>()
@@ -1101,37 +1111,66 @@ class TranscriptView(context: Context) : ScrollView(context) {
         override fun run() { tv.invalidate(); if (SystemClock.uptimeMillis() < fadeUntil) postOnAnimation(this) }
     }
 
-    /** After a scroll stops, the waiting pictures just above the screen go in too. */
-    private val stillPictures = object : Runnable {
+    /**
+     * Puts in a few waiting picture changes, nearest your place first, then comes back on the next frame.
+     * While the page moves or a finger is on it, it waits, so scrolling stays smooth. A picture above the
+     * screen keeps the top line where it is. A picture still in a filler piece goes in with its piece.
+     */
+    private val pictureStep = object : Runnable {
         override fun run() {
-            if (SystemClock.uptimeMillis() - lastScrollAt < 200) postDelayed(this, 150) else putNearPictures(above = true)
+            if (waitingPictures.isEmpty()) { reportPictures(); return }
+            val now = SystemClock.uptimeMillis()
+            if (fingerDown || now - maxOf(lastScrollAt, lastTouch) < 300) { postDelayed(this, 200); return }
+            val t = tv.text as? Spannable
+            val l = tv.layout
+            if (t == null || l == null) { postDelayed(this, 200); return }
+            val top = (scrollY - tv.paddingTop).coerceAtLeast(0)
+            val first = l.getLineStart(l.getLineForVertical(top))
+            val density = resources.displayMetrics.density
+            val keep = doc?.let { d -> firstVisibleWord().takeIf { scrollY > 0 && it in d.words.indices }?.let { w -> lineTopOf(d, w)?.let { y -> w to y - scrollY } } }
+            var any = false
+            // Below the top of the screen first, then above it, each side nearest first.
+            val order = waitingPictures.tailSet(first, true).iterator().asSequence() + waitingPictures.headSet(first, false).descendingIterator().asSequence()
+            val picked = ArrayList<Int>()
+            var skipped = 0
+            for (i in order) {
+                if (t.getSpans(i, i + 1, Waiting::class.java).isNotEmpty()) { skipped++; continue }
+                picked += i
+                if (picked.size >= 3) break
+            }
+            for (i in picked) {
+                waitingPictures.remove(i)
+                setPicture(t, i, density, now)
+                any = true
+                if (SystemClock.uptimeMillis() - now > 10) break
+            }
+            if (any) {
+                keep?.let { (w, gap) -> doc?.let { d -> lineTopOf(d, w)?.let { y -> if (y - gap != scrollY) scrollTo(0, (y - gap).coerceAtLeast(0)) } } }
+                fadeUntil = now + PICTURE_FADE_MS + 40
+                removeCallbacks(fadeTick)
+                postOnAnimation(fadeTick)
+            }
+            // Only pictures in filler pieces are left: they go in with their piece.
+            val readyLeft = waitingPictures.size - (if (picked.isEmpty()) skipped else 0)
+            if (!any || readyLeft <= 0) {
+                if (ownRuns?.any { it.pictures.isNotEmpty() } == true) drawRuns()
+                if (picked.isEmpty()) { picturesTotal = 0; onPicturesLeft?.invoke(0, 0); return }
+            }
+            reportPictures()
+            postOnAnimation(this)
         }
     }
 
-    /**
-     * Puts in the waiting picture changes on the screen and a few screens below it. With [above], also the
-     * ones just above the screen, and the top line stays where it is. A picture still in a filler piece waits
-     * for its piece.
-     */
-    private fun putNearPictures(above: Boolean) {
-        if (waitingPictures.isEmpty()) return
-        val t = tv.text as? Spannable ?: return
-        val l = tv.layout ?: return
-        val top = (scrollY - tv.paddingTop).coerceAtLeast(0)
-        val first = l.getLineStart(l.getLineForVertical(top))
-        val from = if (above) l.getLineStart(l.getLineForVertical((top - 2 * height).coerceAtLeast(0))) else first
-        val to = l.getLineEnd(l.getLineForVertical(top + 3 * height))
-        val near = waitingPictures.subSet(from, true, to, true).filter { t.getSpans(it, it + 1, Waiting::class.java).isEmpty() }
-        if (near.isEmpty()) return
-        val keep = if (near.first() < first) doc?.let { d -> firstVisibleWord().takeIf { scrollY > 0 && it in d.words.indices }?.let { w -> lineTopOf(d, w)?.let { y -> w to y - scrollY } } } else null
-        val density = resources.displayMetrics.density
+    /** When the count was last told, so the progress bar is told a few times a second, not every frame. */
+    private var picturesToldAt = 0L
+
+    private fun reportPictures() {
+        val left = waitingPictures.size
         val now = SystemClock.uptimeMillis()
-        for (i in near) { waitingPictures.remove(i); setPicture(t, i, density, now) }
-        keep?.let { (w, gap) -> doc?.let { d -> lineTopOf(d, w)?.let { y -> scrollTo(0, (y - gap).coerceAtLeast(0)) } } }
-        fadeUntil = now + PICTURE_FADE_MS + 40
-        removeCallbacks(fadeTick)
-        postOnAnimation(fadeTick)
-        if (ownRuns?.any { it.pictures.isNotEmpty() } == true) drawRuns()
+        if (left == 0) { picturesTotal = 0; if (ownRuns?.any { it.pictures.isNotEmpty() } == true) drawRuns() }
+        else if (now - picturesToldAt < 150) return
+        picturesToldAt = now
+        onPicturesLeft?.invoke(left, maxOf(picturesTotal, left))
     }
 
     /** Shows or hides the picture at [i] the way [lastImages] says. A picture shown fades in from [fadeFrom]. */
@@ -1170,11 +1209,6 @@ class TranscriptView(context: Context) : ScrollView(context) {
         moveDrawWindow()
         trackPiece()
         lastScrollAt = SystemClock.uptimeMillis()
-        if (waitingPictures.isNotEmpty()) {
-            putNearPictures(above = false)
-            removeCallbacks(stillPictures)
-            postDelayed(stillPictures, 250)
-        }
         onScrollDelta(t - oldt)
         // The reader dragged the text away from the spoken word: stop following and offer to sync.
         val now = SystemClock.uptimeMillis()
