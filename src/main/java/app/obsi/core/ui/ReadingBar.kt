@@ -16,7 +16,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -155,6 +164,39 @@ fun ReadingBar(
 }
 
 /**
+ * The headings that match [query], best first. Each heading is searched with the name of the part it is in,
+ * so "john 4" finds "Chapter 4" in John. A number must match a whole number: "4" does not find "14".
+ */
+internal fun contentsSearch(heads: List<Heading>, partOf: IntArray, top: Int, query: String): List<Int> {
+    val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (words.isEmpty()) return emptyList()
+    val out = ArrayList<Pair<Int, Double>>()
+    for (i in heads.indices) {
+        val own = heads[i].text
+        val part = partOf.getOrElse(i) { -1 }.takeIf { it >= 0 && it != i }?.let { heads[it].text }.orEmpty()
+        val all = "$part $own"
+        val numbers = Regex("\\d+").findAll(all).map { it.value }.toSet()
+        var score = 0.0
+        var ok = true
+        for (w in words) {
+            if (w.all { it.isDigit() }) {
+                if (w !in numbers) { ok = false; break }
+                score += if (Regex("(?<!\\d)$w(?!\\d)").containsMatchIn(own)) 120.0 else 60.0
+                continue
+            }
+            val f = app.obsi.core.data.Omni.fuzzy(own, w)?.let { it.score + 20 } ?: app.obsi.core.data.Omni.fuzzy(all, w)?.score
+            if (f == null) { ok = false; break }
+            score += f
+        }
+        if (ok) out += i to score + (if (heads[i].level <= top) 5.0 else 0.0)
+    }
+    return out.sortedByDescending { it.second }.take(100).map { it.first }
+}
+
+/** Over this many headings, a book made of parts shows only its parts until one is opened. */
+private const val FOLD_OVER = 60
+
+/**
  * The headings in a pull-up sheet. The one on the screen ([here]) is marked, and a tap jumps to a heading.
  * [place] is the heading your reading place is in, marked "Your place". [summary] is one line under the title,
  * like "42% read · 12 highlights", and [onGoPlace] puts a "Go to your place" button there.
@@ -164,26 +206,60 @@ fun ReadingBar(
 fun ContentsSheet(
     heads: List<Heading>, here: Int, onDismiss: () -> Unit,
     place: Int = -1, summary: String = "", highlights: List<Int> = emptyList(), onGoPlace: (() -> Unit)? = null,
+    onFindText: ((String) -> Unit)? = null,
     onJump: (Heading) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
-        val list = rememberLazyListState(initialFirstVisibleItemIndex = (here - 2).coerceAtLeast(0))
         Text("Contents", Modifier.padding(start = 24.dp, bottom = if (summary.isBlank()) 8.dp else 2.dp), style = MaterialTheme.typography.titleLarge)
         if (summary.isNotBlank()) Text(summary, Modifier.padding(start = 24.dp, end = 24.dp), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
         if (onGoPlace != null) TextButton(onClick = onGoPlace, modifier = Modifier.padding(start = 12.dp)) { Text("Go to your place") }
         else if (summary.isNotBlank()) Spacer(Modifier.height(8.dp))
         // The smallest level in this text sits at the left edge, whatever number it has.
         val top = heads.minOfOrNull { it.level } ?: 1
-        LazyColumn(state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
-            itemsIndexed(heads) { i, h ->
-                val on = i == here
+        // A long book made of parts, like a Bible, folds: only the parts show, and a tap on one opens its
+        // chapters. The part you are in starts open.
+        val fold = heads.size > FOLD_OVER && heads.any { it.level > top }
+        val partOf = remember(heads) { IntArray(heads.size).also { a -> var p = -1; heads.forEachIndexed { i, h -> if (h.level <= top) p = i; a[i] = p } } }
+        val next = remember(heads) { heads.filter { it.level > top }.minOfOrNull { it.level } ?: top }
+        var open by rememberSaveable(heads) { mutableIntStateOf(if (here >= 0) partOf.getOrElse(here) { -1 } else -1) }
+        val shown = remember(heads, fold, open) {
+            if (!fold) heads.indices.toList()
+            else heads.indices.filter { i -> heads[i].level <= top || (partOf[i] == open && heads[i].level == next) }
+        }
+        var query by rememberSaveable { mutableStateOf("") }
+        val found = remember(heads, query) { contentsSearch(heads, partOf, top, query) }
+        if (heads.size > 12 || onFindText != null) SearchField(query, { query = it }, "Find a chapter, like John 4")
+        val startAt = remember(heads) { shown.indexOfFirst { it >= here }.coerceAtLeast(0) }
+        val list = rememberLazyListState(initialFirstVisibleItemIndex = (startAt - 2).coerceAtLeast(0))
+        if (query.isNotBlank()) LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+            items(found, key = { it }) { i ->
+                val h = heads[i]
+                val part = partOf.getOrElse(i) { -1 }.takeIf { it >= 0 && it != i }?.let { heads[it].text }
+                Column(
+                    Modifier.animateItem().fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(16.dp))
+                        .clickable { onJump(h) }.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Text(h.text, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+                    if (part != null) Text(part, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                }
+            }
+            if (onFindText != null) item(key = "find") {
+                TextButton(onClick = { onFindText(query.trim()) }, modifier = Modifier.padding(start = 12.dp)) {
+                    Text("Find \u201C${query.trim()}\u201D in the text")
+                }
+            }
+        } else LazyColumn(state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
+            items(shown, key = { it }) { i ->
+                val h = heads[i]
+                val on = i == here || (fold && h.level <= top && i == partOf.getOrElse(here) { -1 } && open != i)
                 val big = h.level <= top
+                val opens = fold && big && i + 1 < heads.size && heads[i + 1].level > top
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(16.dp))
+                    Modifier.animateItem().fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(16.dp))
                         .background(if (on) scheme.secondaryContainer else Color.Transparent)
-                        .clickable { onJump(h) }
+                        .clickable { if (opens) open = if (open == i) -1 else i else onJump(h) }
                         .heightIn(min = 48.dp)
                         .padding(start = (12 + (h.level - top).coerceIn(0, 3) * 20).dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -198,7 +274,13 @@ fun ContentsSheet(
                         if (n > 0) Text(if (n == 1) "1 highlight" else "$n highlights", style = MaterialTheme.typography.bodySmall,
                             color = if (on) scheme.onSecondaryContainer else scheme.onSurfaceVariant)
                     }
-                    val tag = when { i == place -> "Your place"; on -> "Here"; else -> null }
+                    if (opens) Icon(
+                        if (open == i) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (open == i) "Close" else "Open",
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                    val tag = when { opens -> null; i == place -> "Your place"; on -> "Here"; else -> null }
                     if (tag != null) Text(tag, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium,
                         color = if (i == place) scheme.primary else scheme.onSecondaryContainer)
                 }

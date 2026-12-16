@@ -21,7 +21,20 @@ import org.jsoup.nodes.TextNode
  * is that number too, so code made for times works without change.)
  */
 object ArticleDoc {
-    class Built(val doc: TranscriptDoc, val styles: List<Styled>, val images: List<Pair<Int, String>>)
+    class Built(
+        val doc: TranscriptDoc,
+        val styles: List<Styled>,
+        val images: List<Pair<Int, String>>,
+        /** Places a link inside the page can go to: an element's id, and where it starts in the text. */
+        val anchors: Map<String, Int> = emptyMap(),
+    ) {
+        /** The first word at or after where [id] starts, or -1. */
+        fun anchorWord(id: String): Int {
+            val at = anchors[id] ?: return -1
+            val w = doc.words.indexOfFirst { it.charEnd > at }
+            return w
+        }
+    }
 
     /** The last few pages built, so opening an article again, or listening to it, skips the build. */
     private val recent = object : LinkedHashMap<String, Built>(4, 0.75f, true) {
@@ -63,6 +76,7 @@ object ArticleDoc {
         val styles = ArrayList<Styled>()
         val images = ArrayList<Pair<Int, String>>()
         val skip = ArrayList<IntRange>()
+        val anchors = HashMap<String, Int>()
 
         var paraStart = -1
         var paraFirst = -1
@@ -81,6 +95,11 @@ object ArticleDoc {
                 paraStart = sb.length
                 paraFirst = words.size
             }
+        }
+
+        fun mark(e: Element) {
+            val id = e.id()
+            if (id.isNotEmpty()) anchors.putIfAbsent(id, sb.length)
         }
 
         fun addText(raw: String) {
@@ -114,6 +133,7 @@ object ArticleDoc {
             when (n) {
                 is TextNode -> addText(n.wholeText)
                 is Element -> {
+                    mark(n)
                     val tag = n.tagName()
                     if (tag == "br") { if (paraStart >= 0) sb.append('\n'); return }
                     if (tag == "img") return
@@ -151,9 +171,17 @@ object ArticleDoc {
                     continue
                 }
                 if (n !is Element) continue
+                mark(n)
                 when (val tag = n.tagName()) {
                     "h1", "h2", "h3", "h4", "h5", "h6" -> {
                         endBlock()
+                        // A note's title ("Footnote from Genesis 1:6, Back") is text, not a part of the book.
+                        if (isNote(n)) {
+                            startBlock()
+                            n.childNodes().forEach { inline(it) }
+                            endBlock()
+                            continue
+                        }
                         val s0 = sb.length
                         n.childNodes().forEach { inline(it) }
                         if (sb.length > s0) {
@@ -330,7 +358,30 @@ object ArticleDoc {
             stamps = emptyList(),
             skip = skip.map(::fit).filter { !it.isEmpty() },
         )
-        return Built(doc, styles.map { it.copy(range = fit(it.range)) }.filter { !it.range.isEmpty() }, images.filter { it.first < text.length })
+        return Built(doc, styles.map { it.copy(range = fit(it.range)) }.filter { !it.range.isEmpty() }, images.filter { it.first < text.length }, anchors)
+    }
+
+    private val noteKind = Regex("""(foot|end|rear)notes?|doc-(foot|end)notes?|\bnotes?\b""", RegexOption.IGNORE_CASE)
+    private val notesTitle = Regex("""(foot|end)?notes""", RegexOption.IGNORE_CASE)
+    private val backEnd = Regex("""\(\s*back\s*\)$""", RegexOption.IGNORE_CASE)
+    private val backWord = Regex("""[(\[]?\s*(back|return|go back|↩|↑|⤴)\s*[)\]]?""", RegexOption.IGNORE_CASE)
+
+    /**
+     * True for a heading that belongs to a footnote, not to the book: it sits in a part an EPUB marks as notes,
+     * or it holds a "Back" link to where the note was called. A Bible can have thousands, and each one filled
+     * Contents.
+     */
+    internal fun isNote(h: Element): Boolean {
+        var e: Element? = h
+        while (e != null) {
+            if (e.tagName() == "aside") return true
+            val kind = e.attr("epub:type") + " " + e.attr("role")
+            if (kind.isNotBlank() && noteKind.containsMatchIn(kind)) return true
+            e = e.parent()
+        }
+        val said = h.text().trim()
+        if (notesTitle.matches(said) || backEnd.containsMatchIn(said)) return true
+        return h.select("a").any { backWord.matches(it.text().trim()) }
     }
 
     /** A footnote mark: "20", "[3]", "[a]", "[note 1]", "343379380" (marks run together), "*". */

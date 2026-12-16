@@ -284,6 +284,9 @@ object Epub {
 
     private val dropBlocks = Regex("(?is)<(script|style|head|svg:title|title)\\b.*?</\\1>")
 
+    /** How a link to a place inside the book starts. The rest is the file, then # and the id. */
+    const val LINK = "obsi-book:"
+
     internal fun chapterBody(src: String, path: String, picture: (String) -> File?): String {
         val dir = path.substringBeforeLast('/', "")
         var body = src.substringAfter("<body", src).substringAfter('>').substringBefore("</body>")
@@ -301,12 +304,31 @@ object Epub {
             val alt = attr(m.value, "alt")?.let { " alt=\"" + it.replace("\"", "&quot;") + "\"" }.orEmpty()
             "<img src=\"" + f.toURI().toString().replaceFirst("file:/", "file:///").replace("file:////", "file:///") + "\"$alt>"
         }
-        // Links inside the book have nowhere to go in one long page, so they become plain text.
+        // Links inside the book go to a place in the one long page. Every id is named with its file, since
+        // two chapters can use the same id, and the chapter's start gets its file's name.
+        fun q(s: String) = esc(s).replace("\"", "&quot;")
         body = Regex("(?is)<a\\b([^>]*)>(.*?)</a>").replace(body) { m ->
-            val href = attr("<a " + m.groupValues[1] + ">", "href").orEmpty()
-            if (href.startsWith("http://") || href.startsWith("https://")) m.value else m.groupValues[2]
+            val tag = "<a " + m.groupValues[1] + ">"
+            val href = attr(tag, "href").orEmpty().trim()
+            val text = m.groupValues[2]
+            val id = attr(tag, "id")?.let { " id=\"" + q(it) + "\"" }.orEmpty()
+            val kind = attr(tag, "epub:type")?.let { " epub:type=\"" + q(it) + "\"" }.orEmpty()
+            when {
+                href.startsWith("http://") || href.startsWith("https://") -> m.value
+                href.isEmpty() || ':' in href.substringBefore('#') -> if (id.isEmpty()) text else "<span$id>$text</span>"
+                else -> {
+                    val file = href.substringBefore('#')
+                    val frag = href.substringAfter('#', "")
+                    val target = if (file.isEmpty()) path else join(dir, decode(file))
+                    val to = if (frag.isEmpty()) target else "$target#${decode(frag)}"
+                    "<a href=\"" + q(LINK + to) + "\"" + id + kind + ">" + text + "</a>"
+                }
+            }
         }
-        return body.trim()
+        body = Regex("""(<[a-zA-Z][^<>]*?\sid\s*=\s*)(["'])([^"'<>]*)\2""").replace(body) { m ->
+            m.groupValues[1] + "\"" + q(path + "#" + m.groupValues[3]) + "\""
+        }
+        return "<span id=\"" + q(path) + "\"></span>" + body.trim()
     }
 
     /** Puts the chapter's name on top as a heading, unless it already starts with one. */

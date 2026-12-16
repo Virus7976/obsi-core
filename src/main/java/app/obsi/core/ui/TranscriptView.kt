@@ -254,7 +254,26 @@ private class PageText(context: Context) : TextView(context) {
         spokenChars?.let { c -> spoken = lineRects(l, c.first, c.last + 1).firstOrNull() }
     }
 
+    /**
+     * The part of a long text to draw, in this view's pixels. Android records the text of everything in the
+     * clip, and in a ScrollView that is the whole book: a Bible was 100,000s of lines re-drawn each frame, so
+     * scrolling stuttered. Drawing a few screens around the place keeps each frame as small as a short page.
+     * [TranscriptView] moves the window as you scroll.
+     */
+    var drawTop = Int.MIN_VALUE
+    var drawBottom = Int.MAX_VALUE
+
     override fun onDraw(canvas: Canvas) {
+        val windowed = drawTop != Int.MIN_VALUE
+        if (windowed) {
+            canvas.save()
+            canvas.clipRect(0, drawTop, width, drawBottom)
+        }
+        drawAll(canvas)
+        if (windowed) canvas.restore()
+    }
+
+    private fun drawAll(canvas: Canvas) {
         val l = layout
         if (l != null) {
             if (l !== built || l.height != builtHeight) rebuild(l)
@@ -861,8 +880,29 @@ class TranscriptView(context: Context) : ScrollView(context) {
         return true
     }
 
+    /** Moves the part of a long text that is drawn, so it always covers the screen with room to spare. */
+    private fun moveDrawWindow() {
+        val h = height
+        if (h <= 0) return
+        if (tv.height < h * 10) {
+            if (tv.drawTop != Int.MIN_VALUE) { tv.drawTop = Int.MIN_VALUE; tv.drawBottom = Int.MAX_VALUE; tv.invalidate() }
+            return
+        }
+        val t = scrollY - tv.top
+        if (tv.drawTop != Int.MIN_VALUE && t - h >= tv.drawTop && t + 2 * h <= tv.drawBottom) return
+        tv.drawTop = t - 3 * h
+        tv.drawBottom = t + 4 * h
+        tv.invalidate()
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        moveDrawWindow()
+    }
+
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
+        moveDrawWindow()
         onScrollDelta(t - oldt)
         // The reader dragged the text away from the spoken word: stop following and offer to sync.
         val now = SystemClock.uptimeMillis()

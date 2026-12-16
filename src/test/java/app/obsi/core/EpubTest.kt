@@ -77,8 +77,8 @@ class EpubTest {
         assertTrue(one.startsWith("<h2>Chapter One</h2>"))
         assertEquals(1, Regex("Chapter One").findAll(one).count())
         assertFalse(one.contains("bad()"))
-        // A link inside the book becomes text; a web link stays.
-        assertFalse(one.contains("a-second.xhtml"))
+        // A link inside the book goes to its chapter; a web link stays.
+        assertTrue(one, one.contains("href=\"obsi-book:OEBPS/Text/a-second.xhtml\""))
         assertTrue(one.contains("https://example.com"))
         // The picture points at its copy on the phone.
         val src = Regex("<img src=\"([^\"]+)\"").find(one)!!.groupValues[1]
@@ -86,8 +86,30 @@ class EpubTest {
         assertTrue(one.contains("alt=\"A map\""))
         // A chapter with its own heading keeps it, with no second one.
         val two = b.chapters[1].html
-        assertTrue(two.startsWith("<h1>Two: Back</h1>"))
+        assertTrue(two, two.startsWith("<span id=\"OEBPS/Text/a-second.xhtml\"></span><h1>Two: Back</h1>"))
         assertFalse(two.contains("<h2>"))
+    }
+
+    @Test fun linksInsideTheBookJump() {
+        val b = Epub.read(book(), null)!!
+        val built = app.obsi.core.data.ArticleDoc.build(b.html)
+        val link = built.styles.first { it.kind == "link" && it.href.startsWith(Epub.LINK) }
+        val w = built.anchorWord(link.href.removePrefix(Epub.LINK))
+        assertTrue(w > 0)
+        // The word it goes to is the start of the second chapter.
+        val d = built.doc
+        assertEquals("Two:", d.text.substring(d.words[w].charStart, d.words[w].charEnd))
+    }
+
+    @Test fun footnoteTitlesAreNotHeadings() {
+        val html = """<h1>Genesis</h1><h2>Chapter 1</h2><p>In the beginning.</p>
+            <section epub:type="footnotes"><h2>Footnotes</h2><h3>Footnote from Genesis 1:1 ( Back )</h3><p>A note.</p></section>
+            <h4>Footnote from Genesis 1:2 <a href="#x">Back</a></h4><p>Another.</p><h2>Chapter 2</h2><p>More.</p>"""
+        val built = app.obsi.core.data.ArticleDoc.build(html)
+        val heads = built.styles.filter { it.kind == "heading" }.map { built.doc.text.substring(it.range.first, it.range.last + 1).trim() }
+        assertEquals(listOf("Genesis", "Chapter 1", "Chapter 2"), heads)
+        // The note text is still there to read.
+        assertTrue(built.doc.text.contains("Footnote from Genesis 1:1"))
     }
 
     @Test fun withoutAFolderPicturesGo() {
