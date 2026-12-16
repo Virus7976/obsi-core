@@ -41,11 +41,48 @@ object ArticleDoc {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Built>?) = size > 4
     }
 
-    /** [build], kept for the last few pages. [id] names the article; a changed page is built again. */
+    /**
+     * Where big pages are kept once built, so a book opens without building it again: a whole Bible took
+     * 20 seconds to build each time it was opened. Null keeps them in memory only. The app sets it.
+     */
+    @Volatile var diskCache: java.io.File? = null
+
+    /** Change this when [build] gives a different result, so kept pages are built again. */
+    private const val BUILD_VER = 2
+
+    /** Pages smaller than this build fast enough, and are not kept on disk. */
+    private const val KEEP_OVER = 200_000
+
+    /** [build], kept for the last few pages, and big ones on disk. [id] names the article; a changed page is built again. */
     fun cached(id: String, html: String, title: String = "", byline: String = "", lead: String = ""): Built {
-        val key = "$id|${html.length}|${html.hashCode()}|$title|$byline|$lead"
+        val key = "$id|${html.length}|${html.hashCode()}|$title|$byline|$lead|$BUILD_VER"
         synchronized(recent) { recent[key] }?.let { return it }
-        return build(html, title, byline, lead).also { synchronized(recent) { recent[key] = it } }
+        val file = diskCache?.takeIf { html.length > KEEP_OVER }?.let { java.io.File(it, BuiltFile.name(key)) }
+        file?.let { f -> BuiltFile.read(f)?.let { b -> f.setLastModified(System.currentTimeMillis()); synchronized(recent) { recent[key] = b }; return b } }
+        val built = build(html, title, byline, lead)
+        synchronized(recent) { recent[key] = built }
+        // Written on another thread, so the first open is not slower.
+        if (file != null) Thread { BuiltFile.write(file, built) }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+        return built
+    }
+
+    /**
+     * Like [cached], but a page kept on disk is found by [stamp] (which changes when the page does, like
+     * its file's size and time), so the HTML is only read when the page has to be built. Reading a whole
+     * Bible's HTML only to check it took seconds. Null when there is no HTML.
+     */
+    fun cached(id: String, stamp: String?, title: String, byline: String, lead: String, html: () -> String?): Built? {
+        if (stamp == null) return html()?.let { cached(id, it, title, byline, lead) }
+        val key = "$id|stamp:$stamp|$title|$byline|$lead|$BUILD_VER"
+        synchronized(recent) { recent[key] }?.let { return it }
+        val dir = diskCache
+        val file = dir?.let { java.io.File(it, BuiltFile.name(key)) }
+        file?.let { f -> BuiltFile.read(f)?.let { b -> f.setLastModified(System.currentTimeMillis()); synchronized(recent) { recent[key] = b }; return b } }
+        val h = html() ?: return null
+        val built = build(h, title, byline, lead)
+        synchronized(recent) { recent[key] = built }
+        if (file != null && h.length > KEEP_OVER) Thread { BuiltFile.write(file, built) }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+        return built
     }
 
     /**
@@ -80,6 +117,10 @@ object ArticleDoc {
 
         var paraStart = -1
         var paraFirst = -1
+        // Where a raised or big number ended: "16For" is the number 16 and the word "For".
+        var wordBreak = -1
+        // Where the last poem line ended, so the next one goes right under it.
+        var tightEnd = -1
 
         fun endBlock() {
             if (paraStart >= 0) {
@@ -117,7 +158,7 @@ object ArticleDoc {
                 while (j < raw.length && !raw[j].isWhitespace()) j++
                 val c0 = sb.length
                 // A word right after a link or bold part with no space is the same word on the page.
-                val glued = c0 > paraStart && sb.last() != ' ' && sb.last() != '\n' && words.isNotEmpty() && words.last().charEnd == c0
+                val glued = c0 > paraStart && c0 != wordBreak && sb.last() != ' ' && sb.last() != '\n' && words.isNotEmpty() && words.last().charEnd == c0
                 sb.append(raw, i, j)
                 if (glued) {
                     val w = words.removeAt(words.lastIndex)
@@ -141,15 +182,20 @@ object ArticleDoc {
                     n.childNodes().forEach { inline(it) }
                     val e = sb.length
                     if (e > s0) when (tag) {
-                        "a" -> n.attr("href").takeIf { it.isNotBlank() }?.let { styles += Styled(s0 until e, "link", it) }
+                        // A link in a heading (often back to the contents) reads as part of the heading, not as a link.
+                        "a" -> if (n.parents().none { it.tagName().length == 2 && it.tagName()[0] == 'h' && it.tagName()[1] in '1'..'6' })
+                            n.attr("href").takeIf { it.isNotBlank() }?.let { styles += Styled(s0 until e, "link", it) }
                         "em", "i" -> styles += Styled(s0 until e, "em")
                         "strong", "b" -> styles += Styled(s0 until e, "strong")
                         "code" -> styles += Styled(s0 until e, "code")
+                        "sub" -> styles += Styled(s0 until e, "sub")
+                        "big" -> { styles += Styled(s0 until e, "big"); wordBreak = e }
                         "sup" -> {
+                            wordBreak = e
                             styles += Styled(s0 until e, "sup")
                             // Only a mark that links to its note, or sits in brackets: "m<sup>2</sup>" stays.
                             val mark = sb.substring(s0, e).trim()
-                            if (footnote.matches(mark) && (n.selectFirst("a") != null || mark.startsWith("["))) skip += s0 until e
+                            if (footnote.matches(mark) && (n.selectFirst("a") != null || n.parent()?.tagName() == "a" || mark.startsWith("["))) skip += s0 until e
                         }
                     }
                 }
@@ -192,10 +238,15 @@ object ArticleDoc {
                     }
                     "p" -> {
                         endBlock()
+                        val tight = n.hasAttr("data-tight")
+                        // One line of a poem after another: a line break, not a new paragraph's gap.
+                        if (tight && tightEnd == sb.length && sb.endsWith("\n\n")) sb.setLength(sb.length - 1)
                         val s0 = sb.length
                         n.childNodes().forEach { if (it is Element && it.tagName() == "img") Unit else inline(it) }
                         if (inQuote && sb.length > s0) styles += Styled(s0 until sb.length, "quote")
+                        n.attr("data-indent").toIntOrNull()?.let { if (sb.length > s0) styles += Styled(s0 until sb.length, "indent", level = it) }
                         endBlock()
+                        if (tight) tightEnd = sb.length
                         n.select("img").forEach { image(it.attr("src")) }
                     }
                     "ul", "ol" -> {
@@ -309,7 +360,7 @@ object ArticleDoc {
                             if (r < rows.lastIndex && sb.endsWith("\n\n")) sb.setLength(sb.length - 1)
                         }
                     }
-                    "a", "em", "i", "strong", "b", "code", "span", "sup", "sub", "br" -> inline(n)
+                    "a", "em", "i", "strong", "b", "code", "span", "sup", "sub", "br", "big", "small" -> inline(n)
                     else -> {
                         // div, section, article and the like: walk inside.
                         val hasBlocks = n.children().any { it.tagName() in blockTags }

@@ -85,6 +85,15 @@ private class HiddenSpan : ReplacementSpan() {
     override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {}
 }
 
+/** A piece of a book that is not laid out yet: it takes no room, so it costs almost nothing. */
+private class Waiting : ReplacementSpan() {
+    override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+        fm?.apply { ascent = 0; descent = 0; top = 0; bottom = 0 }
+        return 0
+    }
+    override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {}
+}
+
 /** A run of text with a colour behind it. Search matches and highlights are both these. [kind]: 0 fill, 1 underline, 2 wavy underline. */
 private class Mark(val start: Int, val end: Int, val color: Int, val kind: Int = 0)
 
@@ -723,6 +732,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         lastImageUrls = imageUrls
         if (docChanged || styleChanged) {
             val keepY = scrollY
+            val keepWord = if (!docChanged && scrollY > 0) firstVisibleWord() else -1
             // Opening at a saved place: the text stays hidden until it is there, so the start never flashes by.
             val openWord = if (docChanged) openAt.also { openAt = -1 } else -1
             if (openWord >= 0) tv.alpha = 0f
@@ -761,7 +771,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
             val m = tv.paint.fontMetricsInt
             val line = Math.round(s.lineMult * (m.descent - m.ascent))
             fun spacing() = SpaceAbove(line, Math.round(line * s.paragraphMult))
-            // A whole book is added in pieces, and each piece gets its own spacing mark (see below).
+            // A whole book gets a spacing mark for each piece instead (see showInPieces).
             if (!huge) sp.setSpan(spacing(), 0, sp.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
             tv.highlightColor = (s.accent and 0x00FFFFFF) or 0x55000000
             tv.setLinkTextColor(s.accent)
@@ -770,92 +780,198 @@ class TranscriptView(context: Context) : ScrollView(context) {
             current = -1
             applySidePadding(width)
             val token = ++textToken
+            // Where to open: the saved place, or the word at the top before the looks changed.
+            val anchor = when { openWord >= 0 -> openWord; keepWord >= 0 -> keepWord; else -> -1 }
             fun ready() {
                 textReady = true
                 tv.refresh()
-                post { scrollTo(0, keepY) }
+                if (anchor < 0) post { scrollTo(0, keepY) }
                 if (colors.isNotEmpty()) ownRuns?.let { applyHighlights(colors, it) } ?: applyHighlights(colors)
-                val w = if (openWord >= 0 && pendingWord < 0) openWord else pendingWord
+                val w = if (pendingWord >= 0) pendingWord else anchor
                 if (w >= 0) post { pendingWord = -1; jumpToWord(w) }
-                if (openWord >= 0) post { tv.alpha = 1f; onMoved() }
+                if (openWord >= 0 || anchor >= 0) post { tv.alpha = 1f; onMoved() }
             }
-            fun show(text: CharSequence) {
-                if (token != textToken) return
-                tv.setText(text, TextView.BufferType.SPANNABLE)
+            if (huge && android.os.Build.VERSION.SDK_INT >= 28) {
+                showInPieces(sp, token, if (anchor >= 0) newDoc.words.getOrNull(anchor)?.charStart ?: 0 else 0, ::spacing)
+                ready()
+            } else {
+                pieceSource = null
+                fillersLeft = 0
+                tv.setText(sp, TextView.BufferType.SPANNABLE)
                 ready()
             }
-            // A whole book is added in pieces. Each piece is measured on another thread first, so Android
-            // remembers its words, and then added on the screen's thread, which is then quick. At once, a
-            // book froze the phone for many seconds. Android's own "measured text" is not used: on
-            // Android 15 it puts every letter of a line in the same place, so a hold picks the wrong word.
-            if (huge && android.os.Build.VERSION.SDK_INT >= 28) {
-                textReady = false
-                tv.setText("", TextView.BufferType.EDITABLE)
-                val box = tv.editableText
-                val params = tv.textMetricsParams
-                Thread {
-                    var at = 0
-                    var last: java.util.concurrent.CountDownLatch? = null
-                    while (at < sp.length) {
-                        if (token != textToken) return@Thread
-                        var end = minOf(sp.length, at + PIECE)
-                        val nl = android.text.TextUtils.indexOf(sp, '\n', end)
-                        if (nl in end until end + PIECE / 4) end = nl + 1
-                        val piece = SpannableStringBuilder(sp, at, end)
-                        // Its own mark, which does not grow: a mark that grows with each new piece makes
-                        // Android lay out the whole book again every time.
-                        piece.setSpan(spacing(), 0, piece.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        runCatching { android.text.PrecomputedText.create(piece, params) }
-                        // The next piece is measured while the screen adds this one. Only one waits at a
-                        // time, so its words are still remembered when it is added.
-                        // It waits as long as the screen needs. Giving up after 5 seconds left a whole Bible half
-                        // added, with the spinner on for good.
-                        while (last?.await(1, java.util.concurrent.TimeUnit.SECONDS) == false) if (token != textToken) return@Thread
-                        val added = java.util.concurrent.CountDownLatch(1)
-                        post {
-                            if (token == textToken && box === tv.editableText) appendOnce(box, piece)
-                            added.countDown()
-                        }
-                        last = added
-                        at = end
-                    }
-                    post { if (token == textToken) ready() }
-                }.apply { name = "obsi-measure"; isDaemon = true }.start()
-            } else show(sp)
         }
     }
 
     /**
-     * Adds [piece] to the end of the page and lays it out once. Added plainly, Android lays the new text out
-     * again for every span in it that changes size (each verse number in a Bible): 8 seconds a piece, half an
-     * hour for a whole Bible. So the layout's own watcher is taken off while the piece goes in, and then told
-     * about the new text one time.
+     * Shows a whole book at once, but only the pieces around [at] hold their real text. Every other piece
+     * holds filler of the same length (zero-width spaces, which Android's line breaker passes quickest)
+     * behind a [Waiting] mark, which takes no room and costs
+     * almost nothing to lay out. (Hidden real text still cost something for each paragraph: minutes for a
+     * Bible.) So a book opens at its saved place at once, and every place in the text stays where it is.
+     * Then the real pieces go in one by one: each is measured on another thread first, so Android remembers
+     * its words, and is then put in on the screen's thread, which is then quick. Pieces below come first.
+     * A piece above the screen only goes in while the page is still, and the page is moved by the same
+     * amount, so the words on the screen never jump.
+     * Android's own "measured text" is not used: on Android 15 it puts every letter of a line in the same
+     * place, so a hold picks the wrong word.
      */
-    private fun appendOnce(box: android.text.Editable, piece: CharSequence) {
-        // The TextView's own watcher is taken off too. When a screen reader or any other accessibility
-        // service is on (many Samsung phones), it copies the WHOLE text before each change, to tell the
-        // service what changed: 10 MB a piece for a Bible, and the app ran out of memory.
-        val watchers = box.getSpans(0, box.length, android.text.TextWatcher::class.java).filter {
-            val n = it.javaClass.name
-            n.startsWith("android.text.DynamicLayout") || n.startsWith("android.widget.TextView\$ChangeWatcher")
+    private fun showInPieces(sp: SpannableStringBuilder, token: Int, at: Int, spacing: () -> Any) {
+        val bounds = ArrayList<Int>().apply { add(0) }
+        var p = 0
+        while (p < sp.length) {
+            var end = minOf(sp.length, p + PIECE)
+            val nl = android.text.TextUtils.indexOf(sp, '\n', end)
+            if (nl in end until end + PIECE / 4) end = nl + 1
+            bounds += end
+            p = end
         }
-        if (watchers.isEmpty()) { box.append(piece); return }
+        val n = bounds.size - 1
+        val home = (1..n).firstOrNull { bounds[it] > at }?.minus(1) ?: (n - 1)
+        val box = SpannableStringBuilder()
+        val waits = arrayOfNulls<Waiting>(n)
+        for (i in 0 until n) {
+            val s0 = bounds[i]
+            val e0 = bounds[i + 1]
+            if (i in (home - 2)..(home + 2)) {
+                box.append(realPiece(sp, s0, e0, spacing))
+            } else {
+                val filler = CharArray(e0 - s0) { '\u200B' }
+                // A piece that ends a paragraph keeps its line break, so each filler is its own paragraph.
+                if (sp[e0 - 1] == '\n') filler[filler.size - 1] = '\n'
+                box.append(String(filler))
+                waits[i] = Waiting().also { box.setSpan(it, s0, e0, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+            }
+        }
+        // Editable, not Spannable: Android's plain Spannable looks a span up by walking every span.
+        tv.setText(box, TextView.BufferType.EDITABLE)
+        pieceSource = sp
+        pieceSpacing = spacing
+        fillersLeft = waits.count { it != null }
+        if (waits.all { it == null }) return
+        val order = ArrayList<Int>()
+        var down = home + 3
+        var up = home - 3
+        while (down < n || up >= 0) {
+            repeat(2) { if (down < n) order += down++ }
+            if (up >= 0) order += up--
+        }
+        val params = tv.textMetricsParams
+        Thread {
+            var last: java.util.concurrent.CountDownLatch? = null
+            for (i in order) {
+                val w = waits[i] ?: continue
+                if (token != textToken) return@Thread
+                val piece = realPiece(sp, bounds[i], bounds[i + 1], spacing)
+                runCatching { android.text.PrecomputedText.create(piece, params) }
+                // Only one piece waits at a time, so its words are still remembered when it goes in.
+                while (last?.await(1, java.util.concurrent.TimeUnit.SECONDS) == false) if (token != textToken) return@Thread
+                val shown = java.util.concurrent.CountDownLatch(1)
+                // A short rest between pieces leaves the screen free to draw.
+                Thread.sleep(12)
+                post { reveal(w, token, piece) { shown.countDown() } }
+                last = shown
+            }
+        }.apply { name = "obsi-measure"; isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+    }
+
+    /** The whole book's text with its looks, while some of its pieces are still filler. */
+    private var pieceSource: SpannableStringBuilder? = null
+    private var pieceSpacing: (() -> Any)? = null
+
+    /** How many pieces of the book are still filler. */
+    private var fillersLeft = 0
+
+    /** A piece of [sp] with its own line-height mark. A mark shared by pieces would be laid out again with each. */
+    private fun realPiece(sp: Spanned, s0: Int, e0: Int, spacing: () -> Any): SpannableStringBuilder =
+        SpannableStringBuilder(sp, s0, e0).apply { setSpan(spacing(), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+
+    /** When the page last moved. A piece above the screen waits until the page is still. */
+    private var lastScrollAt = 0L
+
+    /** Puts [piece] in place of the filler behind [w], keeping the words on the screen where they are. */
+    private fun reveal(w: Waiting, token: Int, piece: CharSequence, done: () -> Unit) {
+        val box = tv.editableText
+        val start = box?.getSpanStart(w) ?: -1
+        if (token != textToken || box == null || start < 0) { done(); return }
+        val layout = tv.layout
+        val topChar = layout?.getLineStart(layout.getLineForVertical((scrollY - tv.paddingTop).coerceAtLeast(0))) ?: 0
+        val above = layout != null && box.getSpanEnd(w) <= topChar && scrollY > 0
+        // While the page moves, a piece waits, so the scroll stays smooth. A piece just below the screen
+        // still goes in, or the reader would reach the end of the text.
+        val moving = fingerDown || SystemClock.uptimeMillis() - lastScrollAt < 250
+        val near = layout != null && !above && layout.getLineTop(layout.getLineForOffset(start)) < scrollY + height * 3
+        if (moving && !near) {
+            postDelayed({ reveal(w, token, piece, done) }, 150)
+            return
+        }
+        val keep = if (above) doc?.let { d -> firstVisibleWord().takeIf { it in d.words.indices }?.let { k -> lineTopOf(d, k)?.let { y -> k to y - scrollY } } } else null
+        putPiece(box, w, piece)
+        if (keep != null) {
+            // The page is taller now. Measure it at once, so the scroll can go past the old end in this frame.
+            remeasure()
+            doc?.let { d -> lineTopOf(d, keep.first)?.let { y -> scrollTo(0, (y - keep.second).coerceAtLeast(0)) } }
+            moveDrawWindow()
+        }
+        done()
+    }
+
+    private fun remeasure() {
+        if (tv.width == 0) return
+        tv.measure(MeasureSpec.makeMeasureSpec(tv.width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        tv.layout(tv.left, tv.top, tv.right, tv.top + tv.measuredHeight)
+    }
+
+    /**
+     * Swaps the filler behind [w] for [piece] and lays it out once. Done plainly, Android lays the text out
+     * again for every span in the piece (each verse number in a Bible). And when a screen reader or any
+     * other accessibility service is on (many Samsung phones), the TextView copies the WHOLE text before
+     * each change: 10 MB a piece for a Bible, and the app ran out of memory. So both watchers are taken off
+     * while the piece goes in, and then told about it one time.
+     */
+    private fun putPiece(box: android.text.Editable, w: Waiting, piece: CharSequence) {
+        val s0 = box.getSpanStart(w)
+        val e0 = box.getSpanEnd(w)
+        if (s0 < 0) return
+        // The watchers cover the whole text. Looking only at the first letter skips the book's other spans.
+        // Each span taken off or put back makes Android rebuild its list of every span in the book (100,000+
+        // in a Bible), so as few as possible: the TextView's watcher only when a service is on.
+        val a11y = (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager)?.isEnabled == true
+        val watchers = box.getSpans(0, 0, android.text.TextWatcher::class.java).filter { isLayoutWatcher(it) || (a11y && isViewWatcher(it)) }
         val flags = watchers.map { box.getSpanFlags(it) }
-        val at = box.length
         watchers.forEach { box.removeSpan(it) }
         try {
-            box.append(piece)
+            // The filler's mark is exclusive and covers just the filler, so replace() takes it off by itself.
+            box.replace(s0, e0, piece)
+            fillersLeft--
         } finally {
-            val added = box.length - at
-            watchers.forEachIndexed { i, w -> box.setSpan(w, 0, box.length, flags[i]) }
+            watchers.forEachIndexed { i, x -> box.setSpan(x, 0, box.length, flags[i]) }
             // The layout first, so the TextView sees the new lines.
-            watchers.sortedBy { if (it.javaClass.name.startsWith("android.text.DynamicLayout")) 0 else 1 }.forEach {
-                it.onTextChanged(box, at, 0, added)
-                if (!it.javaClass.name.startsWith("android.text.DynamicLayout")) it.afterTextChanged(box)
+            watchers.sortedBy { if (isLayoutWatcher(it)) 0 else 1 }.forEach {
+                it.onTextChanged(box, s0, e0 - s0, e0 - s0)
+                if (!isLayoutWatcher(it)) it.afterTextChanged(box)
             }
             tv.requestLayout()
             tv.invalidate()
         }
+    }
+
+    private fun isLayoutWatcher(x: Any) = x.javaClass.name.startsWith("android.text.DynamicLayout")
+    private fun isViewWatcher(x: Any) = x.javaClass.name.startsWith("android.widget.TextView\$ChangeWatcher")
+
+    /** A jump into a piece of a book that is still filler puts it in, and the next one, at once. */
+    private fun showNear(c: Int) {
+        val box = tv.editableText ?: return
+        val sp = pieceSource ?: return
+        val spacing = pieceSpacing ?: return
+        val hidden = box.getSpans((c - PIECE).coerceAtLeast(0), (c + 2 * PIECE).coerceAtMost(box.length), Waiting::class.java)
+        if (hidden.isEmpty()) return
+        for (w in hidden) {
+            val s0 = box.getSpanStart(w)
+            val e0 = box.getSpanEnd(w)
+            if (s0 >= 0) putPiece(box, w, realPiece(sp, s0, e0, spacing))
+        }
+        remeasure()
     }
 
     /** Which text is being shown, so a slow one that finishes late does not replace a newer one. */
@@ -913,6 +1029,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
         moveDrawWindow()
+        lastScrollAt = SystemClock.uptimeMillis()
         onScrollDelta(t - oldt)
         // The reader dragged the text away from the spoken word: stop following and offer to sync.
         val now = SystemClock.uptimeMillis()
@@ -1234,6 +1351,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
 
     /** How far down the page is, from 0 to 1. */
     fun progress(): Float {
+        // While a book's pieces still go in, the page's height is not its real height: count words instead.
+        if (fillersLeft > 0) doc?.let { d -> return (firstVisibleWord().toFloat() / d.words.size.coerceAtLeast(1)).coerceIn(0f, 1f) }
         val range = (tv.height - height).coerceAtLeast(1)
         return (scrollY.toFloat() / range).coerceIn(0f, 1f)
     }
@@ -1263,6 +1382,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         val d = doc ?: return
         if (word !in d.words.indices) return
         if (!textReady) { pendingWord = word; return }
+        showNear(d.words[word].charStart)
         val layout = tv.layout ?: return
         val y = layout.getLineTop(layout.getLineForOffset(d.words[word].charStart)) + tv.paddingTop
         scrollTo(0, (y - dp(12)).coerceAtLeast(0))
@@ -1277,6 +1397,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         val d = doc ?: return
         if (word !in d.words.indices) return
         if (!textReady) { pendingWord = word; return }
+        showNear(d.words[word].charStart)
         val layout = tv.layout ?: return
         val y = layout.getLineTop(layout.getLineForOffset(d.words[word].charStart)) + tv.paddingTop
         setPaused(false)
@@ -1411,6 +1532,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         stopAutoScroll()
         glide?.cancel()
         glidingUntil = SystemClock.uptimeMillis() + 300
+        if (fillersLeft > 0) doc?.let { d -> jumpToWord((d.words.size * f.coerceIn(0f, 1f)).toInt().coerceAtMost(d.words.size - 1)); onMoved(); return }
         scrollTo(0, (maxScroll() * f.coerceIn(0f, 1f)).toInt())
         onMoved()
     }
@@ -1418,6 +1540,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** The word at a place from 0 to 1, without moving. */
     fun wordAtFraction(f: Float): Int {
         val d = doc ?: return -1
+        if (fillersLeft > 0) return (d.words.size * f.coerceIn(0f, 1f)).toInt().coerceAtMost(d.words.size - 1)
         val l = tv.layout ?: return -1
         val y = (maxScroll() * f.coerceIn(0f, 1f)).toInt()
         return d.wordAtChar(l.getLineStart(l.getLineForVertical((y - tv.paddingTop).coerceAtLeast(0))))
@@ -1773,7 +1896,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         const val HUGE_TEXT = 250_000
 
         /** How many letters of a whole book are added at a time. */
-        const val PIECE = 20_000
+        const val PIECE = 8_000
         const val ID_COLOR = 100
         const val ID_ERASE = 200
         const val ID_COPY = 201
@@ -1803,6 +1926,11 @@ class TranscriptView(context: Context) : ScrollView(context) {
  */
 private class SpaceAbove(private val total: Int, private val blank: Int = total) : android.text.style.LineHeightSpan {
     override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: android.graphics.Paint.FontMetricsInt) {
+        // A line of a piece that is not shown yet has no height.
+        if (text is Spanned && text.getSpans(start, minOf(end, start + 1), Waiting::class.java).any { text.getSpanStart(it) <= start && text.getSpanEnd(it) > start }) {
+            fm.ascent = 0; fm.descent = 0; fm.top = 0; fm.bottom = 0
+            return
+        }
         if (end - start <= 1 && start < text.length && text[start] == '\n' && start > 0 && text[start - 1] == '\n') {
             fm.ascent = fm.descent - blank.coerceAtLeast(1)
             fm.top = fm.ascent
@@ -1912,6 +2040,11 @@ private object ArticleSpans {
                 "caption" -> { set(RelativeSizeSpan(0.82f), a, b); set(ForegroundColorSpan(s.mutedColor), a, b) }
                 "rule" -> { set(ForegroundColorSpan(s.mutedColor), a, b); set(android.text.style.AlignmentSpan.Standard(android.text.Layout.Alignment.ALIGN_CENTER), a, b) }
                 "sup" -> { set(android.text.style.SuperscriptSpan(), a, b); set(RelativeSizeSpan(0.7f), a, b) }
+                "sub" -> { set(android.text.style.SubscriptSpan(), a, b); set(RelativeSizeSpan(0.7f), a, b) }
+                // A poem line set in: about 1.4 em for each step.
+                "indent" -> set(android.text.style.LeadingMarginSpan.Standard((st.level.coerceIn(1, 3) * 24 * density).toInt()), a, b)
+                // Big text inside a line, like a chapter number at the start of its first verse.
+                "big" -> { set(StyleSpan(Typeface.BOLD), a, b); set(RelativeSizeSpan(1.6f), a, b) }
                 "link" -> { set(ForegroundColorSpan(s.accent), a, b); set(android.text.style.UnderlineSpan(), a, b) }
             }
         }

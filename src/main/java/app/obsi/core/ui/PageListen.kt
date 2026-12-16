@@ -24,8 +24,15 @@ import app.obsi.core.speech.ReadAloud
  * put a Listen button on [listenHere], and draw [PageListenPlayer] over the page.
  */
 class PageListen internal constructor(val engine: ReadAloud) {
-    /** What is read, or null while the page is not built. */
-    var doc: ListenDoc? = null
+    /**
+     * What is read, or null while the page is not built. Made the first time it is asked for: for a whole
+     * Bible it took seconds, on the screen's thread, every time the book opened.
+     */
+    val doc: ListenDoc? get() = docSource.value
+    internal var docSource: Lazy<ListenDoc?> = lazyOf(null)
+
+    /** True once the page is built, so it can be read. Does not make [doc]. */
+    var hasDoc by mutableStateOf(false)
         internal set
 
     /** True while the voice is on this page, playing or paused. */
@@ -119,7 +126,13 @@ fun rememberPageListen(id: String, title: String, source: String, built: Article
     val ctx = LocalContext.current
     val pl = remember { PageListen(ReadAloud.get(ctx)) }
     val heard by pl.engine.ui.collectAsState()
-    pl.doc = remember(built, id, title, source) { built?.let { ListenSkip.ofArticle(id, title, source, it) } }
+    pl.docSource = remember(built, id, title, source) { lazy { built?.let { ListenSkip.ofArticle(id, title, source, it) } } }
+    pl.hasDoc = built != null
+    // Made on another thread a little after the page opens, so Listen starts at once when tapped.
+    LaunchedEffect(pl.docSource) {
+        kotlinx.coroutines.delay(4000)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { pl.docSource.value }
+    }
     pl.hearing = heard.active && heard.docId == id
     pl.barShown = heard.active && (pl.hearing || heard.playing)
     pl.paused = !heard.playing

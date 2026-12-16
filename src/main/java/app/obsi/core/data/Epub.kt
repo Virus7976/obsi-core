@@ -92,9 +92,22 @@ object Epub {
                 ?.takeIf { it.type.startsWith("image/") || it.href.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg", "png", "gif", "webp") }
                 ?.let { picture(it.href) }
 
+            // Each chapter's style sheets, read and parsed once for the book.
+            val sheets = HashMap<String, BookCss>()
+            fun cssFor(src: String, path: String): BookCss {
+                val head = src.substringBefore("<body")
+                val dir = path.substringBeforeLast('/', "")
+                val hrefs = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(head).map { it.value }
+                    .filter { attr(it, "rel").orEmpty().contains("stylesheet", true) }
+                    .mapNotNull { attr(it, "href") }.map { join(dir, decode(it.substringBefore('#'))) }.toList()
+                val own = Regex("(?is)<style\\b[^>]*>(.*?)</style>").findAll(head).joinToString("\n") { it.groupValues[1] }
+                val key = hrefs.joinToString("|") + "|" + own.hashCode()
+                return sheets.getOrPut(key) { BookCss.parse(hrefs.joinToString("\n") { text(it).orEmpty() } + "\n" + own) }
+            }
+
             val chapters = spine.mapNotNull { (index, item) ->
                 val src = text(item.href) ?: return@mapNotNull null
-                val body = chapterBody(src, item.href, ::picture)
+                val body = chapterBody(src, item.href, ::picture, cssFor(src, item.href))
                 if (strip(body).isBlank() && !body.contains("<img", true)) return@mapNotNull null
                 val name = titles[item.href].orEmpty()
                 Chapter(name, withHeading(body, name), index)
@@ -287,7 +300,10 @@ object Epub {
     /** How a link to a place inside the book starts. The rest is the file, then # and the id. */
     const val LINK = "obsi-book:"
 
-    internal fun chapterBody(src: String, path: String, picture: (String) -> File?): String {
+    /** Tags that never have an end tag. Any other tag written as `<tag/>` must be closed by hand. */
+    private val voidTags = setOf("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr")
+
+    internal fun chapterBody(src: String, path: String, picture: (String) -> File?, css: BookCss = BookCss.NONE): String {
         val dir = path.substringBeforeLast('/', "")
         var body = src.substringAfter("<body", src).substringAfter('>').substringBefore("</body>")
         body = dropBlocks.replace(body, "")
@@ -296,6 +312,13 @@ object Epub {
             val href = Regex("(?:xlink:)?href\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).find(m.value)?.groupValues?.get(1)
             if (href == null) "" else "<img src=\"$href\">"
         }
+        // Chapters are XHTML, where `<header/>` or `<a id="x"/>` is a whole empty tag. Read as HTML (as
+        // they are here), it opens a tag that never closes, and the rest of the chapter falls inside it.
+        body = Regex("<([a-zA-Z][a-zA-Z0-9:-]*)(\\s[^<>]*?)?\\s*/>").replace(body) { m ->
+            val tag = m.groupValues[1]
+            if (tag.lowercase() in voidTags) m.value else "<$tag${m.groupValues[2]}></$tag>"
+        }
+        body = withLooks(body, css)
         // Pictures point at the copies, or go when there is nowhere to put them.
         body = Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE).replace(body) { m ->
             val src0 = attr(m.value, "src") ?: return@replace ""
@@ -331,12 +354,59 @@ object Epub {
         return "<span id=\"" + q(path) + "\"></span>" + body.trim()
     }
 
+    /**
+     * Puts the looks the book gives in its CSS into tags the reader knows: a class that raises text
+     * becomes <sup>, an italic one <em>, a bold one <b>, a big one <big>, and a hidden one is removed.
+     */
+    internal fun withLooks(body: String, css: BookCss): String {
+        if (css.isEmpty && !body.contains("style=", true)) return body
+        val root = org.jsoup.Jsoup.parseBodyFragment(body).also { it.outputSettings().prettyPrint(false) }.body()
+        val todo = ArrayList<Pair<org.jsoup.nodes.Element, BookCss.Look>>()
+        root.filter(object : org.jsoup.select.NodeFilter {
+            override fun head(node: org.jsoup.nodes.Node, depth: Int): org.jsoup.select.NodeFilter.FilterResult {
+                val e = node as? org.jsoup.nodes.Element ?: return org.jsoup.select.NodeFilter.FilterResult.CONTINUE
+                if (e === root) return org.jsoup.select.NodeFilter.FilterResult.CONTINUE
+                val look = css.lookOf(e)
+                if (look.hidden) return org.jsoup.select.NodeFilter.FilterResult.REMOVE
+                if (!look.isEmpty) todo += e to look
+                return org.jsoup.select.NodeFilter.FilterResult.CONTINUE
+            }
+            override fun tail(node: org.jsoup.nodes.Node, depth: Int) = org.jsoup.select.NodeFilter.FilterResult.CONTINUE
+        })
+        if (todo.isEmpty()) return body
+        fun wrapKids(e: org.jsoup.nodes.Element, tag: String) {
+            val w = org.jsoup.nodes.Element(tag)
+            e.childNodes().toList().forEach { w.appendChild(it) }
+            e.appendChild(w)
+        }
+        for ((e, look) in todo) {
+            val tag = e.tagName().lowercase()
+            val heading = tag.length == 2 && tag[0] == 'h' && tag[1] in '1'..'6'
+            val inlineTag = tag in setOf("span", "a", "small", "em", "i", "b", "strong", "font", "cite", "abbr", "q")
+            val short = e.text().trim().length <= 12
+            if (look.raise != null && inlineTag && short) wrapKids(e, if (look.raise == "super") "sup" else "sub")
+            if (look.big && inlineTag && short && !heading) wrapKids(e, "big")
+            if (look.italic == true && tag != "em" && tag != "i" && !heading) wrapKids(e, "em")
+            if (look.bold == true && tag != "b" && tag != "strong" && !heading) wrapKids(e, "b")
+            // Poem lines: no gap between them, and an indent if the book gives one.
+            if (tag == "p" || tag == "div") {
+                if (look.tight == true) e.attr("data-tight", "1")
+                val ind = look.indent ?: 0.0
+                if (ind >= 0.8) e.attr("data-indent", (if (ind < 2.2) 1 else if (ind < 4.0) 2 else 3).toString())
+            }
+        }
+        return root.html()
+    }
+
     /** Puts the chapter's name on top as a heading, unless it already starts with one. */
     internal fun withHeading(body: String, name: String): String {
         if (name.isBlank()) return body
         val firstHeading = Regex("<h[1-3]\\b", RegexOption.IGNORE_CASE).find(body)?.range?.first ?: -1
         // A heading near the top (before much text) is the chapter's own title.
         if (firstHeading >= 0 && strip(body.substring(0, firstHeading)).length < 200) return body
+        // A heading further down with the same name: the chapter has its own title, after a short note.
+        val same = Regex("(?is)<h[1-3]\\b[^>]*>(.*?)</h[1-3]>").findAll(body).take(3).any { clean(strip(it.groupValues[1])).equals(name.trim(), true) }
+        if (same) return body
         // A plain paragraph that only says the chapter's name is replaced by the heading.
         val firstPara = Regex("(?is)<p\\b[^>]*>(.*?)</p>").find(body)
         val trimmed = if (firstPara != null && clean(strip(firstPara.groupValues[1])).equals(name, true) && strip(body.substring(0, firstPara.range.first)).isBlank())
