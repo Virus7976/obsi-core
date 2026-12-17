@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,24 +24,35 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -56,36 +68,88 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import app.obsi.core.data.ArticleDoc
+import app.obsi.core.data.Highlight
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+
+/** An open PDF for drawing its pages: the renderer, every page's size, and the lock it is used under. */
+class PdfFile internal constructor(private val fd: ParcelFileDescriptor, val renderer: PdfRenderer, val sizes: List<Pair<Int, Int>>) : java.io.Closeable {
+    /** The renderer draws one page at a time. The page text reader uses this lock too. */
+    val lock = Mutex()
+    override fun close() { runCatching { renderer.close() }; runCatching { fd.close() } }
+}
+
+/**
+ * Opens [file] and reads every page's size off the main thread: a long PDF has hundreds of pages to
+ * open. Null while that runs; a failure when the PDF will not open. Closed when it leaves the screen.
+ */
+@Composable
+fun rememberPdfFile(file: File): Result<PdfFile>? {
+    val opened by produceState<Result<PdfFile>?>(null, file) {
+        val r = withContext(Dispatchers.IO) {
+            runCatching {
+                val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                try {
+                    val renderer = PdfRenderer(fd)
+                    PdfFile(fd, renderer, (0 until renderer.pageCount).map { i -> renderer.openPage(i).use { it.width to it.height } })
+                } catch (e: Throwable) { runCatching { fd.close() }; throw e }
+            }
+        }
+        value = r
+        awaitDispose { r.getOrNull()?.let { pdf -> CoroutineScope(Dispatchers.IO).launch { pdf.lock.withLock { pdf.close() } } } }
+    }
+    return opened
+}
+
+/**
+ * What a page view needs to highlight on the pages. Words are numbered as in [built], the text view of
+ * the same PDF, so a highlight made here shows there too.
+ *
+ * @param color the colour a new highlight gets.
+ * @param onPick words were picked on a page: save them, and give the new highlight's id.
+ * @param onDelete a highlight was deleted here; [onRestore] puts it back (Undo).
+ * @param onNote open this highlight's note in the text view.
+ */
+class PdfPageHighlights(
+    val built: ArticleDoc.Built?,
+    val highlights: List<Highlight>,
+    val color: Int,
+    val onPick: (IntRange) -> String?,
+    val onDelete: (Highlight) -> Unit,
+    val onRestore: (Highlight) -> Unit,
+    val onNote: (Highlight) -> Unit,
+)
 
 /**
  * A PDF as it really looks, full screen: every page under the other, as wide as the screen. One finger
  * scrolls; two fingers zoom; double tap zooms in and out. The sun or moon at the top shows the pages
  * light or dark. The page you were on is kept for next time.
  *
+ * With [marks], hold a word and drag to highlight on the page. A tap on a highlight offers its note
+ * and Delete.
+ *
  * @param dark the pages are shown dark.
  * @param onDark the sun or moon was tapped.
  */
 @OptIn(FlowPreview::class)
 @Composable
-fun PdfPagesScreen(file: File, title: String, dark: Boolean, onDark: (Boolean) -> Unit, onClose: () -> Unit) {
+fun PdfPagesScreen(file: File, title: String, dark: Boolean, onDark: (Boolean) -> Unit, onClose: () -> Unit, marks: PdfPageHighlights? = null) {
     val ctx = LocalContext.current
-    BackHandler(onBack = onClose)
-    val opened = remember(file) {
-        runCatching {
-            val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-            fd to PdfRenderer(fd)
-        }
-    }
-    DisposableEffect(opened) { onDispose { opened.getOrNull()?.let { (fd, r) -> runCatching { r.close(); fd.close() } } } }
+    var editingId by remember(file) { mutableStateOf<String?>(null) }
+    BackHandler { if (editingId != null) editingId = null else onClose() }
+    val opened = rememberPdfFile(file)
     val bg = if (dark) Color(0xFF0E0E0E) else Color(0xFF3A3A3A)
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     Surface(Modifier.fillMaxSize(), color = bg) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -95,34 +159,94 @@ fun PdfPagesScreen(file: File, title: String, dark: Boolean, onDark: (Boolean) -
                     Icon(if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, if (dark) "Show the pages light" else "Show the pages dark", tint = Color.White)
                 }
             }
-            val pdf = opened.getOrNull()
-            if (pdf == null) {
-                Text("This PDF could not be opened. It may be damaged, or locked with a password.", Modifier.padding(24.dp), color = Color.White)
-            } else {
-                PdfPageList(pdf.second, file, dark, Modifier.weight(1f))
+            val r = opened
+            val pdf = r?.getOrNull()
+            when {
+                r == null -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
+                pdf == null -> Text("This PDF could not be opened. It may be damaged, or locked with a password.", Modifier.padding(24.dp), color = Color.White)
+                else -> {
+                    val start = remember(file) { PdfPlaces.get(ctx, file).coerceIn(0, (pdf.sizes.size - 1).coerceAtLeast(0)) }
+                    val state = rememberLazyListState(initialFirstVisibleItemIndex = start)
+                    LaunchedEffect(file) {
+                        snapshotFlow { state.firstVisibleItemIndex }.drop(1).debounce(600).collect { PdfPlaces.set(ctx, file, it) }
+                    }
+                    val data = if (marks != null) rememberPdfMarks(file, marks.built, pdf.lock) else null
+                    if (marks != null && data != null && marks.highlights.none { it.w0 >= 0 }) {
+                        Text("Hold a word, then drag, to highlight.", Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp), color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
+                    }
+                    PdfPageList(pdf, state, dark, Modifier.weight(1f), overlay = if (marks == null || data == null) null else { i, w, h, zoom ->
+                        PdfPageMarks(
+                            data, pdf.lock, i, w, h, marks.highlights, marks.color, editingId,
+                            onEdit = { editingId = it },
+                            onPick = { range -> editingId = marks.onPick(range) },
+                            onDoubleTap = zoom,
+                        )
+                    }) {
+                        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+                    }
+                    val editing = marks?.highlights?.firstOrNull { it.id == editingId }
+                    if (marks != null && editing != null) PdfMarkBar(
+                        onNote = { editingId = null; marks.onNote(editing) },
+                        onDelete = {
+                            editingId = null
+                            marks.onDelete(editing)
+                            scope.launch {
+                                val res = snackbar.showSnackbar("Highlight deleted", actionLabel = "Undo", duration = SnackbarDuration.Short)
+                                if (res == SnackbarResult.ActionPerformed) marks.onRestore(editing)
+                            }
+                        },
+                        onClose = { editingId = null },
+                    )
+                }
             }
         }
     }
 }
 
+/** The bar under the pages for a picked highlight: its note, Delete, and close. */
+@Composable
+private fun PdfMarkBar(onNote: () -> Unit, onDelete: () -> Unit, onClose: () -> Unit) {
+    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onNote) {
+                Icon(Icons.Rounded.EditNote, null)
+                Text("Note", Modifier.padding(start = 6.dp))
+            }
+            TextButton(onClick = onDelete) {
+                Icon(Icons.Rounded.Delete, null)
+                Text("Delete", Modifier.padding(start = 6.dp))
+            }
+            Box(Modifier.weight(1f))
+            IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Close") }
+        }
+    }
+}
+
+/**
+ * Every page of [pdf], one under the other, as wide as the screen. One finger scrolls; two fingers zoom
+ * and move; double tap zooms in and out. Drawn pages are kept, so scrolling back is instant.
+ *
+ * @param overlay drawn over each page, as big as the page: its index, its size in points, and a way to
+ *   zoom in or out (for an overlay that takes the double tap itself).
+ * @param content more on top of the pages, such as a snackbar.
+ */
 @OptIn(FlowPreview::class)
 @Composable
-private fun PdfPageList(renderer: PdfRenderer, file: File, dark: Boolean, modifier: Modifier) {
-    val ctx = LocalContext.current
+fun PdfPageList(
+    pdf: PdfFile, state: LazyListState, dark: Boolean, modifier: Modifier = Modifier,
+    overlay: (@Composable (page: Int, w: Int, h: Int, zoom: () -> Unit) -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit = {},
+) {
     val scheme = MaterialTheme.colorScheme
     val filter = remember(dark) { if (dark) ColorFilter.colorMatrix(pdfDarkMatrix()) else null }
-    // The renderer draws one page at a time.
-    val lock = remember(renderer) { Mutex() }
-    val sizes = remember(renderer) { (0 until renderer.pageCount).map { i -> renderer.openPage(i).use { it.width to it.height } } }
+    val renderer = pdf.renderer
+    val lock = pdf.lock
+    val sizes = pdf.sizes
     // About 48 MB of drawn pages: plenty to scroll back and forth without drawing again.
-    val cache = remember(renderer) { object : android.util.LruCache<Int, Bitmap>(48 * 1024 * 1024) { override fun sizeOf(key: Int, value: Bitmap) = value.byteCount } }
+    val cache = remember(pdf) { object : android.util.LruCache<Int, Bitmap>(48 * 1024 * 1024) { override fun sizeOf(key: Int, value: Bitmap) = value.byteCount } }
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
-    val start = remember(file) { PdfPlaces.get(ctx, file).coerceIn(0, (sizes.size - 1).coerceAtLeast(0)) }
-    val state = rememberLazyListState(initialFirstVisibleItemIndex = start)
-    LaunchedEffect(file) {
-        snapshotFlow { state.firstVisibleItemIndex }.drop(1).debounce(600).collect { PdfPlaces.set(ctx, file, it) }
-    }
+    val zoom = { if (scale > 1.05f) { scale = 1f; offsetX = 0f } else scale = 2f }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val widthPx = with(LocalDensity.current) { maxWidth.toPx() }.toInt()
         LazyColumn(
@@ -137,9 +261,9 @@ private fun PdfPageList(renderer: PdfRenderer, file: File, dark: Boolean, modifi
                         do {
                             val e = awaitPointerEvent()
                             if (e.changes.count { it.pressed } >= 2) {
-                                val zoom = e.calculateZoom()
+                                val z = e.calculateZoom()
                                 val pan = e.calculatePan()
-                                scale = (scale * zoom).coerceIn(1f, 4f)
+                                scale = (scale * z).coerceIn(1f, 4f)
                                 val max = (scale - 1f) * widthPx / 2f
                                 offsetX = if (scale == 1f) 0f else (offsetX + pan.x).coerceIn(-max, max)
                                 e.changes.forEach { if (it.positionChanged()) it.consume() }
@@ -147,9 +271,7 @@ private fun PdfPageList(renderer: PdfRenderer, file: File, dark: Boolean, modifi
                         } while (e.changes.any { it.pressed })
                     }
                 }
-                .pointerInput(widthPx) {
-                    detectTapGestures(onDoubleTap = { if (scale > 1.05f) { scale = 1f; offsetX = 0f } else scale = 2f })
-                }
+                .pointerInput(widthPx) { detectTapGestures(onDoubleTap = { zoom() }) }
                 .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offsetX },
         ) {
             items(sizes.size, key = { it }) { i ->
@@ -174,6 +296,7 @@ private fun PdfPageList(renderer: PdfRenderer, file: File, dark: Boolean, modifi
                 }
                 Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).aspectRatio(w.toFloat() / h).clip(RoundedCornerShape(4.dp)).background(if (dark) Color(0xFF1A1A1A) else Color.White)) {
                     bmp?.let { Image(it.asImageBitmap(), "Page ${i + 1}", Modifier.fillMaxSize(), colorFilter = filter) }
+                    overlay?.invoke(i, w, h, zoom)
                 }
             }
         }
@@ -183,6 +306,7 @@ private fun PdfPageList(renderer: PdfRenderer, file: File, dark: Boolean, modifi
                 .background(scheme.surfaceContainerHigh.copy(alpha = 0.9f)).padding(horizontal = 12.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelMedium,
         )
+        content()
     }
 }
 
