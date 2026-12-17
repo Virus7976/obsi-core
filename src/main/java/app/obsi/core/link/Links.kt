@@ -9,8 +9,8 @@ import app.obsi.core.Brand
 import app.obsi.core.ObsiApp
 
 /**
- * Sends a shared link to the app that reads it. A YouTube link goes to ObsiTube, a Bible link to
- * Obsi Bible, any other web page to ObsiRead. So it does not matter which app you pick in the
+ * Sends a shared link to the app that reads it. A YouTube link goes to ObsiTube, a video file to
+ * ObsiLearn, any other web page to ObsiRead. So it does not matter which app you pick in the
  * share menu.
  */
 object Links {

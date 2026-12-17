@@ -64,6 +64,20 @@ class BigBookTest {
         assertTrue("Cutting for read aloud took $t ms", t < 2_000)
     }
 
+    @Test fun findLooksInTheWholeBookQuickly() {
+        val text = built.doc.text
+        // The last chapter's heading is near the very end, far from any reading place.
+        var found = emptyList<IntRange>()
+        val t = ms { found = app.obsi.core.data.TextFind.all(text, "chapter 1189") }
+        assertEquals(1, found.size)
+        assertEquals("Chapter 1189", text.substring(found[0].first, found[0].last + 1))
+        assertTrue("Find took $t ms", t < 1_000)
+        // A common word: stops at the limit, case ignored.
+        val many = app.obsi.core.data.TextFind.all(text, "CHAPTER")
+        assertEquals(app.obsi.core.data.TextFind.LIMIT, many.size)
+        assertTrue(app.obsi.core.data.TextFind.all(text, "x").isEmpty())
+    }
+
     @Test fun readAloudHoldsOnlyAWindow() {
         val total = 60_000
         for (start in listOf(0, 1, 30_000, total - 1)) {

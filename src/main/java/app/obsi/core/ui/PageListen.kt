@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -14,6 +15,9 @@ import app.obsi.core.data.ArticleDoc
 import app.obsi.core.speech.ListenDoc
 import app.obsi.core.speech.ListenSkip
 import app.obsi.core.speech.ReadAloud
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Read aloud for one page of text in a [TranscriptView]: an article, a lesson's document, a PDF's text.
@@ -30,6 +34,28 @@ class PageListen internal constructor(val engine: ReadAloud) {
      */
     val doc: ListenDoc? get() = docSource.value
     internal var docSource: Lazy<ListenDoc?> = lazyOf(null)
+
+    /** [doc] once it is made, else null. Reading it never makes the doc, so it is safe on the screen's thread. */
+    var readyDoc by mutableStateOf<ListenDoc?>(null)
+        internal set
+
+    /** Where [withDoc] makes the doc. Set to the screen's scope by [rememberPageListen]. */
+    internal var scope: kotlinx.coroutines.CoroutineScope = kotlinx.coroutines.MainScope()
+
+    /**
+     * Runs [use] with the doc on the screen's thread. When the doc is not made yet, it is made on another
+     * thread first: for a whole Bible that takes seconds, and Listen tapped early froze the screen.
+     */
+    fun withDoc(use: (ListenDoc) -> Unit) {
+        val src = docSource
+        if (src.isInitialized()) { src.value?.let { readyDoc = it; use(it) }; return }
+        scope.launch {
+            val d = withContext(Dispatchers.Default) { src.value }
+            if (docSource !== src) return@launch
+            readyDoc = d
+            d?.let(use)
+        }
+    }
 
     /** True once the page is built, so it can be read. Does not make [doc]. */
     var hasDoc by mutableStateOf(false)
@@ -79,8 +105,7 @@ class PageListen internal constructor(val engine: ReadAloud) {
     }
 
     /** Listen from where you are reading. When it already reads this page, opens the controls. */
-    fun listenHere() {
-        val ld = doc ?: return
+    fun listenHere() = withDoc { ld ->
         val here = paraHere()
         when {
             // Paused, and you read on since: start where you are now, not where the voice stopped.
@@ -106,7 +131,7 @@ class PageListen internal constructor(val engine: ReadAloud) {
         tv.onAway = { away = it }
         tv.onListenFrom = { at ->
             val pi = page.paras.indexOfLast { it.charStart <= at }
-            doc?.let { ld -> if (pi >= 0) { followAgain(); engine.play(ld, pi, at - page.paras[pi].charStart) } }
+            if (pi >= 0) withDoc { ld -> followAgain(); engine.play(ld, pi, at - page.paras[pi].charStart) }
         }
     }
 
@@ -125,13 +150,18 @@ class PageListen internal constructor(val engine: ReadAloud) {
 fun rememberPageListen(id: String, title: String, source: String, built: ArticleDoc.Built?): PageListen {
     val ctx = LocalContext.current
     val pl = remember { PageListen(ReadAloud.get(ctx)) }
+    pl.scope = rememberCoroutineScope()
     val heard by pl.engine.ui.collectAsState()
     pl.docSource = remember(built, id, title, source) { lazy { built?.let { ListenSkip.ofArticle(id, title, source, it) } } }
     pl.hasDoc = built != null
     // Made on another thread a little after the page opens, so Listen starts at once when tapped.
     LaunchedEffect(pl.docSource) {
+        val src = pl.docSource
+        pl.readyDoc = if (src.isInitialized()) src.value else null
+        if (src.isInitialized()) return@LaunchedEffect
         kotlinx.coroutines.delay(4000)
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { pl.docSource.value }
+        val d = withContext(Dispatchers.Default) { src.value }
+        if (pl.docSource === src) pl.readyDoc = d
     }
     pl.hearing = heard.active && heard.docId == id
     pl.barShown = heard.active && (pl.hearing || heard.playing)
@@ -163,6 +193,6 @@ fun PageListenPlayer(listen: PageListen, modifier: Modifier = Modifier, showBar:
         onSync = if (listen.canSync) ({ listen.sync() }) else null,
     )
     if (listen.showSheet) ListenSheet(
-        listen.engine, listen.doc, fromPara = { listen.paraHere() }, onDismiss = { listen.showSheet = false },
+        listen.engine, listen.readyDoc, fromPara = { listen.paraHere() }, onDismiss = { listen.showSheet = false },
     )
 }

@@ -145,11 +145,22 @@ open class ReviewCards(context: Context) : JsonFileStore<List<ReviewCard>>(File(
     override fun encode(value: List<ReviewCard>) = storeJson.encodeToString(ListSerializer(ReviewCard.serializer()), value)
     override fun decode(text: String) = storeJson.decodeFromString(ListSerializer(ReviewCard.serializer()), text)
 
+    init {
+        // The "picked" answer the other apps read is built from this schedule (SharedReview.picked).
+        current = this
+    }
+
     private fun save() = persist(_state.value.values.toList())
 
     /** Puts in every card at once (another device's changes). */
     fun replaceAll(list: List<ReviewCard>) {
         _state.value = list.associateBy { it.id }
+        save()
+    }
+
+    /** Changes every card in one step, from the cards as they are now. For DeviceSync.Collection's edit. */
+    fun editAll(change: (List<ReviewCard>) -> List<ReviewCard>) {
+        _state.update { m -> change(m.values.toList()).associateBy { it.id } }
         save()
     }
 
@@ -206,6 +217,11 @@ open class ReviewCards(context: Context) : JsonFileStore<List<ReviewCard>>(File(
     }
 
     companion object {
+        /** The app's review schedule, once it is made. Core reads it to know which highlights you picked. */
+        @Volatile
+        var current: ReviewCards? = null
+            private set
+
         const val DAY = 24L * 60 * 60 * 1000
         const val MINUTE = 60_000L
         const val AGAIN = 1

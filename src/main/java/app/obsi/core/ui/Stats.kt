@@ -90,10 +90,12 @@ fun CountTime(active: Boolean = true, item: String = "") {
         owner.lifecycle.addObserver(o)
         onDispose { owner.lifecycle.removeObserver(o) }
     }
+    // Counted through TimeCount, so read aloud playing on this screen at the same time is not counted twice.
     LaunchedEffect(active, resumed, item) {
         if (!active || !resumed) return@LaunchedEffect
-        val log = Activity.log(ctx)
-        while (true) { delay(15_000); log.addTime(15, item) }
+        val key = Any()
+        app.obsi.core.data.TimeCount.begin(ctx, key, item)
+        try { kotlinx.coroutines.awaitCancellation() } finally { app.obsi.core.data.TimeCount.end(key) }
     }
 }
 

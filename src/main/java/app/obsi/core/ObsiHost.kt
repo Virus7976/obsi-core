@@ -28,6 +28,6 @@ interface ObsiHost {
     /** What Settings › Export offers: highlights, the library, feeds. Empty hides it. Called when Export opens. */
     fun exportChoices(): List<app.obsi.core.ui.ExportChoice> = emptyList()
 
-    /** Shows the lock screen player now. Only ObsiTube has one. */
+    /** Shows the lock screen player now. An app without one does nothing. */
     fun previewLockScreen(context: Context) {}
 }

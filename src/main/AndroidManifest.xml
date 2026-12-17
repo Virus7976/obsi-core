@@ -14,14 +14,12 @@
 
     <uses-permission android:name="app.marginalia.permission.OBSI_SHARE" />
     <uses-permission android:name="app.obsiread.permission.OBSI_SHARE" />
-    <uses-permission android:name="app.obsibible.permission.OBSI_SHARE" />
     <uses-permission android:name="app.obsilearn.permission.OBSI_SHARE" />
 
     <!-- Android 11 and up hides other apps unless they are named here. -->
     <queries>
         <package android:name="app.marginalia" />
         <package android:name="app.obsiread" />
-        <package android:name="app.obsibible" />
         <package android:name="app.obsilearn" />
     </queries>
 

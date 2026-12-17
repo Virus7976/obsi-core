@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import app.obsi.core.Brand
+import app.obsi.core.data.ReviewCard
+import app.obsi.core.data.ReviewCards
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -28,6 +30,23 @@ object SharedReview {
 
     /** This app's own due highlights. */
     fun own(): List<SharedHighlight> = runCatching { due?.invoke() }.getOrNull().orEmpty()
+
+    /**
+     * What the other apps get when they ask for "picked": this app's due highlights, but only those you
+     * picked to memorize, did not stop, and did not skip for today. Core builds it from the review
+     * schedule, so an app whose [due] lists every due highlight cannot flood the other apps' Review.
+     * Empty until the app made its schedule ([ReviewCards]).
+     */
+    fun picked(now: Long = System.currentTimeMillis()): List<SharedHighlight> {
+        // The app's list first: an app that makes its schedule only when first used makes it here.
+        val due = own()
+        val cards = ReviewCards.current?.cards?.value ?: return emptyList()
+        return pickedFrom(due, cards, now)
+    }
+
+    /** [picked], with no Android in it, so it can be tested. */
+    fun pickedFrom(due: List<SharedHighlight>, cards: Map<String, ReviewCard>, now: Long): List<SharedHighlight> =
+        due.filter { h -> h.key.isNotBlank() && cards[h.key]?.let { it.chosen && !it.dropped && it.buriedUntil <= now } == true }
 
     /** Sends [action] to the app that owns [h]. */
     suspend fun act(context: Context, h: SharedHighlight, action: String) = withContext(Dispatchers.IO) {

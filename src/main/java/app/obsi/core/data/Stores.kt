@@ -4,7 +4,9 @@ package app.obsi.core.data
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,13 +49,52 @@ abstract class JsonFileStore<T>(private val file: File) {
      */
     protected fun persist(value: T) {
         synchronized(this) { pending = value }
-        scope.launch {
-            lock.withLock {
-                val next = synchronized(this@JsonFileStore) { pending.also { pending = NOTHING } }
-                @Suppress("UNCHECKED_CAST")
-                if (next !== NOTHING) runCatching { StoreFiles.write(file, backup, encode(next as T)) }.onFailure { StoreFiles.failed(file, it) }
+        writeNewest()
+    }
+
+    private fun writeNewest(): Job = scope.launch {
+        lock.withLock {
+            val next = synchronized(this@JsonFileStore) { pending.also { pending = NOTHING } }
+            @Suppress("UNCHECKED_CAST")
+            if (next !== NOTHING) runCatching { StoreFiles.write(file, backup, encode(next as T)) }.onFailure { StoreFiles.failed(file, it) }
+        }
+    }
+
+    /** How long [persistSoon] waits before it writes. Override for a store that wants a different gap. */
+    protected open val soonMillis: Long = 5_000L
+
+    /** The write [persistSoon] has waiting, or null. */
+    private var soon: Job? = null
+
+    /**
+     * Like [persist], for edits that come very often, like the playing or reading place. The write waits
+     * [soonMillis]; edits in that time only replace the value waiting, so the file is written at most once
+     * per gap, not once per edit. A normal [persist] in between writes the newest value at once, and the
+     * waiting write then has nothing left to do. Call [flushNow] when the app goes to the background, so
+     * the last place is not lost if the phone ends the app.
+     */
+    protected fun persistSoon(value: T) {
+        synchronized(this) {
+            pending = value
+            if (soon?.isActive == true) return
+            soon = scope.launch {
+                delay(soonMillis)
+                synchronized(this@JsonFileStore) { soon = null }
+                writeNewest().join()
             }
         }
+    }
+
+    /**
+     * Writes a value [persistSoon] still has waiting, now, off the main thread. Does nothing when nothing
+     * waits. Call it from the app's onPause or onStop. The returned job ends when the file is written.
+     */
+    fun flushNow(): Job {
+        synchronized(this) {
+            soon?.cancel()
+            soon = null
+        }
+        return writeNewest()
     }
 
     private object NOTHING
@@ -178,6 +219,12 @@ class Playlists(context: Context) : JsonFileStore<List<Playlist>>(File(context.f
     fun replaceAll(list: List<Playlist>) {
         _state.value = list
         persist(list)
+    }
+
+    /** Changes the whole list in one step, from the list as it is now. For DeviceSync.Collection's edit. */
+    fun editAll(change: (List<Playlist>) -> List<Playlist>) {
+        _state.update(change)
+        persist(_state.value)
     }
 
     fun put(p: Playlist) {

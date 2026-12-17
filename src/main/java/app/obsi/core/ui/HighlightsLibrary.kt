@@ -142,7 +142,7 @@ fun HighlightsLibrary(
                 (!onlyNotes || e.h.note.isNotBlank())
         }
     }
-    // Highlights from ObsiRead and Obsi Bible, when they are on this phone.
+    // Highlights from the other Obsi apps, when they are on this phone.
     val others = rememberOtherHighlights()
     var allApps by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
     val othersFiltered = remember(others, allApps, onlyNotes, tagSel, colors) {

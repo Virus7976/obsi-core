@@ -50,6 +50,7 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import app.obsi.core.data.TimeCount
 
 /** Something to read out loud: an article, a note. [paras] are the paragraphs as the page shows them. */
 data class ListenDoc(
@@ -215,6 +216,8 @@ class ReadAloud private constructor(private val app: Context) {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _ui.update { it.copy(playing = isPlaying, ended = if (isPlaying) false else it.ended) }
                 if (isPlaying) startTicker()
+                // Listening counts in Stats with the screen off too. Once only, with the reader open as well.
+                if (isPlaying) TimeCount.begin(app, COUNT_KEY, doc?.title.orEmpty()) else TimeCount.end(COUNT_KEY)
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -454,8 +457,26 @@ class ReadAloud private constructor(private val app: Context) {
         start(d, fromPara, voice, play = true)
     }
 
+    /** Counts starts, so a start still cutting its book in the background gives way to a newer one, or to Stop. */
+    private var startGen = 0
+
+    /**
+     * Starts reading [d]. Its sentence pieces come from the cache when they are there (a voice change, a
+     * fallback to the phone's voice, a jump). Otherwise they are cut on another thread first: for a whole
+     * Bible, cutting took seconds on the screen's thread.
+     */
     private fun start(d: ListenDoc, fromPara: Int, picked: SpeakerVoice, play: Boolean, fromChar: Int = 0, announce: Boolean = false) {
-        val whole = cut(d)
+        val gen = ++startGen
+        cached(d)?.let { startWith(it, d, fromPara, picked, play, fromChar, announce); return }
+        _ui.update { it.copy(loading = true, error = null) }
+        main.launch {
+            val whole = withContext(Dispatchers.Default) { cut(d) }
+            if (gen != startGen) return@launch
+            startWith(whole, d, fromPara, picked, play, fromChar, announce)
+        }
+    }
+
+    private fun startWith(whole: List<Line>, d: ListenDoc, fromPara: Int, picked: SpeakerVoice, play: Boolean, fromChar: Int, announce: Boolean) {
         // Saved audio comes first: when this one was saved in another voice and the picked online voice
         // has nothing on the phone here, read with the saved voice and need no internet.
         val voice = run {
@@ -470,7 +491,7 @@ class ReadAloud private constructor(private val app: Context) {
         val held = voice.online && whole.firstOrNull { it.para == fromPara && fromChar >= it.offset && fromChar < it.offset + it.text.length }
             ?.let { hasAudio(d.id, it.text, voice) } == true
         val body = if (held) whole else splitAt(whole, fromPara, fromChar)
-        if (body.isEmpty()) { _ui.update { it.copy(error = "There is nothing to read here.") }; return }
+        if (body.isEmpty()) { _ui.update { it.copy(error = "There is nothing to read here.", loading = false) }; return }
         // Starting in a skipped part (the sources at the end) reads the last part before it, never the top.
         val at = body.indexOfFirst { it.para > fromPara || (it.para == fromPara && it.offset + it.text.length > fromChar) }.let { if (it < 0) body.lastIndex else it }
         // The title goes just before where reading starts, so you hear where one article ends and the next begins.
@@ -500,6 +521,8 @@ class ReadAloud private constructor(private val app: Context) {
             line = first, lines = pieces.size, voice = voice, error = null, loading = true, speed = prefs.speed,
             minutesLeft = minutesLeft(first),
         )
+        // Already playing (the queue moved on): the time counts for the new title from now.
+        if (player.isPlaying) TimeCount.begin(app, COUNT_KEY, d.title)
         player.prepare()
         if (play) player.play()
         connectSession()
@@ -526,9 +549,29 @@ class ReadAloud private constructor(private val app: Context) {
         return 0
     }
 
-    private fun cut(d: ListenDoc): List<Line> =
+    /** What the pieces of a doc depend on. Lists compare as the same object first, so a hit is quick. */
+    private data class CutKey(val id: String, val paras: List<String>, val marks: List<ListenMark>, val skip: Set<String>)
+
+    /** The pieces of the last doc cut. One doc only: a whole book's pieces are big. */
+    @Volatile private var cutCache: Pair<CutKey, List<Line>>? = null
+
+    private fun cutKey(d: ListenDoc) = CutKey(d.id, d.paras, d.marks, prefs.skip)
+
+    /** The pieces of [d] when they are cut already, else null. Never cuts. */
+    private fun cached(d: ListenDoc): List<Line>? {
+        val c = cutCache ?: return null
+        return if (c.first == cutKey(d)) c.second else null
+    }
+
+    /** The pieces of [d]: from the cache, or cut now and kept. Slow for a big book: call it off the screen's thread. */
+    private fun cut(d: ListenDoc): List<Line> {
+        val k = cutKey(d)
+        cutCache?.let { if (it.first == k) return it.second }
         // A skipped part stays as spaces, so each line keeps its length and the lit word lines up.
-        ListenSkip.apply(d, prefs.skip).flatMapIndexed { p, text -> SpeechTimings.pieces(text).map { (at, t) -> Line(d.id, p, at, t) } }
+        val l = ListenSkip.apply(d, k.skip).flatMapIndexed { p, text -> SpeechTimings.pieces(text).map { (at, t) -> Line(d.id, p, at, t) } }
+        cutCache = k to l
+        return l
+    }
 
     /**
      * Pieces join several short sentences. To start at a word, the piece that holds it is split where that
@@ -599,6 +642,8 @@ class ReadAloud private constructor(private val app: Context) {
     fun pause() = player.pause()
 
     fun stop() {
+        startGen++
+        cutCache = null
         sleepJob?.cancel()
         sleepStep = 0
         shake.stop()
@@ -1115,6 +1160,9 @@ class ReadAloud private constructor(private val app: Context) {
         bmp.recycle()
         return out.toByteArray()
     }
+
+    /** Read aloud's key in [TimeCount]. */
+    private object COUNT_KEY
 
     companion object {
         @Volatile private var one: ReadAloud? = null

@@ -1336,21 +1336,43 @@ class TranscriptView(context: Context) : ScrollView(context) {
         tv.matches = matches.mapIndexed { i, r -> Mark(r.first, r.last + 1, if (i == current) MATCH_NOW else MATCH) }
     }
 
-    /** Marks every match of [query] in this transcript. Returns how many there are and jumps to the first. */
+    /** Counts searches, so an older one that finishes late is dropped. */
+    private var searchToken = 0
+
+    /**
+     * Marks every match of [query] in this transcript. Returns how many there are and jumps to the first.
+     * Looks in the page's real text: in a big book, most of the view's text is filler away from your place.
+     * It runs on the screen's thread; for a big book use the [search] that takes onCount.
+     */
     fun search(query: String): Int {
         clearSearch()
-        val text = tv.text?.toString() ?: return 0
-        val q = query.trim()
-        if (q.length < 2) return 0
-        val found = ArrayList<IntRange>()
-        var i = text.indexOf(q, 0, ignoreCase = true)
-        while (i >= 0 && found.size < 500) {
-            found += i until i + q.length
-            i = text.indexOf(q, i + q.length, ignoreCase = true)
-        }
+        val text: CharSequence = doc?.text ?: tv.text ?: return 0
+        val found = app.obsi.core.data.TextFind.all(text, query)
         matches = found
         if (found.isNotEmpty()) goToMatch(0)
         return found.size
+    }
+
+    /**
+     * Like [search], but looks on another thread, so typing never waits on a whole book. [onCount] gets the
+     * number of matches on the screen's thread, after the page jumped to the first. A newer search, or
+     * [clearSearch], drops an older one that has not finished; its [onCount] is then never called.
+     */
+    fun search(query: String, onCount: (Int) -> Unit) {
+        clearSearch()
+        val token = searchToken
+        val text: CharSequence? = doc?.text ?: tv.text?.toString()
+        if (text == null || query.trim().length < 2) { onCount(0); return }
+        finder.execute {
+            if (token != searchToken) return@execute
+            val found = runCatching { app.obsi.core.data.TextFind.all(text, query) }.getOrDefault(emptyList())
+            post {
+                if (token != searchToken) return@post
+                matches = found
+                if (found.isNotEmpty()) goToMatch(0)
+                onCount(found.size)
+            }
+        }
     }
 
     /** Jumps to match [i], wrapping around. Returns the match number now shown, or -1 when there are none. */
@@ -1360,6 +1382,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
         current = idx
         drawMatches()
         val r = matches[idx]
+        // In a big book the match may be in a piece that is still filler: put its real text in first.
+        showNear(r.first)
         tv.layout?.let { l ->
             val y = l.getLineTop(l.getLineForOffset(r.first)) + tv.paddingTop
             glideTo((y - height * 0.3f).toInt().coerceAtLeast(0))
@@ -1368,6 +1392,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
     }
 
     fun clearSearch() {
+        searchToken++
         matches = emptyList()
         current = -1
         tv.matches = emptyList()
@@ -1547,7 +1572,9 @@ class TranscriptView(context: Context) : ScrollView(context) {
     fun progress(): Float {
         // While a book's pieces still go in, the page's height is not its real height: count words instead.
         if (fillersLeft > 0) doc?.let { d -> return (firstVisibleWord().toFloat() / d.words.size.coerceAtLeast(1)).coerceIn(0f, 1f) }
-        val range = (tv.height - height).coerceAtLeast(1)
+        // All the text fits on the screen: it is all in sight, so it is read. Not before it is laid out.
+        if (tv.height <= height) return if (tv.height > 0 && tv.layout != null && textReady && tv.text?.isNotEmpty() == true) 1f else 0f
+        val range = tv.height - height
         return (scrollY.toFloat() / range).coerceIn(0f, 1f)
     }
 
@@ -2121,6 +2148,10 @@ class TranscriptView(context: Context) : ScrollView(context) {
 
         /** The order in the Obsi menu. The first four are the big buttons. */
         val MENU_ORDER = listOf(ID_COLOR, ID_PLAY, ID_LISTEN, ID_NOTE, ID_LOOKUP, ID_COPY, ID_SENTENCE, ID_PARAGRAPH, ID_PLACE, ID_COACH, ID_FIND, ID_TRANSLATE, ID_EDIT, ID_BIBLE, ID_ERASE)
+        /** One thread for Find in every page, so quick typing never starts many. */
+        private val finder: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "obsi-find").apply { isDaemon = true }
+        }
         const val MATCH = 0x66FFD54F
         const val MATCH_NOW = 0xCCFF9800.toInt()
     }

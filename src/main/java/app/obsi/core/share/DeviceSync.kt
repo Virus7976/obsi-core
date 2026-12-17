@@ -35,7 +35,15 @@ object DeviceSync {
     private val collections = ArrayList<Collection<*>>()
     private var started = false
 
-    /** One kind of thing to keep the same on every device: the library, playlists, highlights. */
+    /**
+     * One kind of thing to keep the same on every device: the library, playlists, highlights.
+     *
+     * [edit], when given, changes the list in one step: it gets a function from the list as it is at
+     * that moment to the new list, and should run it atomically (for example inside a StateFlow update)
+     * and save the result. Sync applies its changes through it, so an edit made while sync read the
+     * vault is never lost. Without it, sync reads [current] again right before [replace], which leaves
+     * only a tiny gap.
+     */
     class Collection<T>(
         val name: String,
         val serializer: KSerializer<T>,
@@ -43,6 +51,7 @@ object DeviceSync {
         val current: () -> List<T>,
         val replace: (List<T>) -> Unit,
         val changes: Flow<Any?>,
+        val edit: (((List<T>) -> List<T>) -> Unit)? = null,
     )
 
     fun <T> add(c: Collection<T>) { collections += c }
@@ -109,17 +118,7 @@ object DeviceSync {
         items.forEach { local[c.idOf(it)] = storeJson.encodeToJsonElement(c.serializer, it) }
         val result = SyncMerge.merge(state, local, remotes, System.currentTimeMillis())
 
-        if (result.changed.isNotEmpty() || result.removed.isNotEmpty()) {
-            val byId = LinkedHashMap<String, T>()
-            items.forEach { byId[c.idOf(it)] = it }
-            result.removed.forEach { byId.remove(it) }
-            val added = ArrayList<T>()
-            result.changed.forEach { (id, data) ->
-                val t = runCatching { storeJson.decodeFromJsonElement(c.serializer, data) }.getOrNull() ?: return@forEach
-                if (byId.containsKey(id)) byId[id] = t else added += t
-            }
-            c.replace(added + byId.values)
-        }
+        apply(c, local, result.changed, result.removed)
 
         // Write our own file when it changed.
         val own = SyncFile(device = me, name = android.os.Build.MODEL, at = System.currentTimeMillis(), items = result.ownItems, gone = result.state.gone)
@@ -134,6 +133,23 @@ object DeviceSync {
         stateFile.parentFile?.mkdirs()
         stateFile.writeText(storeJson.encodeToString(SyncState.serializer(), result.state.copy(writtenHash = hash)))
         return result.changed.size + result.removed.size
+    }
+
+    /**
+     * Puts sync's [changed] and [removed] items into the collection as it is NOW, not as it was when
+     * sync read it ([seen]). The reading of the vault is slow, and the person may edit, add or remove
+     * things meanwhile. An item edited here since [seen] keeps the edit (the next sync sends it out);
+     * an item added here stays. Everything else in the list is left as it is.
+     */
+    internal fun <T> apply(c: Collection<T>, seen: Map<String, JsonElement>, changed: Map<String, JsonElement>, removed: Set<String>) {
+        if (changed.isEmpty() && removed.isEmpty()) return
+        val decoded = LinkedHashMap<String, T>()
+        changed.forEach { (id, data) ->
+            runCatching { storeJson.decodeFromJsonElement(c.serializer, data) }.getOrNull()?.let { decoded[id] = it }
+        }
+        val step: (List<T>) -> List<T> = { now -> SyncMerge.applyTo(now, c.idOf, { storeJson.encodeToJsonElement(c.serializer, it) }, seen, decoded, removed) }
+        val edit = c.edit
+        if (edit != null) edit(step) else c.replace(step(c.current()))
     }
 }
 
@@ -176,6 +192,41 @@ object SyncMerge {
     )
 
     fun fingerprint(e: JsonElement): Int = e.toString().hashCode()
+
+    /**
+     * The list [now] with sync's changes in it. [seen] is each item as it was when sync read the list.
+     * An item that is not as it was then was edited here meanwhile: its edit stays and sync's copy or
+     * removal of it is skipped. New items from sync go first, as before. Only changed ids are encoded.
+     */
+    fun <T> applyTo(
+        now: List<T>,
+        idOf: (T) -> String,
+        encode: (T) -> JsonElement,
+        seen: Map<String, JsonElement>,
+        changed: Map<String, T>,
+        removed: Set<String>,
+    ): List<T> {
+        fun untouched(id: String, t: T): Boolean {
+            val was = seen[id] ?: return false
+            return fingerprint(was) == fingerprint(encode(t))
+        }
+        val out = ArrayList<T>(now.size + changed.size)
+        val present = HashSet<String>()
+        val kept = ArrayList<T>(now.size)
+        for (t in now) {
+            val id = idOf(t)
+            present += id
+            when {
+                id in removed && untouched(id, t) -> {}
+                id in changed && untouched(id, t) -> kept += changed.getValue(id)
+                else -> kept += t
+            }
+        }
+        // New from sync: not here now. One that was here when sync read it was removed here meanwhile, so it stays out.
+        changed.forEach { (id, t) -> if (id !in present && id !in seen) out += t }
+        out += kept
+        return out
+    }
 
     fun merge(old: SyncState, local: Map<String, JsonElement>, remotes: List<SyncFile>, now: Long): Result {
         val known = HashMap(old.known)
