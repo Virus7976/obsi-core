@@ -139,6 +139,8 @@ interface LockScreenHost {
     /** Highlights the sentence that is spoken now. Gives back what to say in a short message. */
     fun quickHighlight(): String
     fun formatTime(sec: Double): String = Transcripts.formatTime(sec)
+    /** Changes whenever the transcript of [id] changes, so a laid-out copy can be kept. Below 0 means never keep one. */
+    fun transcriptStamp(id: String): Long = -1L
 }
 
 private fun argb(c: Color, alpha: Float = c.alpha): Int =
