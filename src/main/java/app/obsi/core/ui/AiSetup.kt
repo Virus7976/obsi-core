@@ -133,7 +133,7 @@ fun AiPanel() {
             c.ready || phone.ready -> "Off right now" to "No internet, and no model on this phone."
             else -> "Not set up" to "Optional. Add a service below."
         }
-        Section("AI", footer = "Set up once: ${ObsiApp.entries.joinToString(", ") { it.title }} all use this setup.") {
+        Section("AI", footer = "Set up once: ${app.obsi.core.Brand.live.joinToString(", ") { it.title }} all use this setup.") {
             ListRow(
                 title, test?.second ?: about,
                 icon = if (using.isNotEmpty()) Icons.Rounded.CheckCircle else Icons.Rounded.Key,

@@ -238,7 +238,7 @@ fun ContentsSheet(
                 val h = heads[i]
                 val part = partOf.getOrElse(i) { -1 }.takeIf { it >= 0 && it != i }?.let { heads[it].text }
                 Column(
-                    Modifier.animateItem().fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(16.dp))
+                    Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null).fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(16.dp))
                         .clickable { onJump(h) }.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     Text(h.text, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
@@ -257,7 +257,7 @@ fun ContentsSheet(
                 val big = h.level <= top
                 val opens = fold && big && i + 1 < heads.size && heads[i + 1].level > top
                 Row(
-                    Modifier.animateItem().fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(16.dp))
+                    Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null).fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(16.dp))
                         .background(if (on) scheme.secondaryContainer else Color.Transparent)
                         .clickable { if (opens) open = if (open == i) -1 else i else onJump(h) }
                         .heightIn(min = 48.dp)

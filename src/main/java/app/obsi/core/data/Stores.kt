@@ -51,7 +51,7 @@ abstract class JsonFileStore<T>(private val file: File) {
             lock.withLock {
                 val next = synchronized(this@JsonFileStore) { pending.also { pending = NOTHING } }
                 @Suppress("UNCHECKED_CAST")
-                if (next !== NOTHING) runCatching { StoreFiles.write(file, backup, encode(next as T)) }
+                if (next !== NOTHING) runCatching { StoreFiles.write(file, backup, encode(next as T)) }.onFailure { StoreFiles.failed(file, it) }
             }
         }
     }
@@ -63,7 +63,18 @@ abstract class JsonFileStore<T>(private val file: File) {
 object StoreFiles {
     fun <T> read(file: File, backup: File, decode: (String) -> T): T? {
         fun from(f: File) = runCatching { f.readText().takeIf { it.isNotBlank() }?.let(decode) }.getOrNull()
-        return from(file) ?: from(backup)
+        return from(file) ?: from(backup) ?: from(day(file))
+    }
+
+    /** A second copy, at most a day old. If a bad save also spoiled the last copy, this one is older. */
+    fun day(file: File) = File(file.path + ".day")
+
+    /** Told when a save fails, for example when the phone is full. The app shows a message. */
+    @Volatile var onFail: ((String) -> Unit)? = null
+
+    internal fun failed(file: File, e: Throwable) {
+        android.util.Log.w("Obsi", "Could not save ${file.name}", e)
+        runCatching { onFail?.invoke(file.name) }
     }
 
     fun write(file: File, backup: File, text: String) {
@@ -75,7 +86,11 @@ object StoreFiles {
             out.fd.sync()
         }
         // Keep the last good copy. A file that is empty now is not good, so it never replaces the copy.
-        if (file.length() > 0) file.copyTo(backup, overwrite = true)
+        if (file.length() > 0) {
+            file.copyTo(backup, overwrite = true)
+            val day = day(file)
+            if (!day.exists() || System.currentTimeMillis() - day.lastModified() > 24 * 60 * 60 * 1000L) file.copyTo(day, overwrite = true)
+        }
         if (!tmp.renameTo(file)) { tmp.copyTo(file, overwrite = true); tmp.delete() }
     }
 }

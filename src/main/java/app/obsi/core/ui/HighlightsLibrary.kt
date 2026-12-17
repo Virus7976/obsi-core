@@ -405,10 +405,6 @@ private fun HighlightCard(
                         DrawerMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             MenuItem(text = { Text("Copy") }, onClick = { menu = false; onCopy(false) })
                             MenuItem(text = { Text("Copy as a quote") }, onClick = { menu = false; onCopy(true) })
-                            app.obsi.core.link.VerseRefs.find(e.h.text + " " + e.h.note)?.let { v ->
-                                val ctx = androidx.compose.ui.platform.LocalContext.current
-                                MenuItem(text = { Text("Open $v") }, onClick = { menu = false; app.obsi.core.link.VerseRefs.open(ctx, v) })
-                            }
                             MenuItem(text = { Text("Delete", color = scheme.error) }, onClick = { menu = false; onDelete() })
                         }
                     }

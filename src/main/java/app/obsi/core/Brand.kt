@@ -21,6 +21,9 @@ enum class ObsiApp(
     /** Plays something with a timeline: a highlight has a time, not only a place on a page. */
     val timed: Boolean get() = this == Tube || this == Learn
 
+    /** No longer made (Obsi Bible, after 0.18.0). Its old data still reads, but no app sends you to it. */
+    val retired: Boolean get() = this == Bible
+
     val downloadPage: String get() = "https://github.com/$repo/releases/latest"
 
     fun installed(context: Context): Boolean =
@@ -61,6 +64,9 @@ object Brand {
     /** "1 video", "3 videos". */
     fun count(n: Int): String = if (n == 1) "1 $noun" else "$n $nouns"
 
-    /** The other apps. */
-    val others: List<ObsiApp> get() = ObsiApp.entries.filter { it != app }
+    /** The apps still made. */
+    val live: List<ObsiApp> get() = ObsiApp.entries.filter { !it.retired }
+
+    /** The other apps still made. */
+    val others: List<ObsiApp> get() = live.filter { it != app }
 }

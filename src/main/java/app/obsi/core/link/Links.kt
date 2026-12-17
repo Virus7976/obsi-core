@@ -22,14 +22,10 @@ object Links {
     const val EXTRA_OPEN_AT = "app.obsi.OPEN_AT"
 
     private val youTubeHosts = setOf("youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "youtube-nocookie.com")
-    private val bibleHosts = setOf(
-        "bible.com", "biblegateway.com", "esv.org", "biblehub.com", "blueletterbible.org",
-        "openbible.info", "biblia.com", "stepbible.org", "netbible.org",
-    )
 
     private val videoFile = Regex("""\.(mp4|m4v|mkv|webm|mov|m3u8|mpd|mp3|m4a)$""")
 
-    private val url = Regex("""(?:https?|obsibible)://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+    private val url = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
 
     /** The first link in a shared text, or null. */
     fun firstLink(text: String): String? = url.find(text)?.value?.trimEnd('.', ',', ')', ']', '!', '?')
@@ -37,7 +33,6 @@ object Links {
     /** Which app reads [text]. Null when it has no link: the app that got it keeps it. */
     fun target(text: String): ObsiApp? {
         val link = firstLink(text) ?: return null
-        if (link.startsWith("obsibible:", true)) return ObsiApp.Bible
         val host = runCatching { Uri.parse(link).host.orEmpty() }.getOrDefault("").lowercase().removePrefix("www.")
         if (host.isBlank()) return null
         // A link straight to a video file is a lesson.
@@ -45,7 +40,6 @@ object Links {
         if (videoFile.containsMatchIn(path)) return ObsiApp.Learn
         return when {
             youTubeHosts.any { host == it || host.endsWith(".$it") } -> ObsiApp.Tube
-            bibleHosts.any { host == it || host.endsWith(".$it") } -> ObsiApp.Bible
             else -> ObsiApp.Read
         }
     }

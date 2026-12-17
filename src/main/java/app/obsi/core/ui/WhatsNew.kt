@@ -182,6 +182,18 @@ fun WhatsNewAfterUpdate() {
     var loaded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { notes = withContext(Dispatchers.IO) { ReleaseNotes.unseen(ctx) }; loaded = true }
     // What changed comes first. Missing permissions are asked for after it.
+    var askCrash by remember { mutableStateOf(app.obsi.core.CrashLog.unasked(ctx)) }
+    if (notes.isEmpty() && loaded && askCrash) {
+        fun done() { app.obsi.core.CrashLog.markAsked(ctx); askCrash = false }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = ::done,
+            title = { Text("${Brand.name} closed by itself") },
+            text = { Text("Send the report so it can be fixed? It holds the app version, the phone model and the place in the code. No books, notes or links. You pick where it goes.") },
+            confirmButton = { Button(onClick = { done(); app.obsi.core.CrashLog.send(ctx) }) { Text("Send report") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = ::done) { Text("Not now") } },
+        )
+        return
+    }
     if (notes.isEmpty()) { if (loaded) PermissionsNag(); return }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     fun close() { ReleaseNotes.markSeen(ctx); notes = emptyList() }

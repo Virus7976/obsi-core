@@ -194,8 +194,9 @@ class AiStore(private val context: Context) : JsonFileStore<AiConfig>(File(conte
     private val _state = MutableStateFlow(readOrNull() ?: AiConfig())
     val state: StateFlow<AiConfig> = _state.asStateFlow()
     val value: AiConfig get() = _state.value
-    override fun encode(value: AiConfig) = Ai.json.encodeToString(AiConfig.serializer(), value)
-    override fun decode(text: String) = Ai.json.decodeFromString(AiConfig.serializer(), text)
+    // The file is locked: it holds the service keys.
+    override fun encode(value: AiConfig) = app.obsi.core.data.Secrets.seal(Ai.json.encodeToString(AiConfig.serializer(), value))
+    override fun decode(text: String) = Ai.json.decodeFromString(AiConfig.serializer(), app.obsi.core.data.Secrets.open(text))
 
     fun update(block: (AiConfig) -> AiConfig) {
         _state.update { block(it).copy(updatedAt = System.currentTimeMillis()) }

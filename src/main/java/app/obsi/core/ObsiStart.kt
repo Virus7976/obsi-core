@@ -1,5 +1,6 @@
 package app.obsi.core
 
+import app.obsi.core.data.StoreFiles
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -22,6 +23,20 @@ object ObsiStart {
         // One vocabulary in every Obsi app and on every device.
         SharedVocab.start(app)
         AutoBackup.later(app)
+        warnWhenSavesFail(app)
+    }
+
+    /** A save that fails says so, at most once a minute, instead of losing changes in silence. */
+    private fun warnWhenSavesFail(app: Application) {
+        var last = 0L
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        StoreFiles.onFail = {
+            val now = System.currentTimeMillis()
+            if (now - last > 60_000) {
+                last = now
+                main.post { android.widget.Toast.makeText(app, "Could not save. Your phone may be full.", android.widget.Toast.LENGTH_LONG).show() }
+            }
+        }
     }
 }
 
@@ -58,6 +73,18 @@ object CrashLog {
     fun at(context: Context): Long = file(context).takeIf { it.exists() }?.lastModified() ?: 0L
 
     fun clear(context: Context) { file(context).delete() }
+
+    private fun askedFile(context: Context) = File(context.filesDir, "crash/asked.txt")
+
+    /** True once per crash: the app asks one time whether to send it. */
+    fun unasked(context: Context): Boolean {
+        val at = at(context)
+        return at > 0 && runCatching { askedFile(context).readText().trim().toLong() }.getOrDefault(0L) != at
+    }
+
+    fun markAsked(context: Context) {
+        runCatching { askedFile(context).apply { parentFile?.mkdirs() }.writeText(at(context).toString()) }
+    }
 
     /** Opens the phone's share sheet with the crash text. */
     fun send(context: Context) {
@@ -216,7 +243,7 @@ object AutoBackup {
     private val BIG_DIRS = setOf("docs", "doc-pictures")
 
     /** Files that hold only keys. */
-    private val SKIP = setOf("ai.json", "ai.json.bak")
+    private val SKIP = setOf("ai.json", "ai.json.bak", "ai.json.day")
 
     private val secret = Regex(
         "\"([A-Za-z]*(?:[Kk]ey|[Tt]oken|[Ss]ecret|[Pp]assword))\"(\\s*:\\s*)\"(?:[^\"\\\\]|\\\\.)*\"",
