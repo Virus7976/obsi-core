@@ -65,6 +65,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("androidx.media3:media3-session:1.8.0")
     implementation("androidx.media3:media3-common:1.8.0")
+    // Where the pictures sit on a PDF page (doc/PdfImageBoxes).
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     testImplementation("junit:junit:4.13.2")
 }

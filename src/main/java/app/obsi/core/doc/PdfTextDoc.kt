@@ -1,10 +1,12 @@
 package app.obsi.core.doc
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.graphics.Point
 import android.graphics.RectF
 import android.graphics.pdf.PdfRenderer
 import android.graphics.pdf.PdfRendererPreV
+import android.graphics.pdf.RenderParams
 import android.graphics.pdf.models.selection.PageSelection
 import android.graphics.pdf.models.selection.SelectionBoundary
 import android.os.Build
@@ -26,6 +28,16 @@ class PdfTextDoc private constructor(private val fd: ParcelFileDescriptor, old: 
     interface Page {
         val blocks: List<String>
         fun select(from: SelectionBoundary, to: SelectionBoundary): PageSelection?
+
+        /** The page's size in points. */
+        val width: Int
+        val height: Int
+
+        /** Where [query] is on the page: each match's first letter and its boxes, in page points. */
+        fun search(query: String): List<Pair<Int, List<RectF>>>
+
+        /** Draws the page over the whole of [into]. */
+        fun render(into: Bitmap)
 
         /** The page's text, block after block. */
         val text: String get() = blocks.joinToString("\n")
@@ -56,18 +68,29 @@ class PdfTextDoc private constructor(private val fd: ParcelFileDescriptor, old: 
         newer?.let { r ->
             return r.openPage(i).use { p ->
                 block(object : Page {
-                    override val blocks = p.textContents.map { it.text }
+                    override val blocks by lazy(LazyThreadSafetyMode.NONE) { p.textContents.map { it.text } }
                     override fun select(from: SelectionBoundary, to: SelectionBoundary) = p.selectContent(from, to)
+                    override val width get() = p.width
+                    override val height get() = p.height
+                    override fun search(query: String) = p.searchText(query).map { it.textStartIndex to it.bounds }
+                    override fun render(into: Bitmap) = p.render(into, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 })
             }
         }
         return older!!.openPage(i).use { p ->
             block(object : Page {
-                override val blocks = p.textContents.map { it.text }
+                override val blocks by lazy(LazyThreadSafetyMode.NONE) { p.textContents.map { it.text } }
                 override fun select(from: SelectionBoundary, to: SelectionBoundary) = p.selectContent(from, to)
+                override val width get() = p.width
+                override val height get() = p.height
+                override fun search(query: String) = p.searchText(query).map { it.textStartIndex to it.bounds }
+                override fun render(into: Bitmap) = p.render(into, null, null, RenderParams.Builder(RenderParams.RENDER_MODE_FOR_DISPLAY).build())
             })
         }
     }
+
+    /** Every page's size in points. */
+    fun sizes(): List<Pair<Int, Int>> = (0 until pageCount).map { i -> page(i) { it.width to it.height } }
 
     /** Every page's lines of text. */
     fun allLines(): List<List<String>> = (0 until pageCount).map { i -> page(i) { it.lines } }
