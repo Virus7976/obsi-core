@@ -152,9 +152,9 @@ class ReadAloud private constructor(private val app: Context) {
 
     /** Gives the player the sentences around [line], and starts at it. */
     private fun loadWindow(line: Int, posMs: Long = 0L) {
-        base = (line - WINDOW_BEHIND).coerceAtLeast(0)
-        val end = (base + WINDOW).coerceAtMost(lines.size)
-        player.setMediaItems((base until end).map(::item), line - base, posMs)
+        val w = ListenWindow.around(line, lines.size)
+        base = w.first
+        player.setMediaItems(w.map(::item), line - base, posMs)
     }
 
     /** Goes to sentence [line]: inside the window by a seek, outside it with a new window. */
@@ -169,10 +169,9 @@ class ReadAloud private constructor(private val app: Context) {
         val n = player.mediaItemCount
         if (n == 0) return
         val at = player.currentMediaItemIndex
-        if (n - at < WINDOW_AHEAD_MIN && base + n < lines.size)
-            player.addMediaItems((base + n until (base + n + WINDOW_STEP).coerceAtMost(lines.size)).map(::item))
-        if (at > WINDOW_BEHIND * 2) {
-            val k = at - WINDOW_BEHIND
+        ListenWindow.more(base, n, at, lines.size)?.let { player.addMediaItems(it.map(::item)) }
+        val k = ListenWindow.drop(at)
+        if (k > 0) {
             player.removeMediaItems(0, k)
             base += k
         }
@@ -520,7 +519,12 @@ class ReadAloud private constructor(private val app: Context) {
     }
 
     /** The paragraph of line [i]. The spoken title is in none, so it gives the paragraph after it. */
-    private fun paraAt(i: Int): Int = lines.drop(i.coerceAtLeast(0)).firstOrNull { it.para >= 0 }?.para ?: 0
+    private fun paraAt(i: Int): Int {
+        // A loop, not drop(): drop copies every sentence after this one, and a whole Bible has tens of thousands.
+        val l = lines
+        for (j in i.coerceAtLeast(0) until l.size) if (l[j].para >= 0) return l[j].para
+        return 0
+    }
 
     private fun cut(d: ListenDoc): List<Line> =
         // A skipped part stays as spaces, so each line keeps its length and the lit word lines up.
@@ -1226,11 +1230,30 @@ class ListenPrefs(context: Context) {
 
 /** Sentences made ahead of the one playing. */
 private const val AHEAD = 6
-/** Sentences the player holds at once, how many it keeps behind the voice, and when and how far the window moves. */
-private const val WINDOW = 300
-private const val WINDOW_BEHIND = 50
-private const val WINDOW_AHEAD_MIN = 60
-private const val WINDOW_STEP = 200
+/**
+ * Which sentences the player holds: a window around the voice, never the whole document. One item per
+ * sentence for a whole Bible ran the phone out of memory. Plain numbers, so a test can check a huge book.
+ */
+object ListenWindow {
+    /** Sentences the player holds at once, how many it keeps behind the voice, and when and how far the window moves. */
+    const val SIZE = 300
+    const val BEHIND = 50
+    const val AHEAD_MIN = 60
+    const val STEP = 200
+
+    /** The window for starting at sentence [line] of [total]. */
+    fun around(line: Int, total: Int): IntRange {
+        val base = (line - BEHIND).coerceIn(0, (total - 1).coerceAtLeast(0))
+        return base until (base + SIZE).coerceAtMost(total)
+    }
+
+    /** The sentences to add when the voice, at item [at] of [held] items starting at sentence [base], nears the end. Null: none. */
+    fun more(base: Int, held: Int, at: Int, total: Int): IntRange? =
+        if (held - at < AHEAD_MIN && base + held < total) base + held until (base + held + STEP).coerceAtMost(total) else null
+
+    /** How many items to let go of at the front, with the voice at item [at]. */
+    fun drop(at: Int): Int = if (at > BEHIND * 2) at - BEHIND else 0
+}
 
 /** How long to wait before trying the online voice again: soon at first, then less often. */
 private val RETRY_STEPS = longArrayOf(15_000, 30_000, 60_000, 120_000, 300_000)
