@@ -104,4 +104,17 @@ class AnkiReviewTest {
         val fresh = listOf(ReviewQueue.Item("x", noon - min, 0))
         assertEquals(1, ReviewQueue.build(fresh, mapOf("x" to ReviewCard("x", chosen = true)), noon, 20, 200).new.size)
     }
+
+    @Test fun aSkippedLearningCardDoesNotShowEarly() {
+        val cards = mapOf("h0" to ReviewCard("h0", due = noon + 5 * min, state = ReviewCard.LEARNING, firstAt = noon, chosen = true, buriedUntil = noon + day))
+        val p = ReviewQueue.build(items(1), cards, noon, 20, 200)
+        assertEquals(0, p.total)
+    }
+
+    @Test fun aReviewFailedTodayCountsAgainstTheLimit() {
+        val failed = ReviewCard("h0", due = noon + 10 * min, state = ReviewCard.RELEARNING, firstAt = 1, lastAt = noon - min, chosen = true)
+        val due = ReviewCard("h1", due = noon - day, state = ReviewCard.REVIEW, stability = 3.0, firstAt = 1, lastAt = noon - 4 * day, chosen = true)
+        val p = ReviewQueue.build(items(2), mapOf("h0" to failed, "h1" to due), noon, 20, reviewsPerDay = 1)
+        assertEquals(0, p.due.size)
+    }
 }

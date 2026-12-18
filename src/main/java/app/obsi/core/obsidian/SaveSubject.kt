@@ -7,7 +7,13 @@ import app.obsi.core.data.ClipMemo
 import app.obsi.core.data.ClipTemplate
 
 /** What adding to a note that already exists changed. */
-data class MergeResult(val text: String, val addedHighlights: Int, val addedProps: Int) {
+data class MergeResult(
+    val text: String, val addedHighlights: Int, val addedProps: Int,
+    /** Of [addedHighlights]: notes written or rewritten after the quote was saved. */
+    val notes: Int = 0,
+    /** Of [addedHighlights]: chapters and context lines put into what was there. */
+    val fixes: Int = 0,
+) {
     val changed: Boolean get() = addedHighlights > 0 || addedProps > 0
 }
 

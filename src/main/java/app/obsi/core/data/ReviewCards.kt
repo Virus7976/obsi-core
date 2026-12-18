@@ -192,6 +192,13 @@ open class ReviewCards(context: Context) : JsonFileStore<List<ReviewCard>>(File(
         put(c.copy(chosen = on, dropped = if (on) false else c.dropped))
     }
 
+    /** Picks many highlights to memorize at once, or takes them all out of Review, with one save. */
+    fun chooseAll(ids: Collection<String>, on: Boolean) {
+        if (ids.isEmpty()) return
+        _state.update { m -> m + ids.associateWith { id -> (m[id] ?: ReviewCard(id)).let { c -> c.copy(chosen = on, dropped = if (on) false else c.dropped) } } }
+        save()
+    }
+
     /** Skip until tomorrow. Its schedule does not change. */
     fun bury(id: String, now: Long = System.currentTimeMillis()) {
         val c = _state.value[id] ?: ReviewCard(id)

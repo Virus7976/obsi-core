@@ -191,11 +191,12 @@ fun OmniPanel(
 
             val reading = busy[vault]
             when {
-                index == null && reading == null -> Text(
+                // Tags need no vault: the ones used before, and new ones, are offered anyway.
+                index == null && reading == null && (kinds - OmniKind.Create) != setOf(OmniKind.Tag) -> Text(
                     "${app.obsi.core.Brand.name} has not read this vault yet. Add its folder in Settings, under Obsidian, and your notes, folders and tags show up here.",
                     Modifier.padding(24.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                index == null -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                index == null && reading != null -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         LoadingIndicator()
                         Text("Reading your vault, $reading notes so far", style = MaterialTheme.typography.bodyMedium)
