@@ -170,6 +170,28 @@ object Epub {
             Item(id, join(base, decode(href)), attr(m.value, "media-type").orEmpty(), attr(m.value, "properties").orEmpty())
         }.associateBy { it.id }
 
+    /** Width and height from a PNG, GIF or JPEG file's first bytes. Null when it cannot tell. */
+    internal fun pictureSize(b: ByteArray): Pair<Int, Int>? {
+        fun u16be(i: Int) = ((b[i].toInt() and 0xFF) shl 8) or (b[i + 1].toInt() and 0xFF)
+        fun u32be(i: Int) = (u16be(i) shl 16) or u16be(i + 2)
+        if (b.size >= 24 && b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte()) return u32be(16) to u32be(20)
+        if (b.size >= 10 && b[0] == 'G'.code.toByte() && b[1] == 'I'.code.toByte()) return ((b[6].toInt() and 0xFF) or ((b[7].toInt() and 0xFF) shl 8)) to ((b[8].toInt() and 0xFF) or ((b[9].toInt() and 0xFF) shl 8))
+        if (b.size >= 4 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte()) {
+            var i = 2
+            while (i + 9 < b.size) {
+                if (b[i] != 0xFF.toByte()) { i++; continue }
+                val marker = b[i + 1].toInt() and 0xFF
+                if (marker in 0xC0..0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) return u16be(i + 7) to u16be(i + 5)
+                if (marker == 0xD8 || marker == 0x01 || marker in 0xD0..0xD7) { i += 2; continue }
+                i += 2 + u16be(i + 2)
+            }
+        }
+        return null
+    }
+
+    /** A picture big and tall enough to be a book's cover. A size that cannot be read counts as yes. */
+    internal fun looksLikeCover(size: Pair<Int, Int>?): Boolean = size == null || (size.first >= 200 && size.second >= size.first)
+
     private fun Item.isImage() = type.startsWith("image/") || href.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg", "png", "gif", "webp")
 
     /**
@@ -203,7 +225,12 @@ object Epub {
             yield(pictureOf(guideCover))
             yield(items.values.firstOrNull { it.isImage() && "cover" in it.id.lowercase() + it.href.lowercase() }?.href)
             yield(items.values.firstOrNull { it.type.contains("html") && "cover" in it.id.lowercase() + it.href.substringAfterLast('/').lowercase() }?.let(::firstPictureIn))
-            yield(spine.firstOrNull()?.let(::firstPictureIn))
+            // The first page's first picture only when it is shaped like a cover: a tall, big picture.
+            yield(spine.firstOrNull()?.let(::firstPictureIn)?.takeIf { path ->
+                val e = z.entry(path) ?: return@takeIf false
+                val head = z.zip.getInputStream(e).use { it.readNBytes(64 * 1024) }
+                looksLikeCover(pictureSize(head))
+            })
         }
         for (path in tries) { if (path != null) picture(path)?.let { return it } }
         return null
