@@ -99,8 +99,33 @@ And I promise you, the dawn is coming.
         assertEquals(listOf("Why do we fall, Bruce?", "So we can learn to pick ourselves up.", "You either die a hero,", "or you live long enough to see yourself become the villain."), lines.map { it.second })
         // With the subtitles 2 s late, the times move with them.
         assertEquals(62.0, QuoteFinder.around(cues, 86.0, 2.0).first().first, 0.001)
-        // A mark far from any line still shows the lines just before it.
-        assertTrue(QuoteFinder.around(cues, 900.0).isNotEmpty())
+        // A mark in a gap still shows the lines just before it...
+        assertTrue(QuoteFinder.around(cues, 200.0).isNotEmpty())
+        // ...but not lines minutes away: the clock is off, so Find words is the way.
+        assertTrue(QuoteFinder.around(cues, 900.0).isEmpty())
+    }
+
+    @Test fun wordsYouRememberFindTheLine() {
+        fun first(q: String) = QuoteFinder.search(q, cues).firstOrNull()?.let { cues[it].text }
+        assertEquals("You either die a hero,", first("die a hero"))
+        // Words over two lines still find the first of them.
+        assertEquals("You either die a hero,", first("hero live long"))
+        assertEquals("The night is darkest just before the dawn.", first("darkest before dawn"))
+        // A word still being typed: "villa" finds "villain".
+        assertEquals("or you live long enough to see yourself become the villain.", first("become the villa"))
+        assertTrue(QuoteFinder.search("pickles and jam", cues).isEmpty())
+        assertTrue(QuoteFinder.search("", cues).isEmpty())
+        // Only common words: still searched, so "you either" works.
+        assertEquals("You either die a hero,", first("you either"))
+    }
+
+    @Test fun cardShowsMoreWhenAsked() {
+        val near = QuoteFinder.around(cues, 1210.0)
+        assertTrue(near.any { it.second == "The night is darkest just before the dawn." })
+        val earlier = QuoteFinder.around(cues, 86.0, more = 30.0 to 0.0)
+        assertTrue(earlier.size >= QuoteFinder.around(cues, 86.0).size)
+        val later = QuoteFinder.around(cues, 1201.0, more = 0.0 to 30.0)
+        assertTrue(later.any { it.second.startsWith("And I promise you") })
     }
 
     @Test fun quoteJoinsPickedLines() {

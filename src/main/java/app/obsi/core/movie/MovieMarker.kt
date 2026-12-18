@@ -18,6 +18,7 @@ import androidx.core.app.NotificationCompat
 import app.obsi.core.ObsiHost
 import app.obsi.core.R
 import app.obsi.core.data.Cue
+import app.obsi.core.data.Secrets
 import app.obsi.core.data.Transcripts
 import app.obsi.core.obsidian.ObsiFolder
 import app.obsi.core.obsidian.VaultNotes
@@ -68,6 +69,7 @@ object MovieMarker {
             else -> m.copy(clockBase = 0.0, clockSince = now, clockKnown = mode == Movies.CLOCK)
         }
         if (again != null) st.edit(m.id) { m } else st.add(m)
+        if (m.subs.isBlank()) fetchSubs(context, m.id)
         cancel(context, ASK_ID)
         if (mode == Movies.LISTEN) MovieListenService.start(context) else MovieListenService.stop(context)
         show(context)
@@ -85,6 +87,42 @@ object MovieMarker {
 
     fun pause(context: Context, id: String) { Movies.store(context).edit(id) { MovieClock.pause(it) }; show(context) }
     fun resume(context: Context, id: String) { Movies.store(context).edit(id) { MovieClock.resume(it) }; show(context) }
+
+    /**
+     * With an OpenSubtitles key, gets the most used subtitles for the movie by itself, so its marks
+     * have words without a trip to Find subtitles. Quietly does nothing when it finds none.
+     */
+    private fun fetchSubs(context: Context, movieId: String) {
+        val appCtx = context.applicationContext
+        val st = Movies.store(appCtx)
+        val key = Secrets.open(st.settings.value.apiKey)
+        if (key.isBlank()) return
+        scope.launch {
+            runCatching {
+                val m = st.get(movieId) ?: return@launch
+                val api = OpenSubtitles(key)
+                val hit = api.search(m.title, m.year, m.lang.ifBlank { st.settings.value.lang }).firstOrNull() ?: return@launch
+                val text = api.download(hit.fileId)
+                if (st.get(movieId)?.subs.isNullOrBlank()) setSubs(appCtx, movieId, text, "OpenSubtitles · " + hit.release.take(60))
+            }
+        }
+    }
+
+    /**
+     * A quote was picked at [lineEnd] (movie time) for [mark], away from where the mark was placed: the
+     * clock was off. Moves a running clock so later marks land right. True when it moved.
+     */
+    fun lineUp(context: Context, movieId: String, mark: MovieMark, lineEnd: Double): Boolean {
+        val st = Movies.store(context)
+        val m = st.get(movieId) ?: return false
+        if (!m.active || m.mode == Movies.PHONE || m.clockSince == 0L) return false
+        val now = System.currentTimeMillis()
+        val target = lineEnd + (now - mark.at) / 1000.0
+        if (Math.abs(target - MovieClock.now(m, now)) < 10) return false
+        st.edit(movieId) { it.copy(clockBase = target, clockSince = now, clockKnown = true) }
+        show(context)
+        return true
+    }
 
     /** Sets where the movie is now, for the clock. */
     fun setClock(context: Context, id: String, sec: Double) { Movies.store(context).edit(id) { MovieClock.set(it, sec) }; show(context) }

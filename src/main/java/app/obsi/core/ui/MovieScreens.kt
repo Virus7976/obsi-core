@@ -12,6 +12,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -262,9 +263,10 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                 val open = m.marks.filter { !it.done }.sortedBy { if (it.placed) it.posSec else Double.MAX_VALUE }
                 if (open.isNotEmpty()) item("marks-label") { SectionLabel("Marks", Modifier.padding(start = 28.dp, top = 12.dp, bottom = 4.dp)) }
                 items(open, key = { it.id }) { k ->
-                    MarkCard(m, k, cues, onSave = { h ->
+                    MarkCard(m, k, cues, onSave = { h, foundEnd ->
                         st.edit(m.id) { x -> x.copy(quotes = x.quotes + h, marks = x.marks.map { if (it.id == k.id) it.copy(done = true) else it }) }
                         saveNote()
+                        if (foundEnd != null && MovieMarker.lineUp(ctx, m.id, k, foundEnd)) say("The clock moved to match the movie.")
                     }, onDrop = { st.editMark(m.id, k.id) { it.copy(done = true) } })
                 }
 
@@ -318,31 +320,77 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
     )
 }
 
-/** One mark: the subtitle lines around it. Tap the first and last line of the quote, then Save. */
+/**
+ * One mark: the subtitle lines around it. Tap the first and last line of the quote, then Save. When the
+ * mark landed in the wrong place, or nowhere, Find words looks through the whole movie.
+ */
 @Composable
-private fun MarkCard(m: Movie, k: MovieMark, cues: List<app.obsi.core.data.Cue>, onSave: (Highlight) -> Unit, onDrop: () -> Unit) {
-    val lines = remember(k.posSec, m.shiftSec, cues) { if (k.placed && cues.isNotEmpty()) QuoteFinder.around(cues, k.posSec, m.shiftSec) else emptyList() }
-    var sel by remember(lines) { mutableStateOf<Pair<Int, Int>?>(if (lines.isEmpty()) null else (lines.indexOfLast { it.first <= k.posSec }.coerceAtLeast(0)).let { it to it }) }
+private fun MarkCard(m: Movie, k: MovieMark, cues: List<app.obsi.core.data.Cue>, onSave: (Highlight, Double?) -> Unit, onDrop: () -> Unit) {
+    // Where the card looks: the mark's place, or a line found by its words.
+    var centre by remember(k.posSec, k.state) { mutableStateOf(if (k.placed) k.posSec else null) }
+    var found by remember(k.posSec, k.state) { mutableStateOf(false) }
+    var more by remember(centre) { mutableStateOf(0.0 to 0.0) }
+    val lines = remember(centre, m.shiftSec, cues, more) { centre?.takeIf { cues.isNotEmpty() }?.let { QuoteFinder.around(cues, it, m.shiftSec, more) } ?: emptyList() }
+    var sel by remember(centre, cues) { mutableStateOf<Pair<Int, Int>?>(null) }
+    LaunchedEffect(lines, centre) {
+        if (sel == null && lines.isNotEmpty()) centre?.let { c -> sel = (lines.indexOfLast { it.first <= c }.coerceAtLeast(0)).let { it to it } }
+    }
     var color by remember { mutableStateOf(0) }
     var typed by remember(k.heard) { mutableStateOf(k.heard) }
+    var searching by remember(k.state, cues.size) { mutableStateOf(cues.isNotEmpty() && !k.placed && k.state != MovieMark.HEARING) }
+    var query by remember(k.heard) { mutableStateOf(k.heard.split(' ').takeLast(6).joinToString(" ")) }
+    var writing by remember { mutableStateOf(false) }
+    val hits = remember(query, cues) { if (query.isBlank()) emptyList() else QuoteFinder.search(query, cues).map { i -> cues[i] } }
+    // Placed where the subtitles have no line: the clock is off, so look by words.
+    val nothingNear = cues.isNotEmpty() && centre != null && lines.isEmpty() && k.state != MovieMark.HEARING
+    LaunchedEffect(nothingNear) { if (nothingNear && !writing) searching = true }
     val scheme = MaterialTheme.colorScheme
     Surface(shape = RoundedCornerShape(22.dp), color = scheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)) {
-        Column(Modifier.padding(vertical = 12.dp)) {
+        Column(Modifier.padding(vertical = 12.dp).animateContentSize()) {
             Row(Modifier.padding(start = 18.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     when {
                         k.state == MovieMark.HEARING -> "Finding the words…"
-                        k.placed -> movieTime(k.posSec)
+                        centre != null -> movieTime(centre!!)
                         else -> "Marked " + java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(k.at))
                     },
                     Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = scheme.primary,
                 )
+                if (cues.isNotEmpty() && k.state != MovieMark.HEARING && !searching) {
+                    TextButton(onClick = { searching = true }) { Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Find words") }
+                }
                 IconButton(onClick = onDrop) { Icon(Icons.Rounded.Close, "Put away") }
+            }
+            if (searching) {
+                if (nothingNear) Text("No line near this time. Type a few words you remember.", Modifier.padding(horizontal = 18.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                else if (!k.placed) Text("Type a few words you remember.", Modifier.padding(horizontal = 18.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                OutlinedTextField(
+                    query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    singleLine = true, shape = RoundedCornerShape(16.dp),
+                    placeholder = { Text("A few words you remember") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                    trailingIcon = { IconButton(onClick = { searching = false }) { Icon(Icons.Rounded.Close, "Close search") } },
+                )
+                if (query.isNotBlank() && hits.isEmpty()) Text("No line has those words.", Modifier.padding(horizontal = 18.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                hits.forEach { c ->
+                    val t = c.start + m.shiftSec
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            centre = t + c.dur; found = true; searching = false; more = 0.0 to 0.0; sel = null; writing = false
+                        }.padding(horizontal = 18.dp, vertical = 8.dp),
+                    ) {
+                        Text(movieTime(t), Modifier.width(64.dp), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                        Text(c.text.replace('\n', ' ').trim(), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
             }
             when {
                 k.state == MovieMark.HEARING -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
-                lines.isNotEmpty() -> {
-                    Text("Tap the first and last line of the quote.", Modifier.padding(horizontal = 18.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                lines.isNotEmpty() && !writing -> {
+                    Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Tap the first and last line of the quote.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                        TextButton(onClick = { more = (more.first + 30) to more.second }) { Text("Show earlier") }
+                    }
                     lines.forEachIndexed { i, (t, text) ->
                         val on = sel?.let { i in it.first..it.second } == true
                         Row(
@@ -362,16 +410,25 @@ private fun MarkCard(m: Movie, k: MovieMark, cues: List<app.obsi.core.data.Cue>,
                             Text(text, style = MaterialTheme.typography.bodyLarge, fontWeight = if (on) FontWeight.Medium else FontWeight.Normal)
                         }
                     }
+                    TextButton(onClick = { more = more.first to (more.second + 30) }, modifier = Modifier.padding(start = 8.dp)) { Text("Show later") }
                     AnimatedVisibility(sel != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             ColorDots(color, Modifier.weight(1f)) { color = it }
-                            Button(onClick = { sel?.let { (a, b) -> onSave(MovieNote.quote(lines, a, b, color)) } }) { Text("Save quote") }
+                            Button(onClick = {
+                                sel?.let { (a, b) ->
+                                    val endAt = lines[b].first + (cues.firstOrNull { it.start + m.shiftSec == lines[b].first }?.dur ?: 0.0)
+                                    onSave(MovieNote.quote(lines, a, b, color), if (found) endAt else null)
+                                }
+                            }) { Text("Save quote") }
                         }
                     }
                 }
+                cues.isNotEmpty() && !writing -> {
+                    TextButton(onClick = { writing = true; searching = false }, modifier = Modifier.padding(start = 8.dp)) { Text("Write it instead") }
+                }
                 else -> {
                     Text(
-                        if (k.heard.isNotBlank()) "Heard near this mark. Fix the words, then save." else "Add subtitles to see the words here, or write the quote.",
+                        if (k.heard.isNotBlank()) "Heard near this mark. Fix the words, then save." else if (cues.isEmpty()) "Add subtitles to see the words here, or write the quote." else "Write the quote.",
                         Modifier.padding(horizontal = 18.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                     )
                     OutlinedTextField(
@@ -381,8 +438,8 @@ private fun MarkCard(m: Movie, k: MovieMark, cues: List<app.obsi.core.data.Cue>,
                     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         ColorDots(color, Modifier.weight(1f)) { color = it }
                         Button(enabled = typed.isNotBlank(), onClick = {
-                            val at = if (k.placed) k.posSec else -1.0 // no known time
-                            onSave(Highlight(id = Movies.newId(), startSec = at, endSec = at, text = typed.trim(), color = color, createdAt = System.currentTimeMillis()))
+                            val at = centre ?: -1.0 // -1: no known time
+                            onSave(Highlight(id = Movies.newId(), startSec = at, endSec = at, text = typed.trim(), color = color, createdAt = System.currentTimeMillis()), null)
                         }) { Text("Save quote") }
                     }
                 }

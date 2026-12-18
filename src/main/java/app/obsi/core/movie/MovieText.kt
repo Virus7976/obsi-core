@@ -76,6 +76,8 @@ object QuoteFinder {
     /** Seconds before and after a mark that its card shows. */
     const val BEFORE = 25.0
     const val AFTER = 5.0
+    /** A line further than this before a mark is not shown for it. */
+    const val FAR = 180.0
 
     private fun norm(s: String) = s.lowercase().replace('’', '\'').replace(Regex("""[^\p{L}\p{N}' ]+"""), " ")
         .split(' ').map { it.trim('\'') }.filter { it.isNotEmpty() }
@@ -118,14 +120,47 @@ object QuoteFinder {
         return if (enough) bestEnd + shiftSec else null
     }
 
-    /** The subtitle lines a mark's card shows, as (movie time, text). At least a few lines before the mark. */
-    fun around(cues: List<Cue>, posSec: Double, shiftSec: Double = 0.0): List<Pair<Double, String>> {
+    /**
+     * The subtitle lines that hold [query]'s words, best first, as indexes into [cues]. A line counts
+     * the words of the line after it too, so a quote split over two lines is still found.
+     */
+    fun search(query: String, cues: List<Cue>, limit: Int = 6): List<Int> {
+        val q = norm(query)
+        if (q.isEmpty() || cues.isEmpty()) return emptyList()
+        val rare = q.filter { it !in common }.toSet()
+        val words = rare.ifEmpty { q.toSet() }
+        val pairs = q.zipWithNext { a, b -> "$a $b" }.toSet()
+        val cueWords = cues.map { norm(it.text) }
+        val scored = ArrayList<Pair<Int, Double>>()
+        for (i in cues.indices) {
+            val w = if (i + 1 < cues.size) cueWords[i] + cueWords[i + 1] else cueWords[i]
+            val own = cueWords[i].toSet()
+            val hitWords = words.count { it in w }
+            if (hitWords == 0 || words.none { it in own }) continue
+            val hitPairs = w.zipWithNext { a, b -> "$a $b" }.toSet().count { it in pairs }
+            // A word that is only the start of a longer one still helps a little: "villai" finds "villain".
+            val partial = if (q.last().length >= 3 && w.any { it.startsWith(q.last()) && it != q.last() }) 0.5 else 0.0
+            scored += i to (hitWords + 2.0 * hitPairs + partial)
+        }
+        val best = scored.maxOfOrNull { it.second } ?: return emptyList()
+        // Lines far behind the best one only add noise.
+        return scored.filter { it.second >= best * 0.5 }.sortedWith(compareByDescending<Pair<Int, Double>> { it.second }.thenBy { it.first })
+            .take(limit).map { it.first }
+    }
+
+    /**
+     * The subtitle lines a mark's card shows, as (movie time, text). At least a few lines before the mark.
+     * [more] widens the window: seconds added before and after.
+     */
+    fun around(cues: List<Cue>, posSec: Double, shiftSec: Double = 0.0, more: Pair<Double, Double> = 0.0 to 0.0): List<Pair<Double, String>> {
         val shifted = cues.map { (it.start + shiftSec) to it }
         val inside = shifted.indices.filter { i ->
             val (s, c) = shifted[i]
-            s + c.dur >= posSec - BEFORE && s <= posSec + AFTER
+            s + c.dur >= posSec - BEFORE - more.first && s <= posSec + AFTER + more.second
         }
-        val first = inside.firstOrNull() ?: shifted.indexOfLast { it.first <= posSec }.takeIf { it >= 0 } ?: return emptyList()
+        // With no line in the window, the lines just before it; but not ones minutes away, which would mislead.
+        val first = inside.firstOrNull() ?: shifted.indexOfLast { it.first <= posSec }
+            .takeIf { it >= 0 && posSec - (shifted[it].first + shifted[it].second.dur) <= FAR } ?: return emptyList()
         val last = inside.lastOrNull() ?: first
         val from = if (last - first < 3) (last - 3).coerceAtLeast(0) else first
         return (from..last).map { shifted[it].first to shifted[it].second.text.replace('\n', ' ').trim() }
