@@ -203,14 +203,14 @@ fun TagsPanel(
         }
         PickSearch(query, { query = it }, "Find or add a tag") { ideas.firstOrNull()?.let { add(it) } ?: add(typed) }
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+            items(ideas, key = { "t$it" }) { t ->
+                val at = if (typed.isEmpty()) emptyList() else Omni.fuzzy(t, typed)?.at.orEmpty()
+                PickLine(marked("#$t", at.map { it + 1 }, scheme.primary), "", false, onClick = { add(t) })
+            }
             if (isNew) item("new") {
                 PickLine(androidx.compose.ui.text.AnnotatedString("Add #$typed"), "New tag", false, onClick = { add(typed) }, lead = {
                     Icon(Icons.Rounded.Add, null, Modifier.padding(end = 12.dp), tint = scheme.primary)
                 })
-            }
-            items(ideas, key = { "t$it" }) { t ->
-                val at = if (typed.isEmpty()) emptyList() else Omni.fuzzy(t, typed)?.at.orEmpty()
-                PickLine(marked("#$t", at.map { it + 1 }, scheme.primary), "", false, onClick = { add(t) })
             }
         }
     }
