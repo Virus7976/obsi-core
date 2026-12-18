@@ -148,6 +148,8 @@ data class AppSettings(
     /** The library sort runs the other way. */
     val librarySortReversed: Boolean = false,
     val hideDone: Boolean = false,
+    /** Which articles the library shows by how far you are: all, notdone, unread, reading, done. "" follows [hideDone]. */
+    val libraryStatus: String = "",
     /** Bumped when new home tabs ship, so the tabs show up for people who changed the list. */
     val tabsVersion: Int = 0,
     /** Video ids waiting to play, in order. */

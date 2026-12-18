@@ -237,8 +237,9 @@ class Playlists(context: Context) : JsonFileStore<List<Playlist>>(File(context.f
         persist(_state.value)
     }
 
-    /** A playlist you make yourself. */
+    /** A playlist you make yourself. A name a list already has gives that list, so two lists never share a name. */
     fun create(title: String, removeWhenWatched: Boolean = false): Playlist {
+        ListTree.find(_state.value, title)?.let { return it }
         val now = System.currentTimeMillis()
         val p = Playlist("my-" + now.toString(36), title.trim(), "", emptyList(), now, removeWhenWatched)
         put(p)
@@ -261,7 +262,33 @@ class Playlists(context: Context) : JsonFileStore<List<Playlist>>(File(context.f
         val f = ListTree.clean(from)
         val t = ListTree.clean(to)
         if (f.isEmpty() || t.isEmpty() || f == t || t.startsWith("$f/")) return
-        _state.update { list -> list.map { p -> ListTree.moved(p.title, f, t)?.let { p.copy(title = it) } ?: p } }
+        // A list that lands on a name already taken is merged into that list.
+        _state.update { list -> ListTree.renamed(list, f, t) }
+        persist(_state.value)
+    }
+
+    /** True when [to] is the name of a list that is not [from] or inside it: renaming there merges the two. */
+    fun wouldMerge(from: String, to: String): Boolean {
+        val f = ListTree.clean(from)
+        return _state.value.any { ListTree.same(it.title, to) && ListTree.moved(it.title, f, f) == null }
+    }
+
+    /** Deletes [path] and every list inside it. The articles stay where they are. */
+    fun removePath(path: String) {
+        _state.update { list -> ListTree.removed(list, path) }
+        persist(_state.value)
+    }
+
+    /** [videoId] was finished: it leaves every list set to drop what you finish. */
+    fun finished(videoId: String) {
+        if (_state.value.none { it.removeWhenWatched && videoId in it.videoIds }) return
+        _state.update { list -> list.map { if (it.removeWhenWatched && videoId in it.videoIds) it.copy(videoIds = it.videoIds - videoId) else it } }
+        persist(_state.value)
+    }
+
+    /** Puts several videos on a list at once, in order, each once. */
+    fun addVideos(playlistId: String, videoIds: List<String>) {
+        _state.update { list -> list.map { if (it.id == playlistId) it.copy(videoIds = (it.videoIds + videoIds).distinct()) else it } }
         persist(_state.value)
     }
 
@@ -297,6 +324,24 @@ class PlayQueue(private val settings: SettingsStore) {
     fun putFirst(ids: List<String>) = set(ids.distinct() + queueFlow.value.filter { it !in ids })
     fun remove(id: String) = set(queueFlow.value - id)
     fun clear() = set(emptyList())
+    /** Puts back a whole queue, for example to undo Clear. */
+    fun replace(ids: List<String>) = set(ids.distinct())
+    /** Moves [id] to [index] (0 is the front). Out of range goes to the nearest end. */
+    fun move(id: String, index: Int) = set(moved(queueFlow.value, id, index))
+    /** Moves [id] one place towards the front. */
+    fun moveUp(id: String) = queueFlow.value.indexOf(id).let { if (it > 0) move(id, it - 1) }
+    /** Moves [id] to the end. */
+    fun moveToEnd(id: String) = move(id, Int.MAX_VALUE)
+
+    companion object {
+        /** [list] with [id] moved to [index]; the same list when [id] is not in it. */
+        fun moved(list: List<String>, id: String, index: Int): List<String> {
+            if (id !in list) return list
+            val rest = list - id
+            val at = index.coerceIn(0, rest.size)
+            return rest.take(at) + id + rest.drop(at)
+        }
+    }
 
     /** Takes the first id off the queue. */
     fun pop(): String? {

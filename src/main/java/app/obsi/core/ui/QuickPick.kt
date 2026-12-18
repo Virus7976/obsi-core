@@ -121,13 +121,16 @@ fun QuickPickPanel(
                         ?: if (allowTyped && query.isNotBlank()) onPick(PickItem(query.trim(), query.trim())) else Unit
                 }),
             )
+            val typed = query.trim()
+            // What you typed can be used when nothing in the list is called exactly that, also below near matches.
+            val offerTyped = allowTyped && typed.isNotEmpty() && items.none { it.id.equals(typed, true) || it.title.equals(typed, true) }
             LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-                if (items.isEmpty()) item { Text(empty, Modifier.padding(24.dp), color = scheme.onSurfaceVariant) }
-                else if (shown.isEmpty()) item {
-                    if (allowTyped && query.isNotBlank()) PickRow(PickItem(query.trim(), "Use \"${query.trim()}\"", "Not in the list, but you can still use it"), emptyList(), false) { onPick(PickItem(query.trim(), query.trim())) }
-                    else Text("Nothing matches \"${query.trim()}\".", Modifier.padding(24.dp), color = scheme.onSurfaceVariant)
-                }
+                if (items.isEmpty() && !offerTyped) item { Text(empty, Modifier.padding(24.dp), color = scheme.onSurfaceVariant) }
+                else if (shown.isEmpty() && !offerTyped) item { Text("Nothing matches \"$typed\".", Modifier.padding(24.dp), color = scheme.onSurfaceVariant) }
                 items(shown, key = { it.first.id }) { (item, at) -> PickRow(item, at, item.id == selected) { onPick(item) } }
+                if (offerTyped) item(key = "\u0000typed") {
+                    PickRow(PickItem(typed, "Use \"$typed\"", "Not in the list, but you can still use it"), emptyList(), false) { onPick(PickItem(typed, typed)) }
+                }
             }
         }
     }
