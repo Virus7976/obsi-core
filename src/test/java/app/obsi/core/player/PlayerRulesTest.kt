@@ -79,4 +79,21 @@ class PlayerRulesTest {
         assertTrue(Streams("a", "v", "x").hasPicture)
         assertTrue(Streams("a", null, "x", pictureUrl = "p").hasPicture)
     }
+
+    @Test fun nextSpeedStepsThroughTheCycle() {
+        val cycle = listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 0.75f)
+        assertEquals(1.25f, PlayerRules.nextSpeed(1f, cycle))
+        assertEquals(0.75f, PlayerRules.nextSpeed(2f, cycle))
+        assertEquals(1f, PlayerRules.nextSpeed(0.75f, cycle))
+    }
+
+    @Test fun nextSpeedFromASpeedNotInTheCycleGoesToTheNextLarger() {
+        val cycle = listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 0.75f)
+        assertEquals(0.75f, PlayerRules.nextSpeed(0.5f, cycle))
+        assertEquals(0.75f, PlayerRules.nextSpeed(0.25f, cycle))
+        assertEquals(1f, PlayerRules.nextSpeed(0.9f, cycle))
+        // Past the largest: back to the first.
+        assertEquals(1f, PlayerRules.nextSpeed(2.5f, cycle))
+        assertEquals(1f, PlayerRules.nextSpeed(3f, cycle))
+    }
 }

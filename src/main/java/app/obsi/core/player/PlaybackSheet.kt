@@ -50,6 +50,7 @@ fun playbackSummary(speed: Float, sleepAt: Long, looping: Boolean, noun: String 
 fun PlaybackSheet(host: PlayerHost, onDismiss: () -> Unit, noun: String = "video") {
     val ps by host.state.collectAsState()
     val sleepAt by host.sleepAt.collectAsState()
+    val sleepMinutes by host.sleepMinutes.collectAsState()
     val loop by host.loop.collectAsState()
     val part by host.abLoop.collectAsState()
     val partStart by host.loopStart.collectAsState()
@@ -78,7 +79,7 @@ fun PlaybackSheet(host: PlayerHost, onDismiss: () -> Unit, noun: String = "video
                     val on = when (m) {
                         0 -> sleepAt == 0L
                         PlayerHost.SLEEP_AT_END -> sleepAt == PlayerHost.SLEEP_AT_END.toLong()
-                        else -> false
+                        else -> sleepAt > 0L && sleepMinutes == m
                     }
                     FilterChip(selected = on, onClick = { host.setSleep(m) }, label = { Text(label) })
                 }

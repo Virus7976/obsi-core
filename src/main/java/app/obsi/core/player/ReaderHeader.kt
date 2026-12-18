@@ -115,7 +115,7 @@ private val Speeds = listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 0.75f)
 /** True while a source is loading or the player is catching up, and there is no error to show instead. */
 private val PlayerState.waiting get() = error == null && (loading || (buffering && !playing))
 
-private fun nextSpeed(now: Float) = Speeds[(Speeds.indexOf(now).let { if (it < 0) 0 else it } + 1) % Speeds.size]
+private fun nextSpeed(now: Float) = PlayerRules.nextSpeed(now, Speeds)
 private fun speedLabel(s: Float) = PlayerRules.speedText(s)
 
 /**
@@ -147,6 +147,10 @@ fun ReaderHeader(
     onFull: () -> Unit,
     menuOpen: Boolean,
     onMenu: (Boolean) -> Unit,
+    /** In full screen: the line being said now, shown over the bottom of the picture. Null shows nothing. */
+    caption: (() -> String?)? = null,
+    /** Only the picture, with no buttons, line or captions: the app is a small window (picture in picture). */
+    bare: Boolean = false,
     menuItems: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -221,7 +225,7 @@ fun ReaderHeader(
                     } else SmallTime(ps, Modifier)
                 }
                 // One play button at a time: with the controls open, the big one below has the job.
-                if (folded && !controlsOpen) MorphingPlayButton(playing = ps.value.playing, onClick = { host.toggle() }, size = 40.dp)
+                if (folded && !controlsOpen) MorphingPlayButton(playing = playing, onClick = { host.toggle() }, size = 40.dp)
                 Box {
                     IconButton(onClick = { onMenu(true) }) { Icon(Icons.Rounded.MoreVert, "More") }
                     ReaderMenu(menuOpen, onMenu, menuItems)
@@ -266,7 +270,7 @@ fun ReaderHeader(
                 )
                 // The buttons need the whole picture. While it grows or folds they stay away, or they pile up in a thin strip.
                 val grown = if (fullHeight > 0.dp) (videoHeight / fullHeight) else 0f
-                if (picture && t < 0.5f && grown > 0.7f) {
+                if (picture && t < 0.5f && grown > 0.7f && !bare) {
                     val on = shown || !playing
                     Box(Modifier.fillMaxSize().graphicsLayer { alpha = (1f - t * 2f) * ((grown - 0.7f) / 0.3f).coerceIn(0f, 1f) }) {
                         AnimatedVisibility(visible = on, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) {
@@ -276,6 +280,7 @@ fun ReaderHeader(
                         AnimatedVisibility(visible = on, enter = fadeIn(tween(200)), exit = fadeOut(tween(300)), modifier = Modifier.fillMaxSize()) {
                             PictureCentre(ps, host, chapters, onJump, full, onFull, onPoke = { pokes++ })
                         }
+                        if (full && caption != null) FullCaption(caption, lifted = on)
                         AnimatedVisibility(
                             visible = skipSign, enter = fadeIn(tween(80)), exit = fadeOut(tween(250)),
                             modifier = Modifier.align(if (skipWay < 0) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 40.dp),
@@ -294,7 +299,7 @@ fun ReaderHeader(
             ) { PlayerControls(ps, host, chapters, onJump, onPoke = { listenPokes++ }) }
         }
         // One bar at a time: the open controls and the buttons on the picture have their own seek bar, so this line waits.
-        if (!controlsOpen && (t > 0f || (picture && !(shown || !playing)))) SmallProgress(ps, chapters, Modifier.align(Alignment.BottomStart), if (collapsed) 2.dp else 3.dp)
+        if (!bare && !controlsOpen && (t > 0f || (picture && !(shown || !playing)))) SmallProgress(ps, chapters, Modifier.align(Alignment.BottomStart), if (collapsed) 2.dp else 3.dp)
     }
 }
 
@@ -316,6 +321,8 @@ private fun PictureTopButtons(
     menuItems: @Composable ColumnScope.() -> Unit,
     onPoke: () -> Unit,
 ) {
+    val speed by remember { derivedStateOf { ps.value.speed } }
+    val canWatch by remember { derivedStateOf { ps.value.canWatch } }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
@@ -324,13 +331,13 @@ private fun PictureTopButtons(
         Spacer(Modifier.weight(1f))
         AnimatedVisibility(visible = on, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OverlayButton("Speed", { host.setSpeed(nextSpeed(ps.value.speed)); onPoke() }) {
-                    Text(speedLabel(ps.value.speed), style = MaterialTheme.typography.labelLarge, color = Color.White)
+                OverlayButton("Speed", { host.setSpeed(nextSpeed(speed)); onPoke() }) {
+                    Text(speedLabel(speed), style = MaterialTheme.typography.labelLarge, color = Color.White)
                 }
                 if (!full) OverlayButton(if (pinned) "Let the video fold when you scroll" else "Keep the video big when you scroll", { onPin(); onPoke() }) {
                     Icon(if (pinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin, null, Modifier.size(22.dp), tint = if (pinned) MaterialTheme.colorScheme.primary else Color.White)
                 }
-                if (!full && ps.value.canWatch) OverlayButton("Hide the video", { host.setVideo(false) }) {
+                if (!full && canWatch) OverlayButton("Hide the video", { host.setVideo(false) }) {
                     Icon(Icons.Rounded.Headphones, null, Modifier.size(22.dp), tint = Color.White)
                 }
             }
@@ -367,6 +374,24 @@ private fun PictureCentre(ps: State<PlayerState>, host: PlayerHost, chapters: Li
             }
         }
     }
+}
+
+/**
+ * The line being said, over the bottom of the picture in full screen. It moves up while the seek bar shows.
+ * Only this small box redraws as the words change.
+ */
+@Composable
+private fun BoxScope.FullCaption(caption: () -> String?, lifted: Boolean) {
+    val text by remember(caption) { derivedStateOf { caption()?.trim().orEmpty() } }
+    val lift by animateDpAsState(if (lifted) 48.dp else 20.dp, spring(1f, 500f), label = "captionLift")
+    if (text.isBlank()) return
+    Text(
+        text,
+        Modifier.align(Alignment.BottomCenter).padding(start = 48.dp, end = 48.dp, bottom = lift)
+            .clip(RoundedCornerShape(8.dp)).background(Color(0x99000000)).padding(horizontal = 10.dp, vertical = 4.dp),
+        color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 3,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+    )
 }
 
 /** A round button on the picture. The dark disc keeps it readable on any frame. */

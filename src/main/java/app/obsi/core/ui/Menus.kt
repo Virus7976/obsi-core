@@ -76,8 +76,11 @@ import androidx.compose.ui.window.PopupProperties
 private class DrawerPosition(private val gap: Int, private val shift: IntOffset, val onAbove: (Boolean) -> Unit) : PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
         // A button on the right half opens to the left, so the menu lines up with the right edge, and the other way.
+        // A button in the middle (like a page number) opens centred under it.
+        val middle = kotlin.math.abs(anchorBounds.center.x - windowSize.width / 2) < windowSize.width / 10
         val rightSide = anchorBounds.center.x > windowSize.width / 2
-        val x = (if (rightSide) anchorBounds.right - popupContentSize.width + shift.x else anchorBounds.left + shift.x)
+        val x = (if (middle) anchorBounds.center.x - popupContentSize.width / 2 + shift.x
+            else if (rightSide) anchorBounds.right - popupContentSize.width + shift.x else anchorBounds.left + shift.x)
             .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
         val below = anchorBounds.bottom + gap + shift.y
         val above = popupContentSize.height + below > windowSize.height && anchorBounds.top - gap - popupContentSize.height >= 0
