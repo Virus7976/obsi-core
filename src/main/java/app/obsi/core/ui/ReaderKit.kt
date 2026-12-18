@@ -653,14 +653,40 @@ fun JumpSheet(
     pageLabel: (Float) -> String,
     onJump: (Float) -> Unit,
     onDismiss: () -> Unit,
+    pages: Int = 0,
+    pageFraction: ((Int) -> Float)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     var value by remember { mutableFloatStateOf(at) }
+    var typed by remember { mutableStateOf("") }
+    val byPage = pages > 1 && pageFraction != null
+    fun go() {
+        val f = goToFraction(typed, if (byPage) pages else 0) { p -> pageFraction?.invoke(p) ?: 0f } ?: return
+        value = f
+        onJump(f)
+        typed = ""
+    }
     val chapter = chapters.lastOrNull { it.at <= value + 0.0001f }
     SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Text(chapter?.title ?: "The beginning", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${(value * 100).toInt()}% · ${pageLabel(value)}", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${(value * 100).toInt()}% · ${pageLabel(value)}", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                // A page or a % typed in: the slider is too coarse for one page of a long book.
+                androidx.compose.material3.OutlinedTextField(
+                    value = typed,
+                    onValueChange = { t -> typed = t.filter { it.isDigit() || it == '%' || it == '.' }.take(6) },
+                    modifier = Modifier.width(112.dp),
+                    singleLine = true,
+                    placeholder = { Text(if (byPage) "Page" else "%") },
+                    shape = RoundedCornerShape(50),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Go,
+                    ),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { go() }),
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = {
                     val prev = chapters.lastOrNull { it.at < value - 0.002f }?.let { c -> if (value - c.at < 0.004f) chapters.lastOrNull { it.at < c.at } ?: c else c }
@@ -673,6 +699,20 @@ fun JumpSheet(
             }
         }
     }
+}
+
+/**
+ * Where a typed "Go to" lands, from 0 to 1, or null when it is not a place. "45%" is a percent. A plain
+ * number is a page when the text has [pages] pages (more than one), else a percent.
+ */
+fun goToFraction(text: String, pages: Int, pageFraction: (Int) -> Float): Float? {
+    val t = text.trim()
+    if (t.isEmpty()) return null
+    val percent = t.endsWith("%") || pages <= 1
+    val n = t.trimEnd('%').trim().toDoubleOrNull() ?: return null
+    if (percent) return (n / 100.0).toFloat().coerceIn(0f, 1f)
+    val p = n.toInt().coerceIn(1, pages)
+    return pageFraction(p).coerceIn(0f, 1f)
 }
 
 /** "Back to 34%" after a jump, so a jump is never a way to lose your place. */

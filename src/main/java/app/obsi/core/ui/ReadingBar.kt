@@ -72,9 +72,11 @@ fun minutesLabel(minutes: Int): String {
     return if (m < 60) "$m min" else "${m / 60} h ${m % 60} min"
 }
 
-fun timeLeftLabel(progress: Float, words: Int): String {
-    val minutes = (words + 229) / 230
-    val left = (((1f - progress) * words).toInt() + 229) / 230
+/** [wpm]: the reader's speed in words a minute, when the app knows it. */
+fun timeLeftLabel(progress: Float, words: Int, wpm: Int = 230): String {
+    val speed = wpm.coerceAtLeast(1)
+    val minutes = (words + speed - 1) / speed
+    val left = (((1f - progress) * words).toInt() + speed - 1) / speed
     return when {
         progress > 0.985f -> "Finished"
         progress < 0.01f -> "${minutesLabel(minutes)} read"
