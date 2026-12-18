@@ -136,6 +136,25 @@ class PlayerHost(
     /** Asked for what plays after [current]. Null when nothing does. */
     var upNext: ((current: String) -> Upcoming?)? = null
 
+    /** Called when you skipped to the next one: the one you left (not finished), the one that started. */
+    var onSkipped: ((left: String, started: String) -> Unit)? = null
+
+    /** Something waits after the one playing now. */
+    fun hasNext(): Boolean {
+        val cur = _state.value.videoId ?: return false
+        return upNext?.invoke(cur) != null
+    }
+
+    /** Skips to what plays next, from its saved place. The one you left is not marked done. False: nothing waits. */
+    fun skipToNext(): Boolean {
+        val cur = _state.value.videoId ?: return false
+        val n = upNext?.invoke(cur) ?: return false
+        dropAhead()
+        begin(n.id, n.title, n.author, n.startSec, true)
+        main.post { onSkipped?.invoke(cur, n.id) }
+        return true
+    }
+
     /** Called when the player went on to the next one by itself: the one that ended, the one that started. */
     var onAdvanced: ((ended: String, started: String) -> Unit)? = null
 

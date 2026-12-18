@@ -8,5 +8,6 @@
     <string name="obsi_player_widget_back">Back 10 seconds</string>
     <string name="obsi_player_widget_play">Play</string>
     <string name="obsi_player_widget_forward">Forward 10 seconds</string>
+    <string name="obsi_player_widget_next">Skip to the next one</string>
     <string name="obsi_player_widget_highlight">Highlight</string>
 </resources>

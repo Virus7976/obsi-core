@@ -17,6 +17,8 @@ data class NowPlaying(
     val positionSec: Double = 0.0,
     val durationSec: Double = 0.0,
     val error: String? = null,
+    /** Something waits after this one, so Next can skip to it. */
+    val hasNext: Boolean = false,
 ) {
     /** Nothing loaded and nothing to go on with: every tap opens the app. */
     val empty get() = !loaded && !resumable
@@ -44,6 +46,8 @@ interface WidgetPlayer {
     fun toggle(context: Context)
     fun back()
     fun forward()
+    /** Skips to the next one in the queue or course. */
+    fun next() {}
     /** Highlights what is heard now. Shows its own short message. */
     fun highlight(context: Context) {}
 

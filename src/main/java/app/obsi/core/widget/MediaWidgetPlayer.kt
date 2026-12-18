@@ -24,6 +24,7 @@ class MediaWidgetPlayer(private val app: PlayerApp) : WidgetPlayer {
         if (s.videoId != null) return NowPlaying(
             title = s.title, source = s.author, playing = s.playing, loading = s.loading, loaded = true,
             positionSec = s.positionSec, durationSec = s.durationSec, error = s.error,
+            hasNext = runCatching { app.player.hasNext() }.getOrDefault(false),
         )
         val last = runCatching { app.resumeItem() }.getOrNull() ?: return NowPlaying()
         return NowPlaying(title = last.title, source = last.author, resumable = true, positionSec = last.startSec)
@@ -46,6 +47,7 @@ class MediaWidgetPlayer(private val app: PlayerApp) : WidgetPlayer {
 
     override fun back() { if (app.player.state.value.videoId != null) app.player.skip(-10.0) }
     override fun forward() { if (app.player.state.value.videoId != null) app.player.skip(10.0) }
+    override fun next() { app.player.connectService(app as android.content.Context); app.player.skipToNext() }
 
     override fun highlight(context: Context) {
         if (app.player.state.value.videoId == null) return

@@ -109,6 +109,18 @@
             android:tint="@color/obsi_widget_accent" />
 
         <ImageButton
+            android:id="@+id/obsi_player_next"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/obsi_player_widget_next"
+            android:scaleType="center"
+            android:src="@drawable/media3_icon_next"
+            android:tint="@color/obsi_widget_accent"
+            android:visibility="gone" />
+
+        <ImageButton
             android:id="@+id/obsi_player_highlight"
             android:layout_width="0dp"
             android:layout_height="44dp"

@@ -70,6 +70,7 @@ class PlayerWidget : AppWidgetProvider() {
             }
             ACTION_BACK -> p.back()
             ACTION_FORWARD -> p.forward()
+            ACTION_NEXT -> p.next()
             ACTION_HIGHLIGHT -> p.highlight(context)
         }
         // Back and Forward move the time without changing play or pause, so draw now.
@@ -81,8 +82,9 @@ class PlayerWidget : AppWidgetProvider() {
         const val ACTION_TOGGLE = PREFIX + "TOGGLE"
         const val ACTION_BACK = PREFIX + "BACK"
         const val ACTION_FORWARD = PREFIX + "FORWARD"
+        const val ACTION_NEXT = PREFIX + "NEXT"
         const val ACTION_HIGHLIGHT = PREFIX + "HIGHLIGHT"
-        private val ACTIONS = setOf(ACTION_TOGGLE, ACTION_BACK, ACTION_FORWARD, ACTION_HIGHLIGHT)
+        private val ACTIONS = setOf(ACTION_TOGGLE, ACTION_BACK, ACTION_FORWARD, ACTION_NEXT, ACTION_HIGHLIGHT)
 
         /** While playing, progress and time are drawn again this often. Paused, nothing runs. */
         const val TICK_MS = 5_000L
@@ -203,6 +205,10 @@ class PlayerWidget : AppWidgetProvider() {
                 for (id in intArrayOf(R.id.obsi_player_back, R.id.obsi_player_forward, R.id.obsi_player_highlight)) v.setOnClickPendingIntent(id, o)
             }
             v.setViewVisibility(R.id.obsi_player_highlight, if (p?.canHighlight == true) View.VISIBLE else View.GONE)
+            // Next shows only when something waits in the queue or course.
+            val next = live && n.hasNext
+            v.setViewVisibility(R.id.obsi_player_next, if (next) View.VISIBLE else View.GONE)
+            if (next) v.setOnClickPendingIntent(R.id.obsi_player_next, button(context, ACTION_NEXT, 25))
             return v
         }
     }
