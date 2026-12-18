@@ -74,8 +74,12 @@ fun FloatingTabs(tabs: List<TabItem>, selected: String, onSelect: (String) -> Un
                     Column(
                         Modifier.weight(1f).fillMaxHeight()
                             .onGloballyPositioned { c -> bounds[i] = c.positionInParent().x to c.size.width.toFloat() }
-                            .clip(RoundedCornerShape(25.dp))
-                            .clickable(role = Role.Tab, onClickLabel = t.label) { onSelect(t.id) },
+                            // No clip here: it cut the top off a count badge. The press ripple is a soft circle instead.
+                            .clickable(
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                indication = androidx.compose.material3.ripple(bounded = false, radius = 30.dp),
+                                role = Role.Tab, onClickLabel = t.label,
+                            ) { onSelect(t.id) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {

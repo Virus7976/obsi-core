@@ -48,6 +48,55 @@ object Speech {
         return out
     }
 
+    /**
+     * The speech service is given the title and the artist so it spells names right. Over music with no
+     * words, it sometimes "hears" them anyway: "going dark. A5omic", or a whole line "Hav Execute A6omic".
+     * This takes off the end of a line any run of those words that holds the artist's name. A line that is
+     * nothing else goes. Words of the title alone are kept: "I love you" in a song called "You" is real.
+     */
+    fun dropEchoedName(cues: List<Cue>, title: String, artist: String): List<Cue> {
+        // "A5omic" heard as "A6omic", "Go" as "G0": digits that look like letters count as those letters.
+        fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+            .map { when (it) { '0' -> 'o'; '1' -> 'l'; '3' -> 'e'; '5' -> 's'; '6' -> 'b'; '8' -> 'b'; else -> it } }.joinToString("")
+        val names = artist.split(Regex("""\s+""")).map(::norm).filter { it.length >= 3 }.toSet()
+        if (names.isEmpty()) return cues
+        val all = names + title.split(Regex("""\s+""")).map(::norm).filter { it.isNotEmpty() }
+        fun near(a: String, b: String): Boolean {
+            if (a == b) return true
+            if (minOf(a.length, b.length) < 3 || kotlin.math.abs(a.length - b.length) > 1) return false
+            // One letter added, dropped or changed.
+            var i = 0; var j = 0; var diff = 0
+            while (i < a.length && j < b.length) {
+                if (a[i] == b[j]) { i++; j++; continue }
+                if (++diff > 1) return false
+                when { a.length > b.length -> i++; b.length > a.length -> j++; else -> { i++; j++ } }
+            }
+            return diff + (a.length - i) + (b.length - j) <= 1
+        }
+        return cues.mapNotNull { c ->
+            val parts = c.text.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
+            // A dot or a dash between the echoed words ("Go Of Everything · A5omic") is part of the echo.
+            fun echo(p: String) = norm(p).let { w -> w.isEmpty() || all.any { near(w, it) } }
+            fun named(p: String) = norm(p).let { w -> w.isNotEmpty() && names.any { near(w, it) } }
+            var to = parts.size
+            while (to > 0 && echo(parts[to - 1])) to--
+            if (parts.subList(to, parts.size).none(::named)) to = parts.size
+            var from = 0
+            while (from < to && echo(parts[from])) from++
+            if (parts.subList(0, from).none(::named)) from = 0
+            when {
+                from == 0 && to == parts.size -> c
+                from >= to -> null
+                else -> {
+                    val offs = c.offs?.takeIf { it.size == parts.size }
+                    val shift = offs?.get(from) ?: 0.0
+                    c.copy(start = c.start + shift, dur = (c.dur - shift).coerceAtLeast(0.2), text = parts.subList(from, to).joinToString(" "),
+                        offs = offs?.subList(from, to)?.map { it - shift })
+                }
+            }
+        }
+    }
+
     /** The words of [cues] again, each with its own time. The other way round from [cues]. */
     fun words(cues: List<Cue>): List<Word> = cues.flatMap { c ->
         val parts = c.text.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
@@ -106,7 +155,16 @@ class Cloud(
     val language: String = "",
     /** Words the speech is likely to have, like the lesson title, so names are spelled right. */
     val hint: String = "",
+    /**
+     * Seconds of sound sent at a time. Speech over loud music needs short pieces: in a long one the service
+     * loses its place and skips whole verses. Talk is fine with long ones.
+     */
+    pieceSec: Int = 300,
+    /** Send the end of the last piece with the next one. Off for songs: over music the service repeats it. */
+    private val carry: Boolean = true,
 ) {
+    private val piece = Pcm.RATE * pieceSec.coerceIn(20, 600)
+
     suspend fun transcribe(context: Context, uri: Uri, headers: Map<String, String>, onProgress: (Float) -> Unit): TranscriptData {
         val words = ArrayList<Word>()
         val buf = ByteArrayOutputStream()
@@ -117,7 +175,7 @@ class Cloud(
         fun send(bytes: ByteArray) {
             val offset = pieceStart
             // The end of the piece before helps the service carry on in the same style and spelling.
-            val before = words.takeLast(40).joinToString(" ") { it.text }
+            val before = if (carry) words.takeLast(40).joinToString(" ") { it.text } else ""
             val got = send(bytes, listOf(hint, before).filter { it.isNotBlank() }.joinToString(" ").takeLast(800))
             words += got.map { it.copy(start = it.start + offset, end = it.end + offset) }
             sent++
@@ -125,7 +183,7 @@ class Cloud(
         fun flush(all: Boolean) {
             if (buf.size() == 0) return
             val bytes = buf.toByteArray()
-            val cut = if (all) bytes.size else Pcm.quietCut(bytes, Pcm.RATE * 20)
+            val cut = if (all) bytes.size else Pcm.quietCut(bytes, minOf(Pcm.RATE * 20, piece / 3))
             send(bytes.copyOfRange(0, cut))
             buf.reset()
             buf.write(bytes, cut, bytes.size - cut)
@@ -136,7 +194,7 @@ class Cloud(
             block.forEach { bb.putShort(it) }
             buf.write(bb.array())
             if (block.isNotEmpty()) heard = true
-            if (buf.size() >= PIECE * 2) flush(all = false)
+            if (buf.size() >= piece * 2) flush(all = false)
         }
         flush(all = true)
         if (!heard || sent == 0) error("This file has no sound to transcribe.")

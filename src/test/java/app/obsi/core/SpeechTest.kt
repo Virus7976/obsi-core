@@ -105,4 +105,18 @@ class SpeechTest {
         assertEquals(listOf("One", "extra", "two."), w.map { it.text })
         assertEquals(listOf(0.0, 0.3, 0.6), w.map { it.start })
     }
+
+    @Test fun theArtistsNameHeardOverMusicIsDropped() {
+        val cues = listOf(
+            app.obsi.core.data.Cue(19.0, 5.0, "You have execute authority. Brother six, going dark. A5omic"),
+            app.obsi.core.data.Cue(57.0, 5.0, "Hav Execute A6omic"),
+            app.obsi.core.data.Cue(96.0, 5.0, "A5omic"),
+            app.obsi.core.data.Cue(100.0, 5.0, "I need you to have authority"),
+        )
+        val lead = app.obsi.core.speech.Speech.dropEchoedName(listOf(app.obsi.core.data.Cue(54.0, 9.0, "G0 Of Everything · A5omic Bring it I don't care", listOf(0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0))), "Let Go Of Everything", "A5omic")
+        org.junit.Assert.assertEquals("Bring it I don't care", lead.single().text)
+        org.junit.Assert.assertEquals(59.0, lead.single().start, 0.01)
+        val out = app.obsi.core.speech.Speech.dropEchoedName(cues, "You Have Execute Authority", "A5omic")
+        org.junit.Assert.assertEquals(listOf("You have execute authority. Brother six, going dark.", "I need you to have authority"), out.map { it.text })
+    }
 }
