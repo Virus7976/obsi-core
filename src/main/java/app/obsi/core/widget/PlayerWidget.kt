@@ -48,7 +48,26 @@ class PlayerWidget : AppWidgetProvider() {
         val p = playerOf(context) ?: return
         watch(context)
         when (action) {
-            ACTION_TOGGLE -> p.toggle(context)
+            ACTION_TOGGLE -> {
+                val wasIdle = !p.now().loaded
+                p.toggle(context)
+                // Starting from nothing takes a few seconds to load. Hold the tap open until it plays, or
+                // Android freezes the closed app as soon as this returns and the load never ends.
+                if (wasIdle) {
+                    val done = goAsync()
+                    scope.launch {
+                        try {
+                            kotlinx.coroutines.withTimeoutOrNull(9_000L) {
+                                while (true) {
+                                    val n = p.now()
+                                    if (n.playing || n.error != null) break
+                                    kotlinx.coroutines.delay(200)
+                                }
+                            }
+                        } finally { refresh(context); done.finish() }
+                    }
+                }
+            }
             ACTION_BACK -> p.back()
             ACTION_FORWARD -> p.forward()
             ACTION_HIGHLIGHT -> p.highlight(context)
