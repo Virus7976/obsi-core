@@ -261,6 +261,7 @@ data class VocabWord(
  * and tablets get them through the vault, like the library. Per word, the newest change wins.
  */
 class Vocabulary private constructor(context: Context) : JsonFileStore<List<VocabWord>>(File(context.filesDir, "vocabulary.json")) {
+    private val appContext: Context = context.applicationContext ?: context
     private val all = MutableStateFlow(readOrNull() ?: emptyList())
 
     /** The words you have, newest first. */
@@ -279,6 +280,8 @@ class Vocabulary private constructor(context: Context) : JsonFileStore<List<Voca
         all.value = next
         _words.value = visible(next)
         persist(next)
+        // Saved words are Review cards too: the Review widget shows the next one.
+        runCatching { app.obsi.core.widget.ReviewWidget.soon(appContext) }
     }
 
     /** Saves [w], or changes it when the word is already saved. */

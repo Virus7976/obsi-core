@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Quiet work done when you open and leave an Obsi app. Opening takes in setup shared by the other
- * apps; leaving brings the weekly note and the home-screen widget up to date. Put once in each
+ * apps; leaving brings the weekly note and the home-screen widgets up to date. Put once in each
  * app, inside its theme.
  */
 @Composable
@@ -51,6 +51,8 @@ object OnLeave {
         scope.launch {
             runCatching { app.obsi.core.obsidian.WeeklyNote.onLeave(context) }
             runCatching { app.obsi.core.widget.HighlightWidget.refresh(context) }
+            runCatching { app.obsi.core.widget.ReviewWidget.refresh(context) }
+            runCatching { app.obsi.core.widget.ContinueWidget.refresh(context) }
         }
     }
 }

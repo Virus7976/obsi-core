@@ -6,4 +6,5 @@
     <color name="obsi_widget_accent">#FFCDB8FF</color>
     <color name="obsi_widget_pill">#FF3A3149</color>
     <color name="obsi_widget_rule">#FF7C64C2</color>
+    <color name="obsi_widget_on_accent">#FF2A1F45</color>
 </resources>
