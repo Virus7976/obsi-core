@@ -52,7 +52,8 @@ sealed interface UpdateState {
     data object Idle : UpdateState
     data object Checking : UpdateState
     data object UpToDate : UpdateState
-    data class Available(val info: UpdateInfo) : UpdateState
+    /** [skipped]: you tapped Skip this version. It does not pop up, but Settings still shows it and can install it. */
+    data class Available(val info: UpdateInfo, val skipped: Boolean = false) : UpdateState
     data class Downloading(val info: UpdateInfo, val done: Long, val total: Long) : UpdateState
     data class Ready(val info: UpdateInfo, val file: File) : UpdateState
     data class Installing(val info: UpdateInfo) : UpdateState
@@ -104,7 +105,7 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
             settings.update { it.copy(lastUpdateCheck = System.currentTimeMillis()) }
             val info = found
             _state.value = when {
-                info != null && newer(info.version, currentVersion) && info.version != s.ignoredVersion -> UpdateState.Available(info)
+                info != null && newer(info.version, currentVersion) -> UpdateState.Available(info, skipped = info.version == s.ignoredVersion)
                 reached -> UpdateState.UpToDate
                 else -> UpdateState.Failed(errors.firstOrNull() ?: "No update source is set.")
             }
@@ -161,7 +162,8 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
 
     fun ignore(info: UpdateInfo) {
         settings.update { it.copy(ignoredVersion = info.version) }
-        _state.value = UpdateState.UpToDate
+        // Skip only stops the pop-up. The update stays in Settings, ready to install.
+        _state.value = UpdateState.Available(info, skipped = true)
     }
 
     fun download(info: UpdateInfo) {

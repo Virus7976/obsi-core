@@ -1036,8 +1036,13 @@ private fun UpdateGroup(s: app.obsi.core.data.AppSettings, set: ((app.obsi.core.
                 if (u.info.notes.isNotBlank()) Text(u.info.notes.trim().take(600), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { up.installFlow(u.info) }, shapes = ButtonDefaults.shapes()) { Text("Install") }
-                    TextButton(onClick = { up.ignore(u.info) }) { Text("Skip this version") }
+                    if (!u.skipped) TextButton(onClick = { up.ignore(u.info) }) { Text("Skip this version") }
+                    else TextButton(onClick = { up.check() }) { Text("Check again") }
                 }
+                if (u.skipped) Text(
+                    "You skipped this version, so it does not pop up. You can still install it here.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Text(
                     "Tap once. Android asks for your OK, the download runs in the app, and the install follows.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
