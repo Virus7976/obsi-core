@@ -35,7 +35,8 @@ object ReviewQueue {
     ): Piles<T> {
         val today = ReviewCards.dayStart(now)
         val newDone = cards.values.count { it.firstAt >= today }
-        val reviewsDone = cards.values.count { it.kind == ReviewCard.REVIEW && it.lastAt >= today && it.firstAt in 1 until today }
+        // A review answered Again today is relearning now, and still counts against the limit.
+        val reviewsDone = cards.values.count { (it.kind == ReviewCard.REVIEW || it.kind == ReviewCard.RELEARNING) && it.lastAt >= today && it.firstAt in 1 until today }
         val news = ArrayList<Item<T>>()
         val learning = ArrayList<Pair<Long, Item<T>>>()
         val due = ArrayList<Pair<Long, Item<T>>>()
@@ -62,9 +63,12 @@ object ReviewQueue {
         )
         // Nothing else to do: a learning card due soon shows early, as in Anki.
         if (piles.total == 0 && later != null && later - now <= LEARN_AHEAD) {
-            val soon = items.filter { i -> cards[i.id]?.let { it.chosen && (it.kind == ReviewCard.LEARNING || it.kind == ReviewCard.RELEARNING) && !it.dropped && it.due <= now + LEARN_AHEAD } == true }
+            // Skipped until tomorrow, dropped or not picked: not even early.
+            fun waiting(c: ReviewCard?) = c != null && c.chosen && !c.dropped && c.buriedUntil <= now &&
+                (c.kind == ReviewCard.LEARNING || c.kind == ReviewCard.RELEARNING)
+            val soon = items.filter { i -> !i.external && cards[i.id].let { waiting(it) && it!!.due <= now + LEARN_AHEAD } }
                 .sortedBy { cards[it.id]!!.due }
-            piles = piles.copy(learning = soon, learningLater = items.mapNotNull { i -> cards[i.id]?.takeIf { (it.kind == 1 || it.kind == 3) && it.due > now + LEARN_AHEAD }?.due }.minOrNull())
+            piles = piles.copy(learning = soon, learningLater = items.mapNotNull { i -> cards[i.id]?.takeIf { waiting(it) && it.due > now + LEARN_AHEAD }?.due }.minOrNull())
         }
         return piles
     }

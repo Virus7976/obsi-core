@@ -114,6 +114,10 @@ fun HighlightNoteBar(
         newTag = ""
     }
     key(h.id) { NoteSaveWhenIdle(text, h.note, onNote) }
+    // Closed some other way (back, a tap outside): a tag typed but not yet added is kept.
+    val pendingTag by rememberUpdatedState(newTag)
+    val keepTag by rememberUpdatedState<(String) -> Unit> { addTag(it) }
+    DisposableEffect(h.id) { onDispose { if (pendingTag.isNotBlank()) keepTag(pendingTag) } }
     val tone = HighlightColors.getOrNull(h.color)?.ui?.let { Color(it) } ?: scheme.primary
     val circle = CircleShape
     // Like a notes app: roomy by default. With the keyboard up the box still leaves a few lines of the text above it.
@@ -135,7 +139,8 @@ fun HighlightNoteBar(
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
                 )
-                IconButton(onClick = { onNote(text); onClose() }) { Icon(Icons.Rounded.Check, "Done", tint = scheme.primary) }
+                // A tag typed but not yet added is kept too.
+                IconButton(onClick = { if (newTag.isNotBlank()) addTag(newTag); onNote(text); onClose() }) { Icon(Icons.Rounded.Check, "Done", tint = scheme.primary) }
             }
             HighlightAbout(itemId, h)
             val noteFocusReq = remember(h.id) { FocusRequester() }
@@ -181,7 +186,8 @@ fun HighlightNoteBar(
                     newTag, { newTag = it }, "Add a tag", onDone = { addTag(newTag) },
                     trailing = { if (newTag.isNotBlank()) IconButton(onClick = { addTag(newTag) }) { Icon(Icons.Rounded.Check, "Add tag") } },
                 )
-                val near = suggestTags.filter { s -> tags.none { it.equals(s, true) } && (newTag.isBlank() || s.contains(newTag.removePrefix("#"), true)) }.take(8)
+                // Fuzzy, like the quick switcher: "mtl" finds #mental-models.
+                val near = suggestFor(suggestTags.filter { s -> tags.none { it.equals(s, true) } }, newTag.trim().removePrefix("#"), 8)
                 if (near.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(near, key = { "nt$it" }) { s -> FilterChip(selected = false, onClick = { addTag(s) }, label = { Text("#$s") }) }
                 }

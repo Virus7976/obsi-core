@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -155,7 +156,7 @@ private fun rememberStatsData(): StatsData? {
  * It shows time spent and how it compares, a chart, the streak with a calendar, the hours you learn,
  * what you spent most time on, your highlights, and records.
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun StatsScreen(onBack: () -> Unit) {
     val data = rememberStatsData()
@@ -163,11 +164,28 @@ fun StatsScreen(onBack: () -> Unit) {
     var range by rememberSaveable { androidx.compose.runtime.mutableStateOf(StatsRange.Week) }
     var picked by rememberSaveable { androidx.compose.runtime.mutableStateOf(listOf<String>()) }
     val apps = picked.mapNotNull { n -> ObsiApp.entries.firstOrNull { it.name == n } }.toSet()
-    val view = remember(data, range, picked) { data?.let { StatsView.of(it, range, apps) } }
+    // Worked out off the main thread: a year of days for every app. "Nothing" is about all time, so a quiet
+    // week still shows its numbers. Changing the range keeps the old numbers until the new ones are ready.
+    val made by produceState<Pair<StatsView, Boolean>?>(null, data, range, picked) {
+        val d = data ?: return@produceState
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val v = StatsView.of(d, range, apps)
+            v to (if (range == StatsRange.All) v.isEmpty else StatsView.of(d, StatsRange.All, apps).isEmpty)
+        }
+    }
+    val view = made?.first
+    // This app's Review, when it has one.
+    val reviewCards = app.obsi.core.data.ReviewCards.current
+    val noCards = remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, app.obsi.core.data.ReviewCard>()) }
+    val cardMap by (reviewCards?.cards ?: noCards).collectAsState()
+    val review = remember(cardMap) { app.obsi.core.ReviewCount.summary(cardMap.values, System.currentTimeMillis()) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         BackRow("Stats", onBack, subtitle = "Every Obsi app on this phone")
-        if (data == null || view == null) return@Column
+        if (data == null || view == null) {
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { androidx.compose.material3.LoadingIndicator() }
+            return@Column
+        }
         val withData = data.days.filterValues { m -> m.values.any { it.sec > 0 || it.finished > 0 } }.keys + data.highlights.map { it.app }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding()) {
             // The range.
@@ -196,7 +214,7 @@ fun StatsScreen(onBack: () -> Unit) {
             }
 
             // Only when there is nothing at all. A quiet week still shows its numbers, so it can be compared.
-            val nothing = remember(data, picked) { StatsView.of(data, StatsRange.All, apps).isEmpty }
+            val nothing = made?.second == true
             if (nothing) {
                 Text(
                     "Nothing yet. Watch, read or highlight something, and your days show up here.",
@@ -210,8 +228,23 @@ fun StatsScreen(onBack: () -> Unit) {
             if (view.hours.any { it > 0 }) Card("When you learn") { Hours(view.hours) }
             if (view.top.isNotEmpty()) Card("Most time on") { TopList(view.top.map { Triple(it.app, it.title, it.sec) }, isTime = true) }
             if (view.highlights > 0) Card("Highlights") { HighlightsPart(view) }
+            if (review.memorizing > 0) Card("Review") { ReviewPart(review) }
             if (view.perApp.size > 1) Card("By app") { ByApp(view) }
             Spacer(Modifier.height(28.dp))
+        }
+    }
+}
+
+/** This app's Review in four numbers. */
+@Composable
+private fun ReviewPart(r: app.obsi.core.ReviewCount.Summary) {
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        listOf(r.memorizing to "Memorizing", r.studiedToday to "Studied today", r.thisWeek to "Coming this week", r.wellKnown to "Known well").forEach { (n, label) ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                Text("$n", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                Text(label, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2)
+            }
         }
     }
 }

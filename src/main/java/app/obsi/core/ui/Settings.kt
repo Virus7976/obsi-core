@@ -1,5 +1,7 @@
 package app.obsi.core.ui
 
+import app.obsi.core.data.AppSettings
+import app.obsi.core.widget.ReviewWidget
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.NewReleases
@@ -420,7 +422,6 @@ fun SettingsScreen(
             // ---------- highlights ----------
             if (show("highlights", SettingsKeys.highlights)) item { Group("Highlights") {
                 SwitchRow("Highlighter", "Hold a line, drag to take more.", s.highlighterEnabled) { v -> set { it.copy(highlighterEnabled = v) } }
-                SwitchRow("Always show highlights", null, s.alwaysShowHighlights) { v -> set { it.copy(alwaysShowHighlights = v) } }
                 SwitchRow("Write a note right away", "A new highlight opens its note with the keyboard up. Tap the keyboard's mic to say why.", s.noteAfterHighlight) { v -> set { it.copy(noteAfterHighlight = v) } }
                 SwitchRow(
                     "Highlights replace the content",
@@ -762,27 +763,38 @@ fun SettingsScreen(
 
             // ---------- review ----------
             if (show("review", SettingsKeys.review)) item { Group("Review") {
-                val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-                SwitchRow("Daily reminder", "A notification when highlights are ready to review.", s.reviewReminder) { v ->
+                // Notifications turned down: the reminder could never show, so it turns off and says why.
+                val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                    if (!granted) {
+                        set { it.copy(reviewReminder = false) }
+                        android.widget.Toast.makeText(ctx, "Notifications are off for this app", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+                // The Review widget shows today's cards, so it redraws when the limits change.
+                fun setReview(change: (AppSettings) -> AppSettings) {
+                    set(change)
+                    runCatching { ReviewWidget.soon(ctx) }
+                }
+                SwitchRow("Daily reminder", "A notification when cards are ready to review.", s.reviewReminder) { v ->
                     set { it.copy(reviewReminder = v) }
                     if (v && android.os.Build.VERSION.SDK_INT >= 33) notif.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                 }
                 Label("Time")
                 Choices(
-                    listOf("8" to "8 am", "12" to "Noon", "18" to "6 pm", "20" to "8 pm"),
+                    listOf("8" to "8 am", "9" to "9 am", "12" to "Noon", "18" to "6 pm", "20" to "8 pm"),
                     s.reviewHour.toString(),
                 ) { v -> set { it.copy(reviewHour = v.toInt()) } }
                 Label("New highlights a day")
                 Choices(
                     listOf("5" to "5", "10" to "10", "20" to "20", "50" to "50"),
                     s.reviewNewPerDay.toString(),
-                ) { v -> set { it.copy(reviewNewPerDay = v.toInt()) } }
+                ) { v -> setReview { it.copy(reviewNewPerDay = v.toInt()) } }
                 Label("Reviews a day")
                 Choices(
                     listOf("50" to "50", "100" to "100", "200" to "200", "0" to "No limit"),
                     s.reviewMaxPerDay.toString(),
-                ) { v -> set { it.copy(reviewMaxPerDay = v.toInt()) } }
-                SwitchRow("Hide a key word", "Each highlight shows with one word blanked out. Think of it, then tap Show answer.", s.reviewRecall) { v -> set { it.copy(reviewRecall = v) } }
+                ) { v -> setReview { it.copy(reviewMaxPerDay = v.toInt()) } }
+                SwitchRow("Hide a key word", "Each highlight shows with one word blanked out. Think of it, then tap Show answer.", s.reviewRecall) { v -> setReview { it.copy(reviewRecall = v) } }
             } }
 
             // ---------- playback ----------

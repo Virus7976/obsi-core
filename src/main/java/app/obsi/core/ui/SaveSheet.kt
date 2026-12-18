@@ -195,11 +195,17 @@ fun SavePanel(
         }
 
         val tagsProp = base.properties.firstOrNull { it.isTags() }
-        val note = item.build(
-            template, settings,
-            overrides.toMap() + (tagsProp?.let { mapOf(it.property.id to tags.joinToString(",")) } ?: emptyMap()),
-            finalName, folder, vault,
-        )
+        val inputs = overrides.toMap() + (tagsProp?.let { mapOf(it.property.id to tags.joinToString(",")) } ?: emptyMap())
+        fun buildNow() = item.build(template, settings, inputs, finalName, folder, vault)
+        // Built off the main thread: for a book with hundreds of highlights it is a whole template run per letter typed.
+        // The boxes show what was typed straight away (valueOf); only the preview waits for the build.
+        val first = remember(templateId) { buildNow() }
+        val note by androidx.compose.runtime.produceState(first, templateId, inputs, finalName, folder, vault, settings) {
+            value = withContext(Dispatchers.Default) { buildNow() }
+        }
+        fun valueOf(p: app.obsi.core.obsidian.BuiltProperty) = if (p.isTags()) p.value else overrides[p.property.id] ?: p.value
+        // A save in flight: a second tap waits for it, so a double tap never writes two notes.
+        var saving by remember { mutableStateOf(false) }
         // "Yours to fill" is decided by the template, not by what is typed now. Otherwise the box
         // jumps into Details after the first letter and the text is lost.
         val askIds = base.properties.filter { it.property.ask }.map { it.property.id }.toSet()
@@ -222,8 +228,12 @@ fun SavePanel(
         }
 
         fun send(kind: String) {
+            if (saving) return
+            saving = true
             remember()
+            val note = buildNow()
             scope.launch {
+              try {
                 val r: SendResult = when (kind) {
                     "saveFile" -> withContext(Dispatchers.IO) { Sender.saveFile(ctx, note, folderUri) }
                     "copyToClipboard" -> Sender.copyToClipboard(ctx, note)
@@ -243,26 +253,34 @@ fun SavePanel(
                     item.savedTo(note.vault, r.path.ifBlank { note.path })
                 }
                 onDone(r.message, r.ok)
+              } finally { saving = false }
             }
         }
 
         fun update(target: NoteRef) {
+            if (saving) return
+            saving = true
             remember()
+            val note = buildNow()
             scope.launch {
+              try {
                 val old = withContext(Dispatchers.IO) { Sender.readText(ctx, target.uri) }
                 if (old == null) { onDone("Could not read ${target.name}. Add the vault folder in Settings again.", false); return@launch }
-                val merged = item.merge(old, note, settings, mineIds)
+                val merged = withContext(Dispatchers.Default) { item.merge(old, note, settings, mineIds) }
                 if (!merged.changed) { onDone("${target.name} already has all of this.", true); return@launch }
                 val ok = withContext(Dispatchers.IO) { Sender.writeText(ctx, target.uri, merged.text) }
                 if (ok) {
                     app.vaults.refresh(key ?: vault, force = true)
+                    val fresh = (merged.addedHighlights - merged.notes - merged.fixes).coerceAtLeast(0)
                     val bits = listOfNotNull(
-                        merged.addedHighlights.takeIf { it > 0 }?.let { "$it highlight${if (it == 1) "" else "s"}" },
+                        fresh.takeIf { it > 0 }?.let { "$it highlight${if (it == 1) "" else "s"}" },
+                        merged.notes.takeIf { it > 0 }?.let { "$it note${if (it == 1) "" else "s"}" },
                         merged.addedProps.takeIf { it > 0 }?.let { "$it propert${if (it == 1) "y" else "ies"}" },
                     )
                     item.savedTo(vault, target.path)
-                    onDone("Updated ${target.name}: added ${bits.joinToString(" and ")}.", true)
+                    onDone(if (bits.isEmpty()) "Updated ${target.name}." else "Updated ${target.name}: added ${bits.joinToString(" and ")}.", true)
                 } else onDone("Could not write ${target.name}.", false)
+              } finally { saving = false }
             }
         }
 
@@ -312,7 +330,7 @@ fun SavePanel(
         fun go(kind: String) {
             // Every field you fill by hand, and the tags, is asked for while still empty.
             // A note saved without them is hard to find again.
-            askEmpty = note.properties.filter { (it.property.id in mineIds || it.isTags()) && it.value.isBlank() }.map { it.property.id }.toSet()
+            askEmpty = buildNow().properties.filter { (it.property.id in mineIds || it.isTags()) && it.value.isBlank() }.map { it.property.id }.toSet()
             if (askEmpty.isNotEmpty()) askFor = kind else finish(kind)
         }
 
@@ -373,14 +391,14 @@ fun SavePanel(
             // ---- the things you fill in
             note.properties.filter { it.property.id in askIds }.forEach { p ->
                 Column {
-                    TypedField(p.property.name, p.type, p.value, { setValue(p, it) }, vars, key, insert = { f -> vars[f.key].orEmpty() })
-                    if (canFillIn(p.property.name, p.type)) FillInRow(p.property.name, p.value, vars, { setValue(p, it) }, list = p.type == "multitext")
+                    TypedField(p.property.name, p.type, valueOf(p), { setValue(p, it) }, vars, key, insert = { f -> vars[f.key].orEmpty() })
+                    if (canFillIn(p.property.name, p.type)) FillInRow(p.property.name, valueOf(p), vars, { setValue(p, it) }, list = p.type == "multitext")
                 }
             }
             mine.forEach { p ->
                 Column {
                     OutlinedTextField(
-                        value = p.value,
+                        value = valueOf(p),
                         onValueChange = { overrides[p.property.id] = it },
                         label = { Text(p.property.name) },
                         modifier = Modifier.fillMaxWidth(),
@@ -388,7 +406,7 @@ fun SavePanel(
                         maxLines = 8,
                         shape = MaterialTheme.shapes.large,
                     )
-                    if (canFillIn(p.property.name, p.type)) FillInRow(p.property.name, p.value, vars, { overrides[p.property.id] = it })
+                    if (canFillIn(p.property.name, p.type)) FillInRow(p.property.name, valueOf(p), vars, { overrides[p.property.id] = it })
                 }
             }
 
@@ -476,7 +494,7 @@ fun SavePanel(
                             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                         )
                         if (detailsOpen) details.forEach { p ->
-                            TypedField(p.property.name, p.type, p.value, { setValue(p, it) }, vars, key, insert = { f -> vars[f.key].orEmpty() }, dataButton = false)
+                            TypedField(p.property.name, p.type, valueOf(p), { setValue(p, it) }, vars, key, insert = { f -> vars[f.key].orEmpty() }, dataButton = false)
                         }
                     }
                 }
@@ -503,7 +521,7 @@ fun SavePanel(
             val primary = settings.saveBehavior
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("addToObsidian", "saveFile", "copyToClipboard", "share").filter { it != primary }.forEach { k ->
-                    OutlinedButton(onClick = { go(k) }) {
+                    OutlinedButton(onClick = { go(k) }, enabled = !saving) {
                         Icon(iconFor(k), null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(labelFor(k))
@@ -515,11 +533,11 @@ fun SavePanel(
         androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 8.dp) {
             val primary = settings.saveBehavior
             Button(
-                onClick = { go(primary) },
+                onClick = { go(primary) }, enabled = !saving,
                 modifier = Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp).height(54.dp),
                 shapes = ButtonDefaults.shapes(),
             ) {
-                Icon(iconFor(primary), null, Modifier.size(20.dp))
+                if (saving) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Icon(iconFor(primary), null, Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(labelFor(primary))
             }
@@ -528,7 +546,7 @@ fun SavePanel(
         }
         "ask" -> askFor?.let { kind ->
             AskPanel(
-                fields = note.properties.filter { it.property.id in askEmpty },
+                fields = note.properties.filter { it.property.id in askEmpty }.map { it.copy(value = valueOf(it)) },
                 action = labelFor(kind), vars = vars, vault = key,
                 onValue = { p, v -> setValue(p, v) },
                 onSave = { askDone = kind; askFor = null },

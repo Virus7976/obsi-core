@@ -105,7 +105,8 @@ object Omni {
         hide: Set<String> = emptySet(),
         limit: Int = 60,
     ): List<OmniItem> {
-        if (index == null) return emptyList()
+        // A vault not read yet (or no folder linked) still offers the tags you used before and a new one.
+        val index = index ?: VaultIndex("")
         var q = raw.trim()
         var only: OmniKind? = null
         when {
@@ -117,11 +118,13 @@ object Omni {
 
         // ---- tags
         if ((only == null || only == OmniKind.Tag) && OmniKind.Tag in kinds) {
-            for ((tag, count) in index.tags) {
+            val known = index.tags
+            val pool = known + recentTags.filter { r -> known.keys.none { it.equals(r, true) } }.associateWith { 0 }
+            for ((tag, count) in pool) {
                 if (tag in hide) continue
                 val f = if (tokens.isEmpty()) Fuzzy(0.0, emptyList()) else fuzzy(tag, q.replace(" ", "")) ?: continue
                 val recent = recentTags.indexOf(tag).let { if (it < 0) 0.0 else 30.0 - it }
-                out += OmniItem(OmniKind.Tag, "#$tag", "$count note${if (count == 1) "" else "s"}", f.at.map { it + 1 },
+                out += OmniItem(OmniKind.Tag, "#$tag", if (count == 0) "Used before" else "$count note${if (count == 1) "" else "s"}", f.at.map { it + 1 },
                     score = f.score + ln(1.0 + count) * 4 + recent + (if (only == OmniKind.Tag) 30 else 0), count = count, value = tag)
             }
         }
@@ -189,7 +192,7 @@ object Omni {
         if (typed.isNotEmpty() && OmniKind.Create in kinds) {
             if (OmniKind.Tag in kinds && (only == null || only == OmniKind.Tag) && !typed.contains(' ')) {
                 val clean = typed.removePrefix("#")
-                if (index.tags.keys.none { it.equals(clean, true) }) {
+                if (index.tags.keys.none { it.equals(clean, true) } && recentTags.none { it.equals(clean, true) }) {
                     result.add(result.size,
                         OmniItem(OmniKind.Create, "Add #$clean", "New tag", value = clean, createKind = OmniKind.Tag))
                 }

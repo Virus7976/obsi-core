@@ -1,5 +1,6 @@
 package app.obsi.core.widget
 
+import app.obsi.core.ReviewCount
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -105,16 +106,20 @@ class ReviewWidget : AppWidgetProvider() {
             }
         }
 
-        private class Loaded(val pick: ReviewPick.Pick, val schedule: Map<String, ReviewCard>, val deck: WidgetDeck?, val settings: AppSettings)
+        /** [total] is the header's count: [pick]'s cards and the other apps' ([others]), the one count every place shows. */
+        private class Loaded(val pick: ReviewPick.Pick, val schedule: Map<String, ReviewCard>, val deck: WidgetDeck?, val settings: AppSettings, val total: Int = pick.total)
 
-        private fun load(context: Context, now: Long): Loaded {
+        private fun load(context: Context, now: Long, others: Int = 0): Loaded {
             val app = context.applicationContext
             val deck = (app as? WidgetSource)?.let { runCatching { it.reviewDeck() }.getOrNull() }
             val words = runCatching { Vocabulary.get(app).words.value }.getOrDefault(emptyList())
             val settings = (app as? ObsiHost)?.settings?.value ?: AppSettings()
             val cards = deck?.highlights.orEmpty().map { ReviewPick.of(it) } + VocabReview.studying(words).map { ReviewPick.of(it) }
             val schedule = deck?.cards?.cards?.value.orEmpty() + VocabReview.cards(words)
-            return Loaded(ReviewPick.pick(cards, schedule, now, settings.reviewNewPerDay, settings.reviewMaxPerDay), schedule, deck, settings)
+            val pick = ReviewPick.pick(cards, schedule, now, settings.reviewNewPerDay, settings.reviewMaxPerDay)
+            val total = if (others == 0) pick.total
+                else ReviewCount.count(cards.map { it.id to it.madeAt }, schedule, others, now, settings.reviewNewPerDay, settings.reviewMaxPerDay)
+            return Loaded(pick, schedule, deck, settings, total)
         }
 
         /** Grades [cardId] the way Review does, when it is still one of today's cards. Otherwise does nothing. */
@@ -130,9 +135,12 @@ class ReviewWidget : AppWidgetProvider() {
             } else l.deck?.cards?.answer(cardId, g, now)
         }
 
-        private fun draw(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        private suspend fun draw(context: Context, manager: AppWidgetManager, ids: IntArray) {
             val now = System.currentTimeMillis()
-            val l = runCatching { load(context, now) }.getOrNull()
+            val others = ReviewCount.others(context)
+            val l = runCatching { load(context, now, others) }.getOrNull()
+            // Nothing to show now: draw again when the next card is ready, or as the day turns over, not an hour late.
+            wakeAt(context, l?.pick?.takeIf { it.card == null }?.nextAt)
             val p = prefs(context)
             for (wid in ids) {
                 val revealed = l?.pick?.card?.id?.let { it == p.getString(KEY + wid, null) } == true
@@ -150,7 +158,7 @@ class ReviewWidget : AppWidgetProvider() {
         private fun build(context: Context, wid: Int, l: Loaded?, revealed: Boolean, now: Long, compact: Boolean): RemoteViews {
             val v = RemoteViews(context.packageName, R.layout.obsi_widget_review)
             val card = l?.pick?.card
-            v.setTextViewText(R.id.obsi_review_count, ReviewPick.count(l?.pick?.total ?: 0))
+            v.setTextViewText(R.id.obsi_review_count, ReviewPick.count(l?.total ?: 0))
             open(context)?.let { v.setOnClickPendingIntent(R.id.obsi_review_count, it) }
             fun show(id: Int, text: CharSequence?) {
                 if (text.isNullOrBlank()) v.setViewVisibility(id, View.GONE)
@@ -200,6 +208,18 @@ class ReviewWidget : AppWidgetProvider() {
         }
 
         private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+
+        /** One inexact alarm (no permission needed) that redraws every Review widget at [at]. Null clears it. */
+        private fun wakeAt(context: Context, at: Long?) {
+            val alarms = context.getSystemService(android.app.AlarmManager::class.java) ?: return
+            val i = Intent(context, ReviewWidget::class.java).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids(context))
+            val p = PendingIntent.getBroadcast(context, 19_998, i, FLAGS)
+            alarms.cancel(p)
+            if (at == null || ids(context).isEmpty()) return
+            // A minute late at least, so the card is surely due when it draws.
+            runCatching { alarms.set(android.app.AlarmManager.RTC, maxOf(at, System.currentTimeMillis()) + 60_000L, p) }
+        }
 
         /** A tap that comes back to this widget. Each widget and button has its own request code, so none overwrites another. */
         private fun act(context: Context, wid: Int, action: String, cardId: String, grade: Int): PendingIntent {

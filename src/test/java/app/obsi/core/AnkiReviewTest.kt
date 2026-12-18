@@ -104,4 +104,35 @@ class AnkiReviewTest {
         val fresh = listOf(ReviewQueue.Item("x", noon - min, 0))
         assertEquals(1, ReviewQueue.build(fresh, mapOf("x" to ReviewCard("x", chosen = true)), noon, 20, 200).new.size)
     }
+
+    @Test fun aSkippedLearningCardDoesNotShowEarly() {
+        val cards = mapOf("h0" to ReviewCard("h0", due = noon + 5 * min, state = ReviewCard.LEARNING, firstAt = noon, chosen = true, buriedUntil = noon + day))
+        val p = ReviewQueue.build(items(1), cards, noon, 20, 200)
+        assertEquals(0, p.total)
+    }
+
+    @Test fun aReviewFailedTodayCountsAgainstTheLimit() {
+        val failed = ReviewCard("h0", due = noon + 10 * min, state = ReviewCard.RELEARNING, firstAt = 1, lastAt = noon - min, chosen = true)
+        val due = ReviewCard("h1", due = noon - day, state = ReviewCard.REVIEW, stability = 3.0, firstAt = 1, lastAt = noon - 4 * day, chosen = true)
+        val p = ReviewQueue.build(items(2), mapOf("h0" to failed, "h1" to due), noon, 20, reviewsPerDay = 1)
+        assertEquals(0, p.due.size)
+    }
+
+    @Test fun oneCountForEveryPlace() {
+        val made = (0 until 3).map { "h$it" to noon - day }
+        val cards = picked(2)
+        // Two picked highlights and one card from another app.
+        assertEquals(3, app.obsi.core.ReviewCount.count(made, cards, others = 1, now = noon, newPerDay = 20, maxPerDay = 200))
+        // The other app's cards count as reviews, inside the daily limit.
+        assertEquals(2, app.obsi.core.ReviewCount.count(made, cards, others = 5, now = noon, newPerDay = 20, maxPerDay = 0).let { it - 5 })
+    }
+
+    @Test fun summaryForStats() {
+        val cards = listOf(
+            ReviewCard("a", chosen = true),
+            ReviewCard("b", chosen = true, state = ReviewCard.REVIEW, due = noon + 2 * day, lastAt = noon - min, stability = 30.0, firstAt = 1),
+            ReviewCard("c", chosen = true, dropped = true, lastAt = noon - 2 * day),
+        )
+        assertEquals(app.obsi.core.ReviewCount.Summary(2, 1, 1, 1), app.obsi.core.ReviewCount.summary(cards, noon))
+    }
 }

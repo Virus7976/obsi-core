@@ -85,14 +85,20 @@ class ExportChoice(
     private fun custom(format: Export.Format) = build != null && (!drawable || (format != Export.Format.Pdf && format !in Export.Formats))
 
     /** The parts that can be left out, for [format]. */
-    fun groups(format: Export.Format): List<Export.Group> = when {
+    fun groups(format: Export.Format): List<Export.Group> = groups(format, hasPages)
+
+    /** The parts that can be left out, for [format], with [pages] worked out already (see [hasPagesNow]). */
+    fun groups(format: Export.Format, pages: Boolean): List<Export.Group> = when {
         custom(format) -> emptyList()
         // "Page number" only where there are pages: a book or a PDF, not a video.
-        highlights != null -> if (hasPages) Export.HighlightGroups
+        highlights != null -> if (pages) Export.HighlightGroups
             else Export.HighlightGroups.map { g -> Export.Group(g.label, g.fields - Export.Field.Page, g.formats) }
         rows != null -> Export.RowGroups
         else -> emptyList()
     }.filter { it.formats == null || format in it.formats }
+
+    /** True when some highlight has a page. Can read a whole PDF: call it off the main thread. */
+    fun hasPagesNow(): Boolean = hasPages
 
     private val hasPages by lazy {
         runCatching { highlights?.invoke()?.any { s -> s.highlights.firstOrNull()?.let(s.page) != null } == true }.getOrDefault(false)
@@ -201,7 +207,9 @@ fun ExportPanel(title: String, choices: List<ExportChoice>, onDone: () -> Unit, 
             Text("File type", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             FormatDropdown(choice.allFormats, format) { format = it }
             if (format == Export.Format.Pdf) PdfChoices(pdf) { pdf = it }
-            val groups = choice.groups(format)
+            // Finding pages can read a whole PDF, so it is worked out off the main thread.
+            val pages by androidx.compose.runtime.produceState(false, choice) { value = withContext(Dispatchers.Default) { choice.hasPagesNow() } }
+            val groups = choice.groups(format, pages)
             if (groups.isNotEmpty()) Include(groups, off) { off = it; ExportPicks.save(ctx, choice.kind, it) }
             if (used.size > 1) {
                 Text("Colours", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -232,7 +240,11 @@ fun ExportPanel(title: String, choices: List<ExportChoice>, onDone: () -> Unit, 
                         val data = runCatching { withContext(Dispatchers.Default) { choice.bytes(format, pdf, fields, colors) } }.getOrNull()
                         busy = false
                         if (data == null) Toast.makeText(ctx, "Could not make the file.", Toast.LENGTH_SHORT).show()
-                        else { share(ctx, data, Export.fileName(choice.name, format), format); onDismiss() }
+                        else {
+                            val name = Export.fileName(choice.name, format)
+                            val uri = withContext(Dispatchers.IO) { shareFile(ctx, data, name) }
+                            share(ctx, uri, data, name, format); onDismiss()
+                        }
                     }
                 }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Rounded.Share, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Send")
@@ -338,8 +350,9 @@ private fun android.graphics.Bitmap.asImageBitmapCompat() = this.asImageBitmap()
 
 /** The first page of [pdf] as a picture, through the phone's own PDF reader. */
 private fun firstPage(ctx: Context, pdf: ByteArray): android.graphics.Bitmap? {
-    val f = File(ctx.cacheDir, "export-preview.pdf").apply { writeBytes(pdf) }
-    return android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+    // A file of its own each time: two previews made at once must not read each other's half-written file.
+    val f = File.createTempFile("export-preview", ".pdf", ctx.cacheDir).apply { writeBytes(pdf); deleteOnExit() }
+    try { return android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
         android.graphics.pdf.PdfRenderer(fd).use { r ->
             if (r.pageCount == 0) return null
             r.openPage(0).use { p ->
@@ -350,7 +363,7 @@ private fun firstPage(ctx: Context, pdf: ByteArray): android.graphics.Bitmap? {
                 bmp
             }
         }
-    }
+    } } finally { f.delete() }
 }
 
 private fun hint(f: Export.Format) = when (f) {
@@ -389,13 +402,7 @@ private fun PdfChoices(st: PdfStyle, onChange: (PdfStyle) -> Unit) {
  * Sends the file to another app. It goes as a file when the app has a file provider (`<package>.pictures`
  * with an `exports/` cache path), and as text when it has none.
  */
-private fun share(context: Context, data: ByteArray, name: String, format: Export.Format) {
-    val uri = runCatching {
-        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val file = File(dir, name).apply { writeBytes(data) }
-        androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.pictures", file)
-    }.getOrNull()
+private fun share(context: Context, uri: Uri?, data: ByteArray, name: String, format: Export.Format) {
     val send = Intent(Intent.ACTION_SEND).apply {
         if (uri != null) {
             type = format.mime
@@ -409,6 +416,14 @@ private fun share(context: Context, data: ByteArray, name: String, format: Expor
     }
     context.startActivity(Intent.createChooser(send, "Send to").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
+
+/** Writes the file to share into the cache, for [share]. Disk: call it off the main thread. Null without a file provider. */
+internal fun shareFile(context: Context, data: ByteArray, name: String): Uri? = runCatching {
+    val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+    dir.listFiles()?.forEach { it.delete() }
+    val file = File(dir, name).apply { writeBytes(data) }
+    androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.pictures", file)
+}.getOrNull()
 
 /**
  * The file type, as one card. Tap it and the list opens out of it like a drawer,

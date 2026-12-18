@@ -27,6 +27,10 @@ fun <S> HighlightReviewScreen(
     onEditNote: ((ReviewEntry, String) -> Unit)? = null,
     /** Deletes one of this app's highlights. Null hides Delete. */
     onDelete: ((ReviewEntry) -> Unit)? = null,
+    /** Puts a deleted highlight back, for Undo. Null: Delete asks first instead. */
+    onRestore: ((ReviewEntry) -> Unit)? = null,
+    /** The session, remembered above the screens so it lives on while a card's source is open. */
+    state: ReviewSessionState = rememberReviewSession(),
 ) {
     val context = LocalContext.current
     val host = context.applicationContext as ObsiHost
@@ -44,5 +48,7 @@ fun <S> HighlightReviewScreen(
         onOpen = onOpen,
         onEditNote = onEditNote,
         onDelete = onDelete,
+        onRestore = onRestore,
+        state = state,
     )
 }
