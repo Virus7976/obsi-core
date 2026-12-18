@@ -39,12 +39,9 @@ object Epub {
      */
     fun read(file: File, pictures: File? = null): Book? = runCatching {
         ZipFile(file).use { zip ->
-            fun text(path: String): String? = zip.getEntry(path)?.let { e -> zip.getInputStream(e).use { it.readBytes().toString(Charsets.UTF_8) } }
-            val container = text("META-INF/container.xml")
-            val opfPath = container?.let { attr(Regex("<(?:\\w+:)?rootfile\\b[^>]*>").find(it)?.value, "full-path") }
-                ?: zip.entries().asSequence().map { it.name }.firstOrNull { it.endsWith(".opf", true) }
-                ?: return@use null
-            val opf = text(opfPath) ?: return@use null
+            val z = BookZip(zip)
+            val opfPath = z.opfPath() ?: return@use null
+            val opf = z.text(opfPath) ?: return@use null
             val base = opfPath.substringBeforeLast('/', "")
 
             val title = meta(opf, "title")
@@ -53,11 +50,7 @@ object Epub {
             val language = meta(opf, "language")
             val (series, seriesIndex) = series(opf)
 
-            val items = Regex("<(?:\\w+:)?item\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(opf).mapNotNull { m ->
-                val id = attr(m.value, "id") ?: return@mapNotNull null
-                val href = attr(m.value, "href") ?: return@mapNotNull null
-                Item(id, join(base, decode(href)), attr(m.value, "media-type").orEmpty(), attr(m.value, "properties").orEmpty())
-            }.associateBy { it.id }
+            val items = items(opf, base)
 
             val spineTag = Regex("<(?:\\w+:)?spine\\b[^>]*>", RegexOption.IGNORE_CASE).find(opf)?.value
             val spineRefs = Regex("<(?:\\w+:)?itemref\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(opf)
@@ -65,32 +58,29 @@ object Epub {
             val spine = spineRefs.withIndex().mapNotNull { (i, it) -> it?.let { i to it } }
                 .ifEmpty { items.values.filter { it.type.contains("html") }.sortedBy { it.href }.mapIndexed { i, it -> i to it } }
 
-            // The table of contents: the EPUB 3 nav page, or the older toc.ncx.
-            val titles = LinkedHashMap<String, String>()
-            items.values.firstOrNull { "nav" in it.props.split(' ') }?.let { nav -> text(nav.href)?.let { navTitles(it, nav.href, titles) } }
-            if (titles.isEmpty()) {
+            // The table of contents: the EPUB 3 nav page, or the older toc.ncx. Each file's entries in order.
+            val toc = LinkedHashMap<String, MutableList<Pair<String, String>>>()
+            items.values.firstOrNull { "nav" in it.props.split(' ') }?.let { nav -> z.text(nav.href)?.let { navTitles(it, nav.href, toc) } }
+            if (toc.isEmpty()) {
                 val ncx = attr(spineTag, "toc")?.let { items[it] } ?: items.values.firstOrNull { it.type == "application/x-dtbncx+xml" }
-                ncx?.let { n -> text(n.href)?.let { ncxTitles(it, n.href, titles) } }
+                ncx?.let { n -> z.text(n.href)?.let { ncxTitles(it, n.href, toc) } }
             }
 
             // Pictures are copied out once, named by where they are in the book.
             val copied = HashMap<String, File?>()
             fun picture(path: String): File? = copied.getOrPut(path) {
                 val dir = pictures ?: return@getOrPut null
-                val entry = zip.getEntry(path) ?: return@getOrPut null
+                val entry = z.entry(path) ?: return@getOrPut null
                 dir.mkdirs()
                 val ext = path.substringAfterLast('.', "img").lowercase().take(5)
                 val out = File(dir, "epub-" + hash(path) + "." + ext)
                 if (out.length() == 0L) zip.getInputStream(entry).use { i -> out.outputStream().use { o -> i.copyTo(o) } }
                 out
             }
+            // A picture written into the page itself ("data:image/png;base64,...") is saved as a file too.
+            fun inlinePicture(data: String): File? = pictures?.let { dataPicture(data, it) }
 
-            val cover = (items.values.firstOrNull { "cover-image" in it.props.split(' ') }
-                ?: Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(opf).map { it.value }
-                    .firstOrNull { attr(it, "name") == "cover" }?.let { attr(it, "content") }?.let { items[it] }
-                ?: items.values.firstOrNull { it.type.startsWith("image/") && "cover" in it.id.lowercase() + it.href.lowercase() })
-                ?.takeIf { it.type.startsWith("image/") || it.href.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg", "png", "gif", "webp") }
-                ?.let { picture(it.href) }
+            val cover = cover(z, opf, items, spine.map { it.second }, ::picture)
 
             // Each chapter's style sheets, read and parsed once for the book.
             val sheets = HashMap<String, BookCss>()
@@ -102,19 +92,139 @@ object Epub {
                     .mapNotNull { attr(it, "href") }.map { join(dir, decode(it.substringBefore('#'))) }.toList()
                 val own = Regex("(?is)<style\\b[^>]*>(.*?)</style>").findAll(head).joinToString("\n") { it.groupValues[1] }
                 val key = hrefs.joinToString("|") + "|" + own.hashCode()
-                return sheets.getOrPut(key) { BookCss.parse(hrefs.joinToString("\n") { text(it).orEmpty() } + "\n" + own) }
+                return sheets.getOrPut(key) { BookCss.parse(hrefs.joinToString("\n") { z.text(it).orEmpty() } + "\n" + own) }
             }
 
             val chapters = spine.mapNotNull { (index, item) ->
-                val src = text(item.href) ?: return@mapNotNull null
-                val body = chapterBody(src, item.href, ::picture, cssFor(src, item.href))
+                val src = z.text(item.href) ?: return@mapNotNull null
+                var body = chapterBody(src, item.href, ::picture, cssFor(src, item.href), ::inlinePicture)
                 if (strip(body).isBlank() && !body.contains("<img", true)) return@mapNotNull null
-                val name = titles[item.href].orEmpty()
-                Chapter(name, withHeading(body, name), index)
+                val entries = (toc[item.href] ?: toc.entries.firstOrNull { it.key.equals(item.href, true) }?.value).orEmpty()
+                val name = entries.firstOrNull()?.second.orEmpty()
+                body = withHeading(body, name)
+                // More chapters inside this one file each get their heading where they start.
+                Chapter(name, withInnerHeadings(body, item.href, entries.drop(1)), index)
             }
             if (chapters.isEmpty()) return@use null
             Book(title.ifBlank { file.nameWithoutExtension }, author, language, series, seriesIndex, cover, chapters)
         }
+    }.getOrNull()
+
+    /**
+     * Only the cover of [file], copied into [pictures]: fast, since no chapter is read. Null when the
+     * book has no cover.
+     */
+    fun cover(file: File, pictures: File): File? = runCatching {
+        ZipFile(file).use { zip ->
+            val z = BookZip(zip)
+            val opfPath = z.opfPath() ?: return@use null
+            val opf = z.text(opfPath) ?: return@use null
+            val items = items(opf, opfPath.substringBeforeLast('/', ""))
+            val spine = Regex("<(?:\\w+:)?itemref\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(opf)
+                .mapNotNull { attr(it.value, "idref")?.let { id -> items[id] } }.toList()
+            cover(z, opf, items, spine) { path ->
+                val entry = z.entry(path) ?: return@cover null
+                pictures.mkdirs()
+                val out = File(pictures, "epub-" + hash(path) + "." + path.substringAfterLast('.', "img").lowercase().take(5))
+                if (out.length() == 0L) zip.getInputStream(entry).use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+                out
+            }
+        }
+    }.getOrNull()
+
+    /**
+     * True when the book is locked with DRM (Adobe, Apple, Kobo and the like): its text is encrypted.
+     * Fonts scrambled the standard way are not DRM, and do not count.
+     */
+    fun locked(file: File): Boolean = runCatching {
+        ZipFile(file).use { zip ->
+            val z = BookZip(zip)
+            val enc = z.text("META-INF/encryption.xml") ?: return@use false
+            val algos = Regex("<(?:\\w+:)?EncryptionMethod\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(enc).mapNotNull { attr(it.value, "Algorithm") }.toList()
+            algos.any { it !in fontObfuscation }
+        }
+    }.getOrDefault(false)
+
+    private val fontObfuscation = setOf("http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC")
+
+    /** A book's zip, where a path is found even when its case or its slashes differ from the link to it. */
+    private class BookZip(val zip: ZipFile) {
+        private val byNorm by lazy {
+            zip.entries().asSequence().filter { !it.isDirectory }.associateBy { norm(it.name) }
+        }
+        private fun norm(p: String) = p.replace('\\', '/').removePrefix("./").trimStart('/').lowercase()
+        fun entry(path: String): java.util.zip.ZipEntry? = zip.getEntry(path) ?: byNorm[norm(path)]
+        fun text(path: String): String? = entry(path)?.let { e -> zip.getInputStream(e).use { app.obsi.core.doc.TextBytes.xml(it.readBytes()) } }
+        /** Where the book's package file is: as the container names it, else the first .opf file. */
+        fun opfPath(): String? {
+            val container = text("META-INF/container.xml")
+            return container?.let { attr(Regex("<(?:\\w+:)?rootfile\\b[^>]*>").find(it)?.value, "full-path") }?.replace('\\', '/')?.takeIf { entry(it) != null }
+                ?: zip.entries().asSequence().map { it.name.replace('\\', '/') }.firstOrNull { it.endsWith(".opf", true) }
+        }
+    }
+
+    private fun items(opf: String, base: String): Map<String, Item> =
+        Regex("<(?:\\w+:)?item\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(opf).mapNotNull { m ->
+            val id = attr(m.value, "id") ?: return@mapNotNull null
+            val href = attr(m.value, "href") ?: return@mapNotNull null
+            Item(id, join(base, decode(href)), attr(m.value, "media-type").orEmpty(), attr(m.value, "properties").orEmpty())
+        }.associateBy { it.id }
+
+    private fun Item.isImage() = type.startsWith("image/") || href.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg", "png", "gif", "webp")
+
+    /**
+     * The cover: the picture marked as the cover, else the one the old cover meta names, else the cover
+     * page's first picture (from the guide too), else a picture named "cover", else the first picture
+     * of the first page.
+     */
+    private fun cover(z: BookZip, opf: String, items: Map<String, Item>, spine: List<Item>, picture: (String) -> File?): File? {
+        fun firstPictureIn(page: Item): String? {
+            val src = z.text(page.href) ?: return null
+            val dir = page.href.substringBeforeLast('/', "")
+            val tag = Regex("<img\\b[^>]*>|<(?:svg:)?image\\b[^>]*>", RegexOption.IGNORE_CASE).find(src.substringAfter("<body", src))?.value ?: return null
+            val href = attr(tag, "src") ?: attr(tag, "xlink:href") ?: attr(tag, "href") ?: return null
+            if (href.startsWith("data:") || href.startsWith("http")) return null
+            return join(dir, decode(href.substringBefore('#')))
+        }
+        fun pictureOf(it: Item?): String? = when {
+            it == null -> null
+            it.isImage() -> it.href
+            it.type.contains("html") -> firstPictureIn(it)
+            else -> null
+        }
+        val metaCover = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(opf).map { it.value }
+            .firstOrNull { attr(it, "name") == "cover" }?.let { attr(it, "content") }
+        val guideCover = Regex("<reference\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(opf).map { it.value }
+            .firstOrNull { attr(it, "type").equals("cover", true) }?.let { attr(it, "href") }
+            ?.let { h -> guideItem(items, h) }
+        val tries = sequence {
+            yield(items.values.firstOrNull { "cover-image" in it.props.split(' ') }?.takeIf { it.isImage() }?.href)
+            yield(metaCover?.let { items[it] ?: items.values.firstOrNull { i -> i.href.substringAfterLast('/').equals(metaCover, true) } }.let(::pictureOf))
+            yield(pictureOf(guideCover))
+            yield(items.values.firstOrNull { it.isImage() && "cover" in it.id.lowercase() + it.href.lowercase() }?.href)
+            yield(items.values.firstOrNull { it.type.contains("html") && "cover" in it.id.lowercase() + it.href.substringAfterLast('/').lowercase() }?.let(::firstPictureIn))
+            yield(spine.firstOrNull()?.let(::firstPictureIn))
+        }
+        for (path in tries) { if (path != null) picture(path)?.let { return it } }
+        return null
+    }
+
+    /** The manifest item a guide link points at. */
+    private fun guideItem(items: Map<String, Item>, href: String): Item? {
+        val target = decode(href.substringBefore('#'))
+        return items.values.firstOrNull { it.href.endsWith("/$target", true) || it.href.equals(target, true) }
+    }
+
+    /** Saves a "data:" picture into [dir], named by what it holds. Null when it is not a picture. */
+    internal fun dataPicture(data: String, dir: File): File? = runCatching {
+        val m = Regex("^data:image/([a-zA-Z0-9.+-]+)(;[^,]*)?,(.*)$", RegexOption.DOT_MATCHES_ALL).find(data.trim()) ?: return@runCatching null
+        val ext = when (val t = m.groupValues[1].lowercase()) { "jpeg" -> "jpg"; "svg+xml" -> "svg"; else -> t.take(5) }
+        val payload = m.groupValues[3]
+        val bytes = if (m.groupValues[2].contains("base64", true)) java.util.Base64.getMimeDecoder().decode(payload)
+            else decode(payload).toByteArray()
+        if (bytes.isEmpty()) return@runCatching null
+        dir.mkdirs()
+        File(dir, "epub-data-" + hash(payload) + "." + ext).also { if (it.length() == 0L) it.writeBytes(bytes) }
     }.getOrNull()
 
     /** What a book says about itself: for a page where you can change it. Blank when the book does not say. */
@@ -137,11 +247,9 @@ object Epub {
     /** Reads only the book's details, not its text, so it is fast. Null when the file is not an EPUB. */
     fun details(file: File): Details? = runCatching {
         ZipFile(file).use { zip ->
-            fun text(path: String): String? = zip.getEntry(path)?.let { e -> zip.getInputStream(e).use { it.readBytes().toString(Charsets.UTF_8) } }
-            val container = text("META-INF/container.xml")
-            val opfPath = container?.let { attr(Regex("<(?:\\w+:)?rootfile\\b[^>]*>").find(it)?.value, "full-path") }
-                ?: zip.entries().asSequence().map { it.name }.firstOrNull { it.endsWith(".opf", true) }
-                ?: return@use null
+            val z = BookZip(zip)
+            fun text(path: String): String? = z.text(path)
+            val opfPath = z.opfPath() ?: return@use null
             val opf = text(opfPath) ?: return@use null
             val all = { name: String ->
                 Regex("<dc:$name\\b[^>]*>([\\s\\S]*?)</dc:$name>", RegexOption.IGNORE_CASE).findAll(opf)
@@ -193,11 +301,9 @@ object Epub {
         if (spineStep < 2 || spineStep % 2 != 0) return@runCatching null
         val spine = spineStep / 2 - 1
         ZipFile(file).use { zip ->
-            fun text(path: String): String? = zip.getEntry(path)?.let { e -> zip.getInputStream(e).use { it.readBytes().toString(Charsets.UTF_8) } }
-            val container = text("META-INF/container.xml")
-            val opfPath = container?.let { attr(Regex("<(?:\\w+:)?rootfile\\b[^>]*>").find(it)?.value, "full-path") }
-                ?: zip.entries().asSequence().map { it.name }.firstOrNull { it.endsWith(".opf", true) }
-                ?: return@use null
+            val z = BookZip(zip)
+            fun text(path: String): String? = z.text(path)
+            val opfPath = z.opfPath() ?: return@use null
             val opf = text(opfPath) ?: return@use null
             val base = opfPath.substringBeforeLast('/', "")
             val hrefs = Regex("<(?:\\w+:)?item\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(opf).mapNotNull { m ->
@@ -271,26 +377,66 @@ object Epub {
 
     // ---------- table of contents ----------
 
-    private fun navTitles(src: String, path: String, into: MutableMap<String, String>) {
-        // Only the toc nav: a book can also have landmarks and page lists.
-        val toc = Regex("<nav\\b[^>]*toc[^>]*>([\\s\\S]*?)</nav>", RegexOption.IGNORE_CASE).find(src)?.groupValues?.get(1) ?: src
+    private fun navTitles(src: String, path: String, into: MutableMap<String, MutableList<Pair<String, String>>>) {
+        // Only the toc nav: a book can also have landmarks and page lists. Else the first nav, never the
+        // whole page, so a landmark like "Begin Reading" does not name a chapter.
+        val navs = Regex("<nav\\b([^>]*)>([\\s\\S]*?)</nav>", RegexOption.IGNORE_CASE).findAll(src).toList()
+        val toc = (navs.firstOrNull { Regex("type\\s*=\\s*[\"'][^\"']*\\btoc\\b", RegexOption.IGNORE_CASE).containsMatchIn(it.groupValues[1]) }
+            ?: navs.firstOrNull { !Regex("landmarks|page-list", RegexOption.IGNORE_CASE).containsMatchIn(it.groupValues[1]) }
+            ?: navs.firstOrNull())?.groupValues?.get(2) ?: src
         val dir = path.substringBeforeLast('/', "")
         Regex("<a\\b([^>]*)>([\\s\\S]*?)</a>", RegexOption.IGNORE_CASE).findAll(toc).forEach { m ->
             val href = attr("<a " + m.groupValues[1] + ">", "href") ?: return@forEach
-            val name = clean(strip(m.groupValues[2]))
-            val target = join(dir, decode(href.substringBefore('#')))
-            if (name.isNotBlank() && href.isNotBlank() && target !in into) into[target] = name
+            if (href.isBlank()) return@forEach
+            add(into, join(dir, decode(href.substringBefore('#'))), decode(href.substringAfter('#', "")), clean(strip(m.groupValues[2])))
         }
     }
 
-    private fun ncxTitles(src: String, path: String, into: MutableMap<String, String>) {
+    private fun ncxTitles(src: String, path: String, into: MutableMap<String, MutableList<Pair<String, String>>>) {
         val dir = path.substringBeforeLast('/', "")
         Regex("<navPoint\\b[\\s\\S]*?<text>([\\s\\S]*?)</text>[\\s\\S]*?<content\\b([^>]*)>", RegexOption.IGNORE_CASE).findAll(src).forEach { m ->
             val href = attr("<content " + m.groupValues[2] + ">", "src") ?: return@forEach
-            val name = clean(strip(m.groupValues[1]))
-            val target = join(dir, decode(href.substringBefore('#')))
-            if (name.isNotBlank() && target !in into) into[target] = name
+            add(into, join(dir, decode(href.substringBefore('#'))), decode(href.substringAfter('#', "")), clean(strip(m.groupValues[1])))
         }
+    }
+
+    /** One contents entry: its file, the place in it (blank for the top), and its name. A place listed twice keeps the first name. */
+    private fun add(into: MutableMap<String, MutableList<Pair<String, String>>>, file: String, frag: String, name: String) {
+        if (name.isBlank()) return
+        val list = into.getOrPut(file) { ArrayList() }
+        if (list.none { it.first == frag }) list += frag to name
+    }
+
+    /**
+     * Puts a heading where each later contents entry of one file starts ([entries]: the place's id and
+     * its name), unless a heading is there already. A book that keeps several chapters in one file then
+     * shows each of them in Contents.
+     */
+    internal fun withInnerHeadings(body: String, path: String, entries: List<Pair<String, String>>): String {
+        if (entries.isEmpty()) return body
+        var out = body
+        for ((frag, name) in entries) {
+            if (frag.isBlank()) continue
+            fun q(s: String) = esc(s).replace("\"", "&quot;")
+            val at = out.indexOf("id=\"" + q("$path#$frag") + "\"")
+            if (at < 0) continue
+            var start = out.lastIndexOf('<', at)
+            if (start < 0) continue
+            var tag = Regex("^<([a-zA-Z0-9]+)").find(out.substring(start))?.groupValues?.get(1)?.lowercase() ?: continue
+            // An id on a word or a link: the heading goes before the paragraph it is in.
+            if (tag in setOf("a", "span", "em", "i", "b", "strong", "small", "sup", "sub")) {
+                val block = Regex("<(p|div|h[1-6]|section|blockquote|li)\\b", RegexOption.IGNORE_CASE).findAll(out.substring(0, start)).lastOrNull()
+                val closed = block != null && Regex("</" + block.groupValues[1] + ">", RegexOption.IGNORE_CASE).containsMatchIn(out.substring(block.range.first, start))
+                if (block != null && !closed) { start = block.range.first; tag = block.groupValues[1].lowercase() }
+            }
+            if (Regex("h[1-6]").matches(tag)) continue
+            // A heading at the very start of this part is its own title.
+            val after = out.substring(start)
+            val h = Regex("<h[1-6]\\b", RegexOption.IGNORE_CASE).find(after)?.range?.first ?: -1
+            if (h >= 0 && strip(after.substring(0, h)).isBlank()) continue
+            out = out.substring(0, start) + "<h2>" + esc(name) + "</h2>\n" + out.substring(start)
+        }
+        return out
     }
 
     // ---------- one chapter ----------
@@ -303,7 +449,7 @@ object Epub {
     /** Tags that never have an end tag. Any other tag written as `<tag/>` must be closed by hand. */
     private val voidTags = setOf("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr")
 
-    internal fun chapterBody(src: String, path: String, picture: (String) -> File?, css: BookCss = BookCss.NONE): String {
+    internal fun chapterBody(src: String, path: String, picture: (String) -> File?, css: BookCss = BookCss.NONE, inlinePicture: (String) -> File? = { null }): String {
         val dir = path.substringBeforeLast('/', "")
         var body = src.substringAfter("<body", src).substringAfter('>').substringBefore("</body>")
         body = dropBlocks.replace(body, "")
@@ -322,8 +468,8 @@ object Epub {
         // Pictures point at the copies, or go when there is nowhere to put them.
         body = Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE).replace(body) { m ->
             val src0 = attr(m.value, "src") ?: return@replace ""
-            if (src0.startsWith("data:") || src0.startsWith("http")) return@replace ""
-            val f = picture(join(dir, decode(src0.substringBefore('#')))) ?: return@replace ""
+            if (src0.startsWith("http")) return@replace ""
+            val f = (if (src0.startsWith("data:")) inlinePicture(src0) else picture(join(dir, decode(src0.substringBefore('#'))))) ?: return@replace ""
             val alt = attr(m.value, "alt")?.let { " alt=\"" + it.replace("\"", "&quot;") + "\"" }.orEmpty()
             "<img src=\"" + f.toURI().toString().replaceFirst("file:/", "file:///").replace("file:////", "file:///") + "\"$alt>"
         }
@@ -455,7 +601,7 @@ object Epub {
 
     private fun decode(s: String) = runCatching { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrDefault(s)
 
-    private fun strip(html: String) = html.replace(Regex("<[^>]+>"), " ")
+    private fun strip(html: String) = html.replace(Regex("<!\\[CDATA\\[([\\s\\S]*?)]]>"), "$1").replace(Regex("<[^>]+>"), " ")
 
     private fun clean(s: String) = unescape(strip(s)).replace(Regex("\\s+"), " ").trim()
 
