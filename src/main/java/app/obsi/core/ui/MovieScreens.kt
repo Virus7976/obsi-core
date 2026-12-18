@@ -201,6 +201,18 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
     }
     fun saveNote() = scope.launch(Dispatchers.IO) { MovieMarker.writeNote(ctx, m.id) }
 
+    // While it plays and has words, the movie opens on its words, following along.
+    var live by androidx.compose.runtime.saveable.rememberSaveable(m.id) { mutableStateOf(m.active && cues.isNotEmpty()) }
+    var wasEmpty by remember(m.id) { mutableStateOf(cues.isEmpty()) }
+    LaunchedEffect(cues.isNotEmpty()) { if (cues.isNotEmpty() && wasEmpty && m.active) live = true; wasEmpty = cues.isEmpty() }
+    if (live && m.active && cues.isNotEmpty()) {
+        Box(Modifier.fillMaxSize()) {
+            MovieLive(m, cues, onList = { live = false }, onMark = { MovieMarker.mark(ctx)?.let(::say) })
+            androidx.compose.material3.SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp))
+        }
+        return
+    }
+
     // The clock moves on screen while it runs.
     var tick by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(m.clockSince, m.active) { while (m.active && m.clockSince > 0) { delay(1000); tick = System.currentTimeMillis() } }
@@ -233,6 +245,7 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                                     }
                                 }
                                 if (m.mode != Movies.PHONE) TextButton(onClick = { setTime = true }) { Text("Set time") }
+                                if (cues.isNotEmpty()) TextButton(onClick = { live = true }) { Text("Follow the words") }
                                 Spacer(Modifier.weight(1f))
                                 TextButton(onClick = { MovieMarker.end(ctx, m.id) }) { Text("End") }
                             }
@@ -417,7 +430,7 @@ private fun MarkCard(m: Movie, k: MovieMark, cues: List<app.obsi.core.data.Cue>,
                             Button(onClick = {
                                 sel?.let { (a, b) ->
                                     val endAt = lines[b].first + (cues.firstOrNull { it.start + m.shiftSec == lines[b].first }?.dur ?: 0.0)
-                                    onSave(MovieNote.quote(lines, a, b, color), if (found) endAt else null)
+                                    onSave(MovieNote.quote(lines, a, b, color).let { q -> q.copy(endSec = maxOf(q.endSec, endAt)) }, if (found) endAt else null)
                                 }
                             }) { Text("Save quote") }
                         }

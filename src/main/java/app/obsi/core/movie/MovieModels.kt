@@ -160,6 +160,8 @@ object Movies {
     /** A movie to open, asked for by a notification or the tile: an id, or [NEW] for the start sheet. Screens clear it. */
     val openRequest = MutableStateFlow<String?>(null)
     const val NEW = "new"
+    /** Asks the app to follow what plays now and open it. */
+    const val FOLLOW = "follow"
 
     /** The intent extra that carries [openRequest] into the app. */
     const val EXTRA_MOVIE = "app.obsi.MOVIE"

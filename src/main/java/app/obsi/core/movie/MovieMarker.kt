@@ -44,6 +44,7 @@ object MovieMarker {
     const val PAUSE = "app.obsi.movie.PAUSE"
     const val RESUME = "app.obsi.movie.RESUME"
     const val END = "app.obsi.movie.END"
+    const val DISMISS = "app.obsi.movie.DISMISS"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -79,6 +80,8 @@ object MovieMarker {
 
     fun end(context: Context, id: String) {
         val st = Movies.store(context)
+        // Ended while it still plays: do not offer it again straight away.
+        st.get(id)?.let { quiet(context, it.title) }
         st.edit(id) { MovieClock.pause(it).copy(endedAt = System.currentTimeMillis()) }
         MovieListenService.stop(context)
         cancel(context, NOTE_ID)
@@ -127,15 +130,28 @@ object MovieMarker {
     /** Sets where the movie is now, for the clock. */
     fun setClock(context: Context, id: String, sec: Double) { Movies.store(context).edit(id) { MovieClock.set(it, sec) }; show(context) }
 
+    /** Follows what plays on the phone now, as the movie: the one already on, or a new one. Null when nothing plays. */
+    fun follow(context: Context): Movie? = Movies.store(context).active ?: MediaNow.movie(context)?.let { p ->
+        val (t, y) = MovieTitle.clean(p.title.ifBlank { p.appName })
+        start(context, t, y, Movies.PHONE, p)
+    }
+
+    // A movie you put away, by its title: not offered again for a few hours.
+    private fun quietPrefs(context: Context) = context.getSharedPreferences("obsi-movie", Context.MODE_PRIVATE)
+    fun quiet(context: Context, title: String) {
+        quietPrefs(context).edit().putString("quietTitle", title.lowercase()).putLong("quietAt", System.currentTimeMillis()).apply()
+    }
+    private fun isQuiet(context: Context, title: String): Boolean {
+        val p = quietPrefs(context)
+        return p.getString("quietTitle", null) == title.lowercase() && System.currentTimeMillis() - p.getLong("quietAt", 0) < 6 * 3600_000L
+    }
+
     // ---------- marking ----------
 
     /** Marks this moment. Null when there is no movie and nothing playing to start one from. Says what happened. */
     fun mark(context: Context): String? {
         val st = Movies.store(context)
-        val m = st.active ?: MediaNow.movie(context)?.let { p ->
-            val (t, y) = MovieTitle.clean(p.title.ifBlank { p.appName })
-            start(context, t, y, Movies.PHONE, p)
-        } ?: return null
+        val m = follow(context) ?: return null
         val now = System.currentTimeMillis()
         val id = Movies.newId()
         val said: String
@@ -284,7 +300,9 @@ object MovieMarker {
         }
         val now = st.active
         // The Obsi apps have their own highlighting, and their long podcasts are not movies.
-        val playing = if (now == null && st.settings.value.suggest) MediaNow.movie(context)?.takeIf { !it.pkg.startsWith("app.obsi") && it.pkg != "app.marginalia" } else null
+        val playing = if (now == null && st.settings.value.suggest) MediaNow.movie(context)?.takeIf {
+            !it.pkg.startsWith("app.obsi") && it.pkg != "app.marginalia" && !isQuiet(context, MovieTitle.clean(it.title.ifBlank { it.appName }).first)
+        } else null
         if (playing == null) cancel(context, ASK_ID) else ask(context, playing)
     }
 
@@ -353,12 +371,13 @@ object MovieMarker {
         val n = NotificationCompat.Builder(context, CHANNEL.also { channel(context) })
             .setSmallIcon(R.drawable.obsi_ic_quote)
             .setContentTitle(t)
-            .setContentText("Tap Mark quote when you hear a line you like.")
+            .setContentText("Playing in ${p.appName}. Tap to follow the words.")
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(openIntent(context, Movies.NEW))
+            .setContentIntent(openIntent(context, Movies.FOLLOW))
+            .setDeleteIntent(PendingIntent.getBroadcast(context, 6, Intent(context, MovieActions::class.java).setAction(DISMISS).putExtra("title", t), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .addAction(0, "Mark quote", action(context, MARK, 5))
             .build()
         runCatching { channel(context).notify(ASK_ID, n) }
@@ -395,6 +414,7 @@ class MovieActions : BroadcastReceiver() {
             MovieMarker.PAUSE -> id?.let { MovieMarker.pause(context, it) }
             MovieMarker.RESUME -> id?.let { MovieMarker.resume(context, it) }
             MovieMarker.END -> id?.let { MovieMarker.end(context, it) }
+            MovieMarker.DISMISS -> intent.getStringExtra("title")?.let { MovieMarker.quiet(context, it) }
         }
     }
 }
