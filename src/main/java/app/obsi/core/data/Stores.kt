@@ -227,9 +227,68 @@ class Playlists(context: Context) : JsonFileStore<List<Playlist>>(File(context.f
         persist(_state.value)
     }
 
+    /**
+     * Puts in [p], first in the list. Saving an imported playlist again keeps the folder it was moved to,
+     * its cover and its sort, which the import does not know about.
+     */
     fun put(p: Playlist) {
-        _state.update { list -> listOf(p) + list.filterNot { it.id == p.id } }
+        _state.update { list ->
+            val old = list.firstOrNull { it.id == p.id }
+            val kept = if (old == null) p else p.copy(
+                parent = p.parent.ifEmpty { old.parent },
+                cover = p.cover.ifEmpty { old.cover },
+                sort = p.sort.ifEmpty { old.sort },
+                folder = p.folder || old.folder,
+            )
+            listOf(kept) + list.filterNot { it.id == p.id }
+        }
         persist(_state.value)
+    }
+
+    /** A new folder inside [parent] ("" for the top). */
+    fun createFolder(title: String, parent: String = ""): Playlist {
+        val now = System.currentTimeMillis()
+        var id = PlaylistTree.newFolderId(now)
+        var n = 0
+        while (get(id) != null) id = PlaylistTree.newFolderId(now, ++n)
+        val f = Playlist(id, title.trim(), importedAt = now, folder = true, parent = parent)
+        put(f)
+        return f
+    }
+
+    /** A playlist you make yourself, inside [parent]. */
+    fun createIn(title: String, parent: String): Playlist {
+        val p = create(title)
+        if (parent.isNotEmpty()) move(listOf(p.id), parent)
+        return get(p.id) ?: p
+    }
+
+    /** Moves playlists and folders into [to] ("" for the top). One that would end up inside itself stays put. */
+    fun move(ids: Collection<String>, to: String) = editAll { PlaylistTree.move(it, ids, to) }
+
+    /** Deletes a folder. What was in it moves up one level. */
+    fun deleteFolder(id: String) = editAll { PlaylistTree.deleteFolder(it, id) }
+
+    fun rename(id: String, title: String) {
+        val t = title.trim()
+        if (t.isEmpty()) return
+        editAll { list -> list.map { if (it.id == id) it.copy(title = t) else it } }
+    }
+
+    fun setCover(id: String, videoId: String) = editAll { list -> list.map { if (it.id == id) it.copy(cover = videoId) else it } }
+
+    fun setSort(id: String, sort: String) = editAll { list -> list.map { if (it.id == id) it.copy(sort = sort) else it } }
+
+    /** The playlist's videos, in this order. */
+    fun setVideos(id: String, videoIds: List<String>) = editAll { list -> list.map { if (it.id == id) it.copy(videoIds = videoIds.distinct()) else it } }
+
+    /** A copy of a playlist you can change on its own, next to it. */
+    fun duplicate(id: String): Playlist? {
+        val p = get(id)?.takeIf { !it.folder } ?: return null
+        val now = System.currentTimeMillis()
+        val copy = p.copy(id = "my-" + now.toString(36), title = p.title + " copy", listId = "", importedAt = now)
+        editAll { list -> val i = list.indexOfFirst { it.id == id }; list.toMutableList().apply { add(i + 1, copy) } }
+        return copy
     }
 
     fun remove(id: String) {

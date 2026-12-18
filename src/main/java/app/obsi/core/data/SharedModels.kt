@@ -102,6 +102,14 @@ data class Playlist(
     val importedAt: Long = 0L,
     /** When a video in this playlist is watched to the end, it leaves the playlist. */
     val removeWhenWatched: Boolean = false,
+    /** A folder holds playlists and other folders, never videos. See [PlaylistTree]. */
+    val folder: Boolean = false,
+    /** The id of the folder this sits in. Empty: at the top. */
+    val parent: String = "",
+    /** The video whose picture stands for this playlist. Empty: the first video's. */
+    val cover: String = "",
+    /** How the videos inside are shown: "" your order, or one of [PlaylistTree.VideoSorts]. */
+    val sort: String = "",
 )
 
 @Serializable
@@ -148,6 +156,8 @@ data class AppSettings(
     /** The library sort runs the other way. */
     val librarySortReversed: Boolean = false,
     val hideDone: Boolean = false,
+    /** How playlists and folders are listed: "" your order, "az", "size" or "played". */
+    val playlistSort: String = "",
     /** Bumped when new home tabs ship, so the tabs show up for people who changed the list. */
     val tabsVersion: Int = 0,
     /** Video ids waiting to play, in order. */
