@@ -29,7 +29,7 @@ object SharedSettings {
         // stamps and the sync choices themselves
         "styleAt", "settingsAt", "syncSettings", "syncSkip", "tabsVersion", "onboarded",
         // each app has its own tabs, queue, sort words, searches and font file
-        "homeTabs", "queue", "librarySort", "librarySortReversed", "recentSearches", "recentSubjects",
+        "homeTabs", "queue", "librarySort", "librarySortReversed", "libraryStatus", "recentSearches", "recentSubjects",
         "customFontPath", "customFontName", "uiFontCustom",
         // Android gives each app its own folder access; the vault is shared by SharedSetup
         "vaults", "vault", "vaultFolderUri", "vaultFolders", "recentTags",
