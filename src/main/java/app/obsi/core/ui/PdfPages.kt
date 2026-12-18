@@ -6,6 +6,9 @@ import android.os.ParcelFileDescriptor
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -142,7 +145,13 @@ class PdfPageHighlights(
  */
 @OptIn(FlowPreview::class)
 @Composable
-fun PdfPagesScreen(file: File, title: String, dark: Boolean, onDark: (Boolean) -> Unit, onClose: () -> Unit, marks: PdfPageHighlights? = null) {
+fun PdfPagesScreen(
+    file: File, title: String, dark: Boolean, onDark: (Boolean) -> Unit, onClose: () -> Unit, marks: PdfPageHighlights? = null,
+    /** The page to open at, from 0, like the page of your reading place. Null: the page you left this view on. */
+    startPage: Int? = null,
+    /** The page you settled on, from 0, after scrolling. */
+    onPage: ((Int) -> Unit)? = null,
+) {
     val ctx = LocalContext.current
     var editingId by remember(file) { mutableStateOf<String?>(null) }
     BackHandler { if (editingId != null) editingId = null else onClose() }
@@ -165,10 +174,10 @@ fun PdfPagesScreen(file: File, title: String, dark: Boolean, onDark: (Boolean) -
                 r == null -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
                 pdf == null -> Text("This PDF could not be opened. It may be damaged, or locked with a password.", Modifier.padding(24.dp), color = Color.White)
                 else -> {
-                    val start = remember(file) { PdfPlaces.get(ctx, file).coerceIn(0, (pdf.sizes.size - 1).coerceAtLeast(0)) }
+                    val start = remember(file) { (startPage ?: PdfPlaces.get(ctx, file)).coerceIn(0, (pdf.sizes.size - 1).coerceAtLeast(0)) }
                     val state = rememberLazyListState(initialFirstVisibleItemIndex = start)
                     LaunchedEffect(file) {
-                        snapshotFlow { state.firstVisibleItemIndex }.drop(1).debounce(600).collect { PdfPlaces.set(ctx, file, it) }
+                        snapshotFlow { state.firstVisibleItemIndex }.drop(1).debounce(600).collect { PdfPlaces.set(ctx, file, it); onPage?.invoke(it) }
                     }
                     val data = if (marks != null) rememberPdfMarks(file, marks.built, pdf.lock) else null
                     if (marks != null && data != null && marks.highlights.none { it.w0 >= 0 }) {
@@ -281,9 +290,9 @@ fun PdfPageList(
                     value = withContext(Dispatchers.IO) {
                         lock.withLock {
                             cache.get(i) ?: runCatching {
-                                // One and a half times the screen, so text stays sharp at a light zoom.
-                                val outW = (widthPx * 3 / 2).coerceAtMost(2000)
-                                val outH = (outW.toFloat() * h / w).toInt().coerceAtLeast(1)
+                                // One and a half times the screen, so text stays sharp at a light zoom. A very tall
+                                // page (a receipt, a long strip) is drawn narrower, so one page never needs hundreds of MB.
+                                val (outW, outH) = pdfPageSize(widthPx, w, h)
                                 renderer.openPage(i).use { p ->
                                     Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888).also {
                                         it.eraseColor(android.graphics.Color.WHITE)
@@ -300,13 +309,74 @@ fun PdfPageList(
                 }
             }
         }
-        Text(
-            "${state.firstVisibleItemIndex + 1} / ${sizes.size}",
-            Modifier.align(Alignment.BottomCenter).padding(12.dp).clip(RoundedCornerShape(12.dp))
-                .background(scheme.surfaceContainerHigh.copy(alpha = 0.9f)).padding(horizontal = 12.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.labelMedium,
-        )
+        // The page number. A tap opens Go to page, growing out of the number.
+        var going by remember { mutableStateOf(false) }
+        val pageScope = rememberCoroutineScope()
+        Column(Modifier.align(Alignment.BottomCenter).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            androidx.compose.animation.AnimatedVisibility(
+                going,
+                enter = androidx.compose.animation.expandVertically(expandFrom = Alignment.Bottom) + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.shrinkVertically(shrinkTowards = Alignment.Bottom) + androidx.compose.animation.fadeOut(),
+            ) {
+                GoToPage(state.firstVisibleItemIndex, sizes.size, onGo = { n -> pageScope.launch { state.scrollToItem(n) } }, onDone = { going = false })
+            }
+            Text(
+                "${state.firstVisibleItemIndex + 1} / ${sizes.size}",
+                Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Go to page") { going = !going }
+                    .background(scheme.surfaceContainerHigh.copy(alpha = 0.9f)).padding(horizontal = 12.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
         content()
+    }
+}
+
+/**
+ * How big to draw one page, in pixels: one and a half times [screenW] (at most 2000), with the height
+ * kept under 4096 so a very tall page does not need a huge picture. [w] and [h] are the page's size.
+ */
+fun pdfPageSize(screenW: Int, w: Int, h: Int): Pair<Int, Int> {
+    var outW = (screenW * 3 / 2).coerceIn(1, 2000)
+    var outH = (outW.toFloat() * h / w.coerceAtLeast(1)).toInt().coerceAtLeast(1)
+    if (outH > 4096) {
+        outW = (outW.toFloat() * 4096 / outH).toInt().coerceAtLeast(1)
+        outH = 4096
+    }
+    return outW to outH
+}
+
+/** Go to page: a slider for a quick jump and a box for the exact number. */
+@Composable
+private fun GoToPage(now: Int, count: Int, onGo: (Int) -> Unit, onDone: () -> Unit) {
+    var slider by remember { mutableFloatStateOf(now.toFloat()) }
+    var typed by remember { mutableStateOf("") }
+    Surface(
+        Modifier.padding(bottom = 8.dp).widthIn(max = 420.dp).fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp,
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Go to page", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                androidx.compose.material3.OutlinedTextField(
+                    typed, { t -> typed = t.filter { it.isDigit() }.take(6) },
+                    Modifier.width(110.dp), singleLine = true,
+                    placeholder = { Text("${slider.toInt() + 1}") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Go,
+                    ),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = {
+                        typed.toIntOrNull()?.let { onGo((it - 1).coerceIn(0, count - 1)) }
+                        onDone()
+                    }),
+                )
+            }
+            if (count > 1) androidx.compose.material3.Slider(
+                value = slider, onValueChange = { slider = it; onGo(it.toInt()) },
+                valueRange = 0f..(count - 1).toFloat(),
+                onValueChangeFinished = { onGo(slider.toInt()) },
+            )
+        }
     }
 }
 
