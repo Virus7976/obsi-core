@@ -95,6 +95,7 @@ import app.obsi.core.speech.ListenDoc
 import app.obsi.core.speech.PhoneVoices
 import app.obsi.core.speech.ReadAloud
 import app.obsi.core.speech.SLEEP_END
+import app.obsi.core.speech.SLEEP_CHAPTER
 import app.obsi.core.speech.SpeakerVoice
 import app.obsi.core.speech.VoiceKind
 
@@ -106,7 +107,7 @@ fun speedLabel(x: Float): String = "%.2f".format(x).trimEnd('0').trimEnd('.') + 
  * forward a sentence, the speed. A tap on the words opens the full sheet.
  */
 @Composable
-fun ListenBar(engine: ReadAloud, onOpen: () -> Unit, modifier: Modifier = Modifier, onSync: (() -> Unit)? = null) {
+fun ListenBar(engine: ReadAloud, onOpen: () -> Unit, modifier: Modifier = Modifier, onSync: (() -> Unit)? = null, onPlay: (() -> Unit)? = null) {
     val u by engine.ui.collectAsState()
     val scheme = MaterialTheme.colorScheme
     AnimatedVisibility(visible = u.active, modifier = modifier) {
@@ -137,7 +138,7 @@ fun ListenBar(engine: ReadAloud, onOpen: () -> Unit, modifier: Modifier = Modifi
                     Box(Modifier.fillMaxWidth(p).height(2.dp).background(scheme.primary))
                 }
                 Row(Modifier.padding(start = 6.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilledIconButton(onClick = { engine.toggle() }, modifier = Modifier.size(44.dp)) {
+                    FilledIconButton(onClick = { if (!u.playing && onPlay != null) onPlay() else engine.toggle() }, modifier = Modifier.size(44.dp)) {
                         if (u.loading && !u.playing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = scheme.onPrimary)
                         else Icon(if (u.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (u.playing) "Pause" else "Play")
                     }
@@ -149,7 +150,7 @@ fun ListenBar(engine: ReadAloud, onOpen: () -> Unit, modifier: Modifier = Modifi
                             listOfNotNull(
                                 u.voice?.name,
                                 if (u.lines > 0) "${((u.line + 1) * 100 / u.lines).coerceIn(0, 100)}%" else null,
-                                if (u.minutesLeft > 0) "${u.minutesLeft} min left" else null,
+                                if (u.minutesLeft > 0) "${minutesLabel(u.minutesLeft)} left" else null,
                             ).joinToString(" · "),
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
@@ -192,8 +193,11 @@ private fun nextSpeed(x: Float) = SPEEDS.firstOrNull { it > x + 0.01f } ?: SPEED
  * calm. [doc] is what this screen would read; [fromPara] where to start when nothing is playing.
  */
 @Composable
-/** [fromPara]: the paragraph you are reading now, or -1 when this screen shows no text. */
-fun ListenSheet(engine: ReadAloud, doc: ListenDoc?, fromPara: () -> Int, onDismiss: () -> Unit) {
+/**
+ * [fromPara]: the paragraph you are reading now, or -1 when this screen shows no text. [noun] names what is
+ * read ("book", "article") for the sleep timer. [onResume], when set, plays this one again after a pause.
+ */
+fun ListenSheet(engine: ReadAloud, doc: ListenDoc?, fromPara: () -> Int, onDismiss: () -> Unit, noun: String? = null, onResume: (() -> Unit)? = null) {
     val u by engine.ui.collectAsState()
     val keeps by engine.keeps.collectAsState()
     val scheme = MaterialTheme.colorScheme
@@ -218,7 +222,9 @@ fun ListenSheet(engine: ReadAloud, doc: ListenDoc?, fromPara: () -> Int, onDismi
                 }
             }
             "sleep" -> SubPage("Sleep timer", onBack = { page = "main" }) {
-                val opts = listOf(0 to "Off", 15 to "15 minutes", 30 to "30 minutes", 45 to "45 minutes", 60 to "1 hour", SLEEP_END to "At the end of the article")
+                val opts = listOf(0 to "Off", 15 to "15 minutes", 30 to "30 minutes", 45 to "45 minutes", 60 to "1 hour") +
+                    (if (engine.hasChapters && u.active) listOf(SLEEP_CHAPTER to "At the end of the chapter") else emptyList()) +
+                    listOf(SLEEP_END to if (noun != null) "At the end of the $noun" else "At the end")
                 for ((m, label) in opts) PickRow(label, u.sleepMinutes == m) { engine.setSleep(m); page = "main" }
                 Text(
                     "Shake the phone to add the same time again.",
@@ -256,7 +262,7 @@ fun ListenSheet(engine: ReadAloud, doc: ListenDoc?, fromPara: () -> Int, onDismi
                 Row(Modifier.fillMaxWidth()) {
                     val shown = drag?.let { (it * (u.lines - 1)).toInt() } ?: u.line
                     Text(if (here) "${shown + 1} of ${u.lines}" else "", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    Text(if (here && u.minutesLeft > 0) "${u.minutesLeft} min left" else "", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                    Text(if (here && u.minutesLeft > 0) "${minutesLabel(u.minutesLeft)} left" else "", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                 }
 
                 // The big controls.
@@ -267,6 +273,7 @@ fun ListenSheet(engine: ReadAloud, doc: ListenDoc?, fromPara: () -> Int, onDismi
                             // Paused, and you read on since: it starts where you are now, not where the voice stopped.
                             val want = fromPara()
                             when {
+                                here && !u.playing && onResume != null -> onResume()
                                 here && !u.playing && want >= 0 && kotlin.math.abs(want - u.para) > 1 -> doc?.let { engine.play(it, want) }
                                 here -> engine.toggle()
                                 else -> doc?.let { engine.play(it, want.coerceAtLeast(0)) }
@@ -331,7 +338,7 @@ fun ListenSheet(engine: ReadAloud, doc: ListenDoc?, fromPara: () -> Int, onDismi
                     BarButton(Icons.Rounded.RecordVoiceOver, "Voice", active = false) { page = "voices" }
                     BarButton(
                         Icons.Rounded.Bedtime,
-                        if (u.sleepMinutes > 0) "%d:%02d".format(u.sleepLeft / 60_000, (u.sleepLeft / 1000) % 60) else if (u.sleepMinutes == SLEEP_END) "At end" else "Sleep",
+                        if (u.sleepMinutes > 0) "%d:%02d".format(u.sleepLeft / 60_000, (u.sleepLeft / 1000) % 60) else if (u.sleepMinutes == SLEEP_END) "At end" else if (u.sleepMinutes == SLEEP_CHAPTER) "Chapter end" else "Sleep",
                         active = u.sleepMinutes != 0,
                     ) { page = "sleep" }
                     if (doc != null) BarButton(

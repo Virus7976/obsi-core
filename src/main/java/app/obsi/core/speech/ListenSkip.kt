@@ -83,6 +83,21 @@ object ListenSkip {
         }
     }
 
+    /**
+     * The paragraphs where a chapter starts. Chapter headings are the level used most (a book has a few
+     * parts and many chapters; a lone title on top is not one), and any heading above that level also
+     * starts one.
+     */
+    fun chapterStarts(d: ListenDoc): Set<Int> {
+        val heads = d.marks.filter { it.kind == "heading" }.distinctBy { it.para }
+        if (heads.size < 2) return emptySet()
+        val counts = heads.groupingBy { it.level.coerceIn(1, 6) }.eachCount()
+        val most = counts.values.max()
+        if (most < 2) return emptySet()
+        val level = counts.filter { it.value == most }.keys.min()
+        return heads.filter { it.level.coerceIn(1, 6) <= level }.map { it.para }.toSet()
+    }
+
     /** Hints for an article page: headings, captions, code, tables and footnote numbers, per paragraph. */
     fun marksOf(built: ArticleDoc.Built): List<ListenMark> {
         val paras = built.doc.paras

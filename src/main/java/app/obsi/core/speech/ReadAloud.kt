@@ -90,7 +90,7 @@ data class ListenUi(
      */
     val waitingFor: SpeakerVoice? = null,
     val retryAt: Long = 0L,
-    /** 0 = off, [SLEEP_END] = at the end of this one, else minutes. */
+    /** 0 = off, [SLEEP_END] = at the end of this one, [SLEEP_CHAPTER] = at the end of the chapter, else minutes. */
     val sleepMinutes: Int = 0,
     val sleepLeft: Long = 0L,
 )
@@ -109,6 +109,8 @@ data class KeepState(
 }
 
 const val SLEEP_END = -1
+/** The sleep timer stops reading where the next chapter starts. */
+const val SLEEP_CHAPTER = -2
 
 /**
  * Read aloud for every Obsi app. One ExoPlayer plays every voice, so speed, seeking, the lock screen,
@@ -506,6 +508,8 @@ class ReadAloud private constructor(private val app: Context) {
         lineStarts = IntArray(pieces.size + 1).also { a -> pieces.forEachIndexed { i, l -> a[i + 1] = a[i] + l.text.length } }
         lineVoice = voice
         words.clear()
+        chapters = ListenSkip.chapterStarts(d)
+        sleptHere = false
         val meta = MediaMetadata.Builder()
             .setTitle(d.title).setDisplayTitle(d.title)
             .setArtist(listOf(d.source, voice.name).filter { it.isNotBlank() }.joinToString(" · "))
@@ -633,6 +637,8 @@ class ReadAloud private constructor(private val app: Context) {
 
     fun toggle() {
         if (!_ui.value.active) return
+        // The sleep timer stopped it: you were likely asleep for the last words, so it goes back a sentence.
+        if (sleptHere && !player.isPlaying) { sleptHere = false; cur.takeIf { it >= 0 }?.let { seekLine((it - 1).coerceAtLeast(0)) } }
         when {
             player.isPlaying -> player.pause()
             player.playbackState == Player.STATE_ENDED -> { seekLine(0); player.play() }
@@ -655,6 +661,8 @@ class ReadAloud private constructor(private val app: Context) {
         player.clearMediaItems()
         base = 0
         doc = null
+        sleptHere = false
+        chapters = emptySet()
         lines = emptyList()
         lineStarts = IntArray(1)
         _ui.update { ListenUi(speed = it.speed, voice = it.voice) }
@@ -701,7 +709,16 @@ class ReadAloud private constructor(private val app: Context) {
     private var sleepStep = 0
     private var sleptAt = 0L
 
-    /** 0 turns the timer off. [SLEEP_END] stops at the end of this document. */
+    /** True after the sleep timer stopped the reading, until it plays again. */
+    private var sleptHere = false
+
+    /** The paragraphs where a chapter starts, for the sleep timer's "end of the chapter". */
+    private var chapters: Set<Int> = emptySet()
+
+    /** True when this document has chapters, so the sleep timer can stop at the end of one. */
+    val hasChapters: Boolean get() = chapters.isNotEmpty()
+
+    /** 0 turns the timer off. [SLEEP_END] stops at the end of this document, [SLEEP_CHAPTER] at the end of the chapter. */
     fun setSleep(minutes: Int) {
         sleepJob?.cancel()
         player.volume = 1f
@@ -711,8 +728,13 @@ class ReadAloud private constructor(private val app: Context) {
         sleepEnd = System.currentTimeMillis() + minutes * 60_000L
         shake.start()
         sleepJob = main.launch {
+            var last = System.currentTimeMillis()
             while (isActive) {
-                val left = sleepEnd - System.currentTimeMillis()
+                // Paused by you: the time waits too, so a pause never uses up the timer.
+                val now = System.currentTimeMillis()
+                if (!player.playWhenReady) sleepEnd += now - last
+                last = now
+                val left = sleepEnd - now
                 _ui.update { it.copy(sleepLeft = left.coerceAtLeast(0)) }
                 if (left > 0) { delay(1000); continue }
                 // Fade out. A shake while it fades adds time, and the voice comes back up.
@@ -725,6 +747,7 @@ class ReadAloud private constructor(private val app: Context) {
                 if (more) { player.volume = 1f; continue }
                 player.pause()
                 player.volume = 1f
+                sleptHere = true
                 break
             }
             sleptAt = System.currentTimeMillis()
@@ -746,6 +769,7 @@ class ReadAloud private constructor(private val app: Context) {
                 _ui.update { it.copy(sleepLeft = sleepEnd - now) }
             }
             now - sleptAt < SHAKE_AFTER_STOP -> {
+                sleptHere = false
                 setSleep(step)
                 player.play()
             }
@@ -778,8 +802,8 @@ class ReadAloud private constructor(private val app: Context) {
     var onPlace: ((docId: String, word: Int) -> Unit)? = null
 
     private fun onEnded() {
-        val stopHere = _ui.value.sleepMinutes == SLEEP_END
-        _ui.update { it.copy(playing = false, ended = true, minutesLeft = 0, sleepMinutes = if (it.sleepMinutes == SLEEP_END) 0 else it.sleepMinutes) }
+        val stopHere = _ui.value.sleepMinutes == SLEEP_END || _ui.value.sleepMinutes == SLEEP_CHAPTER
+        _ui.update { it.copy(playing = false, ended = true, minutesLeft = 0, sleepMinutes = if (stopHere) 0 else it.sleepMinutes) }
         val d = doc ?: return
         if (stopHere) return
         advance(d, skipped = false)
@@ -843,6 +867,13 @@ class ReadAloud private constructor(private val app: Context) {
         val w = ws?.let { SpeechTimings.wordAt(it, t) }
         val range = w?.let { (line.offset + it.start) until (line.offset + it.end) }
         if (u.para != line.para) doc?.let { d -> d.firstWords.getOrNull(line.para)?.let { w -> onPlace?.invoke(d.id, w) } }
+        // Sleep at the end of the chapter: stop just as the next one starts, so a play begins with its heading.
+        if (u.para != line.para && u.para >= 0 && line.para > u.para && u.sleepMinutes == SLEEP_CHAPTER && line.para in chapters) {
+            player.pause()
+            sleepStep = 0
+            _ui.value = u.copy(line = i, para = line.para, word = null, sleepMinutes = 0, sleepLeft = 0, minutesLeft = minutesLeft(i))
+            return
+        }
         if (u.line != i || u.para != line.para || u.word != range) {
             _ui.value = u.copy(line = i, para = line.para, word = range, minutesLeft = if (u.line != i) minutesLeft(i) else u.minutesLeft)
         }

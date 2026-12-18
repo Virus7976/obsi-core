@@ -104,12 +104,28 @@ class PageListen internal constructor(val engine: ReadAloud) {
         return paras.indexOfFirst { w <= it.lastWord }.coerceAtLeast(0)
     }
 
+    /**
+     * True when the voice is paused and you read on since: the word it stopped on is off the screen, and
+     * you are far from it. Then Play starts where you are, not where the voice stopped.
+     */
+    private fun readOn(here: Int): Boolean {
+        if (!hearing || !paused || kotlin.math.abs(here - para) <= 1) return false
+        val v = view ?: return true
+        return !v.textReady || heardWord < 0 || !v.isVisible(heardWord)
+    }
+
+    /** Play after a pause: where the voice stopped, or where you are when you read on since. */
+    fun resume() {
+        val here = paraHere()
+        if (readOn(here)) withDoc { ld -> followAgain(); engine.play(ld, here) } else engine.toggle()
+    }
+
     /** Listen from where you are reading. When it already reads this page, opens the controls. */
     fun listenHere() = withDoc { ld ->
         val here = paraHere()
         when {
             // Paused, and you read on since: start where you are now, not where the voice stopped.
-            hearing && paused && kotlin.math.abs(here - para) > 1 -> { followAgain(); engine.play(ld, here) }
+            readOn(here) -> { followAgain(); engine.play(ld, here) }
             hearing -> showSheet = true
             else -> { followAgain(); engine.play(ld, here) }
         }
@@ -151,7 +167,6 @@ fun rememberPageListen(id: String, title: String, source: String, built: Article
     val ctx = LocalContext.current
     val pl = remember { PageListen(ReadAloud.get(ctx)) }
     pl.scope = rememberCoroutineScope()
-    val heard by pl.engine.ui.collectAsState()
     pl.docSource = remember(built, id, title, source) { lazy { built?.let { ListenSkip.ofArticle(id, title, source, it) } } }
     pl.hasDoc = built != null
     // Made on another thread a little after the page opens, so Listen starts at once when tapped.
@@ -163,23 +178,33 @@ fun rememberPageListen(id: String, title: String, source: String, built: Article
         val d = withContext(Dispatchers.Default) { src.value }
         if (pl.docSource === src) pl.readyDoc = d
     }
-    pl.hearing = heard.active && heard.docId == id
-    pl.barShown = heard.active && (pl.hearing || heard.playing)
-    pl.paused = !heard.playing
-    pl.para = heard.para
-    val hearing = pl.hearing
+    // The voice's state is read here, in effects, not by the screen that holds the page: it changes with
+    // every spoken word, and reading it in composition laid out the whole reader again for each one.
+    fun take(heard: app.obsi.core.speech.ListenUi) {
+        pl.hearing = heard.active && heard.docId == id
+        pl.barShown = heard.active && (pl.hearing || heard.playing)
+        pl.paused = !heard.playing
+        pl.para = heard.para
+    }
+    remember(id) { take(pl.engine.ui.value) }
     val tv = pl.view
-    LaunchedEffect(heard.para, heard.word, hearing, tv, built) {
-        val view = tv ?: return@LaunchedEffect
-        val page = built?.doc ?: return@LaunchedEffect
-        val p = page.paras.getOrNull(heard.para)
-        val r = heard.word
-        if (!hearing || p == null || r == null) { view.setActive(-1); return@LaunchedEffect }
-        val w = page.wordAtChar(p.charStart + r.first)
-        if (w >= 0) {
-            pl.heardWord = w
-            view.setActive(if (pl.engine.prefs.highlightWords) w else -1)
-            if (pl.engine.prefs.followAlong) view.follow(w)
+    LaunchedEffect(id, tv, built) {
+        // The word lit now: the page is told only when it changes.
+        var lit = -1
+        pl.engine.ui.collect { heard ->
+            take(heard)
+            val view = tv ?: return@collect
+            val page = built?.doc ?: return@collect
+            val p = page.paras.getOrNull(heard.para)
+            val r = heard.word
+            if (!pl.hearing || p == null || r == null) { if (lit != -2) { view.setActive(-1); lit = -2 }; return@collect }
+            val w = page.wordAtChar(p.charStart + r.first)
+            if (w >= 0 && w != lit) {
+                lit = w
+                pl.heardWord = w
+                view.setActive(if (pl.engine.prefs.highlightWords) w else -1)
+                if (pl.engine.prefs.followAlong) view.follow(w)
+            }
         }
     }
     return pl
@@ -187,12 +212,14 @@ fun rememberPageListen(id: String, title: String, source: String, built: Article
 
 /** The small player over the page, and its controls sheet when open. Put it where the player should sit. */
 @Composable
-fun PageListenPlayer(listen: PageListen, modifier: Modifier = Modifier, showBar: Boolean = true) {
+fun PageListenPlayer(listen: PageListen, modifier: Modifier = Modifier, showBar: Boolean = true, noun: String? = null) {
     if (showBar && listen.barShown) ListenBar(
         listen.engine, onOpen = { listen.showSheet = true }, modifier = modifier,
         onSync = if (listen.canSync) ({ listen.sync() }) else null,
+        onPlay = if (listen.hearing) ({ listen.resume() }) else null,
     )
     if (listen.showSheet) ListenSheet(
         listen.engine, listen.readyDoc, fromPara = { listen.paraHere() }, onDismiss = { listen.showSheet = false },
+        noun = noun, onResume = { listen.resume() },
     )
 }
