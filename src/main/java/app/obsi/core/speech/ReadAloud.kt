@@ -521,6 +521,8 @@ class ReadAloud private constructor(private val app: Context) {
             line = first, lines = pieces.size, voice = voice, error = null, loading = true, speed = prefs.speed,
             minutesLeft = minutesLeft(first),
         )
+        // The "Now playing" widget shows it, and goes on with it, after the app was closed.
+        prefs.rememberLast(d.id, d.title, d.source)
         // Already playing (the queue moved on): the time counts for the new title from now.
         if (player.isPlaying) TimeCount.begin(app, COUNT_KEY, d.title)
         player.prepare()
@@ -1191,6 +1193,15 @@ class ListenPrefs(context: Context) {
     /** The voice last used for one book or article. Blank: none yet. */
     fun docVoice(docId: String): String = p.getString("docVoice:$docId", "") ?: ""
     fun setDocVoice(docId: String, voiceId: String) = p.edit().putString("docVoice:$docId", voiceId).apply()
+
+    /** The last document read aloud, for the "Now playing" widget: id, title, source. Blank id: none. */
+    val lastDoc: Triple<String, String, String>
+        get() = Triple(p.getString("lastDoc", "") ?: "", p.getString("lastDocTitle", "") ?: "", p.getString("lastDocSource", "") ?: "")
+    fun rememberLast(id: String, title: String, source: String) {
+        if (p.getString("lastDoc", null) == id && p.getString("lastDocTitle", null) == title) return
+        p.edit().putString("lastDoc", id).putString("lastDocTitle", title).putString("lastDocSource", source).apply()
+    }
+    fun forgetLast() = p.edit().remove("lastDoc").remove("lastDocTitle").remove("lastDocSource").apply()
 
     /** Save audio only on Wi-Fi, not on mobile data. */
     var wifiOnly: Boolean

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Now playing", small (2x1): Play or Pause, and the title. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/obsi_player_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/obsi_widget_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="8dp"
+    android:paddingEnd="14dp">
+
+    <ImageButton
+        android:id="@+id/obsi_player_play"
+        android:layout_width="44dp"
+        android:layout_height="40dp"
+        android:background="@drawable/obsi_widget_pill"
+        android:contentDescription="@string/obsi_player_widget_play"
+        android:scaleType="center"
+        android:src="@drawable/media3_icon_play"
+        android:tint="@color/obsi_widget_accent" />
+
+    <LinearLayout
+        android:id="@+id/obsi_player_title_box"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/obsi_player_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="serif"
+            android:maxLines="1"
+            android:text="@string/obsi_player_widget_sample_title"
+            android:textColor="@color/obsi_widget_text"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/obsi_player_source"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/obsi_player_widget_sample_source"
+            android:textColor="@color/obsi_widget_muted"
+            android:textSize="11sp" />
+    </LinearLayout>
+</LinearLayout>

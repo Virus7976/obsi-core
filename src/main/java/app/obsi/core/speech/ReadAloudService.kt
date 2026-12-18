@@ -57,6 +57,8 @@ class ReadAloudService : MediaSessionService() {
             })
         if (open != null) b.setSessionActivity(open)
         session = b.build()
+        // The "Now playing" widget follows play, pause and the title from now on.
+        app.obsi.core.widget.PlayerWidget.watch(this)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

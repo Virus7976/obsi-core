@@ -164,6 +164,8 @@ class PlaybackService : MediaSessionService() {
             kotlinx.coroutines.flow.combine(player.locked, player.phoneLocked) { locked, phone -> locked to phone }
                 .collect { (locked, phone) -> session?.setMediaButtonPreferences(buttons(locked, phone)) }
         }
+        // The "Now playing" widget follows play, pause and the title from now on.
+        app.obsi.core.widget.PlayerWidget.watch(this)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

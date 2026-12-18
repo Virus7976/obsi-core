@@ -1,0 +1,62 @@
+package app.obsi.core.widget
+
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import app.obsi.core.player.PlayerApp
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+/**
+ * The "Now playing" widget on the shared video and sound player ([PlayerApp]): ObsiTube and ObsiLearn.
+ * Back and Forward jump 10 seconds; Highlight marks the sentence heard now, like the notification's button.
+ */
+class MediaWidgetPlayer(private val app: PlayerApp) : WidgetPlayer {
+    override val step = WidgetStep.TEN_SECONDS
+    override val canHighlight = true
+
+    override fun now(): NowPlaying {
+        val s = app.player.state.value
+        if (s.videoId != null) return NowPlaying(
+            title = s.title, source = s.author, playing = s.playing, loading = s.loading, loaded = true,
+            positionSec = s.positionSec, durationSec = s.durationSec, error = s.error,
+        )
+        val last = runCatching { app.resumeItem() }.getOrNull() ?: return NowPlaying()
+        return NowPlaying(title = last.title, source = last.author, resumable = true, positionSec = last.startSec)
+    }
+
+    private data class Key(val id: String?, val title: String, val author: String, val playing: Boolean, val loading: Boolean, val error: String?)
+
+    override fun changes(): Flow<Any> =
+        app.player.state.map { Key(it.videoId, it.title, it.author, it.playing, it.loading, it.error) }.distinctUntilChanged()
+
+    override fun toggle(context: Context) {
+        val p = app.player
+        // Bound first, so the media notification (and with it the foreground service) comes up as soon as it plays.
+        p.connectService(context)
+        if (p.state.value.videoId != null) { p.toggle(); return }
+        val last = app.resumeItem() ?: return
+        // The same as the media card after Android closed the app: the last one, from its place, playing.
+        p.load(last.id, last.title, last.author, last.startSec, force = true)
+    }
+
+    override fun back() { if (app.player.state.value.videoId != null) app.player.skip(-10.0) }
+    override fun forward() { if (app.player.state.value.videoId != null) app.player.skip(10.0) }
+
+    override fun highlight(context: Context) {
+        if (app.player.state.value.videoId == null) return
+        val ctx = context.applicationContext
+        // Off the main thread: it may read and lay out the transcript.
+        app.appScope.launch {
+            val message = runCatching { app.lockHost.quickHighlight() }.getOrElse { "Could not highlight." }
+            Handler(Looper.getMainLooper()).post { Toast.makeText(ctx, message, Toast.LENGTH_SHORT).show() }
+        }
+    }
+
+    override fun openIntent(context: Context): Intent? =
+        if (app.player.state.value.videoId != null) app.nowPlayingIntent(context) else null
+}
