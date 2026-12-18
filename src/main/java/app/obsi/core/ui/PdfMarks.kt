@@ -77,7 +77,12 @@ fun rememberPdfMarks(file: File, built: ArticleDoc.Built?, lock: Mutex): PdfMark
         val td = text
         if (built == null || td == null || built.doc.words.isEmpty()) { value = null; return@produceState }
         value = withContext(Dispatchers.IO) {
-            lock.withLock { runCatching { PdfMarksData(td, PdfMarks.words(td, built)) }.getOrNull() }
+            // One page at a time under the lock, so the pages are drawn in between: a long PDF takes a while.
+            runCatching {
+                val texts = (0 until td.pageCount).map { i -> lock.withLock { td.page(i) { it.text } } }
+                val d = built.doc
+                PdfMarksData(td, PdfWords.match(d.words.map { d.text.substring(it.charStart, it.charEnd) }, texts))
+            }.getOrNull()
         }
     }
     return marks

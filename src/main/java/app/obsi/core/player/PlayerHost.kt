@@ -175,6 +175,18 @@ class PlayerHost(
     var onDuration: ((String, Double) -> Unit)? = null
     private var durationFor: String? = null
 
+    /** The speed kept for [id], for example for its course. Null keeps the speed that plays now. */
+    var speedFor: ((id: String) -> Float?)? = null
+
+    /** Called when the speed changed while [id] plays, from any button, so the app can keep it. */
+    var onSpeed: ((id: String, speed: Float) -> Unit)? = null
+
+    /** Puts on the speed kept for [id], if there is one. */
+    private fun applySpeed(id: String?) {
+        val want = id?.let { speedFor?.invoke(it) } ?: return
+        if (want > 0f && kotlin.math.abs(exo.playbackParameters.speed - want) > 0.001f) exo.setPlaybackSpeed(want)
+    }
+
     /** Turns what went wrong into words. Null keeps the source's own texts. */
     var explain: ((Throwable) -> String)? = null
 
@@ -247,6 +259,7 @@ class PlayerHost(
 
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
             _state.update { it.copy(speed = playbackParameters.speed) }
+            _state.value.videoId?.let { id -> onSpeed?.invoke(id, playbackParameters.speed) }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -270,6 +283,8 @@ class PlayerHost(
                 videoId = a.next.id, title = a.next.title, author = a.next.author, playing = exo.isPlaying, speed = _state.value.speed,
                 positionSec = a.next.startSec, videoOn = a.useVideo, canWatch = a.streams.hasPicture || a.streams.via == "saved", via = a.streams.via,
             )
+            // After the new one is the one playing, so its speed is kept for it, not for the one that ended.
+            applySpeed(a.next.id)
             main.post { onAdvanced?.invoke(ended, a.next.id) }
         }
 
@@ -420,6 +435,7 @@ class PlayerHost(
         current = s
         val st = _state.value
         val useVideo = st.videoOn && s.hasPicture
+        applySpeed(st.videoId)
         exo.setMediaSource(sourceFor(s, st.videoId.orEmpty(), st.title, st.author, useVideo), (startSec * 1000).toLong())
         exo.prepare()
         exo.playWhenReady = autoplay
@@ -562,12 +578,16 @@ class PlayerHost(
 
     /** When the sleep timer pauses: a time in ms, [SLEEP_AT_END] for the end of this one, or 0 when it is off. */
     val sleepAt = MutableStateFlow(0L)
-    private val sleepNow = Runnable { sleepAt.value = 0L; exo.pause() }
+
+    /** What the sleep timer was set to: minutes, [SLEEP_AT_END], or 0 when it is off. For the chip that shows it. */
+    val sleepMinutes = MutableStateFlow(0)
+    private val sleepNow = Runnable { sleepAt.value = 0L; sleepMinutes.value = 0; exo.pause() }
 
     /** Pauses after [minutes]. [SLEEP_AT_END] stops at the end of this one, so the queue does not go on. 0 turns it off. */
     fun setSleep(minutes: Int) {
         main.removeCallbacks(sleepNow)
         sleepAt.value = PlayerRules.sleepDeadline(minutes, System.currentTimeMillis())
+        sleepMinutes.value = if (sleepAt.value == 0L) 0 else minutes
         if (minutes > 0) main.postDelayed(sleepNow, minutes * 60_000L)
         // Stop at the end of this one: nothing may wait behind it.
         if (minutes == SLEEP_AT_END) dropAhead()
@@ -577,6 +597,7 @@ class PlayerHost(
     fun sleepAtEndHit(): Boolean {
         if (sleepAt.value != SLEEP_AT_END.toLong()) return false
         sleepAt.value = 0L
+        sleepMinutes.value = 0
         return true
     }
 

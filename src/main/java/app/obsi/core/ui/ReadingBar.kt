@@ -207,6 +207,8 @@ fun ContentsSheet(
     heads: List<Heading>, here: Int, onDismiss: () -> Unit,
     place: Int = -1, summary: String = "", highlights: List<Int> = emptyList(), onGoPlace: (() -> Unit)? = null,
     onFindText: ((String) -> Unit)? = null,
+    /** The hint in the search box over a long contents. */
+    findHint: String = "Find a chapter",
     onJump: (Heading) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -230,7 +232,7 @@ fun ContentsSheet(
         }
         var query by rememberSaveable { mutableStateOf("") }
         val found = remember(heads, query) { contentsSearch(heads, partOf, top, query) }
-        if (heads.size > 12 || onFindText != null) SearchField(query, { query = it }, "Find a chapter, like John 4")
+        if (heads.size > 12 || onFindText != null) SearchField(query, { query = it }, findHint)
         val startAt = remember(heads) { shown.indexOfFirst { it >= here }.coerceAtLeast(0) }
         val list = rememberLazyListState(initialFirstVisibleItemIndex = (startAt - 2).coerceAtLeast(0))
         if (query.isNotBlank()) LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
