@@ -139,6 +139,7 @@ object Fsrs {
  * learning steps, then FSRS-6 picks each wait. Dropping it only stops it coming back here. The highlight itself stays.
  */
 open class ReviewCards(context: Context) : JsonFileStore<List<ReviewCard>>(File(context.filesDir, "review.json")) {
+    private val appContext: Context? = context.applicationContext
     private val _state = MutableStateFlow(readOrNull().orEmpty().associateBy { it.id })
     val cards: StateFlow<Map<String, ReviewCard>> = _state.asStateFlow()
 
@@ -150,7 +151,11 @@ open class ReviewCards(context: Context) : JsonFileStore<List<ReviewCard>>(File(
         current = this
     }
 
-    private fun save() = persist(_state.value.values.toList())
+    private fun save() {
+        persist(_state.value.values.toList())
+        // The Review widget shows the next card: a moment later, and only when there is one.
+        appContext?.let { runCatching { app.obsi.core.widget.ReviewWidget.soon(it) } }
+    }
 
     /** Puts in every card at once (another device's changes). */
     fun replaceAll(list: List<ReviewCard>) {
