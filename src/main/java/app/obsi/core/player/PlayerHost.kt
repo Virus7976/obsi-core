@@ -596,12 +596,17 @@ class PlayerHost(
     // ---------- controls ----------
 
     fun play() {
+        // An error shows: play means try again, like Reload. The old links are dead.
+        if (_state.value.error != null) { retry(); return }
         if (_state.value.ended) exo.seekTo(0)
         exo.play()
+        refreshIfOld()
     }
 
     fun pause() = exo.pause()
-    fun toggle() = if (exo.isPlaying || exo.playWhenReady) pause() else play()
+
+    /** Play or pause. After an error the player may still count as "playing", so it would pause; it tries again instead. */
+    fun toggle() = if (_state.value.error == null && (exo.isPlaying || exo.playWhenReady)) pause() else play()
 
     fun seekTo(sec: Double) {
         val s = sec.coerceAtLeast(0.0)
