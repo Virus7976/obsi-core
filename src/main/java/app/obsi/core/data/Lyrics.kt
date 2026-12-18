@@ -101,14 +101,63 @@ object Lyrics {
             if (isEmpty()) runCatching { addAll(search(mapOf("q" to "${song.artist} ${song.track}"))) }
             if (isEmpty()) runCatching { addAll(search(mapOf("q" to junk.replace(title, "").trim()))) }
         }
-        val pick = pickBest(hits.filter { isSong(it, song) }, durationSec)
+        val pick = pickBest(hits.filter { isSong(it, song, title) }, durationSec)
         val cues = pick?.synced?.let(::parseLrc)?.takeIf { it.isNotEmpty() } ?: pick?.plain?.let { spread(it, durationSec) }?.takeIf { it.isNotEmpty() }
         if (cues != null) return@withContext TranscriptData(lang = LANG, auto = pick?.synced == null, cues = cues)
+        // A remix, a slowed or sped-up upload, or a version with a long intro: the library has the original
+        // song, at its own length. Find that, then fit its words to this one.
+        val version = versionOf(title)
+        val base = original(song.track)
+        val tries = listOf(song.copy(track = base), Song(base, original(song.artist)))
+            .filter { it.track.isNotBlank() }.distinct()
+        val more = buildList {
+            addAll(hits)
+            for (s in tries) runCatching { addAll(search(mapOf("q" to "${s.artist} ${s.track}".trim()))) }
+        }.filter { h -> tries.any { isSong(h, it, title) } || isSong(h, song, title) }
+        fitted(more, durationSec, version)?.let { return@withContext it }
         // Not in LRCLIB: YouTube Music's own lyrics for this video, with no times.
         if (videoId.isNotBlank()) runCatching { youTubeMusic(videoId) }.getOrNull()?.let { spread(it, durationSec) }?.takeIf { it.isNotEmpty() }
             ?.let { return@withContext TranscriptData(lang = LANG, auto = true, cues = it) }
         null
     }
+
+    /** Fits the original song's words to this upload. Null when no hit fits. */
+    fun fitted(hits: List<Hit>, durationSec: Int, version: Version): TranscriptData? {
+        val usable = hits.filter { !it.instrumental && (!it.synced.isNullOrBlank() || !it.plain.isNullOrBlank()) }
+        if (usable.isEmpty()) return null
+        // Slowed or sped up: the same song at another speed. Its timed words are stretched to match.
+        if (version.speed && durationSec > 0) {
+            usable.filter { !it.synced.isNullOrBlank() && it.duration > 0 && durationSec / it.duration in 0.6..1.6 }
+                .minByOrNull { kotlin.math.abs(it.duration - durationSec) }
+                ?.let { h -> parseLrc(h.synced!!).takeIf { it.isNotEmpty() }?.let { return TranscriptData(lang = LANG, auto = true, cues = stretch(it, durationSec / h.duration)) } }
+        }
+        // Same length: the timed words fit as they are.
+        pickBest(usable, durationSec)?.let { h ->
+            val cues = h.synced?.let(::parseLrc)?.takeIf { it.isNotEmpty() } ?: h.plain?.let { spread(it, durationSec) }
+            if (!cues.isNullOrEmpty()) return TranscriptData(lang = LANG, auto = h.synced == null, cues = cues)
+        }
+        // A remix or another length: the words are right, the times are not, so they are spread over the song.
+        val text = usable.firstNotNullOfOrNull { h -> h.plain?.takeIf { it.isNotBlank() } ?: h.synced?.let { s -> parseLrc(s).joinToString("\n") { it.text } } }
+        return text?.let { spread(it, durationSec) }?.takeIf { it.isNotEmpty() }?.let { TranscriptData(lang = LANG, auto = true, cues = it) }
+    }
+
+    /** Every time times [k]: a song slowed to 80% speed is 1.25 times as long. */
+    fun stretch(cues: List<Cue>, k: Double): List<Cue> = cues.map { c -> c.copy(start = c.start * k, dur = c.dur * k, offs = c.offs?.map { it * k }) }
+
+    /** How an upload differs from the original song. [speed]: slowed, sped up or nightcore. [changed]: any remix or version. */
+    data class Version(val speed: Boolean, val changed: Boolean)
+
+    private val speedWords = Regex("""(?i)\b(slowed|sped\s*up|speed\s*up|nightcore|daycore)\b""")
+    private val versionWords = Regex("""(?i)\b(slowed|sped\s*up|speed\s*up|nightcore|daycore|reverb|8d|bass\s*boost(?:ed)?|remix|rmx|mashup|bootleg|edit|flip|vip|cover|acoustic|version|extended|mix)\b""")
+
+    fun versionOf(title: String) = Version(speed = speedWords.containsMatchIn(title), changed = versionWords.containsMatchIn(title))
+
+    /** The original song name: "Song (DJ Remix)", "Song - slowed + reverb" and "Song (Sped Up)" all become "Song". */
+    fun original(track: String): String =
+        track.replace(Regex("""\s*[\[(][^\])]*[\])]"""), { m -> if (versionWords.containsMatchIn(m.value) || Regex("(?i)\\b(feat|ft)\\b").containsMatchIn(m.value)) "" else m.value })
+            .replace(Regex("""(?i)\s*[-–—|/]\s*[^-–—|/]*\b(remix|rmx|slowed|sped\s*up|nightcore|reverb|edit|flip|bootleg|version|cover)\b.*$"""), "")
+            .replace(Regex("""(?i)\s+\b(slowed|sped\s*up|nightcore|reverb)\b.*$"""), "")
+            .replace(Regex("""\s+"""), " ").trim()
 
     data class Hit(val duration: Double, val synced: String?, val plain: String?, val instrumental: Boolean, val track: String = "", val artist: String = "")
 
@@ -119,13 +168,15 @@ object Lyrics {
      * True when a hit is this song: its name has every word of the song's name, or the other way round,
      * and the artist shares a word with ours. A loose search finds other songs with like names; those are wrong.
      */
-    fun isSong(h: Hit, song: Song): Boolean {
+    fun isSong(h: Hit, song: Song, title: String = ""): Boolean {
         if (h.track.isBlank()) return true
         val a = words(h.track); val b = words(song.track)
         if (a.isEmpty() || b.isEmpty()) return false
         val nameOk = a.containsAll(b) || b.containsAll(a)
         val artistOk = song.artist.isBlank() || words(h.artist).intersect(words(song.artist)).isNotEmpty() ||
-            key(h.artist).replace(" ", "") == key(song.artist).replace(" ", "")
+            key(h.artist).replace(" ", "") == key(song.artist).replace(" ", "") ||
+            // A re-upload names the real artist only in its title: "Song - Artist (slowed)".
+            (title.isNotBlank() && words(h.artist).isNotEmpty() && words(title).containsAll(words(h.artist)))
         return nameOk && artistOk
     }
 

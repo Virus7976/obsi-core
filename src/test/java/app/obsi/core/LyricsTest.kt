@@ -60,6 +60,43 @@ class LyricsTest {
         assertTrue(Lyrics.isSong(Lyrics.Hit(240.0, "x", null, false, "Despacito", "Luis Fonsi"), Lyrics.Song("Luis Fonsi", "Despacito ft. Daddy Yankee")))
     }
 
+    @Test fun theOriginalNameLosesRemixAndSpeedWords() {
+        assertEquals("Blinding Lights", Lyrics.original("Blinding Lights (Slowed + Reverb)"))
+        assertEquals("Blinding Lights", Lyrics.original("Blinding Lights - Sped Up"))
+        assertEquals("Blinding Lights", Lyrics.original("Blinding Lights (Dimitri Vegas Remix)"))
+        assertEquals("Blinding Lights", Lyrics.original("Blinding Lights slowed reverb"))
+        assertEquals("Blinding Lights", Lyrics.original("Blinding Lights (feat. Someone)"))
+        assertEquals("Blinding Lights (Part 2)", Lyrics.original("Blinding Lights (Part 2)"))
+        assertTrue(Lyrics.versionOf("Song (Slowed + Reverb)").speed)
+        assertTrue(Lyrics.versionOf("Song (Nightcore)").speed)
+        assertFalse(Lyrics.versionOf("Song (DJ Remix)").speed)
+        assertTrue(Lyrics.versionOf("Song (DJ Remix)").changed)
+        assertFalse(Lyrics.versionOf("Song (Official Video)").changed)
+    }
+
+    @Test fun aSlowedSongGetsItsWordsStretched() {
+        val lrc = "[00:10.00] First\n[00:20.00] Second"
+        val hit = Lyrics.Hit(200.0, lrc, null, false, "Song", "Artist")
+        // Slowed to 80%: 200 s becomes 250 s, so every time is 1.25 times later.
+        val t = Lyrics.fitted(listOf(hit), 250, Lyrics.Version(speed = true, changed = true))!!
+        assertEquals(12.5, t.cues[0].start, 0.01)
+        assertEquals(25.0, t.cues[1].start, 0.01)
+    }
+
+    @Test fun aRemixOfAnotherLengthGetsTheWordsSpread() {
+        val hit = Lyrics.Hit(200.0, "[00:10.00] First\n[00:20.00] Second", null, false, "Song", "Artist")
+        val t = Lyrics.fitted(listOf(hit), 320, Lyrics.Version(speed = false, changed = true))!!
+        assertEquals(listOf("First", "Second"), t.cues.map { it.text })
+        assertTrue(t.auto)
+    }
+
+    @Test fun aReuploadNamesTheArtistInItsTitle() {
+        val hit = Lyrics.Hit(200.0, null, "words", false, "Blinding Lights", "The Weeknd")
+        // A slowed channel uploads "The Weeknd - Blinding Lights (slowed)", so the channel is not the artist.
+        assertTrue(Lyrics.isSong(hit, Lyrics.Song("SlowedVibes", "Blinding Lights"), "The Weeknd - Blinding Lights (slowed)"))
+        assertFalse(Lyrics.isSong(hit, Lyrics.Song("SlowedVibes", "Blinding Lights"), "Blinding Lights (slowed)"))
+    }
+
     @Test fun readsYouTubeMusicLyrics() {
         val page = """{"contents":{"sectionListRenderer":{"contents":[{"musicDescriptionShelfRenderer":{"description":{"runs":[{"text":"Line one\r\nLine two\r\n\r\nLine three here"}]},"footer":{"runs":[{"text":"Source: LyricFind"}]}}}]}}}"""
         assertEquals("Line one\nLine two\n\nLine three here", Lyrics.lyricsIn(page))
