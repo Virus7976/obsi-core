@@ -455,7 +455,7 @@ fun TranslateSheet(text: String, onOpenUrl: (String) -> Unit, onDismiss: () -> U
                 text.take(1500), fast = true, maxTokens = 600).trim()
         }.onSuccess { answer = it }.onFailure { failed = it.message ?: "Could not translate." }
     }
-    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SheetHeader("Translate")
             Text(text, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 6, overflow = TextOverflow.Ellipsis)
@@ -667,7 +667,7 @@ fun JumpSheet(
         typed = ""
     }
     val chapter = chapters.lastOrNull { it.at <= value + 0.0001f }
-    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Text(chapter?.title ?: "The beginning", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -743,7 +743,7 @@ fun ReaderBrightness(value: Float) {
 @Composable
 fun BrightnessSheet(value: Float, onChange: (Float) -> Unit, onDismiss: () -> Unit) {
     val follow = value < 0f
-    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Text("Brightness", style = MaterialTheme.typography.titleMedium)
             Slider(value = if (follow) 0.5f else value, onValueChange = { onChange(it.coerceAtLeast(0.01f)) }, valueRange = 0.01f..1f)
@@ -843,7 +843,7 @@ fun readTimeLabel(ms: Long): String {
 /** Facts about one book or article, as rows of a name and a value. */
 @Composable
 fun StatsSheet(title: String, rows: List<Pair<String, String>>, onDismiss: () -> Unit) {
-    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             SheetHeader(title)
             Spacer(Modifier.height(8.dp))

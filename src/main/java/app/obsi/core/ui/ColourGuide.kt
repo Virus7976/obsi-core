@@ -47,7 +47,7 @@ import app.obsi.core.data.HighlightColors
 @Composable
 fun ColourGuideSheet(onDismiss: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
             Text("Colour guide", style = MaterialTheme.typography.titleLarge)
             Text("Each colour is a job the words do. Ask the question; the colour that answers it is the one.",

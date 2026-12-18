@@ -57,7 +57,7 @@ fun PlaybackSheet(host: PlayerHost, onDismiss: () -> Unit, noun: String = "video
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(sleepAt) { while (sleepAt > 0) { now = System.currentTimeMillis(); delay(1000) } }
     val scheme = MaterialTheme.colorScheme
-    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),

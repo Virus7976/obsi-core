@@ -67,7 +67,7 @@ fun ColourCoachSheet(ask: CoachAsk, onPaint: (first: Int, last: Int, colour: Int
         runCatching { ColourCoach.ask(ctx, ask.text, ask.around) }
             .onSuccess { answer = it }.onFailure { failed = it.message ?: "No answer came back." }
     }
-    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

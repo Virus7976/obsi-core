@@ -148,7 +148,7 @@ private object ExportPicks {
 @Composable
 fun ExportSheet(title: String, choices: List<ExportChoice>, onDismiss: () -> Unit) {
     if (choices.isEmpty()) return
-    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         ExportPanel(title, choices, onDone = onDismiss)
     }
 }

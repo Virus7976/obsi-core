@@ -202,7 +202,7 @@ fun ListenSheet(engine: ReadAloud, doc: ListenDoc?, fromPara: () -> Int, onDismi
     val keeps by engine.keeps.collectAsState()
     val scheme = MaterialTheme.colorScheme
     var page by remember { mutableStateOf("main") }
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     LaunchedEffect(doc?.id, u.voice?.id) { doc?.let { engine.refreshKeep(it) } }
     DisposableEffect(Unit) { onDispose { engine.stopPreview() } }
     androidx.activity.compose.BackHandler(enabled = page != "main") { page = "main" }

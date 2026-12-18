@@ -195,7 +195,7 @@ fun WhatsNewAfterUpdate() {
         return
     }
     if (notes.isEmpty()) { if (loaded) PermissionsNag(); return }
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     fun close() { ReleaseNotes.markSeen(ctx); notes = emptyList() }
     SmoothSheet(onDismissRequest = ::close, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 24.dp)) {

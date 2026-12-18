@@ -70,7 +70,7 @@ fun PictureSheet(
 ) {
     val context = LocalContext.current
     val settings = LocalSettings.current
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     var big by remember { mutableStateOf(false) }
     val name = remember(url, title) { PictureFiles.nameOf(url, title) }
     val vaultFolder = remember(settings.obsiFolder) { ObsiFolder.of(settings, PictureFiles.VAULT_FOLDER) }

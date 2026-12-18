@@ -82,7 +82,7 @@ fun SaveSheet(
     onDismiss: () -> Unit,
     onDone: (message: String, ok: Boolean) -> Unit,
 ) {
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         SavePanel(item, onDismiss, onDone)
     }

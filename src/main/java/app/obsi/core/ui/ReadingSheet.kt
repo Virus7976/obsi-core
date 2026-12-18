@@ -110,7 +110,7 @@ fun ReadingSheet(onDismiss: () -> Unit, behavior: Boolean = true) {
     val s by app.settings.state.collectAsState()
     fun set(f: (AppSettings) -> AppSettings) = app.settings.update(f)
     var tab by rememberSaveable { mutableStateOf(Tab.Text) }
-    val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = false)
     val scheme = MaterialTheme.colorScheme
 
     androidx.compose.material3.ModalBottomSheet(

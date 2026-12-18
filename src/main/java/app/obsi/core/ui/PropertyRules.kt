@@ -360,7 +360,7 @@ fun TypedField(
         }
     }
     if (pickData) {
-        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
         SmoothSheet(onDismissRequest = { pickData = false }, sheetState = sheet) {
             Column(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp),
@@ -516,7 +516,7 @@ fun AskSheet(
     onSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         AskPanel(fields, action, vars, vault, onValue, onSave)
     }
