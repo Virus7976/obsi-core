@@ -46,6 +46,8 @@ fun PickBar(
     modifier: Modifier = Modifier,
     onSelectAll: (() -> Unit)? = null,
     onSave: (() -> Unit)? = null,
+    /** More buttons for the picked items, before Add to queue. Shown once one item is picked. */
+    actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
 ) {
     // Keep the last count while the bar slides away, so it does not read "0 picked" on the way out.
     val shown = remember { intArrayOf(0) }
@@ -70,6 +72,7 @@ fun PickBar(
                 val any = shown[0] > 0
                 if (any && onSelectAll != null) IconButton(onClick = onSelectAll) { Icon(Icons.Rounded.SelectAll, "Select all") }
                 if (any && onSave != null) IconButton(onClick = onSave) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Save to a playlist") }
+                if (any) actions()
                 if (onSelectAll != null || onSave != null) IconButton(onClick = onQueue, enabled = any) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue") }
                 else TextButton(onClick = onQueue, enabled = any) { Text("Add to queue") }
                 Button(onClick = onPlay, enabled = shown[0] > 0, shapes = ButtonDefaults.shapes(), modifier = Modifier.padding(end = 4.dp)) { Text("Play") }
