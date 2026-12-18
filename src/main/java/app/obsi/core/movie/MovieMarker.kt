@@ -1,0 +1,383 @@
+package app.obsi.core.movie
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.service.quicksettings.Tile
+import android.service.quicksettings.TileService
+import androidx.core.app.NotificationCompat
+import app.obsi.core.ObsiHost
+import app.obsi.core.R
+import app.obsi.core.data.Cue
+import app.obsi.core.data.Transcripts
+import app.obsi.core.obsidian.ObsiFolder
+import app.obsi.core.obsidian.VaultNotes
+import app.obsi.core.speech.Pcm
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
+
+/**
+ * Everything that happens when you tap Mark quote, wherever you tapped it: the notification, the
+ * Quick Settings tile, or the movie screen. Also starts and ends movies and keeps the notification.
+ */
+object MovieMarker {
+    const val NOTE_ID = 7301
+    private const val ASK_ID = 7302
+    private const val CHANNEL = "obsi-movie"
+
+    const val MARK = "app.obsi.movie.MARK"
+    const val PAUSE = "app.obsi.movie.PAUSE"
+    const val RESUME = "app.obsi.movie.RESUME"
+    const val END = "app.obsi.movie.END"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    // ---------- starting and ending ----------
+
+    /** Starts a movie and makes it the one you are watching. [atSec] is the movie time now, when you know it. */
+    fun start(context: Context, title: String, year: Int, mode: String, player: MediaNow.Playing? = null, atSec: Double? = null): Movie {
+        val st = Movies.store(context)
+        val now = System.currentTimeMillis()
+        // The same movie again within a few hours carries on with it, even from another player or
+        // way of marking, so its quotes stay in one note.
+        val again = st.movies.value.lastOrNull { m ->
+            m.title.equals(title.trim(), true) && (year == 0 || m.year == 0 || m.year == year) &&
+                (m.active || now - m.endedAt < 6 * 3600_000L)
+        }
+        if (again != null) st.movies.value.filter { it.active && it.id != again.id }.forEach { o -> st.edit(o.id) { it.copy(endedAt = now) } }
+        val base = again ?: Movie(id = Movies.newId(), title = title.trim().ifBlank { "Movie" }, year = year, startedAt = now, mode = mode, lang = st.settings.value.lang)
+        var m = base.copy(endedAt = 0L, player = player?.pkg ?: "", playerName = player?.appName ?: "", mode = mode)
+        m = when {
+            player != null -> m.copy(clockBase = player.posSec, clockSince = if (player.playing) now else 0L, clockKnown = true)
+            atSec != null -> m.copy(clockBase = atSec, clockSince = now, clockKnown = true)
+            // Listening with no time given: the clock runs from now and is lined up by the first line found.
+            else -> m.copy(clockBase = 0.0, clockSince = now, clockKnown = mode == Movies.CLOCK)
+        }
+        if (again != null) st.edit(m.id) { m } else st.add(m)
+        cancel(context, ASK_ID)
+        if (mode == Movies.LISTEN) MovieListenService.start(context) else MovieListenService.stop(context)
+        show(context)
+        refreshTile(context)
+        return st.get(m.id) ?: m
+    }
+
+    fun end(context: Context, id: String) {
+        val st = Movies.store(context)
+        st.edit(id) { MovieClock.pause(it).copy(endedAt = System.currentTimeMillis()) }
+        MovieListenService.stop(context)
+        cancel(context, NOTE_ID)
+        refreshTile(context)
+    }
+
+    fun pause(context: Context, id: String) { Movies.store(context).edit(id) { MovieClock.pause(it) }; show(context) }
+    fun resume(context: Context, id: String) { Movies.store(context).edit(id) { MovieClock.resume(it) }; show(context) }
+
+    /** Sets where the movie is now, for the clock. */
+    fun setClock(context: Context, id: String, sec: Double) { Movies.store(context).edit(id) { MovieClock.set(it, sec) }; show(context) }
+
+    // ---------- marking ----------
+
+    /** Marks this moment. Null when there is no movie and nothing playing to start one from. Says what happened. */
+    fun mark(context: Context): String? {
+        val st = Movies.store(context)
+        val m = st.active ?: MediaNow.movie(context)?.let { p ->
+            val (t, y) = MovieTitle.clean(p.title.ifBlank { p.appName })
+            start(context, t, y, Movies.PHONE, p)
+        } ?: return null
+        val now = System.currentTimeMillis()
+        val id = Movies.newId()
+        val said: String
+        when (m.mode) {
+            Movies.PHONE -> {
+                val p = MediaNow.place(context, m.player)
+                val pos = p?.posSec ?: if (m.clockKnown) MovieClock.now(m, now) else -1.0
+                st.edit(m.id) { x ->
+                    val withMark = x.copy(marks = x.marks + MovieMark(id, now, pos, state = if (pos >= 0) MovieMark.PLACED else MovieMark.LOST))
+                    if (p != null) withMark.copy(clockBase = p.posSec, clockSince = if (p.playing) now else 0L, clockKnown = true) else withMark
+                }
+                said = if (pos >= 0) "Marked at ${movieTime(pos)}" else "Marked"
+            }
+            Movies.LISTEN -> {
+                val pcm = MovieListenService.mic.snapshot()
+                val wav = st.soundFile(id)
+                val ok = pcm.size > Pcm.RATE && runCatching { wav.writeBytes(Pcm.wavHeader(pcm.size) + pcm); true }.getOrDefault(false)
+                val fallback = if (m.clockKnown) MovieClock.at(m, now) else -1.0
+                st.edit(m.id) { x ->
+                    x.copy(marks = x.marks + MovieMark(id, now, if (ok) -1.0 else fallback, state = when { ok -> MovieMark.HEARING; fallback >= 0 -> MovieMark.PLACED; else -> MovieMark.LOST }))
+                }
+                if (ok) scope.launch { hear(context.applicationContext, m.id, id) }
+                said = "Marked. Finding the words…"
+            }
+            else -> {
+                val pos = MovieClock.now(m, now)
+                st.edit(m.id) { x -> x.copy(marks = x.marks + MovieMark(id, now, pos)) }
+                said = "Marked at ${movieTime(pos)}"
+            }
+        }
+        buzz(context)
+        show(context, said)
+        refreshTile(context, said)
+        return said
+    }
+
+    private val hearLock = Mutex()
+
+    /** Turns a listening mark's sound into words, then finds its place. The sound is deleted after. */
+    private suspend fun hear(context: Context, movieId: String, markId: String) = hearLock.withLock {
+        val st = Movies.store(context)
+        val wav = st.soundFile(markId)
+        val m = st.get(movieId) ?: return@withLock
+        val heard = runCatching { Hearing.words(context, wav, m.label) }.getOrDefault("")
+        wav.delete()
+        st.editMark(movieId, markId) { it.copy(heard = heard) }
+        placeHeard(context, movieId)
+        show(context)
+    }
+
+    /** Finds a place for every mark that has words but no place yet, and lines the clock up from the newest one found. */
+    fun placeHeard(context: Context, movieId: String) {
+        val st = Movies.store(context)
+        val m = st.get(movieId) ?: return
+        val cues = cues(context, movieId)
+        var clockFrom: Pair<Double, Long>? = null
+        val marks = m.marks.map { k ->
+            if (k.done || (k.state != MovieMark.HEARING && k.state != MovieMark.HEARD && k.state != MovieMark.LOST)) return@map k
+            // Still being heard: its words are not in yet.
+            if (k.state == MovieMark.HEARING && k.heard.isBlank() && st.soundFile(k.id).exists()) return@map k
+            val found = if (k.heard.isNotBlank()) QuoteFinder.place(k.heard, cues, m.shiftSec) else null
+            when {
+                found != null -> { if (clockFrom == null || k.at > clockFrom!!.second) clockFrom = found to k.at; k.copy(posSec = found, state = MovieMark.PLACED) }
+                m.clockKnown && m.clockSince > 0 -> k.copy(posSec = MovieClock.at(m, k.at), state = MovieMark.PLACED)
+                k.heard.isNotBlank() -> k.copy(state = MovieMark.HEARD)
+                else -> k.copy(state = MovieMark.LOST)
+            }
+        }
+        st.edit(movieId) { x ->
+            var y = x.copy(marks = marks)
+            clockFrom?.let { (pos, at) ->
+                if (y.active && y.mode != Movies.PHONE) y = y.copy(clockBase = pos + (System.currentTimeMillis() - at) / 1000.0, clockSince = System.currentTimeMillis(), clockKnown = true)
+            }
+            // Marks placed by an unknown clock before it was lined up: place them again now that it is known.
+            if (clockFrom != null && !x.clockKnown) y = y.copy(marks = y.marks.map { k ->
+                if (!k.done && k.state == MovieMark.LOST) k.copy(posSec = MovieClock.at(y, k.at), state = MovieMark.PLACED) else k
+            })
+            y
+        }
+    }
+
+    // ---------- subtitles ----------
+
+    private var cueCache: Triple<String, Long, List<Cue>>? = null
+
+    /** The movie's subtitle lines, or empty when it has none. */
+    fun cues(context: Context, movieId: String): List<Cue> {
+        val f = Movies.store(context).subsFile(movieId)
+        if (!f.isFile) return emptyList()
+        cueCache?.let { (id, at, c) -> if (id == movieId && at == f.lastModified()) return c }
+        val c = runCatching { Transcripts.parseSubtitles(f.readText()).cues }.getOrDefault(emptyList())
+        cueCache = Triple(movieId, f.lastModified(), c)
+        return c
+    }
+
+    /** Keeps [text] as the movie's subtitles. False when it holds no subtitle lines. */
+    fun setSubs(context: Context, movieId: String, text: String, label: String): Boolean {
+        val cues = runCatching { Transcripts.parseSubtitles(text).cues }.getOrDefault(emptyList())
+        if (cues.size < 5) return false
+        val st = Movies.store(context)
+        st.subsFile(movieId).writeText(text)
+        cueCache = null
+        st.edit(movieId) { it.copy(subs = label, shiftSec = 0.0) }
+        placeHeard(context, movieId)
+        return true
+    }
+
+    fun readUri(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { OpenSubtitles.text(it.readBytes()) }
+    }.getOrNull()
+
+    // ---------- the note ----------
+
+    /** Writes the movie's note into the vault. Says why when it cannot. */
+    fun writeNote(context: Context, movieId: String): String? {
+        val host = context.applicationContext as? ObsiHost ?: return "No vault."
+        val s = host.settings.value
+        val m = Movies.store(context).get(movieId) ?: return "That movie is gone."
+        if (!VaultNotes.hasVault(s)) return "Pick your vault folder in Settings first."
+        val folder = ObsiFolder.of(s, "Movies")
+        val dir = VaultNotes.folder(context, s, folder, true) ?: return "Could not open the vault folder."
+        val name = MovieNote.fileName(m) + ".md"
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        val text = MovieNote.markdown(m, day.format(java.util.Date(m.startedAt)), day.format(java.util.Date()))
+        return runCatching {
+            val f = dir.findFile(name) ?: dir.createFile("application/octet-stream", name) ?: error("no file")
+            context.contentResolver.openOutputStream(f.uri, "wt")!!.bufferedWriter().use { it.write(text) }
+            Movies.store(context).edit(movieId) { it.copy(notePath = "$folder/$name") }
+            null
+        }.getOrElse { "Could not write the note." }
+    }
+
+    // ---------- what other apps play ----------
+
+    /** Another app started, paused or stopped playing. Offer Mark quote for a movie; end a movie whose player is gone. */
+    fun playersChanged(context: Context) {
+        val st = Movies.store(context)
+        val active = st.active
+        if (active != null && active.mode == Movies.PHONE) {
+            if (!MediaNow.alive(context, active.player)) end(context, active.id) else {
+                MediaNow.place(context, active.player)?.let { p ->
+                    st.edit(active.id) { it.copy(clockBase = p.posSec, clockSince = if (p.playing) System.currentTimeMillis() else 0L, clockKnown = true) }
+                }
+                show(context)
+            }
+        }
+        val now = st.active
+        // The Obsi apps have their own highlighting, and their long podcasts are not movies.
+        val playing = if (now == null && st.settings.value.suggest) MediaNow.movie(context)?.takeIf { !it.pkg.startsWith("app.obsi") && it.pkg != "app.marginalia" } else null
+        if (playing == null) cancel(context, ASK_ID) else ask(context, playing)
+    }
+
+    // ---------- notifications ----------
+
+    private fun channel(context: Context): NotificationManager {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Movie quotes", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "The Mark quote button while you watch a movie."
+                setShowBadge(false)
+            })
+        }
+        return nm
+    }
+
+    private fun action(context: Context, what: String, code: Int): PendingIntent =
+        PendingIntent.getBroadcast(context, code, Intent(context, MovieActions::class.java).setAction(what), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    /** Opens the app on a movie, or on the start sheet for [Movies.NEW]. */
+    fun openIntent(context: Context, movieId: String): PendingIntent {
+        val i = context.packageManager.getLaunchIntentForPackage(context.packageName)!!
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(Movies.EXTRA_MOVIE, movieId)
+        return PendingIntent.getActivity(context, movieId.hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    fun notification(context: Context, m: Movie, said: String? = null): Notification {
+        channel(context)
+        val open = m.open.size
+        val text = said ?: when {
+            m.mode == Movies.LISTEN -> "Listening. Tap Mark quote when you hear a line."
+            m.mode == Movies.CLOCK && m.clockSince == 0L -> "Clock paused at ${movieTime(m.clockBase)}"
+            open > 0 -> if (open == 1) "1 mark" else "$open marks"
+            else -> "Tap Mark quote when you hear a line."
+        }
+        val b = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.obsi_ic_quote)
+            .setContentTitle(m.label)
+            .setContentText(text)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(openIntent(context, m.id))
+            .addAction(0, "Mark quote", action(context, MARK, 1))
+        if (m.mode == Movies.CLOCK) {
+            if (m.clockSince > 0) b.addAction(0, "Pause", action(context, PAUSE, 2)) else b.addAction(0, "Play", action(context, RESUME, 3))
+        }
+        b.addAction(0, "End", action(context, END, 4))
+        return b.build()
+    }
+
+    /** Puts the movie's notification up, or takes it down when no movie is on. */
+    fun show(context: Context, said: String? = null) {
+        val m = Movies.store(context).active
+        if (m == null) { cancel(context, NOTE_ID); return }
+        if (!canNotify(context)) return
+        runCatching { channel(context).notify(NOTE_ID, notification(context, m, said)) }
+    }
+
+    private fun ask(context: Context, p: MediaNow.Playing) {
+        if (!canNotify(context)) return
+        val (t, _) = MovieTitle.clean(p.title.ifBlank { p.appName })
+        val n = NotificationCompat.Builder(context, CHANNEL.also { channel(context) })
+            .setSmallIcon(R.drawable.obsi_ic_quote)
+            .setContentTitle(t)
+            .setContentText("Tap Mark quote when you hear a line you like.")
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(openIntent(context, Movies.NEW))
+            .addAction(0, "Mark quote", action(context, MARK, 5))
+            .build()
+        runCatching { channel(context).notify(ASK_ID, n) }
+    }
+
+    private fun canNotify(context: Context) = Build.VERSION.SDK_INT < 33 ||
+        context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private fun cancel(context: Context, id: Int) = runCatching { context.getSystemService(NotificationManager::class.java).cancel(id) }
+
+    private fun buzz(context: Context) = runCatching {
+        val v = context.getSystemService(Vibrator::class.java) ?: return@runCatching
+        if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE))
+    }
+
+    // ---------- the tile ----------
+
+    @Volatile internal var tileSaid: String? = null
+
+    fun refreshTile(context: Context, said: String? = null) {
+        tileSaid = said
+        runCatching { TileService.requestListeningState(context, ComponentName(context, MarkTile::class.java)) }
+    }
+}
+
+/** The buttons on the movie notification. */
+class MovieActions : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = Movies.store(context).active?.id
+        when (intent.action) {
+            MovieMarker.MARK -> if (MovieMarker.mark(context) == null) {
+                android.widget.Toast.makeText(context, "Nothing is playing.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            MovieMarker.PAUSE -> id?.let { MovieMarker.pause(context, it) }
+            MovieMarker.RESUME -> id?.let { MovieMarker.resume(context, it) }
+            MovieMarker.END -> id?.let { MovieMarker.end(context, it) }
+        }
+    }
+}
+
+/** Mark quote in Quick Settings. With no movie on and nothing playing, it opens the app to start one. */
+class MarkTile : TileService() {
+    override fun onStartListening() {
+        val t = qsTile ?: return
+        val m = Movies.store(this).active
+        t.state = if (m != null) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        t.label = "Mark quote"
+        if (Build.VERSION.SDK_INT >= 29) t.subtitle = MovieMarker.tileSaid ?: m?.title ?: ""
+        t.updateTile()
+    }
+
+    override fun onClick() {
+        if (MovieMarker.mark(this) != null) { onStartListening(); return }
+        val pi = MovieMarker.openIntent(this, Movies.NEW)
+        if (Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(pi)
+        else @Suppress("DEPRECATION") startActivityAndCollapse(
+            packageManager.getLaunchIntentForPackage(packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(Movies.EXTRA_MOVIE, Movies.NEW),
+        )
+    }
+}

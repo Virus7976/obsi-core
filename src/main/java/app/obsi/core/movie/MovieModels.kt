@@ -1,0 +1,168 @@
+package app.obsi.core.movie
+
+import android.content.Context
+import app.obsi.core.data.Highlight
+import app.obsi.core.data.JsonFileStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+
+/**
+ * A movie you watched, or are watching now, and the moments you marked in it.
+ *
+ * Every time in here is movie time: seconds from the start of the movie. Subtitle times move by
+ * [shiftSec] to line up with it.
+ */
+@Serializable
+data class Movie(
+    val id: String,
+    val title: String,
+    val year: Int = 0,
+    val startedAt: Long,
+    /** When you ended it. 0 while you are still watching. */
+    val endedAt: Long = 0L,
+    /** How marks find their place: [Movies.PHONE], [Movies.LISTEN] or [Movies.CLOCK]. */
+    val mode: String = Movies.PHONE,
+    /** The app playing it, for [Movies.PHONE]: its package and its name. */
+    val player: String = "",
+    val playerName: String = "",
+    /** What the subtitles are, like "OpenSubtitles · Movie.2008.1080p" or a file name. Empty when there are none. */
+    val subs: String = "",
+    val lang: String = "en",
+    /** Seconds added to every subtitle time so it lines up with the movie. */
+    val shiftSec: Double = 0.0,
+    /** The movie clock: its time at [clockSince], running while [clockSince] > 0. */
+    val clockBase: Double = 0.0,
+    val clockSince: Long = 0L,
+    /** True once the clock is known to match the movie. A listening clock is not, until a line is found. */
+    val clockKnown: Boolean = false,
+    val marks: List<MovieMark> = emptyList(),
+    val quotes: List<Highlight> = emptyList(),
+    /** Where its note is in the vault, once written. */
+    val notePath: String = "",
+    val updatedAt: Long = 0L,
+) {
+    val active: Boolean get() = endedAt == 0L
+    val label: String get() = if (year > 0) "$title ($year)" else title
+    /** The marks you have not turned into a quote or put away. */
+    val open: List<MovieMark> get() = marks.filter { !it.done }
+}
+
+/** One tap of Mark quote. */
+@Serializable
+data class MovieMark(
+    val id: String,
+    /** When you tapped, in milliseconds. */
+    val at: Long,
+    /** Its place in the movie. -1 while it is not known. */
+    val posSec: Double = -1.0,
+    /** The words heard in the 30 seconds before the tap, when the phone listened. */
+    val heard: String = "",
+    val state: String = PLACED,
+    /** True once it became a quote or you put it away. */
+    val done: Boolean = false,
+) {
+    val placed: Boolean get() = posSec >= 0
+
+    companion object {
+        const val PLACED = "placed"
+        /** The heard words are being turned into text. */
+        const val HEARING = "hearing"
+        /** Words are known but no place yet: there are no subtitles, or none matched. */
+        const val HEARD = "heard"
+        /** Nothing is known but the tap. */
+        const val LOST = "lost"
+    }
+}
+
+/** The movie choices that are not about one movie. */
+@Serializable
+data class MovieSettings(
+    /** Your OpenSubtitles API key, locked. */
+    val apiKey: String = "",
+    val lang: String = "en",
+    /** Show a quiet Mark quote button in the notifications while another app plays a long video. */
+    val suggest: Boolean = true,
+)
+
+/** What movies.json holds. */
+@Serializable
+data class MovieFile(val movies: List<Movie> = emptyList(), val settings: MovieSettings = MovieSettings())
+
+/** Every movie, kept on the phone. */
+class MovieStore internal constructor(private val dir: File) : JsonFileStore<MovieFile>(File(dir, "movies.json")) {
+    private val all = readOrNull() ?: MovieFile()
+    private val _movies = MutableStateFlow(all.movies)
+    private val _settings = MutableStateFlow(all.settings)
+    val movies: StateFlow<List<Movie>> = _movies.asStateFlow()
+    val settings: StateFlow<MovieSettings> = _settings.asStateFlow()
+
+    override fun encode(value: MovieFile) = Movies.json.encodeToString(MovieFile.serializer(), value)
+    override fun decode(text: String) = Movies.json.decodeFromString(MovieFile.serializer(), text)
+
+    private fun save() = persist(MovieFile(_movies.value, _settings.value))
+
+    fun get(id: String): Movie? = _movies.value.firstOrNull { it.id == id }
+
+    /** The movie you are watching now. */
+    val active: Movie? get() = _movies.value.firstOrNull { it.active }
+
+    fun add(m: Movie) {
+        _movies.update { list -> list.map { if (it.active) it.copy(endedAt = System.currentTimeMillis()) else it } + m }
+        save()
+    }
+
+    fun edit(id: String, block: (Movie) -> Movie): Movie? {
+        var out: Movie? = null
+        _movies.update { list -> list.map { if (it.id == id) block(it).copy(updatedAt = System.currentTimeMillis()).also { n -> out = n } else it } }
+        if (out != null) save()
+        return out
+    }
+
+    fun editMark(movieId: String, markId: String, block: (MovieMark) -> MovieMark) =
+        edit(movieId) { m -> m.copy(marks = m.marks.map { if (it.id == markId) block(it) else it }) }
+
+    fun remove(id: String) {
+        _movies.update { list -> list.filterNot { it.id == id } }
+        save()
+        subsFile(id).delete()
+    }
+
+    fun setSettings(block: (MovieSettings) -> MovieSettings) {
+        _settings.update(block)
+        save()
+    }
+
+    /** The movie's subtitles, as the .srt or .vtt text they came in. */
+    fun subsFile(id: String) = File(dir, "subs-$id.txt")
+
+    /** Sound kept for one mark until it is turned into words. */
+    fun soundFile(markId: String) = File(dir, "sound-$markId.wav")
+}
+
+object Movies {
+    const val PHONE = "phone"
+    const val LISTEN = "listen"
+    const val CLOCK = "clock"
+
+    internal val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
+
+    @Volatile private var store: MovieStore? = null
+
+    fun store(context: Context): MovieStore = store ?: synchronized(this) {
+        store ?: MovieStore(File(context.applicationContext.filesDir, "movies").apply { mkdirs() }).also { store = it }
+    }
+
+    /** A movie to open, asked for by a notification or the tile: an id, or [NEW] for the start sheet. Screens clear it. */
+    val openRequest = MutableStateFlow<String?>(null)
+    const val NEW = "new"
+
+    /** The intent extra that carries [openRequest] into the app. */
+    const val EXTRA_MOVIE = "app.obsi.MOVIE"
+
+    fun newId() = java.util.UUID.randomUUID().toString().take(12)
+}

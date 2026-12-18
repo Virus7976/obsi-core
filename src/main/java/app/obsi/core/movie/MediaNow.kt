@@ -1,0 +1,147 @@
+package app.obsi.core.movie
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.service.notification.NotificationListenerService
+
+/**
+ * What another app on this phone is playing, and where it is: the title and place it gives the lock
+ * screen and Bluetooth controls. A movie cast from the phone (Web Video Caster, Netflix) shows here
+ * too. Reading it needs Notification access for this app; no notification is ever read.
+ */
+object MediaNow {
+    data class Playing(val pkg: String, val appName: String, val title: String, val posSec: Double, val durationSec: Double, val playing: Boolean)
+
+    /** Apps that play movies and shows. Anything else counts only when what it plays is long. */
+    private val videoApps = setOf(
+        "com.instantbits.cast.webvideo", "com.instantbits.cast.webvideo.pro", "com.netflix.mediaclient", "com.disney.disneyplus",
+        "com.amazon.avod.thirdpartyclient", "com.plexapp.android", "org.videolan.vlc", "com.mxtech.videoplayer.ad",
+        "com.mxtech.videoplayer.pro", "com.wbd.stream", "com.hbo.hbonow", "com.apple.atve.androidtv.appletv", "com.apple.atve.android.appletv",
+        "com.google.android.videos", "com.crunchyroll.crunchyroid", "com.hulu.plus", "com.peacocktv.peacockandroid",
+        "com.cbs.app", "tv.pluto.android", "com.tubitv", "org.jellyfin.mobile", "com.emby.mobile", "is.xyz.mpv",
+        "com.brouken.player", "com.kodi", "org.xbmc.kodi", "com.stremio.one", "com.localcast.app", "com.koushikdutta.cast",
+    )
+    private val musicApps = setOf(
+        "com.spotify.music", "com.google.android.apps.youtube.music", "com.amazon.mp3", "com.apple.android.music",
+        "deezer.android.app", "com.soundcloud.android", "com.pandora.android", "com.audible.application",
+        "au.com.shiftyjelly.pocketcasts", "com.bambuna.podcastaddict",
+    )
+    private const val LONG_SEC = 40 * 60
+
+    fun accessGranted(context: Context): Boolean {
+        val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
+        return flat.split(':').any { ComponentName.unflattenFromString(it)?.packageName == context.packageName }
+    }
+
+    /** Opens the phone's page where you allow Notification access for this app. */
+    fun openAccessSettings(context: Context) {
+        val cn = ComponentName(context, MediaWatch::class.java)
+        val detail = if (Build.VERSION.SDK_INT >= 30) Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+            .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, cn.flattenToString()) else null
+        val all = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        for (i in listOfNotNull(detail, all)) {
+            if (runCatching { context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }.getOrDefault(false)) return
+        }
+    }
+
+    private fun controllers(context: Context): List<MediaController> {
+        if (!accessGranted(context)) return emptyList()
+        val msm = context.getSystemService(MediaSessionManager::class.java) ?: return emptyList()
+        return runCatching { msm.getActiveSessions(ComponentName(context, MediaWatch::class.java)) }.getOrDefault(emptyList())
+            .filter { it.packageName != context.packageName }
+    }
+
+    private fun appName(context: Context, pkg: String): String = runCatching {
+        val pm = context.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault(pkg)
+
+    internal fun read(context: Context, c: MediaController): Playing {
+        val st = c.playbackState
+        val md = c.metadata
+        val playing = st?.state == PlaybackState.STATE_PLAYING
+        var pos = (st?.position ?: 0L) / 1000.0
+        if (playing && st != null && st.lastPositionUpdateTime > 0) {
+            pos += (SystemClock.elapsedRealtime() - st.lastPositionUpdateTime) / 1000.0 * (st.playbackSpeed.takeIf { it > 0f } ?: 1f)
+        }
+        val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: ""
+        val dur = (md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L) / 1000.0
+        return Playing(c.packageName, appName(context, c.packageName), title, pos, dur, playing)
+    }
+
+    /** A movie-like thing another app is playing now: a video app, or anything long that is not music. */
+    fun movie(context: Context): Playing? = controllers(context).map { read(context, it) }
+        .filter { it.playing && it.pkg !in musicApps && (it.pkg in videoApps || it.durationSec >= LONG_SEC) }
+        .maxByOrNull { it.durationSec }
+
+    /** Where [pkg] is now, playing or paused. Null when it has no session or gives no place. */
+    fun place(context: Context, pkg: String): Playing? = controllers(context).firstOrNull { it.packageName == pkg }?.let { read(context, it) }
+
+    /** True while [pkg] still has a session, so its movie has not ended. */
+    fun alive(context: Context, pkg: String): Boolean = controllers(context).any { it.packageName == pkg }
+}
+
+/**
+ * Only here so the phone lets the app see what other apps play (see [MediaNow]). It reads no
+ * notifications. It watches for a movie starting, to offer Mark quote, and for one ending.
+ */
+class MediaWatch : NotificationListenerService() {
+    private val main = Handler(Looper.getMainLooper())
+    private var msm: MediaSessionManager? = null
+    private val watched = HashMap<String, MediaController.Callback>()
+    private val controllersOf = HashMap<String, MediaController>()
+
+    private val sessions = MediaSessionManager.OnActiveSessionsChangedListener { list -> follow(list.orEmpty()) }
+
+    override fun onListenerConnected() {
+        val m = getSystemService(MediaSessionManager::class.java) ?: return
+        msm = m
+        runCatching {
+            m.addOnActiveSessionsChangedListener(sessions, ComponentName(this, MediaWatch::class.java), main)
+            follow(m.getActiveSessions(ComponentName(this, MediaWatch::class.java)))
+        }
+    }
+
+    override fun onListenerDisconnected() = stop()
+    override fun onDestroy() { stop(); super.onDestroy() }
+
+    private fun stop() {
+        runCatching { msm?.removeOnActiveSessionsChangedListener(sessions) }
+        for ((pkg, cb) in watched) runCatching { controllersOf[pkg]?.unregisterCallback(cb) }
+        watched.clear(); controllersOf.clear()
+    }
+
+    private fun follow(list: List<MediaController>) {
+        val now = list.filter { it.packageName != packageName }
+        for (pkg in watched.keys - now.map { it.packageName }.toSet()) {
+            runCatching { controllersOf[pkg]?.unregisterCallback(watched.getValue(pkg)) }
+            controllersOf.remove(pkg)
+        }
+        watched.keys.retainAll(now.map { it.packageName }.toSet())
+        for (c in now) if (c.packageName !in watched) {
+            val cb = object : MediaController.Callback() {
+                override fun onPlaybackStateChanged(state: PlaybackState?) = changed()
+                override fun onMetadataChanged(metadata: MediaMetadata?) = changed()
+                override fun onSessionDestroyed() = changed()
+            }
+            runCatching { c.registerCallback(cb, main) }
+            watched[c.packageName] = cb
+            controllersOf[c.packageName] = c
+        }
+        changed()
+    }
+
+    // Many changes come at once (a seek sends several). Look once they settle.
+    private val look = Runnable { runCatching { MovieMarker.playersChanged(this) } }
+    private fun changed() { main.removeCallbacks(look); main.postDelayed(look, 600) }
+}

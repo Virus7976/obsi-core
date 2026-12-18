@@ -1,0 +1,172 @@
+package app.obsi.core.movie
+
+import app.obsi.core.data.Cue
+import app.obsi.core.data.Highlight
+import app.obsi.core.data.HighlightColors
+
+/** A movie name as a player shows it, made plain: "The.Dark.Knight.2008.1080p.BluRay.x264.mkv" is "The Dark Knight", 2008. */
+object MovieTitle {
+    private val ext = Regex("""\.(mkv|mp4|m4v|avi|mov|wmv|webm|ts|m2ts|mpg|mpeg|flv|3gp)$""", RegexOption.IGNORE_CASE)
+    private val year = Regex("""(?<![0-9])(19[2-9][0-9]|20[0-4][0-9])(?![0-9])""")
+    private val junk = setOf(
+        "2160p", "1080p", "1080i", "720p", "480p", "4k", "uhd", "hdr", "hdr10", "dv", "bluray", "blu", "ray", "brrip", "bdrip",
+        "webrip", "web", "dl", "webdl", "hdrip", "dvdrip", "dvdscr", "hdtv", "hdcam", "cam", "x264", "x265", "h264", "h265",
+        "hevc", "avc", "aac", "ac3", "dts", "ddp", "dd5", "atmos", "remux", "proper", "repack", "yts", "yify", "rarbg",
+        "10bit", "8bit", "imax", "amzn", "nf", "dsnp", "hmax", "multi", "subs", "esub", "dual", "audio",
+    )
+
+    private fun isJunk(w: String): Boolean {
+        val l = w.lowercase()
+        return l in junk || l.substringBefore('-') in junk || l.startsWith("x26") || l.startsWith("h26") || Regex("""\d{3,4}[pi]""").matches(l)
+    }
+
+    fun clean(raw: String): Pair<String, Int> {
+        var s = raw.trim().replace(ext, "")
+        // Brackets hold release details, like [YTS] or (1080p), except a year on its own.
+        s = s.replace(Regex("""[\[(]((19|20)\d\d)[\])]"""), " $1 ")
+        s = s.replace(Regex("""\[[^\]]*\]|\([^)]*\)|\{[^\}]*\}"""), " ")
+        s = s.replace(Regex("""[._]+"""), " ").replace(Regex("""\s+"""), " ").trim()
+        val words = s.split(' ').filter { it.isNotBlank() }
+        // The year is the last one, so "2001 A Space Odyssey 1968" keeps 2001 in the name.
+        val yi = words.indices.lastOrNull { i -> i > 0 && year.matches(words[i]) }
+        var y = 0
+        val name = if (yi != null) { y = words[yi].toInt(); words.take(yi) } else words
+        val kept = name.takeWhile { !isJunk(it) }
+        val title = kept.joinToString(" ").trim().trimEnd('-', ' ').ifBlank { s }
+        return title to y
+    }
+}
+
+/** Times as the screen shows them: 1:12:40, or 4:05 under an hour. */
+fun movieTime(sec: Double): String {
+    val t = sec.coerceAtLeast(0.0).toLong()
+    val h = t / 3600; val m = (t % 3600) / 60; val s = t % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}
+
+/** Reads 1:12:40, 12:40 or 40 as seconds. Null when it is not a time. */
+fun parseMovieTime(text: String): Double? {
+    val parts = text.trim().split(':')
+    if (parts.isEmpty() || parts.size > 3 || parts.any { it.isBlank() || it.toIntOrNull() == null }) return null
+    return parts.fold(0.0) { acc, p -> acc * 60 + p.toInt() }
+}
+
+/** The movie clock: where the movie is now, from where it was when the clock last started or stopped. */
+object MovieClock {
+    fun now(m: Movie, nowMs: Long = System.currentTimeMillis()): Double =
+        if (m.clockSince > 0) m.clockBase + (nowMs - m.clockSince) / 1000.0 else m.clockBase
+
+    /** The clock's time at [atMs]. Right only when the clock ran without a stop since then, as a listening clock does. */
+    fun at(m: Movie, atMs: Long): Double = if (m.clockSince > 0) m.clockBase + (atMs - m.clockSince) / 1000.0 else m.clockBase
+
+    fun set(m: Movie, sec: Double, nowMs: Long = System.currentTimeMillis()): Movie =
+        m.copy(clockBase = sec.coerceAtLeast(0.0), clockSince = if (m.clockSince > 0) nowMs else 0L, clockKnown = true)
+
+    fun pause(m: Movie, nowMs: Long = System.currentTimeMillis()): Movie =
+        if (m.clockSince == 0L) m else m.copy(clockBase = now(m, nowMs), clockSince = 0L)
+
+    fun resume(m: Movie, nowMs: Long = System.currentTimeMillis()): Movie =
+        if (m.clockSince > 0) m else m.copy(clockSince = nowMs)
+
+    val Movie.running: Boolean get() = clockSince > 0
+}
+
+/** Finding a mark's words in the subtitles. */
+object QuoteFinder {
+    /** Seconds before and after a mark that its card shows. */
+    const val BEFORE = 25.0
+    const val AFTER = 5.0
+
+    private fun norm(s: String) = s.lowercase().replace('’', '\'').replace(Regex("""[^\p{L}\p{N}' ]+"""), " ")
+        .split(' ').map { it.trim('\'') }.filter { it.isNotEmpty() }
+
+    private val common = setOf(
+        "the", "a", "an", "and", "or", "but", "to", "of", "in", "on", "at", "is", "it", "i", "you", "he", "she", "we", "they",
+        "me", "my", "your", "be", "was", "are", "that", "this", "for", "with", "not", "no", "yes", "so", "do", "what", "oh",
+        "just", "all", "him", "her", "his", "them", "uh", "um", "yeah", "okay", "ok",
+    )
+
+    /**
+     * The movie time the heard words end at, by the subtitles, or null when they are not clearly there.
+     * [heard] is what the phone heard in the 30 seconds before the tap, so the place is the end of the
+     * last subtitle line those words match: that is about when you tapped. Times include [shiftSec].
+     */
+    fun place(heard: String, cues: List<Cue>, shiftSec: Double = 0.0): Double? {
+        val h = norm(heard)
+        if (h.size < 3 || cues.isEmpty()) return null
+        val words = h.filter { it !in common && it.length > 1 }.toSet()
+        val pairs = h.zipWithNext { a, b -> "$a $b" }.toSet()
+        val cueWords = cues.map { norm(it.text) }
+        var best = 0.0; var bestEnd = -1.0
+        for (i in cues.indices) {
+            val from = cues[i].start
+            var seen = HashSet<String>(); var seenPairs = HashSet<String>(); var lastHit = -1
+            var j = i
+            while (j < cues.size && cues[j].start <= from + 32) {
+                val w = cueWords[j]
+                var hit = false
+                for (x in w) if (x in words && seen.add(x)) hit = true
+                for (p in w.zipWithNext { a, b -> "$a $b" }) if (p in pairs && seenPairs.add(p)) hit = true
+                if (hit) lastHit = j
+                j++
+            }
+            val score = seen.size + 2.0 * seenPairs.size
+            if (score > best && lastHit >= 0) { best = score; bestEnd = cues[lastHit].start + cues[lastHit].dur }
+        }
+        // Enough to be sure: a few real words, or a few word pairs, and a fair part of what was heard.
+        val enough = best >= 6 && best >= 0.35 * (words.size + 2.0 * pairs.size).coerceAtMost(40.0)
+        return if (enough) bestEnd + shiftSec else null
+    }
+
+    /** The subtitle lines a mark's card shows, as (movie time, text). At least a few lines before the mark. */
+    fun around(cues: List<Cue>, posSec: Double, shiftSec: Double = 0.0): List<Pair<Double, String>> {
+        val shifted = cues.map { (it.start + shiftSec) to it }
+        val inside = shifted.indices.filter { i ->
+            val (s, c) = shifted[i]
+            s + c.dur >= posSec - BEFORE && s <= posSec + AFTER
+        }
+        val first = inside.firstOrNull() ?: shifted.indexOfLast { it.first <= posSec }.takeIf { it >= 0 } ?: return emptyList()
+        val last = inside.lastOrNull() ?: first
+        val from = if (last - first < 3) (last - 3).coerceAtLeast(0) else first
+        return (from..last).map { shifted[it].first to shifted[it].second.text.replace('\n', ' ').trim() }
+    }
+}
+
+/** The movie's note in the vault: one note per movie, its quotes in movie order. */
+object MovieNote {
+    fun fileName(m: Movie): String = m.label.replace(Regex("""[\\/:*?"<>|#^\[\]]"""), "").trim().ifBlank { "Movie" }
+
+    fun markdown(m: Movie, watched: String, today: String = watched): String = buildString {
+        fun q(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        append("---\n")
+        append("type: obsitube-movie\n")
+        append("title: ").append(q(m.title)).append('\n')
+        if (m.year > 0) append("year: ").append(m.year).append('\n')
+        append("watched: ").append(watched).append('\n')
+        if (m.playerName.isNotBlank()) append("where: ").append(q(m.playerName)).append('\n')
+        if (m.subs.isNotBlank()) append("subtitles: ").append(q(m.subs)).append('\n')
+        append("quotes: ").append(m.quotes.size).append('\n')
+        append("updated: ").append(today).append('\n')
+        append("tags:\n  - movie\n")
+        append("---\n\n")
+        for (h in m.quotes.sortedBy { quoteOrder(it.startSec) }) {
+            val dot = HighlightColors.getOrNull(h.color)?.emoji.orEmpty()
+            val lines = h.text.trim().lines().filter { it.isNotBlank() }
+            lines.forEachIndexed { i, line -> append("> ").append(if (i == 0 && dot.isNotEmpty()) "$dot " else "").append(line.trim()).append('\n') }
+            if (h.startSec >= 0) append("> — ").append(movieTime(h.startSec)).append('\n')
+            if (h.note.isNotBlank()) append('\n').append(h.note.trim()).append('\n')
+            if (h.tags.isNotEmpty()) append('\n').append(h.tags.joinToString(" ") { "#$it" }).append('\n')
+            append('\n')
+        }
+    }.trimEnd() + "\n"
+
+    /** A quote made from subtitle lines [from]..[to] of a mark's card. */
+    fun quote(lines: List<Pair<Double, String>>, from: Int, to: Int, color: Int, nowMs: Long = System.currentTimeMillis()): Highlight {
+        val pick = lines.subList(from, to + 1)
+        val text = pick.joinToString(" ") { it.second.removePrefix("-").trim() }.replace(Regex("""\s+"""), " ").trim()
+        return Highlight(id = Movies.newId(), startSec = pick.first().first, endSec = pick.last().first, text = text, color = color, createdAt = nowMs)
+    }
+}
+
+/** Quotes in movie order; a quote with no known time (below 0) goes last. */
+fun quoteOrder(sec: Double): Double = if (sec < 0) Double.MAX_VALUE else sec
