@@ -6,6 +6,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ShortText
 import androidx.compose.material.icons.rounded.Subject
 import androidx.compose.material.icons.rounded.BookmarkAdd
@@ -825,7 +826,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 if (anchor < 0) post { scrollTo(0, keepY) }
                 if (colors.isNotEmpty()) ownRuns?.let { applyHighlights(colors, it) } ?: applyHighlights(colors)
                 val w = if (pendingWord >= 0) pendingWord else anchor
-                if (w >= 0) post { pendingWord = -1; jumpToWord(w) }
+                if (w >= 0) { aimWord = w; post { pendingWord = -1; aimWord = -1; jumpToWord(w) } }
                 if (openWord >= 0 || anchor >= 0) post { tv.alpha = 1f; onMoved() }
             }
             if (huge && android.os.Build.VERSION.SDK_INT >= 28) {
@@ -1199,9 +1200,27 @@ class TranscriptView(context: Context) : ScrollView(context) {
         tv.invalidate()
     }
 
+    /** The top word kept through a change of width (turning the phone), put back once the text is laid out again. */
+    private var keepTop = -1
+
+    /** The word a jump on its way will put at the top. A change of width keeps that one, not the old top. */
+    private var aimWord = -1
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // The text is about to be laid out at a new width. Its lines move, so the same scroll would show
+        // another part of the text: note the top word while the old lines are still there.
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        if (measuredWidth > 0 && w != measuredWidth && textReady && keepTop < 0 && (scrollY > 0 || aimWord >= 0)) {
+            keepTop = if (aimWord >= 0) aimWord else firstVisibleWord()
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
         moveDrawWindow()
+        val k = keepTop
+        if (k >= 0) { keepTop = -1; post { jumpToWord(k); onMoved() } }
     }
 
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
@@ -1258,6 +1277,9 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** Set to offer Search: find the picked words in the whole text. */
     var onFindText: ((String) -> Unit)? = null
 
+    /** Set to offer Share on picked words: gets their text, to send as a quote. */
+    var onShareText: ((String) -> Unit)? = null
+
     /** Set to offer Translate on picked words. */
     var onTranslate: ((String) -> Unit)? = null
 
@@ -1275,6 +1297,17 @@ class TranscriptView(context: Context) : ScrollView(context) {
 
     /** Called when a word is tapped. Return true to say it was handled, so the view does not seek. */
     var onTapWord: (Int) -> Boolean = { false }
+
+    /** Where in the text the last tap landed, so a reader can tell which part of a word was tapped. */
+    var tapChar = -1
+        private set
+
+    /** True when [off] is on a link (links are underlined), or on a short mark glued to one, like a footnote. */
+    private fun onLink(off: Int): Boolean {
+        val t = tv.text as? Spanned ?: return false
+        if (off < 0 || off > t.length) return false
+        return t.getSpans((off - 1).coerceAtLeast(0), (off + 1).coerceAtMost(t.length), android.text.style.UnderlineSpan::class.java).isNotEmpty()
+    }
 
     /**
      * Paused because you picked words to highlight. Following then waits for Sync and never comes back by
@@ -1374,6 +1407,9 @@ class TranscriptView(context: Context) : ScrollView(context) {
             }
         }
     }
+
+    /** Where each match of the last search starts in the text, in order. */
+    fun matchStarts(): List<Int> = matches.map { it.first }
 
     /** Jumps to match [i], wrapping around. Returns the match number now shown, or -1 when there are none. */
     fun goToMatch(i: Int): Int {
@@ -1546,6 +1582,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         val layout = tv.layout ?: return
         val line = layout.getLineForOffset(d.words[word].charStart)
         val y = layout.getLineTop(line) + tv.paddingTop
+        if (paged) { followPage(y, layout.getLineBottom(line) + tv.paddingTop); return }
         if (y < scrollY + height * 0.12f || y > scrollY + height * 0.62f) {
             glidingUntil = SystemClock.uptimeMillis() + 900
             smoothScrollTo(0, (y - height * 0.3f).toInt().coerceAtLeast(0))
@@ -1556,7 +1593,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
     fun firstVisibleWord(): Int {
         val d = doc ?: return -1
         val l = tv.layout ?: return -1
-        val line = l.getLineForVertical((scrollY - tv.paddingTop).coerceAtLeast(0))
+        val line = l.getLineForVertical(TopLine.probe(scrollY, tv.paddingTop, dp(TopLine.ROOM_DP)))
         return d.wordAtChar(l.getLineStart(line))
     }
 
@@ -1606,7 +1643,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         showNear(d.words[word].charStart)
         val layout = tv.layout ?: return
         val y = layout.getLineTop(layout.getLineForOffset(d.words[word].charStart)) + tv.paddingTop
-        scrollTo(0, (y - dp(12)).coerceAtLeast(0))
+        scrollTo(0, TopLine.scrollFor(y, dp(TopLine.ROOM_DP)))
     }
 
     private fun lineTopOf(d: TranscriptDoc, word: Int): Int? {
@@ -1633,9 +1670,10 @@ class TranscriptView(context: Context) : ScrollView(context) {
             val d = doc ?: return false
             val off = tv.getOffsetForPosition(e.x, e.y)
             val w = d.wordAtChar(off)
-            // A tap near the left or right edge turns a page, like a book. A highlight there still opens.
+            tapChar = off
+            // A tap near the left or right edge turns a page, like a book. A highlight or a link there still opens.
             val onMark = w >= 0 && (colors.getOrNull(w) ?: -1) >= 0
-            if ((tapEdges || paged) && !onMark && pinned == null && width > 0) {
+            if ((tapEdges || paged) && !onMark && !onLink(off) && pinned == null && width > 0) {
                 val edge = width * if (paged) 0.3f else 0.22f
                 if (e.x < edge) { page(false); return false }
                 if (e.x > width - edge) { page(true); return false }
@@ -1748,6 +1786,25 @@ class TranscriptView(context: Context) : ScrollView(context) {
         }
     }
 
+    /**
+     * In pages, the voice turns the page when it reaches a line that is not whole on this one, as a reader
+     * would. A word far off (after a skip back, or a jump) opens the page that starts with its line.
+     */
+    private fun followPage(lineTop: Int, lineBottom: Int) {
+        if (turning?.isRunning == true) return
+        val loc = IntArray(2).also { getLocationOnScreen(it) }
+        val screen = rootView.height.takeIf { it > 0 } ?: (height + loc[1])
+        val room = (screen - pageTop - pageBottom).coerceAtLeast(tv.lineHeight)
+        val start = scrollY - loc[1] + pageTop
+        val end = start + room
+        if (lineTop >= start && lineBottom <= end) return
+        if (lineTop >= start && lineTop < end + room) { turnPage(true); return }
+        glide?.cancel()
+        glidingUntil = SystemClock.uptimeMillis() + 300
+        scrollTo(0, (lineTop + loc[1] - pageTop).coerceIn(0, maxScroll()))
+        onMoved()
+    }
+
     /** Jumps to a place from 0 (the start) to 1 (the end), at once. */
     fun jumpToFraction(f: Float) {
         stopAutoScroll()
@@ -1791,6 +1848,15 @@ class TranscriptView(context: Context) : ScrollView(context) {
         height <= 0 -> 0
         fillersLeft > 0 -> ((pageCount() - 1) * f.coerceIn(0f, 1f)).toInt() + 1
         else -> ((maxScroll() * f.coerceIn(0f, 1f)).toInt() / height + 1).coerceAtMost(pageCount().coerceAtLeast(1))
+    }
+
+    /** Where page [p] (from 1) starts, from 0 to 1: the place [pageAt] gives that page for. */
+    fun fractionOfPage(p: Int): Float {
+        val n = pageCount()
+        if (n <= 1 || height <= 0) return 0f
+        if (fillersLeft > 0) return ((p - 1).toFloat() / (n - 1)).coerceIn(0f, 1f)
+        val max = maxScroll()
+        return if (max <= 0) 0f else (((p - 1).toLong() * height + 1).toFloat() / max).coerceIn(0f, 1f)
     }
 
     /** Where [word] sits, from 0 to 1, or -1 before the text is laid out. */
@@ -1941,6 +2007,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 ID_NOTE -> i.EditNote
                 ID_LOOKUP -> i.TravelExplore
                 ID_COPY -> i.ContentCopy
+                ID_SHARE -> i.Share
                 ID_SENTENCE -> i.ShortText
                 ID_PARAGRAPH -> i.Subject
                 ID_PLACE -> i.BookmarkAdd
@@ -1975,6 +2042,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
             if (onListenFrom != null) menu.add(Menu.NONE, ID_LISTEN, 1, "Listen").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             if (playable) menu.add(Menu.NONE, ID_PLAY, 1, "Play here").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             menu.add(Menu.NONE, ID_COPY, 4, "Copy")
+            if (onShareText != null) menu.add(Menu.NONE, ID_SHARE, 4, "Share")
             if (onNote != null) menu.add(Menu.NONE, ID_NOTE, 1, "Note").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
             if (onLookUp != null) menu.add(Menu.NONE, ID_LOOKUP, 1, "Look up").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             if (onFindText != null) menu.add(Menu.NONE, ID_FIND, 6, "Search")
@@ -2013,9 +2081,10 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 ID_COPY -> {
                     if (range != null) {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("Transcript", d.plainText(range.first, range.last)))
+                        cm.setPrimaryClip(ClipData.newPlainText("Picked text", d.plainText(range.first, range.last)))
                     }
                 }
+                ID_SHARE -> range?.let { onShareText?.invoke(d.plainText(it.first, it.last).trim()) }
                 ID_ERASE -> range?.let { onErase(it.first, it.last) }
                 ID_PLAY -> range?.let { r -> d.words.getOrNull(heldWord.takeIf { it in r } ?: r.first)?.let { w -> onSeek(w.start) } }
                 ID_LISTEN -> range?.let { r -> d.words.getOrNull(r.first)?.let { w -> onListenFrom?.invoke(w.charStart) } }
@@ -2145,9 +2214,10 @@ class TranscriptView(context: Context) : ScrollView(context) {
         const val ID_PLACE = 211
         const val ID_COACH = 212
         const val ID_PLAY = 213
+        const val ID_SHARE = 214
 
         /** The order in the Obsi menu. The first four are the big buttons. */
-        val MENU_ORDER = listOf(ID_COLOR, ID_PLAY, ID_LISTEN, ID_NOTE, ID_LOOKUP, ID_COPY, ID_SENTENCE, ID_PARAGRAPH, ID_PLACE, ID_COACH, ID_FIND, ID_TRANSLATE, ID_EDIT, ID_BIBLE, ID_ERASE)
+        val MENU_ORDER = listOf(ID_COLOR, ID_PLAY, ID_LISTEN, ID_NOTE, ID_LOOKUP, ID_COPY, ID_SHARE, ID_SENTENCE, ID_PARAGRAPH, ID_PLACE, ID_COACH, ID_FIND, ID_TRANSLATE, ID_EDIT, ID_BIBLE, ID_ERASE)
         /** One thread for Find in every page, so quick typing never starts many. */
         private val finder: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
             Thread(r, "obsi-find").apply { isDaemon = true }
