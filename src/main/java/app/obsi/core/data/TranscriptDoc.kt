@@ -95,9 +95,36 @@ class TranscriptDoc(
             if (sb.isNotEmpty()) sb.append(' ')
             val w = words[i]
             if (skip.isEmpty()) { sb.append(text, w.charStart, w.charEnd); continue }
-            for (c in w.charStart until w.charEnd) if (skip.none { c in it }) sb.append(text[c])
+            for (c in w.charStart until w.charEnd) if (!skipped(c)) sb.append(text[c])
         }
         return sb.toString()
+    }
+
+    /** [skip] in order with overlaps joined, so a letter is looked up, not checked against every range. */
+    private val skipSorted: Array<IntRange> by lazy {
+        val out = ArrayList<IntRange>()
+        for (r in skip.filter { !it.isEmpty() }.sortedBy { it.first }) {
+            val last = out.lastOrNull()
+            if (last != null && r.first <= last.last + 1) out[out.lastIndex] = last.first..maxOf(last.last, r.last) else out += r
+        }
+        out.toTypedArray()
+    }
+
+    /** True when letter [c] is one a copy leaves out. */
+    fun skipped(c: Int): Boolean {
+        val a = skipSorted
+        var lo = 0
+        var hi = a.size - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val r = a[mid]
+            when {
+                c < r.first -> hi = mid - 1
+                c > r.last -> lo = mid + 1
+                else -> return true
+            }
+        }
+        return false
     }
 
     companion object {
