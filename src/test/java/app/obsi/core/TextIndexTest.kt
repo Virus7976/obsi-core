@@ -37,4 +37,16 @@ class TextIndexTest {
         val found = index("posterity posterity").search("posterity", listOf(TextIndex.Item("b", true)), alive = { false })
         assertEquals(0, found.size)
     }
+
+    @Test fun accentsDoNotMatter() {
+        assertEquals("Cafe creme a Malmo", TextIndex.fold("Café crème à Malmö"))
+        assertEquals("plain", TextIndex.fold("plain"))
+        // One letter for one letter, so places stay right.
+        val body = "We met at the café in Malmö, then left."
+        assertEquals(body.length, TextIndex.fold(body).length)
+        val found = index(body).search("cafe in malmo", listOf(TextIndex.Item("b", true)))
+        assertEquals(1, found.size)
+        assertTrue(found[0].snippet.contains("café in Malmö"))
+        assertEquals(1, index(body).search("Café", listOf(TextIndex.Item("b", true))).size)
+    }
 }

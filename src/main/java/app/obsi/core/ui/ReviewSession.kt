@@ -323,43 +323,43 @@ fun ReviewSession(
             }) { Icon(Icons.AutoMirrored.Rounded.Undo, "Undo") }
             Box {
                 IconButton(enabled = current != null, onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
-                androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DrawerMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     val item = current?.first?.value
                     val isWord = item?.word != null
                     val ownCard = item?.word?.own == true
                     val isTopic = item?.topic != null
                     val mine = item != null && item.from == null && !isWord && !isTopic
-                    if (!isWord) androidx.compose.material3.DropdownMenuItem(
+                    if (!isWord) MenuItem(
                         text = { MenuText(if (isTopic) "Open in Obsidian" else "Open where it is from", null) },
                         leadingIcon = { Icon(Icons.Rounded.OpenInNew, null) },
                         onClick = { menu = false; item?.let { e -> e.topic?.let { openTopic(context, it) } ?: e.from?.let { Links.openIn(context, it.app, it.itemId, it.at) } ?: onOpen(e) } },
                     )
-                    if (ownCard) androidx.compose.material3.DropdownMenuItem(
+                    if (ownCard) MenuItem(
                         text = { MenuText(if (item?.word?.kind == "quote") "Edit quote" else "Edit card", null) },
                         leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                         onClick = { menu = false; item?.word?.let { w -> editCard = vocab.get(w.word) ?: w } },
                     )
-                    if (isWord && !ownCard) androidx.compose.material3.DropdownMenuItem(
+                    if (isWord && !ownCard) MenuItem(
                         text = { MenuText("Full meaning", null) },
                         leadingIcon = { Icon(Icons.Rounded.Search, null) },
                         onClick = { menu = false; lookUp = item?.word },
                     )
-                    if (mine && onEditNote != null) androidx.compose.material3.DropdownMenuItem(
+                    if (mine && onEditNote != null) MenuItem(
                         text = { MenuText("Edit note", null) },
                         leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                         onClick = { menu = false; editing = item },
                     )
-                    androidx.compose.material3.DropdownMenuItem(
+                    MenuItem(
                         text = { MenuText("Skip until tomorrow", "It comes back tomorrow. Its schedule does not change.") },
                         leadingIcon = { Icon(Icons.Rounded.Schedule, null) },
                         onClick = { skip(stop = false) },
                     )
-                    androidx.compose.material3.DropdownMenuItem(
+                    MenuItem(
                         text = { if (isTopic) MenuText("Stop reviewing this one", "It stops coming up here. Obsidian still asks you to write about it.") else if (isWord && !ownCard) MenuText("I know this word", "It moves to Known and stops coming up.") else if (ownCard) MenuText("I know this one", "It stops coming up. It stays in Vocabulary.") else MenuText("Stop reviewing this one", "It never comes back to Review. The highlight stays.") },
                         leadingIcon = { Icon(if (isWord) Icons.Rounded.Check else Icons.Rounded.Block, null) },
                         onClick = { skip(stop = true) },
                     )
-                    if (isWord) androidx.compose.material3.DropdownMenuItem(
+                    if (isWord) MenuItem(
                         text = { MenuText(if (ownCard) "Delete card" else "Delete word", null) },
                         leadingIcon = { Icon(Icons.Rounded.Delete, null) },
                         onClick = {
@@ -367,7 +367,7 @@ fun ReviewSession(
                             item?.word?.let { w0 -> val w = vocab.get(w0.word) ?: w0; undo += Undo(item.highlight.id, null, w); vocab.remove(w.word); move() }
                         },
                     )
-                    if (mine && onDelete != null) androidx.compose.material3.DropdownMenuItem(
+                    if (mine && onDelete != null) MenuItem(
                         text = { MenuText("Delete highlight", null) },
                         leadingIcon = { Icon(Icons.Rounded.Delete, null) },
                         onClick = { menu = false; deleting = item },

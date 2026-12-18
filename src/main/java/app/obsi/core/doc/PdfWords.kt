@@ -52,6 +52,21 @@ class PdfWords(private val spots: Array<Spot?>) {
         return null
     }
 
+    /**
+     * The first word on [page], or on the next page that has words, for going from the pages to the text.
+     * Null when no word is on that page or after it.
+     */
+    fun firstWordOn(page: Int): Int? {
+        var best = -1
+        var bestPage = Int.MAX_VALUE
+        for (i in spots.indices) {
+            val s = spots[i] ?: continue
+            if (s.page == page) return i
+            if (s.page > page && s.page < bestPage) { bestPage = s.page; best = i }
+        }
+        return best.takeIf { it >= 0 }
+    }
+
     /** The pages that words [w0]..[w1] are on. */
     fun pages(w0: Int, w1: Int): Set<Int> =
         (w0.coerceAtLeast(0)..w1.coerceAtMost(spots.lastIndex)).mapNotNull { spots[it]?.page }.toSet()
@@ -63,6 +78,10 @@ class PdfWords(private val spots: Array<Spot?>) {
         /** The page for a word when where the words are is not known: by how far in it is. */
         fun pageByShare(word: Int, words: Int, pages: Int): Int =
             if (words <= 0 || pages <= 0) 0 else (word.toLong() * pages / words).toInt().coerceIn(0, pages - 1)
+
+        /** The first word of [page] when where the words are is not known: by how far in the page is. */
+        fun wordByShare(page: Int, words: Int, pages: Int): Int =
+            if (words <= 0 || pages <= 0) 0 else (page.toLong() * words / pages).toInt().coerceIn(0, words - 1)
 
         /** [words] are the text view's words, in order; [pages] each page's text, as the PDF gives it. */
         fun match(words: List<String>, pages: List<String>): PdfWords {

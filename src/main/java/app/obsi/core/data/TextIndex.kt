@@ -17,7 +17,10 @@ class TextIndex(
     private val text: (String) -> String? = { null },
 ) {
     /** One item's text, with where each piece starts: a second for a transcript, a word for a file. */
-    class Text(val body: String, val starts: IntArray, val places: DoubleArray)
+    class Text(val body: String, val starts: IntArray, val places: DoubleArray) {
+        /** [body] with its accents taken off, letter for letter, so "cafe" finds "café". Same length as [body]. */
+        val folded: String by lazy { fold(body) }
+    }
 
     class Found(val id: String, val snippet: String, val at: Double, val matchStart: Int, val matchLen: Int)
 
@@ -88,6 +91,7 @@ class TextIndex(
     fun search(query: String, items: List<Item>, perItem: Int = 3, limit: Int = 60, alive: () -> Boolean = { true }): List<Found> {
         val q = query.trim().replace(Regex("\\s+"), " ")
         if (q.length < 3) return emptyList()
+        val fq = fold(q)
         val out = ArrayList<Found>()
         for (v in items) {
             if (!alive()) return out
@@ -95,7 +99,7 @@ class TextIndex(
             var from = 0
             var n = 0
             while (n < perItem) {
-                val i = find(t.body, q, from)
+                val i = find(t.folded, fq, from)
                 if (i < 0) break
                 // The place: the last start at or before the match.
                 var k = java.util.Arrays.binarySearch(t.starts, i)
@@ -139,5 +143,24 @@ class TextIndex(
         var w = t.places[at]
         for (j in t.starts[at] until i) if (t.body[j] == ' ') w++
         return w
+    }
+
+    companion object {
+        /**
+         * Takes accents off, one letter for one letter, so places in the folded text are places in the
+         * original: "Café" becomes "Cafe". Letters with no plain form stay as they are.
+         */
+        fun fold(s: String): String {
+            if (s.all { it.code < 0x80 }) return s
+            val out = CharArray(s.length)
+            for (i in s.indices) {
+                val c = s[i]
+                out[i] = if (c.code < 0xC0) c else {
+                    val d = java.text.Normalizer.normalize(c.toString(), java.text.Normalizer.Form.NFD)
+                    if (d.isNotEmpty() && d[0].isLetter() && d[0].code < 0x250) d[0] else c
+                }
+            }
+            return String(out)
+        }
     }
 }

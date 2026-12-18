@@ -39,6 +39,17 @@ object PlayerRules {
     /** True when the next one may wait in the player's list: nothing loops and the timer does not stop at the end. */
     fun mayQueueAhead(looping: Boolean, sleepAt: Long): Boolean = !looping && sleepAt != SLEEP_AT_END.toLong()
 
+    /**
+     * The speed a tap on the speed button goes to: the next one in [cycle]. A speed that is not in it,
+     * like 2.5x picked in the sheet, goes to the next larger one, and past the largest back to the first.
+     */
+    fun nextSpeed(now: Float, cycle: List<Float>): Float {
+        if (cycle.isEmpty()) return now
+        val i = cycle.indexOfFirst { kotlin.math.abs(it - now) < 0.001f }
+        if (i >= 0) return cycle[(i + 1) % cycle.size]
+        return cycle.filter { it > now }.minOrNull() ?: cycle.first()
+    }
+
     /** True when the place is due to be written again while playing. */
     fun saveDue(nowMs: Long, lastMs: Long, everyMs: Long): Boolean = nowMs - lastMs >= everyMs
 }
