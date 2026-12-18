@@ -38,6 +38,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.background
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.obsi.core.speech.ReadAloud
@@ -56,6 +58,12 @@ fun BoxScope.HomeDock(
     tabs: (@Composable () -> Unit)? = null,
 ) {
     var showListen by rememberSaveable { mutableStateOf(false) }
+    // The list fades out under the dock, so rows never show half-cut between the floating bars.
+    val page = MaterialTheme.colorScheme.surface
+    Box(
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height((if (tabs != null) 120.dp else 70.dp) + androidx.compose.foundation.layout.WindowInsets.systemBars.asPaddingValues().calculateBottomPadding())
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to page.copy(alpha = 0f), 0.45f to page.copy(alpha = 0.92f), 1f to page)),
+    )
     Column(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.systemBars).padding(bottom = 8.dp)) {
         if (listen != null) ListenBar(listen, onOpen = { showListen = true }, modifier = Modifier.fillMaxWidth())
         media()

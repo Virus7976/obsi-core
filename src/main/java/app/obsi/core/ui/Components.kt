@@ -103,7 +103,10 @@ fun SmoothSheet(
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismissRequest, sheetState = sheetState) {
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.LocalOverscrollFactory provides null) { content() }
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.foundation.LocalOverscrollFactory provides null,
+            LocalBehind provides androidx.compose.material3.BottomSheetDefaults.ContainerColor,
+        ) { content() }
     }
 }
 
@@ -266,27 +269,10 @@ fun pressedRadius(source: MutableInteractionSource, rest: Dp, pressed: Dp): Dp {
     return r
 }
 
+/** A quiet grey label over a list, like "Pinned" or "Recents", with an optional count at the right. */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier, trailing: String? = null) {
-    Box(modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-        Text(
-            text,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.align(Alignment.CenterStart),
-        )
-        if (trailing != null) {
-            Text(
-                trailing,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                modifier = Modifier.align(Alignment.CenterEnd),
-            )
-        }
-    }
+    GroupLabel(text, modifier.padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 4.dp), trailing = trailing)
 }
 
 @Composable

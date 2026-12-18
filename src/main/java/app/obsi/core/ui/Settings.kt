@@ -264,21 +264,16 @@ fun SettingsScreen(
             ),
         ) {
             item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { if (page != null) { page = null; query = "" } else onBack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-                    Text(menu.firstOrNull { it.id == page }?.title ?: "Settings", style = MaterialTheme.typography.headlineSmall)
+                // Back as a round button; the menu has its name big under it, an open page next to it.
+                val title = (appPages + menu).firstOrNull { it.id == page }?.title
+                Row(Modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = Space.s), verticalAlignment = Alignment.CenterVertically) {
+                    RoundIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = { if (page != null) { page = null; query = "" } else onBack() })
+                    if (title != null) Text(title, Modifier.padding(start = Space.l), style = MaterialTheme.typography.titleLarge, maxLines = 1)
                 }
+                if (page == null) ScreenTitle("Settings", Modifier.padding(start = Space.gutter, top = Space.s, bottom = Space.s))
             }
             item("search") {
-                OutlinedTextField(
-                    value = query, onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    singleLine = true,
-                    placeholder = { Text("Search settings") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                    trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear") } },
-                    shape = RoundedCornerShape(50),
-                )
+                if (page == null) SearchField(query, { query = it }, "Search settings")
                 if (query.isNotBlank() && !listOf(
                         SettingsKeys.look, SettingsKeys.reading, SettingsKeys.highlights, SettingsKeys.updates,
                         SettingsKeys.obsidian, SettingsKeys.review, SettingsKeys.vocabulary, SettingsKeys.sync, SettingsKeys.backup, SettingsKeys.ai, *(if (isTube) arrayOf(SettingsKeys.lock, SettingsKeys.playback, *(if (isYouTube) arrayOf(SettingsKeys.advanced) else emptyArray())) else emptyArray()),
@@ -295,23 +290,31 @@ fun SettingsScreen(
             if (query.isBlank() && page == null) item("obsi-apps") { ObsiAppsSection() }
 
             // ---------- the menu ----------
-            if (query.isBlank() && page == null) (appPages + menu).forEach { e ->
-                item(e.id) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp).clip(RoundedCornerShape(22.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .clickable { if (appPages.any { it.id == e.id }) onAppPage(e.id) else page = e.id }.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center,
-                        ) { Icon(e.icon, null, tint = MaterialTheme.colorScheme.onPrimaryContainer) }
-                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                            Text(e.title, style = MaterialTheme.typography.titleMedium)
-                            Text(e.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Grouped like a phone's own settings: what you keep, how it looks, where it goes, the app.
+            // Each row says its state at the right, so you see how things are set without opening them.
+            if (query.isBlank() && page == null) {
+                val byId = (appPages + menu).associateBy { it.id }
+                val groups = listOf(
+                    "" to appPages.map { it.id },
+                    "Your notes" to listOf("obsidian", "highlights", "vocabulary", "review", "weekly"),
+                    "Look and reading" to listOf("look", "reading", "playback", "lock"),
+                    "Your data" to listOf("sync", "backup", "ai"),
+                    "App" to listOf("updates", "whatsnew", "permissions", "advanced"),
+                ).map { (label, ids) -> label to ids.mapNotNull { byId[it] } }.filter { it.second.isNotEmpty() }
+                // Every entry shows once, in its group, or at the end if no group names it.
+                val placed = groups.flatMap { g -> g.second.map { it.id } }.toSet()
+                val rest = (appPages + menu).filter { it.id !in placed }
+                val all = groups + (if (rest.isEmpty()) emptyList() else listOf("More" to rest))
+                all.forEachIndexed { gi, (label, entries) ->
+                    item("group-$gi") {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = Space.s)) {
+                            if (label.isNotEmpty()) GroupLabel(label)
+                            GroupCard {
+                                entries.forEach { e ->
+                                    MenuRow(e, s) { if (appPages.any { it.id == e.id }) onAppPage(e.id) else page = e.id }
+                                }
+                            }
                         }
-                        Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -1159,6 +1162,54 @@ private fun UpdateGroup(s: app.obsi.core.data.AppSettings, set: ((app.obsi.core.
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+}
+
+/**
+ * One row of the Settings menu: its icon, its name, and at the right what it is set to now: a word,
+ * a count, a ring, or a small dot. Nothing at the right when there is nothing worth knowing.
+ */
+@Composable
+private fun MenuRow(e: SettingsEntry, s: AppSettings, onClick: () -> Unit) {
+    val ctx = LocalContext.current
+    val host = ctx.applicationContext as ObsiHost
+    val onOff = { on: Boolean -> if (on) "On" else "Off" }
+    when (e.id) {
+        "review" -> {
+            // The ring fills as you get through today's cards; the number is what is left.
+            val t = rememberReviewToday()
+            ListRow(e.title, icon = e.icon, onClick = onClick, trailing = {
+                if (t != null) {
+                    if (t.left == 0) RowValue(if (t.done > 0) "Done" else "Nothing due")
+                    else ValueRing(t.left.toString(), t.progress, Modifier.padding(start = Space.m, end = Space.s), label = "${t.left} cards left today")
+                }
+            })
+        }
+        "vocabulary" -> {
+            val words by app.obsi.core.data.Vocabulary.get(ctx.applicationContext).words.collectAsState()
+            ListRow(e.title, icon = e.icon, onClick = onClick, value = glanceCount(words.size))
+        }
+        "updates" -> {
+            val st by host.updates.state.collectAsState()
+            val new = (st as? app.obsi.core.update.UpdateState.Available)?.takeIf { !it.skipped }?.info?.version
+            ListRow(e.title, icon = e.icon, onClick = onClick, trailing = {
+                if (new != null) Text(
+                    "New", Modifier.padding(start = Space.m, end = Space.s).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary)
+                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary,
+                ) else RowValue(host.updates.currentVersion, Modifier.padding(end = Space.s))
+            })
+        }
+        else -> ListRow(e.title, icon = e.icon, onClick = onClick, value = when (e.id) {
+            "obsidian" -> s.vault.ifBlank { "Not set" }
+            "look" -> paletteOf(s.themePreset, s.customPalettes).label
+            "reading" -> when (s.readerFont) { "sans" -> "Sans"; "system" -> "System"; "custom" -> s.customFontName.ifBlank { "Your font" }; else -> "Serif" }
+            "lock" -> onOff(s.lockScreen)
+            "sync" -> onOff(s.syncSettings)
+            "backup" -> if (s.autoBackup) "Auto" else "Off"
+            "ai" -> onOff(app.obsi.core.ai.Ai.readyNow)
+            else -> null
+        })
     }
 }
 

@@ -83,11 +83,12 @@ fun FloatingTabs(tabs: List<TabItem>, selected: String, onSelect: (String) -> Un
                             Icon(t.icon, null, Modifier.size(24.dp), tint = tone)
                             val b = t.badge
                             if (b != null) {
-                                if (b.isEmpty()) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp).size(8.dp).clip(CircleShape).background(scheme.primary))
-                                else Text(
-                                    b, Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-4).dp).clip(CircleShape).background(scheme.primary).padding(horizontal = 5.dp),
-                                    style = MaterialTheme.typography.labelSmall, color = scheme.onPrimary,
+                                val n = b.toIntOrNull()
+                                if (n == null) Box(
+                                    Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = (-3).dp).size(10.dp).clip(CircleShape)
+                                        .background(scheme.surfaceContainerHigh).padding(2.dp).clip(CircleShape).background(scheme.primary),
                                 )
+                                else CountBadge(n, Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-6).dp), ring = if (on) scheme.surfaceContainerHighest else scheme.surfaceContainerHigh)
                             }
                         }
                         Text(t.label, style = MaterialTheme.typography.labelSmall, color = tone, maxLines = 1)

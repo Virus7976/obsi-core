@@ -117,7 +117,7 @@ fun ReadingSheet(onDismiss: () -> Unit, behavior: Boolean = true) {
         onDismissRequest = onDismiss, sheetState = sheet, scrimColor = Color.Transparent,
         containerColor = scheme.surfaceContainerLow,
     ) {
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.LocalOverscrollFactory provides null) {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.LocalOverscrollFactory provides null, LocalBehind provides scheme.surfaceContainerLow) {
             // The tabs: an icon and a word each, the one you are on in a pill.
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 Tab.entries.filter { behavior || it != Tab.Behavior }.forEach { t ->

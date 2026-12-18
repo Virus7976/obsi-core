@@ -128,6 +128,24 @@ fun StatsCard(onOpen: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * The streak and this week's time as a row, for a group of rows on Home. Opens the stats page.
+ * Shows nothing until there is something to show.
+ */
+@Composable
+fun StatsRow(onOpen: () -> Unit) {
+    val stats = rememberStats() ?: return
+    if (stats.isEmpty) return
+    ListRow(
+        if (stats.streak > 0) "${stats.streak}-day streak" else "This week",
+        subtitle = "${Activity.duration(stats.weekSec)} this week",
+        icon = Icons.Rounded.LocalFireDepartment,
+        titleColor = Color.Unspecified,
+        onClick = onOpen,
+        trailing = { MiniWeek(stats, Modifier.padding(start = Space.m).width(72.dp).height(24.dp)) },
+    )
+}
+
 @Composable
 private fun MiniWeek(stats: Stats, modifier: Modifier) {
     val max = stats.week.maxOf { it.second.values.sum() }.coerceAtLeast(1)

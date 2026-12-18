@@ -202,11 +202,12 @@ fun SheetHeader(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = if (onBack != null) 4.dp else 0.dp),
+        modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = if (onBack != null) Space.s else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-        Column(Modifier.weight(1f).padding(start = if (onBack != null) 4.dp else 0.dp)) {
+        // Back is the same round button as at the top of every screen.
+        if (onBack != null) RoundIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack)
+        Column(Modifier.weight(1f).padding(start = if (onBack != null) Space.m else 0.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }

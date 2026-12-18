@@ -29,6 +29,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -42,7 +46,10 @@ import androidx.compose.ui.unit.dp
  * its current value under it. A tap opens the one thing that changes it.
  */
 
-/** A titled card of rows. [action] sits at the right of the title, for things used rarely. */
+/**
+ * A titled group of rows: a quiet grey label, then the rows joined into one rounded block with a thin
+ * gap between them. [action] sits at the right of the label, for things used rarely.
+ */
 @Composable
 fun Section(
     title: String,
@@ -51,22 +58,24 @@ fun Section(
     action: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Column(modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = Space.s)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(start = Space.xs), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             action?.invoke()
         }
-        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(vertical = 6.dp), content = content)
-        }
+        GroupCard(content = content)
         if (footer != null) Text(
-            footer, Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp),
+            footer, Modifier.padding(start = Space.xs, end = Space.xs, top = Space.s),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
-/** One row: an optional icon, the name, the value under it, and an optional control at the end. */
+/**
+ * One row: an optional icon, the name, an optional line under it, the value now at the right
+ * ([value], like "Paper"), and an optional control at the end. Inside a [GroupCard] it paints the
+ * thin gap above it, unless it is the first row.
+ */
 @Composable
 fun ListRow(
     title: String,
@@ -76,36 +85,55 @@ fun ListRow(
     subtitleColor: Color = Color.Unspecified,
     mono: Boolean = false,
     onClick: (() -> Unit)? = null,
+    value: String? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+        Modifier.fillMaxWidth().groupGap().heightIn(min = 56.dp)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(start = 16.dp, end = if (trailing != null) 8.dp else 16.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = Space.l, end = if (trailing != null) Space.s else Space.l, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(icon, null, Modifier.size(22.dp), tint = if (titleColor != Color.Unspecified) titleColor else scheme.onSurfaceVariant)
-            Spacer(Modifier.width(16.dp))
+            Icon(icon, null, Modifier.size(24.dp), tint = if (titleColor != Color.Unspecified) titleColor else scheme.onSurface)
+            Spacer(Modifier.width(Space.l))
         }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = titleColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!subtitle.isNullOrEmpty()) Text(
                 subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                style = if (mono) MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodySmall,
+                style = if (mono) MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyMedium,
                 color = if (subtitleColor != Color.Unspecified) subtitleColor else scheme.onSurfaceVariant,
             )
         }
+        if (value != null) RowValue(value, Modifier.padding(end = if (trailing != null) Space.s else 0.dp))
         trailing?.invoke(this)
     }
 }
 
-/** A rounded card of [ListRow]s with no title, for the groups of actions in a sheet. */
+/**
+ * Inside a [GroupCard], paints the gap above this row in the colour behind the group, so the rows read as
+ * separate blocks joined into one, the calm grouped look. The first row of a group paints none.
+ */
+@Composable
+fun Modifier.groupGap(): Modifier {
+    if (!LocalInGroup.current) return this
+    val behind = behindColor()
+    var first by remember { mutableStateOf(true) }
+    return this
+        .onPlaced { first = it.positionInParent().y < 1f }
+        .drawBehind { if (!first) drawRect(behind, size = androidx.compose.ui.geometry.Size(size.width, RowGap.toPx())) }
+        .padding(top = if (first) 0.dp else RowGap)
+}
+
+/** A rounded group of [ListRow]s with no label, for the groups of actions in a sheet. */
 @Composable
 fun GroupCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier.fillMaxWidth()) {
-        Column(content = content)
+    Surface(shape = RoundedCornerShape(Radius.group), color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier.fillMaxWidth()) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalInGroup provides true) {
+            Column(content = content)
+        }
     }
 }
 
@@ -119,9 +147,17 @@ fun ListRow(icon: ImageVector, label: String, tint: Color = Color.Unspecified, s
 fun AddRow(label: String, onClick: () -> Unit) =
     ListRow(label, icon = Icons.Rounded.Add, titleColor = MaterialTheme.colorScheme.primary, onClick = onClick)
 
-/** A thin line between groups of rows inside one card. */
+/**
+ * A break between groups of rows inside one card. In a [GroupCard] the rows already have a gap between
+ * them, so it is a wider gap; elsewhere a thin line.
+ */
 @Composable
-fun RowDivider() = HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+fun RowDivider() {
+    if (LocalInGroup.current) {
+        val behind = behindColor()
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(6.dp).drawBehind { drawRect(behind) })
+    } else HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+}
 
 /** A small dialog that changes one line of text. */
 @Composable
