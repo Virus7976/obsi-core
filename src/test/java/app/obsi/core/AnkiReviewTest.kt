@@ -126,4 +126,13 @@ class AnkiReviewTest {
         // The other app's cards count as reviews, inside the daily limit.
         assertEquals(2, app.obsi.core.ReviewCount.count(made, cards, others = 5, now = noon, newPerDay = 20, maxPerDay = 0).let { it - 5 })
     }
+
+    @Test fun summaryForStats() {
+        val cards = listOf(
+            ReviewCard("a", chosen = true),
+            ReviewCard("b", chosen = true, state = ReviewCard.REVIEW, due = noon + 2 * day, lastAt = noon - min, stability = 30.0, firstAt = 1),
+            ReviewCard("c", chosen = true, dropped = true, lastAt = noon - 2 * day),
+        )
+        assertEquals(app.obsi.core.ReviewCount.Summary(2, 1, 1, 1), app.obsi.core.ReviewCount.summary(cards, noon))
+    }
 }

@@ -46,4 +46,20 @@ object ReviewCount {
         val o = others(context)
         return withContext(Dispatchers.Default) { local(context, o, now) }
     }
+
+    /** Review at a glance, for Stats: what you memorize, what you studied today, what comes up this week, what you know well. */
+    data class Summary(val memorizing: Int, val studiedToday: Int, val thisWeek: Int, val wellKnown: Int)
+
+    /** [Summary] of [cards], with no Android in it. Well known: Anki's "mature", three weeks or more of memory. */
+    fun summary(cards: Collection<ReviewCard>, now: Long): Summary {
+        val picked = cards.filter { it.chosen && !it.dropped }
+        val today = app.obsi.core.data.ReviewCards.dayStart(now)
+        val week = now + 7 * app.obsi.core.data.ReviewCards.DAY
+        return Summary(
+            memorizing = picked.size,
+            studiedToday = cards.count { it.lastAt >= today },
+            thisWeek = picked.count { it.kind != ReviewCard.NEW && it.due in (now + 1)..week },
+            wellKnown = picked.count { it.kind == ReviewCard.REVIEW && it.stability >= 21.0 },
+        )
+    }
 }
