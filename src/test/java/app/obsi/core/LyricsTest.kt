@@ -50,4 +50,19 @@ class LyricsTest {
         assertNull(Lyrics.pickBest(listOf(short), 240))
         assertNull(Lyrics.pickBest(listOf(Lyrics.Hit(240.0, null, null, true)), 240))
     }
+
+    @Test fun aLikeNameByAnotherArtistIsNotTheSong() {
+        val song = Lyrics.Song("A5omic", "You Don't Have Enough Hate")
+        assertFalse(Lyrics.isSong(Lyrics.Hit(268.0, "x", null, false, "Have I Told You Enough", "Moose Blood"), song))
+        assertFalse(Lyrics.isSong(Lyrics.Hit(134.0, "x", null, false, "You Don't Have Enough Hate", "Someone Else"), song))
+        assertTrue(Lyrics.isSong(Lyrics.Hit(134.0, "x", null, false, "You Don't Have Enough Hate", "A5omic"), song))
+        // "Despacito ft. Daddy Yankee" on YouTube is "Despacito" in the library.
+        assertTrue(Lyrics.isSong(Lyrics.Hit(240.0, "x", null, false, "Despacito", "Luis Fonsi"), Lyrics.Song("Luis Fonsi", "Despacito ft. Daddy Yankee")))
+    }
+
+    @Test fun readsYouTubeMusicLyrics() {
+        val page = """{"contents":{"sectionListRenderer":{"contents":[{"musicDescriptionShelfRenderer":{"description":{"runs":[{"text":"Line one\r\nLine two\r\n\r\nLine three here"}]},"footer":{"runs":[{"text":"Source: LyricFind"}]}}}]}}}"""
+        assertEquals("Line one\nLine two\n\nLine three here", Lyrics.lyricsIn(page))
+        assertNull(Lyrics.lyricsIn("""{"contents":{"messageRenderer":{"text":{"runs":[{"text":"Lyrics not available"}]}}}}"""))
+    }
 }

@@ -10,6 +10,8 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
@@ -92,20 +94,40 @@ object Lyrics {
      * The lyrics of the song in [title] by [channel], as a transcript. Null when the library has none
      * or the song is instrumental. [durationSec] picks the right version when there are several.
      */
-    suspend fun find(title: String, channel: String, durationSec: Int, artistHint: String = ""): TranscriptData? = withContext(Dispatchers.IO) {
+    suspend fun find(title: String, channel: String, durationSec: Int, artistHint: String = "", videoId: String = ""): TranscriptData? = withContext(Dispatchers.IO) {
         val song = songOf(title, channel).let { if (artistHint.isNotBlank()) it.copy(artist = artistHint) else it }
         val hits = buildList {
             runCatching { addAll(search(mapOf("track_name" to song.track, "artist_name" to song.artist))) }
             if (isEmpty()) runCatching { addAll(search(mapOf("q" to "${song.artist} ${song.track}"))) }
             if (isEmpty()) runCatching { addAll(search(mapOf("q" to junk.replace(title, "").trim()))) }
         }
-        val pick = pickBest(hits, durationSec) ?: return@withContext null
-        val cues = pick.synced?.let(::parseLrc)?.takeIf { it.isNotEmpty() } ?: pick.plain?.let { spread(it, durationSec) }?.takeIf { it.isNotEmpty() }
-            ?: return@withContext null
-        TranscriptData(lang = LANG, auto = pick.synced == null, cues = cues)
+        val pick = pickBest(hits.filter { isSong(it, song) }, durationSec)
+        val cues = pick?.synced?.let(::parseLrc)?.takeIf { it.isNotEmpty() } ?: pick?.plain?.let { spread(it, durationSec) }?.takeIf { it.isNotEmpty() }
+        if (cues != null) return@withContext TranscriptData(lang = LANG, auto = pick?.synced == null, cues = cues)
+        // Not in LRCLIB: YouTube Music's own lyrics for this video, with no times.
+        if (videoId.isNotBlank()) runCatching { youTubeMusic(videoId) }.getOrNull()?.let { spread(it, durationSec) }?.takeIf { it.isNotEmpty() }
+            ?.let { return@withContext TranscriptData(lang = LANG, auto = true, cues = it) }
+        null
     }
 
-    data class Hit(val duration: Double, val synced: String?, val plain: String?, val instrumental: Boolean)
+    data class Hit(val duration: Double, val synced: String?, val plain: String?, val instrumental: Boolean, val track: String = "", val artist: String = "")
+
+    private fun key(s: String) = s.lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
+    private fun words(s: String) = key(s).split(' ').filter { it.isNotEmpty() }.toSet()
+
+    /**
+     * True when a hit is this song: its name has every word of the song's name, or the other way round,
+     * and the artist shares a word with ours. A loose search finds other songs with like names; those are wrong.
+     */
+    fun isSong(h: Hit, song: Song): Boolean {
+        if (h.track.isBlank()) return true
+        val a = words(h.track); val b = words(song.track)
+        if (a.isEmpty() || b.isEmpty()) return false
+        val nameOk = a.containsAll(b) || b.containsAll(a)
+        val artistOk = song.artist.isBlank() || words(h.artist).intersect(words(song.artist)).isNotEmpty() ||
+            key(h.artist).replace(" ", "") == key(song.artist).replace(" ", "")
+        return nameOk && artistOk
+    }
 
     /** The hit closest in length; timed lyrics win when two are as close. Too far off (over 8 s) is not the song. */
     fun pickBest(hits: List<Hit>, durationSec: Int): Hit? =
@@ -121,7 +143,47 @@ object Lyrics {
         return arr.mapNotNull { e ->
             val o = e as? JsonObject ?: return@mapNotNull null
             fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-            Hit((o["duration"] as? JsonPrimitive)?.doubleOrNull ?: 0.0, s("syncedLyrics"), s("plainLyrics"), (o["instrumental"] as? JsonPrimitive)?.booleanOrNull == true)
+            Hit((o["duration"] as? JsonPrimitive)?.doubleOrNull ?: 0.0, s("syncedLyrics"), s("plainLyrics"), (o["instrumental"] as? JsonPrimitive)?.booleanOrNull == true, s("trackName").orEmpty(), s("artistName").orEmpty())
         }.take(20)
+    }
+
+    // ---------- YouTube Music ----------
+
+    private val music = """{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20241211.01.00","hl":"en"}}"""
+
+    private fun musicCall(endpoint: String, body: String): String {
+        val req = Request.Builder().url("https://music.youtube.com/youtubei/v1/$endpoint?prettyPrint=false")
+            .header("Origin", "https://music.youtube.com").header("User-Agent", "Mozilla/5.0")
+            .post(body.toRequestBody("application/json".toMediaType())).build()
+        return http.newCall(req).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
+    }
+
+    /** The lyrics YouTube Music shows for a video, as plain text. Null when it has none. */
+    fun youTubeMusic(videoId: String): String? {
+        val next = musicCall("next", """{"context":$music,"videoId":"$videoId"}""")
+        val browse = Regex(""""browseId":"(MPLY[A-Za-z0-9_-]+)"""").find(next)?.groupValues?.get(1) ?: return null
+        return lyricsIn(musicCall("browse", """{"context":$music,"browseId":"$browse"}"""))
+    }
+
+    /** The lyrics text in a YouTube Music lyrics page: the description shelf's long text. */
+    fun lyricsIn(page: String): String? {
+        val o = runCatching { json.parseToJsonElement(page) }.getOrNull() ?: return null
+        var best: String? = null
+        fun walk(e: kotlinx.serialization.json.JsonElement) {
+            when (e) {
+                is JsonObject -> {
+                    (e["musicDescriptionShelfRenderer"] as? JsonObject)?.let { shelf ->
+                        val runs = ((shelf["description"] as? JsonObject)?.get("runs") as? JsonArray)
+                        val text = runs?.joinToString("") { ((it as? JsonObject)?.get("text") as? JsonPrimitive)?.contentOrNull.orEmpty() }
+                        if (!text.isNullOrBlank() && text.length > (best?.length ?: 0)) best = text
+                    }
+                    e.values.forEach(::walk)
+                }
+                is JsonArray -> e.forEach(::walk)
+                else -> {}
+            }
+        }
+        walk(o)
+        return best?.replace("\r\n", "\n")?.trim()?.takeIf { it.length > 20 }
     }
 }
