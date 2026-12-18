@@ -1,5 +1,6 @@
 package app.obsi.core.widget
 
+import app.obsi.core.ReviewCount
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -55,7 +56,8 @@ class HighlightWidget : AppWidgetProvider() {
         private suspend fun draw(context: Context, manager: AppWidgetManager, ids: IntArray) {
             val data = runCatching { Activity.raw(context) }.getOrNull()
             val stats = data?.let { runCatching { Activity.build(it.days, it.highlights) }.getOrNull() }
-            val due = runCatching { SharedReview.own().size + SharedReview.fromOthers(context).size }.getOrDefault(0)
+            // The one Review count, the same as the Home badge and Review itself.
+            val due = runCatching { ReviewCount.today(context) }.getOrDefault(0)
             val today = LocalDate.now()
             val h = data?.let { pick(it.highlights, today) }
             val todaySec = stats?.week?.lastOrNull()?.second?.values?.sum() ?: 0

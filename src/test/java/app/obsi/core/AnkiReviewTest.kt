@@ -117,4 +117,13 @@ class AnkiReviewTest {
         val p = ReviewQueue.build(items(2), mapOf("h0" to failed, "h1" to due), noon, 20, reviewsPerDay = 1)
         assertEquals(0, p.due.size)
     }
+
+    @Test fun oneCountForEveryPlace() {
+        val made = (0 until 3).map { "h$it" to noon - day }
+        val cards = picked(2)
+        // Two picked highlights and one card from another app.
+        assertEquals(3, app.obsi.core.ReviewCount.count(made, cards, others = 1, now = noon, newPerDay = 20, maxPerDay = 200))
+        // The other app's cards count as reviews, inside the daily limit.
+        assertEquals(2, app.obsi.core.ReviewCount.count(made, cards, others = 5, now = noon, newPerDay = 20, maxPerDay = 0).let { it - 5 })
+    }
 }

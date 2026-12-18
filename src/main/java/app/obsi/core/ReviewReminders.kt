@@ -32,8 +32,11 @@ object ReviewReminders {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    /** Sets the alarm to match the settings. Safe to call again and again. */
-    fun schedule(context: Context, receiver: Class<out BroadcastReceiver>, action: String, on: Boolean, hour: Int) {
+    /**
+     * Sets the alarm to match the settings. Safe to call again and again. [repeat] false sets one alarm for the
+     * next [hour] only: the receiver sets the next one when it runs, so the hour stays right across clock changes.
+     */
+    fun schedule(context: Context, receiver: Class<out BroadcastReceiver>, action: String, on: Boolean, hour: Int, repeat: Boolean = true) {
         val alarms = context.getSystemService(AlarmManager::class.java) ?: return
         val p = pending(context, receiver, action)
         alarms.cancel(p)
@@ -43,7 +46,8 @@ object ReviewReminders {
             if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
         }
         // Inexact on purpose: no special permission, and a few minutes off does not matter.
-        alarms.setInexactRepeating(AlarmManager.RTC_WAKEUP, next.timeInMillis, AlarmManager.INTERVAL_DAY, p)
+        if (repeat) alarms.setInexactRepeating(AlarmManager.RTC_WAKEUP, next.timeInMillis, AlarmManager.INTERVAL_DAY, p)
+        else alarms.set(AlarmManager.RTC_WAKEUP, next.timeInMillis, p)
     }
 
     /**
@@ -53,25 +57,29 @@ object ReviewReminders {
     fun <S> post(
         context: Context, reviews: HighlightReviews<S>, items: List<S>, itemTitle: (S) -> String,
         activity: Class<out Activity>, icon: Int,
+        /** Cards the other apps send ([ReviewCount.others]), so the count is the one Review shows. */
+        others: Int = 0,
     ) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
         val settings = (context.applicationContext as? ObsiHost)?.settings?.value ?: AppSettings()
-        val due = reviews.today(items, settings)
-        val first = due.firstOrNull() ?: return
+        // The same count as the Home badge, the widgets and Review: words and the other apps' cards too.
+        val count = ReviewCount.local(context, others)
+        if (count <= 0) return
+        val first = reviews.today(items, settings).firstOrNull()
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Review", NotificationManager.IMPORTANCE_DEFAULT))
-        val text = first.highlight.text.ifBlank { first.highlight.note }.trim()
+        val text = first?.let { it.highlight.text.ifBlank { it.highlight.note }.trim() } ?: "Words and cards are waiting."
         val open = PendingIntent.getActivity(
             context, 7302, Intent(context, activity).putExtra(EXTRA_REVIEW, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(icon)
-            .setContentTitle(if (due.size > 1) "${due.size} highlights to look at again" else "A highlight to look at again")
+            .setContentTitle(if (count > 1) "$count cards to review" else "1 card to review")
             .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text).setSummaryText(itemTitle(first.item)))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text).also { b -> first?.let { b.setSummaryText(itemTitle(it.item)) } })
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
