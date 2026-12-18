@@ -208,6 +208,10 @@ class PlayerHost(
     private var controllerFuture: Any? = null
     private var queue: ReceiveChannel<Streams>? = null
     private var current: Streams? = null
+    /** When [current] started to play. Its links go old after some hours. */
+    private var linkAt = 0L
+    /** A fresh lookup was already made after a failure, for this video. One is enough; then the error shows. */
+    private var freshTried = false
     private var job: Job? = null
     private var pausedByMute = false
     private var lastSave = 0L
@@ -225,6 +229,8 @@ class PlayerHost(
                 val id = _state.value.videoId
                 val s = current
                 if (id != null && s != null) source.remember(id, s)
+                // It plays, so a later failure may try a new lookup again.
+                freshTried = false
             }
             _state.update {
                 it.copy(
@@ -255,6 +261,13 @@ class PlayerHost(
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             // You pressed play yourself, so the volume no longer decides.
             if (playWhenReady) { pausedByMute = false; kickPoll() }
+            // Play after a long pause, from the app, the notification or a widget: the old links may be dead.
+            // Get new ones first, at the same second, instead of failing.
+            if (playWhenReady) {
+                // Play pressed while an error shows (a widget, the notification): try again, like Reload.
+                if (_state.value.error != null) main.post { if (_state.value.error != null) retry() }
+                else refreshIfOld()
+            }
         }
 
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
@@ -290,7 +303,9 @@ class PlayerHost(
 
         override fun onPlayerError(error: PlaybackException) {
             // This source died. Move to the next one and carry on from the same second.
-            next(exo.currentPosition / 1000.0, error.errorCodeName, error)
+            // The last good second, not the player's: after an error the player may say 0.
+            val at = (exo.currentPosition / 1000.0).takeIf { it > 0.5 } ?: _state.value.positionSec
+            next(at, error.errorCodeName, error)
         }
     }
 
@@ -374,8 +389,20 @@ class PlayerHost(
         begin(id, s.title, s.author, s.positionSec, true)
     }
 
+    /** If the links playing now are old, look up new ones and go on from the same second. */
+    private fun refreshIfOld() {
+        val s = current ?: return
+        val st = _state.value
+        val id = st.videoId ?: return
+        if (st.loading || !PlayerRules.linkOld(android.os.SystemClock.elapsedRealtime(), linkAt, s.via, OLD_LINK_MS)) return
+        linkAt = 0L
+        val at = (exo.currentPosition / 1000.0).takeIf { it > 0.5 } ?: st.positionSec
+        main.post { if (_state.value.videoId == id) begin(id, st.title, st.author, at, true) }
+    }
+
     private fun begin(id: String, title: String, author: String, startSec: Double, autoplay: Boolean) {
         val sameVideo = _state.value.videoId == id
+        if (!sameVideo) freshTried = false
         savePosition()
         job?.cancel()
         queue?.cancel()
@@ -410,6 +437,9 @@ class PlayerHost(
 
     private fun next(resumeSec: Double, why: String, cause: Throwable? = null) {
         val id = _state.value.videoId ?: return
+        // The rest of an old lookup has old links too. Start a new lookup instead.
+        val old = PlayerRules.linkOld(android.os.SystemClock.elapsedRealtime(), linkAt, current?.via.orEmpty(), FRESH_LOOKUP_MS)
+        if (old) { queue?.cancel(); queue = null }
         val q = queue ?: source.candidates(id).produceIn(scope).also { queue = it }
         // A paused video stays paused when its source changes.
         val play = exo.playWhenReady
@@ -418,6 +448,14 @@ class PlayerHost(
         job = scope.launch {
             val r = q.receiveCatching()
             val n = r.getOrNull()
+            // Every link of this lookup failed. Links go old, so one new lookup is tried before the error shows.
+            if (n == null && !freshTried) {
+                freshTried = true
+                queue = null
+                val f = source.candidates(id).produceIn(scope).also { queue = it }
+                val again = f.receiveCatching().getOrNull()
+                if (again != null) { start(again, resumeSec, play); return@launch }
+            }
             if (n == null) fail(
                 r.exceptionOrNull()?.let { e -> explain?.invoke(e) }
                     ?: explain?.invoke(PlaybackFailed(why, source.allFailedText(why), cause))
@@ -433,6 +471,7 @@ class PlayerHost(
     private fun start(s: Streams, startSec: Double, autoplay: Boolean) {
         dropAhead()
         current = s
+        linkAt = android.os.SystemClock.elapsedRealtime()
         val st = _state.value
         val useVideo = st.videoOn && s.hasPicture
         applySpeed(st.videoId)
@@ -672,6 +711,10 @@ class PlayerHost(
         const val SAVE_EVERY_MS = 45_000L
         /** How long before the end the next one is looked up. */
         const val AHEAD_SEC = 45.0
+        /** Pressing play after this long gets new links first. YouTube links last about six hours. */
+        const val OLD_LINK_MS = 2L * 60 * 60 * 1000
+        /** A failure after this long gets a new lookup, not the rest of the old one. */
+        const val FRESH_LOOKUP_MS = 20L * 60 * 1000
         const val SLEEP_AT_END = PlayerRules.SLEEP_AT_END
     }
 }

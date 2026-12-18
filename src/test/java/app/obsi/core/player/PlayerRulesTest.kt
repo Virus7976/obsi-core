@@ -67,6 +67,14 @@ class PlayerRulesTest {
         assertTrue(PlayerRules.saveDue(45_000L, 0L, every))
     }
 
+    @Test fun oldLinksAreFoundButSavedFilesNeverGoOld() {
+        val h = 60L * 60 * 1000
+        assertFalse(PlayerRules.linkOld(1 * h, 0L, "android", 2 * h)) // never started
+        assertFalse(PlayerRules.linkOld(3 * h, 2 * h, "android", 2 * h))
+        assertTrue(PlayerRules.linkOld(5 * h, 2 * h, "android", 2 * h))
+        assertFalse(PlayerRules.linkOld(50 * h, 2 * h, "saved", 2 * h))
+    }
+
     @Test fun summaryNamesWhatIsOn() {
         val now = 0L
         assertEquals("", playbackSummary(1f, 0L, false, now = now))

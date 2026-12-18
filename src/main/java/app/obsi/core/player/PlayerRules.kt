@@ -52,6 +52,13 @@ object PlayerRules {
 
     /** True when the place is due to be written again while playing. */
     fun saveDue(nowMs: Long, lastMs: Long, everyMs: Long): Boolean = nowMs - lastMs >= everyMs
+
+    /**
+     * True when the link playing now is too old to trust. Network links stop working after a few hours, so a
+     * video paused for a long time fails when play is pressed. A file on the phone never goes old.
+     */
+    fun linkOld(nowMs: Long, linkAtMs: Long, via: String, oldAfterMs: Long): Boolean =
+        via != "saved" && linkAtMs > 0 && nowMs - linkAtMs >= oldAfterMs
 }
 
 /** A part that plays again and again, in seconds. */
