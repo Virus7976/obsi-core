@@ -165,6 +165,25 @@ object QuoteFinder {
         val from = if (last - first < 3) (last - 3).coerceAtLeast(0) else first
         return (from..last).map { shifted[it].first to shifted[it].second.text.replace('\n', ' ').trim() }
     }
+
+    /**
+     * The line you most likely just heard at [posSec], as an index into [cues]; null when nothing was said just now.
+     * People tap a moment after a line, so a line that began under [LATE] seconds ago gives way to the one before it.
+     */
+    fun lineAt(cues: List<Cue>, posSec: Double, shiftSec: Double = 0.0): Int? {
+        if (posSec < 0) return null
+        val i = cues.indexOfLast { it.start + shiftSec <= posSec }
+        if (i < 0) return null
+        fun end(k: Int) = cues[k].start + shiftSec + cues[k].dur
+        if (posSec - (cues[i].start + shiftSec) < LATE && i > 0 && posSec - end(i - 1) <= GAP) return i - 1
+        return i.takeIf { posSec - end(it) <= GAP }
+    }
+
+    /** The text of line [i], on one line. */
+    fun lineText(cues: List<Cue>, i: Int): String = cues[i].text.replace('\n', ' ').replace(Regex("""\s+"""), " ").removePrefix("-").trim()
+
+    const val LATE = 1.2
+    const val GAP = 5.0
 }
 
 /** The movie's note in the vault: one note per movie, its quotes in movie order. */

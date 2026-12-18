@@ -66,6 +66,13 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun MovieLive(m: Movie, cues: List<Cue>, onList: () -> Unit, onMark: () -> Unit) {
+    // Movies are watched in the dark: a light page turns dark here, so it does not light up the room.
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.4f
+    ReaderTheme(if (dark) "" else "night") { MovieLivePage(m, cues, onList, onMark) }
+}
+
+@Composable
+private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit, onMark: () -> Unit) {
     val ctx = LocalContext.current
     val host = ctx.applicationContext as ObsiHost
     val s by host.settings.state.collectAsState()
@@ -84,6 +91,8 @@ fun MovieLive(m: Movie, cues: List<Cue>, onList: () -> Unit, onMark: () -> Unit)
     LaunchedEffect(Unit) { while (true) { delay(400); tick = System.currentTimeMillis() } }
     val pos = if (m.clockKnown) MovieClock.now(m, tick) else -1.0
     val activeWord = doc?.takeIf { pos >= 0 }?.wordAtTime(pos) ?: -1
+    // The button saves the line just said; when nothing was said just now, it makes a mark to finish later.
+    val saves = m.mode != Movies.LISTEN && pos >= 0 && app.obsi.core.movie.QuoteFinder.lineAt(cues, pos, m.shiftSec) != null
     val colors = remember(doc, m.quotes) { doc?.let { Highlights.colorByWord(it.words, m.quotes) } }
 
     val scheme = MaterialTheme.colorScheme
@@ -124,7 +133,7 @@ fun MovieLive(m: Movie, cues: List<Cue>, onList: () -> Unit, onMark: () -> Unit)
             val d = doc
             if (d != null) AndroidView(
                 modifier = Modifier.fillMaxSize(),
-                factory = { c -> TranscriptView(c).also { tview = it } },
+                factory = { c -> TranscriptView(c).also { it.keepScreenOn = true; tview = it } },
                 update = { tv ->
                     // On a TV, tap the line you hear and the clock moves there. Another app's player cannot be moved.
                     tv.onTapWord = { w ->
@@ -160,9 +169,9 @@ fun MovieLive(m: Movie, cues: List<Cue>, onList: () -> Unit, onMark: () -> Unit)
                 }
                 Spacer(Modifier.width(8.dp))
             }
-            Text(if (m.mode == Movies.PHONE) "Swipe over words to save them." else "Tap the line you hear. Swipe over words to save them.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            Text(if (m.mode == Movies.PHONE) "Swipe over words to save them." else "Tap the line you hear to line up.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             Button(onClick = onMark, modifier = Modifier.height(48.dp)) {
-                Icon(Icons.Rounded.FormatQuote, null); Spacer(Modifier.width(6.dp)); Text("Mark quote")
+                Icon(Icons.Rounded.FormatQuote, null); Spacer(Modifier.width(6.dp)); Text(if (saves) "Save line" else "Mark quote")
             }
         }
     }

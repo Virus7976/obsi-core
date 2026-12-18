@@ -198,4 +198,20 @@ And I promise you, the dawn is coming.
         assertEquals(-1.0, f.movies.single().marks.single().posSec, 0.0)
         assertTrue(f.settings.suggest)
     }
+
+    @Test fun lineJustHeardIsTheOneSaid() {
+        val c = listOf(Cue(10.0, 3.0, "First line."), Cue(14.0, 2.0, "Second line."), Cue(40.0, 2.0, "Far later."))
+        assertEquals(0, QuoteFinder.lineAt(c, 11.5))
+        // Tapped just after the next line began: you meant the one before.
+        assertEquals(0, QuoteFinder.lineAt(c, 14.5))
+        assertEquals(1, QuoteFinder.lineAt(c, 15.5))
+        // A few seconds of quiet after a line still means that line.
+        assertEquals(1, QuoteFinder.lineAt(c, 20.0))
+        // Long quiet: nothing was just said.
+        assertEquals(null, QuoteFinder.lineAt(c, 30.0))
+        assertEquals(null, QuoteFinder.lineAt(c, 5.0))
+        // The line-up moves every line.
+        assertEquals(0, QuoteFinder.lineAt(c, 21.5, shiftSec = 10.0))
+        assertEquals("Second line.", QuoteFinder.lineText(c, 1))
+    }
 }
