@@ -208,6 +208,12 @@ class PlayerHost(
     private var controllerFuture: Any? = null
     private var queue: ReceiveChannel<Streams>? = null
     private var current: Streams? = null
+
+    /**
+     * True for an item that should start as sound only, like a song. Drawing a video costs about five times
+     * the battery of playing its sound, and a song needs no picture. Tap Watch to see it anyway.
+     */
+    var soundOnly: ((String) -> Boolean)? = null
     /** When [current] started to play. Its links go old after some hours. */
     private var linkAt = 0L
     /** A fresh lookup was already made after a failure, for this video. One is enough; then the error shows. */
@@ -410,7 +416,7 @@ class PlayerHost(
         exo.clearMediaItems()
         current = null
         // "Show the video" on: the first source plays with its picture, not sound first and the picture after.
-        _state.value = PlayerState(videoId = id, title = title, author = author, positionSec = startSec, loading = true, speed = _state.value.speed, videoOn = settings().pinPlayer)
+        _state.value = PlayerState(videoId = id, title = title, author = author, positionSec = startSec, loading = true, speed = _state.value.speed, videoOn = settings().pinPlayer && soundOnly?.invoke(id) != true)
         main.removeCallbacks(poll)
         main.post(poll)
         // A loop belongs to the one it was set on.
@@ -520,7 +526,7 @@ class PlayerHost(
                 ?: return@launch
             // The one playing or the list changed while it was looked up.
             if (_state.value.videoId != cur || exo.mediaItemCount != 1 || looping) return@launch
-            val useVideo = _state.value.videoOn && s.hasPicture
+            val useVideo = _state.value.videoOn && s.hasPicture && soundOnly?.invoke(n.id) != true
             exo.addMediaSource(sourceFor(s, n.id, n.title, n.author, useVideo))
             ahead = Ahead(n, s, useVideo)
         }
