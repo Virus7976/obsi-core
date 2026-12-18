@@ -15,7 +15,7 @@ import java.util.zip.ZipFile
 object DocHtml {
     val images = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "heic", "avif")
     val texts = setOf("txt", "text", "log", "json", "xml", "yaml", "yml", "srt", "vtt", "py", "js", "kt", "java", "c", "cpp", "cs", "css", "sh")
-    private val known = images + texts + setOf("html", "htm", "md", "markdown", "csv", "tsv", "docx", "pptx", "xlsx", "odt", "epub")
+    private val known = images + texts + setOf("html", "htm", "md", "markdown", "csv", "tsv", "docx", "pptx", "xlsx", "odt", "epub", "fb2", "mhtml", "mht")
 
     fun canShow(ext: String) = ext in known
 
@@ -25,19 +25,27 @@ object DocHtml {
     fun body(file: File, ext: String): String? {
         return when (ext) {
             in images -> "<img class=solo src=\"${android.net.Uri.fromFile(file)}\">"
-            "md", "markdown" -> markdown(file.readText())
-            "html", "htm", "xhtml" -> webPage(file.readText())
-            "csv" -> table(file.readLines().map { splitCsv(it, ',') })
-            "tsv" -> table(file.readLines().map { it.split('\t') })
+            "md", "markdown" -> markdown(text(file))
+            "html", "htm", "xhtml" -> webPage(TextBytes.xml(file.readBytes()))
+            "mhtml", "mht" -> Mhtml.html(file, null)?.let { webPage(it) }
+            "fb2" -> Fb2.read(file, null)?.html
+            "csv" -> table(lines(file).map { splitCsv(it, ',') })
+            "tsv" -> table(lines(file).map { it.split('\t') })
             "docx" -> docx(file)
             "pptx" -> pptx(file)
             "xlsx" -> xlsx(file)
             "odt" -> odt(file)
             "epub" -> epub(file)
-            in texts -> "<pre>" + esc(file.readText()) + "</pre>"
+            in texts -> "<pre>" + esc(text(file)) + "</pre>"
             else -> null
         }
     }
+
+    /** A text file's text in its own encoding (UTF-8, UTF-16 or an older Windows one); see [TextBytes]. */
+    private fun text(file: File) = TextBytes.decode(file.readBytes())
+
+    /** A text file's lines, as [File.readLines] gives them, in the file's own encoding. */
+    private fun lines(file: File): List<String> = text(file).split(Regex("\r\n|\n|\r")).let { if (it.lastOrNull() == "") it.dropLast(1) else it }
 
     fun page(body: String, dark: Boolean): String {
         val bg = if (dark) "#141414" else "#FAF8F4"
