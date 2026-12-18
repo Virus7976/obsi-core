@@ -48,6 +48,8 @@ fun PickBar(
     onSave: (() -> Unit)? = null,
     /** More buttons for the picked items, before Add to queue. Shown once one item is picked. */
     actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
+    /** Only the number, for a bar with many buttons: "3" instead of "3 picked". */
+    short: Boolean = false,
 ) {
     // Keep the last count while the bar slides away, so it does not read "0 picked" on the way out.
     val shown = remember { intArrayOf(0) }
@@ -66,8 +68,8 @@ fun PickBar(
             Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onCancel) { Icon(Icons.Rounded.Close, "Stop picking") }
                 Text(
-                    if (shown[0] == 0) "Tap to pick" else "${shown[0]} picked",
-                    Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                    if (shown[0] == 0) (if (short) "Pick" else "Tap to pick") else if (short) "${shown[0]}" else "${shown[0]} picked",
+                    Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1,
                 )
                 val any = shown[0] > 0
                 if (any && onSelectAll != null) IconButton(onClick = onSelectAll) { Icon(Icons.Rounded.SelectAll, "Select all") }
