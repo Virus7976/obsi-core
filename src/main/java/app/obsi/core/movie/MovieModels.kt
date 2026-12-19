@@ -30,6 +30,8 @@ data class Movie(
     /** The app playing it, for [Movies.PHONE]: its package and its name. */
     val player: String = "",
     val playerName: String = "",
+    /** The movie's number at TMDB, 0 when not known. It lets subtitle sources find the exact movie. */
+    val tmdbId: Int = 0,
     /** What the subtitles are, like "OpenSubtitles · Movie.2008.1080p" or a file name. Empty when there are none. */
     val subs: String = "",
     val lang: String = "en",
@@ -42,6 +44,13 @@ data class Movie(
     val clockKnown: Boolean = false,
     val marks: List<MovieMark> = emptyList(),
     val quotes: List<Highlight> = emptyList(),
+    /** Your stars, 0.5 to 5 in halves, like Reel. 0 = not rated. */
+    val rating: Double = 0.0,
+    val liked: Boolean = false,
+    /** What you thought, in your words. */
+    val review: String = "",
+    /** What the movie is, with its parents guide, once its TMDB number is known. */
+    val film: FilmInfo? = null,
     /** Where its note is in the vault, once written. */
     val notePath: String = "",
     val updatedAt: Long = 0L,
@@ -87,24 +96,74 @@ data class MovieSettings(
     val lang: String = "en",
     /** Show a quiet Mark quote button in the notifications while another app plays a long video. */
     val suggest: Boolean = true,
+    /** Your TMDB key, locked: finds the movie's real name and number. */
+    val tmdbKey: String = "",
+    /** Your Wyzie Subs key, locked: 1,000 subtitle requests a day. */
+    val wyzieKey: String = "",
+    /** Your OpenSubtitles account, the password locked: 20 downloads a day instead of 5. */
+    val osUser: String = "",
+    val osPass: String = "",
+    /** The apps whose playing counts as a movie, by package. Null: the usual video apps. */
+    val players: List<String>? = null,
+    /** Also any other app, while it plays something longer than 40 minutes that is not music. */
+    val anyLong: Boolean = true,
 )
+
+/** A film you want to watch, added here. It waits until Reel has it, then Reel's note is the one that counts. */
+@Serializable
+data class Want(val tmdbId: Int, val title: String, val year: Int = 0, val poster: String = "", val addedAt: Long = 0L)
 
 /** What movies.json holds. */
 @Serializable
-data class MovieFile(val movies: List<Movie> = emptyList(), val settings: MovieSettings = MovieSettings())
+data class MovieFile(
+    val movies: List<Movie> = emptyList(),
+    val settings: MovieSettings = MovieSettings(),
+    /** Films to add to the watchlist, until Reel has them. */
+    val wants: List<Want> = emptyList(),
+    /** TMDB numbers to take off the watchlist, until Reel has let them go. */
+    val dropped: List<Int> = emptyList(),
+)
 
 /** Every movie, kept on the phone. */
 class MovieStore internal constructor(private val dir: File) : JsonFileStore<MovieFile>(File(dir, "movies.json")) {
     private val all = readOrNull() ?: MovieFile()
     private val _movies = MutableStateFlow(all.movies)
     private val _settings = MutableStateFlow(all.settings)
+    private val _wants = MutableStateFlow(all.wants)
+    private val _dropped = MutableStateFlow(all.dropped)
     val movies: StateFlow<List<Movie>> = _movies.asStateFlow()
     val settings: StateFlow<MovieSettings> = _settings.asStateFlow()
+    val wants: StateFlow<List<Want>> = _wants.asStateFlow()
+    val dropped: StateFlow<List<Int>> = _dropped.asStateFlow()
+
+    /** Put a film on the watchlist. */
+    fun want(w: Want) {
+        _dropped.update { it - w.tmdbId }
+        _wants.update { l -> l.filterNot { it.tmdbId == w.tmdbId } + w.copy(addedAt = System.currentTimeMillis()) }
+        save()
+    }
+
+    /** Take a film off the watchlist. */
+    fun drop(tmdbId: Int, inReel: Boolean) {
+        _wants.update { l -> l.filterNot { it.tmdbId == tmdbId } }
+        if (inReel) _dropped.update { (it - tmdbId) + tmdbId }
+        save()
+    }
+
+    /** Reel caught up: wants it has, and drops it let go, are done. */
+    fun settle(reelWatchlist: Set<Int>, reelAll: Set<Int>): Boolean {
+        if (reelAll.isEmpty()) return false  // Reel not read (yet): nothing is known to be done.
+        val w = _wants.value.filterNot { it.tmdbId in reelAll }
+        val d = _dropped.value.filter { it in reelWatchlist }
+        if (w == _wants.value && d == _dropped.value) return false
+        _wants.value = w; _dropped.value = d; save()
+        return true
+    }
 
     override fun encode(value: MovieFile) = Movies.json.encodeToString(MovieFile.serializer(), value)
     override fun decode(text: String) = Movies.json.decodeFromString(MovieFile.serializer(), text)
 
-    private fun save() = persist(MovieFile(_movies.value, _settings.value))
+    private fun save() = persist(MovieFile(_movies.value, _settings.value, _wants.value, _dropped.value))
 
     fun get(id: String): Movie? = _movies.value.firstOrNull { it.id == id }
 

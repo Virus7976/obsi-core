@@ -21,6 +21,11 @@
         <package android:name="app.marginalia" />
         <package android:name="app.obsiread" />
         <package android:name="app.obsilearn" />
+        <!-- Settings, Movie quotes, Apps it watches: lists your apps, to pick the ones that play movies. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <!-- Lending the phone's AI model to Obsidian needs a small notification while it is on. -->

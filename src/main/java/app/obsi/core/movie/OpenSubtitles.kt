@@ -20,15 +20,21 @@ import java.util.concurrent.TimeUnit
  * Subtitles from opensubtitles.com, with your own free API key. Searching is free; each download
  * counts against the key's daily limit (a few a day without an account), and one movie needs one.
  */
-class OpenSubtitles(private val key: String, private val http: OkHttpClient = client) {
+class OpenSubtitles(private val key: String, private val token: String = "", private val http: OkHttpClient = client) {
     data class Hit(val fileId: Long, val title: String, val year: Int, val release: String, val lang: String, val downloads: Int)
 
     class Problem(message: String) : Exception(message)
 
-    suspend fun search(title: String, year: Int, lang: String): List<Hit> = withContext(Dispatchers.IO) {
+    /** With a [tmdbId], finds that exact movie; else by its name and year. */
+    suspend fun search(title: String, year: Int, lang: String, tmdbId: Int = 0): List<Hit> = withContext(Dispatchers.IO) {
         val url = (BASE + "/subtitles").toHttpUrl().newBuilder()
-            .addQueryParameter("query", title.lowercase().trim())
-            .apply { if (year > 0) addQueryParameter("year", year.toString()) }
+            .apply {
+                if (tmdbId > 0) addQueryParameter("tmdb_id", tmdbId.toString())
+                else {
+                    addQueryParameter("query", title.lowercase().trim())
+                    if (year > 0) addQueryParameter("year", year.toString())
+                }
+            }
             .addQueryParameter("languages", lang.lowercase().ifBlank { "en" })
             .addQueryParameter("type", "movie")
             .addQueryParameter("order_by", "download_count")
@@ -47,9 +53,20 @@ class OpenSubtitles(private val key: String, private val http: OkHttpClient = cl
         }
     }
 
+    /** Signs in to your free account, which gives 20 downloads a day instead of 5. The answer is a token for [OpenSubtitles]. */
+    suspend fun login(user: String, password: String): String = withContext(Dispatchers.IO) {
+        val body = Movies.json.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), kotlinx.serialization.json.buildJsonObject {
+            put("username", JsonPrimitive(user.trim())); put("password", JsonPrimitive(password))
+        }).toRequestBody("application/json".toMediaType())
+        val text = try { call(Request.Builder().url("$BASE/login").post(body)) }
+        catch (e: Problem) { throw if (e.message?.contains("did not take") == true) Problem("OpenSubtitles did not take your name or password.") else e }
+        runCatching { Movies.json.parseToJsonElement(text) }.getOrNull().obj()?.s("token") ?: throw Problem("OpenSubtitles did not sign you in.")
+    }
+
     private fun call(b: Request.Builder): String {
         if (key.isBlank()) throw Problem("Add your OpenSubtitles key first.")
-        val req = b.header("Api-Key", key.trim()).header("User-Agent", AGENT).header("Accept", "application/json").build()
+        val req = b.header("Api-Key", key.trim()).header("User-Agent", AGENT).header("Accept", "application/json")
+            .apply { if (token.isNotBlank()) header("Authorization", "Bearer $token") }.build()
         return try {
             http.newCall(req).execute().use { r ->
                 val text = r.body?.string().orEmpty()

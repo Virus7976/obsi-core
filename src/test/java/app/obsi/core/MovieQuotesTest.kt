@@ -10,8 +10,11 @@ import app.obsi.core.movie.MovieTitle
 import app.obsi.core.movie.Movies
 import app.obsi.core.movie.OpenSubtitles
 import app.obsi.core.movie.QuoteFinder
+import app.obsi.core.movie.Tmdb
+import app.obsi.core.movie.Wyzie
 import app.obsi.core.movie.movieTime
 import app.obsi.core.movie.parseMovieTime
+import app.obsi.core.movie.MovieShelf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -213,5 +216,182 @@ And I promise you, the dawn is coming.
         // The line-up moves every line.
         assertEquals(0, QuoteFinder.lineAt(c, 21.5, shiftSec = 10.0))
         assertEquals("Second line.", QuoteFinder.lineText(c, 1))
+    }
+
+    @Test fun aWebsiteNameIsNotAMovie() {
+        // Web Video Caster showed this on a real phone.
+        assertTrue(MovieTitle.isSite("Flixer - Watch Movies & TV Sho flixer.gd", "Web Video Caster"))
+        assertTrue(MovieTitle.isSite("Web Video Caster", "Web Video Caster"))
+        assertTrue(MovieTitle.isSite("", "VLC"))
+        assertTrue(MovieTitle.isSite("https://example.com/watch?v=1"))
+        assertEquals(false, MovieTitle.isSite("Ex Machina (2014)", "Web Video Caster"))
+        assertEquals(false, MovieTitle.isSite("Mr. Smith Goes to Washington", "VLC"))
+        assertEquals(false, MovieTitle.isSite("The.Dark.Knight.2008.1080p.BluRay.x264.mkv", "VLC"))
+        assertEquals("Web Video Caster", MovieTitle.name("flixer.gd", "Web Video Caster"))
+        assertEquals("Ex Machina", MovieTitle.name("Ex Machina", "Web Video Caster"))
+    }
+
+    @Test fun tmdbAnswerGivesFilmsAndTheSureOne() {
+        val json = """{"page":1,"results":[{"id":264660,"title":"Ex Machina","original_title":"Ex Machina","release_date":"2015-01-21"},
+            {"id":1,"title":"Ex Machina 2","release_date":""},{"title":"no id"}],"total_results":3}"""
+        val l = Tmdb.parse(json)
+        assertEquals(2, l.size)
+        assertEquals(Tmdb.Film(264660, "Ex Machina", 2015, "Ex Machina"), l[0])
+        assertEquals(0, l[1].year)
+        assertEquals(264660, Tmdb.sure(l, "ex machina", 0)?.id)
+        assertEquals(264660, Tmdb.sure(l, "Ex Machina", 2015)?.id)
+        // A different year, or only part of the name, is not sure.
+        assertNull(Tmdb.sure(l, "Ex Machina", 1999))
+        assertNull(Tmdb.sure(l, "Machina", 0))
+        assertTrue(Tmdb.parse("not json").isEmpty())
+    }
+
+    @Test fun wyzieAnswerGivesSrtFiles() {
+        val one = """{"id":"1","url":"https://sub.wyzie.io/c/a/id/1?format=srt","format":"srt","language":"en","release":"The.Martian.2015.1080p","downloadCount":48213}"""
+        val vtt = """{"id":"2","url":"https://sub.wyzie.io/c/a/id/2","format":"ass","language":"en","release":"x"}"""
+        val l = Wyzie.parse("[$one,$vtt]")
+        assertEquals(1, l.size)
+        assertEquals("The.Martian.2015.1080p", l[0].release)
+        assertEquals(48213, l[0].downloads)
+        // One object alone, not in a list, still counts.
+        assertEquals(1, Wyzie.parse(one).size)
+        assertTrue(Wyzie.parse("""{"code":404,"message":"No subtitles found"}""").isEmpty())
+    }
+
+    @Test fun zippedSubtitlesAreOpened() {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { z ->
+            z.putNextEntry(java.util.zip.ZipEntry("readme.txt")); z.write("hi".toByteArray()); z.closeEntry()
+            z.putNextEntry(java.util.zip.ZipEntry("Movie.srt")); z.write("1\n00:00:01,000 --> 00:00:02,000\nHello\n".toByteArray()); z.closeEntry()
+        }
+        assertEquals("1\n00:00:01,000 --> 00:00:02,000\nHello\n", String(Wyzie.unzip(out.toByteArray())!!))
+        assertNull(Wyzie.unzip("1\n00:00:01,000".toByteArray()))
+    }
+
+    @Test fun noteCarriesTheTmdbNumber() {
+        val m = Movie(id = "m", title = "Ex Machina", year = 2015, startedAt = 0L, tmdbId = 264660)
+        val md = MovieNote.markdown(m, "2026-12-18")
+        assertTrue(md.contains("\ntmdb_id: 264660\n"))
+        assertTrue(!MovieNote.markdown(m.copy(tmdbId = 0), "2026-12-18").contains("tmdb_id"))
+    }
+
+    @Test fun reelKeyIsReadOnlyWhenPlain() {
+        assertEquals("abc123", app.obsi.core.movie.ReelLink.keyIn("""{"keyMode":"plain","keysPlain":{"tmdb":" abc123 "}}"""))
+        assertEquals("", app.obsi.core.movie.ReelLink.keyIn("""{"keyMode":"encrypted","keysPlain":null,"keyBlob":{"x":1}}"""))
+        assertEquals("", app.obsi.core.movie.ReelLink.keyIn("not json"))
+    }
+
+    @Test fun tmdbDetailsGiveTheFilmAndItsUsRating() {
+        val json = """{"id":78,"title":"Blade Runner","release_date":"1982-06-25","runtime":117,"overview":"A cop hunts replicants.",
+            "poster_path":"/p.jpg","imdb_id":"tt0083658","genres":[{"id":878,"name":"Science Fiction"},{"id":18,"name":"Drama"}],
+            "release_dates":{"results":[{"iso_3166_1":"GB","release_dates":[{"certification":"15"}]},
+                                        {"iso_3166_1":"US","release_dates":[{"certification":""},{"certification":"R"}]}]}}"""
+        val f = app.obsi.core.movie.Tmdb.parseDetails(json)!!
+        assertEquals(78, f.tmdbId); assertEquals("tt0083658", f.imdbId); assertEquals(1982, f.year)
+        assertEquals(117, f.runtime); assertEquals("R", f.cert); assertEquals(listOf("Science Fiction", "Drama"), f.genres)
+        assertEquals("https://image.tmdb.org/t/p/w342/p.jpg", app.obsi.core.movie.Tmdb.poster(f.poster))
+        assertNull(app.obsi.core.movie.Tmdb.parseDetails("{}"))
+    }
+
+    @Test fun imdbGuideIsReadFromItsAnswer() {
+        val json = """{"data":{"title":{"parentsGuide":{"categories":[
+            {"category":{"id":"NUDITY","text":"Sex & Nudity"},"severity":{"text":"Mild"},
+             "guideItems":{"edges":[{"node":{"text":{"plainText":"A kiss."}}}]}},
+            {"category":{"id":"VIOLENCE","text":"Violence & Gore"},"severity":{"text":"severe"},
+             "guideItems":{"edges":[{"node":{"text":{"plainText":"A man is shot."}}},{"node":{"text":{"plainText":"Blood."}}}]}},
+            {"category":{"id":"PROFANITY","text":"Profanity"},"severity":null,"guideItems":{"edges":[]}}]}}}}"""
+        val g = app.obsi.core.movie.ParentsGuide.parse(json)
+        assertEquals(listOf("Sex & Nudity", "Violence & Gore"), g.map { it.title })
+        assertEquals("Severe", g[1].level); assertEquals(3, g[1].rank); assertEquals(2, g[1].notes.size)
+        assertEquals("Violence", g[1].short); assertEquals("Sex", g[0].short)
+        val page = """<html><script id="__NEXT_DATA__" type="application/json">$json</script></html>"""
+        assertEquals(2, app.obsi.core.movie.ParentsGuide.fromPage(page).size)
+        assertTrue(app.obsi.core.movie.ParentsGuide.parse("nope").isEmpty())
+    }
+
+    @Test fun noteCarriesTheFilmFacts() {
+        val f = app.obsi.core.movie.FilmInfo(tmdbId = 78, imdbId = "tt0083658", cert = "R", runtime = 117)
+        val md = MovieNote.markdown(Movie(id = "m", title = "Blade Runner", year = 1982, startedAt = 0L, tmdbId = 78, film = f), "2026-12-18")
+        assertTrue(md.contains("\nimdb_id: tt0083658\n")); assertTrue(md.contains("\nrated: \"R\"\n")); assertTrue(md.contains("\nruntime: 117\n"))
+    }
+
+    @Test fun noteCarriesYourVerdictForReel() {
+        val m = Movie(id = "m", title = "Blade Runner", startedAt = 0L, rating = 4.5, liked = true, review = "Rain and neon.",
+            quotes = listOf(app.obsi.core.data.Highlight(id = "h", startSec = 6002.0, endSec = 6004.0, text = "Wake up. Time to die.", color = 0, createdAt = 0L)))
+        val md = MovieNote.markdown(m, "2026-12-18")
+        assertTrue(md.contains("\nrating: 4.5\n")); assertTrue(md.contains("\nliked: true\n"))
+        assertTrue(md.indexOf("## Review\n\nRain and neon.") in 0 until md.indexOf("Wake up. Time to die."))
+        assertTrue(MovieNote.markdown(m.copy(rating = 4.0), "2026-12-18").contains("\nrating: 4\n"))
+        assertTrue(!MovieNote.markdown(m.copy(rating = 0.0, liked = false, review = ""), "2026-12-18").contains("rating:"))
+    }
+
+    private val reelNote = """tmdb_id: 530915
+type: film
+title: "1917"
+year: 2019
+director:
+  - "[[Movies/People/Sam Mendes|Sam Mendes]]"
+runtime: 119
+genres:
+  - War
+  - Drama
+overview: At the height of the First World War, two soldiers must cross enemy territory.
+certification: R
+imdb_id: tt8579674
+poster: Movies/_posters/530915.jpg
+status: watched
+watched:
+  - date: 2026-08-21
+    rewatch: false
+    rating: 4
+rating: 4
+last_watched_date: 2026-08-21
+watch_count: 1
+"""
+
+    @Test fun reelNoteIsReadFromItsFrontmatter() {
+        val t = app.obsi.core.movie.ReelLibrary.parse("Movies/1917 (2019).md", 5L, reelNote, mapOf("Movies/_posters/530915.jpg" to "content://p"))!!
+        assertEquals(530915, t.tmdbId); assertEquals("1917", t.title); assertEquals(2019, t.year); assertEquals(4.0, t.rating, 0.0)
+        assertEquals(listOf("War", "Drama"), t.genres); assertEquals(listOf("Sam Mendes"), t.director); assertEquals("R", t.cert)
+        assertEquals("content://p", t.poster); assertEquals("2026-08-21", t.lastWatched); assertEquals(1, t.watchCount); assertEquals(119, t.runtime)
+        assertNull(app.obsi.core.movie.ReelLibrary.parse("x.md", 0L, "title: Not a film\n"))
+    }
+
+    @Test fun shelfJoinsReelAndThisApp() {
+        val reel = app.obsi.core.movie.ReelLibrary.parse("Movies/1917 (2019).md", 5L, reelNote)!!
+        val wish = reel.copy(path = "Movies/Dune.md", tmdbId = 438631, title = "Dune", year = 2021, status = "watchlist", rating = 0.0, lastWatched = "", watchCount = 0)
+        val dec = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse("2026-12-18")!!.time
+        val here = Movie(id = "a", title = "1917", year = 2019, startedAt = dec, endedAt = dec + 1, tmdbId = 530915, rating = 5.0)
+        val dune = Movie(id = "b", title = "Dune", year = 2021, startedAt = dec, endedAt = dec + 1, tmdbId = 438631, rating = 3.5)
+        val only = Movie(id = "c", title = "Heat", year = 1995, startedAt = dec, endedAt = dec + 1,
+            quotes = listOf(app.obsi.core.data.Highlight("h", 1.0, 2.0, "Don't let yourself get attached.")))
+        val shelf = MovieShelf.build(listOf(reel, wish), listOf(here, dune, only))
+        assertEquals(3, shelf.size)
+        val w = shelf.first { it.title == "1917" }
+        assertEquals(5.0, w.rating, 0.0); assertEquals(2, w.watchCount); assertEquals("2026-12-18", w.last)
+        val d = shelf.first { it.title == "Dune" }
+        assertEquals("watched", d.status); assertTrue(d.on(MovieShelf.Tab.WATCHED)); assertTrue(!d.on(MovieShelf.Tab.WATCHLIST))
+        val h = shelf.first { it.title == "Heat" }
+        assertTrue(h.on(MovieShelf.Tab.QUOTES)); assertEquals(1, h.quotes)
+        val sorted = MovieShelf.sort(shelf + MovieShelf.build(listOf(wish.copy(path = "Movies/Old.md", tmdbId = 1, title = "Old", status = "watched", lastWatched = "2020-01-01")), emptyList()))
+        assertEquals("Old", sorted.last().title)
+    }
+
+    @Test fun frontmatterReadsListsAndQuotes() {
+        val fm = app.obsi.core.movie.Frontmatter.read("a: \"x \\\"y\\\"\"\nb: [one, 'two']\nc:\n  - 1\n  - date: 2\nd: plain\n")
+        assertEquals("x \"y\"", fm.str("a")); assertEquals(listOf("one", "two"), fm.list("b")); assertEquals(listOf("1"), fm.list("c")); assertEquals("plain", fm.str("d"))
+    }
+
+    @Test fun watchlistChangesShowAtOnceAndGoToReel() {
+        val reel = app.obsi.core.movie.ReelLibrary.parse("Movies/1917 (2019).md", 5L, reelNote)!!
+        val wish = reel.copy(path = "Movies/Dune.md", tmdbId = 438631, title = "Dune", status = "watchlist", rating = 0.0, lastWatched = "", watchCount = 0)
+        val want = app.obsi.core.movie.Want(603, "The Matrix", 1999, "/m.jpg")
+        val shelf = MovieShelf.build(listOf(reel, wish), emptyList(), listOf(want), dropped = listOf(438631))
+        assertTrue(shelf.first { it.tmdbId == 603 }.on(MovieShelf.Tab.WATCHLIST))
+        assertTrue(!shelf.first { it.tmdbId == 438631 }.on(MovieShelf.Tab.WATCHLIST))
+        assertTrue(!shelf.first { it.tmdbId == 438631 }.on(MovieShelf.Tab.WATCHED))
+        val md = app.obsi.core.movie.WatchlistNote.markdown(listOf(want), listOf(438631), "2026-12-18")
+        assertTrue(md.contains("\ntype: obsitube-watchlist\n")); assertTrue(md.contains("\nwant: [603]\n")); assertTrue(md.contains("\ndropped: [438631]\n"))
+        assertEquals(603, MovieShelf.found(app.obsi.core.movie.FilmInfo(tmdbId = 603, title = "The Matrix")).tmdbId)
     }
 }

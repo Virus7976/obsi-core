@@ -42,6 +42,7 @@ import java.io.File
 object MovieMarker {
     const val NOTE_ID = 7301
     private const val ASK_ID = 7302
+    private const val RATE_ID = 7303
     private const val CHANNEL = "obsi-movie"
 
     const val MARK = "app.obsi.movie.MARK"
@@ -55,7 +56,7 @@ object MovieMarker {
     // ---------- starting and ending ----------
 
     /** Starts a movie and makes it the one you are watching. [atSec] is the movie time now, when you know it. */
-    fun start(context: Context, title: String, year: Int, mode: String, player: MediaNow.Playing? = null, atSec: Double? = null): Movie {
+    fun start(context: Context, title: String, year: Int, mode: String, player: MediaNow.Playing? = null, atSec: Double? = null, tmdbId: Int = 0, film: FilmInfo? = null): Movie {
         val st = Movies.store(context)
         val now = System.currentTimeMillis()
         // The same movie again within a few hours carries on with it, even from another player or
@@ -66,7 +67,8 @@ object MovieMarker {
         }
         if (again != null) st.movies.value.filter { it.active && it.id != again.id }.forEach { o -> st.edit(o.id) { it.copy(endedAt = now) } }
         val base = again ?: Movie(id = Movies.newId(), title = title.trim().ifBlank { "Movie" }, year = year, startedAt = now, mode = mode, lang = st.settings.value.lang)
-        var m = base.copy(endedAt = 0L, player = player?.pkg ?: "", playerName = player?.appName ?: "", mode = mode)
+        var m = base.copy(endedAt = 0L, player = player?.pkg ?: "", playerName = player?.appName ?: "", mode = mode, tmdbId = if (tmdbId > 0) tmdbId else base.tmdbId)
+        if (film != null && film.tmdbId == m.tmdbId) m = m.copy(film = film)
         m = when {
             player != null -> m.copy(clockBase = player.posSec, clockSince = if (player.playing) now else 0L, clockKnown = true)
             atSec != null -> m.copy(clockBase = atSec, clockSince = now, clockKnown = true)
@@ -74,7 +76,7 @@ object MovieMarker {
             else -> m.copy(clockBase = 0.0, clockSince = now, clockKnown = mode == Movies.CLOCK)
         }
         if (again != null) st.edit(m.id) { m } else st.add(m)
-        if (m.subs.isBlank()) fetchSubs(context, m.id)
+        if (m.subs.isBlank()) fetchSubs(context, m.id) else learn(context, m.id)
         cancel(context, ASK_ID)
         if (mode == Movies.LISTEN) MovieListenService.start(context) else MovieListenService.stop(context)
         show(context)
@@ -82,7 +84,35 @@ object MovieMarker {
         return st.get(m.id) ?: m
     }
 
-    fun end(context: Context, id: String) {
+    /**
+     * Fills in what the movie is and its parents guide, in the background, once its TMDB number is known.
+     * Safe to call often: it asks only for what is missing, and a guide IMDb did not give is asked again a day later.
+     */
+    fun learn(context: Context, id: String) {
+        val app = context.applicationContext
+        scope.launch(Dispatchers.IO) { learnNow(app, id) }
+    }
+
+    suspend fun learnNow(context: Context, id: String) {
+        val st = Movies.store(context)
+        val m0 = st.get(id) ?: return
+        val tmdb = if (m0.tmdbId > 0) m0.tmdbId else SubtitleSources.tmdbId(context, m0)
+        if (tmdb <= 0) return
+        var film = st.get(id)?.film?.takeIf { it.tmdbId == tmdb }
+        if (film == null) {
+            val key = SubtitleSources.keys(context).tmdb.ifBlank { return }
+            film = runCatching { Tmdb(key).details(tmdb) }.getOrNull() ?: return
+            st.edit(id) { it.copy(film = film, year = if (it.year == 0) film.year else it.year) }
+        }
+        val dayAgo = System.currentTimeMillis() - 24 * 3600_000L
+        if (film.guide.isEmpty() && film.imdbId.isNotBlank() && film.guideAt < dayAgo) {
+            val guide = ParentsGuide.fetch(film.imdbId)
+            st.edit(id) { x -> x.copy(film = x.film?.copy(guide = guide, guideAt = System.currentTimeMillis())) }
+        }
+        if (st.get(id)?.notePath?.isNotBlank() == true) writeNote(context, id)
+    }
+
+    fun end(context: Context, id: String, askRating: Boolean = true) {
         val st = Movies.store(context)
         // Ended while it still plays: do not offer it again straight away.
         st.get(id)?.let { quiet(context, it.title) }
@@ -90,28 +120,83 @@ object MovieMarker {
         MovieListenService.stop(context)
         cancel(context, NOTE_ID)
         refreshTile(context)
+        val m = st.get(id)
+        if (askRating && m != null && m.rating == 0.0 && m.endedAt - m.startedAt > 20 * 60_000L) askRate(context, m)
+    }
+
+    /** After a movie: one quiet notification that opens it, where the stars are. */
+    private fun askRate(context: Context, m: Movie) {
+        if (!canNotify(context)) return
+        val n = NotificationCompat.Builder(context, CHANNEL.also { channel(context) })
+            .setSmallIcon(R.drawable.obsi_ic_quote)
+            .setContentTitle("How was ${m.label}?")
+            .setContentText("Tap to rate it.")
+            .setSilent(true)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(openIntent(context, m.id))
+            .build()
+        runCatching { channel(context).notify(RATE_ID, n) }
+    }
+
+    /** Adds a film to the watchlist, here at once and in Reel through the watchlist note. */
+    fun want(context: Context, w: Want) {
+        Movies.store(context).want(w)
+        saveWatchlist(context)
+    }
+
+    /** Takes a film off the watchlist. [inReel]: Reel has it, so Reel must be told. */
+    fun drop(context: Context, tmdbId: Int, inReel: Boolean) {
+        Movies.store(context).drop(tmdbId, inReel)
+        saveWatchlist(context)
+    }
+
+    fun saveWatchlist(context: Context) {
+        val app = context.applicationContext
+        scope.launch(Dispatchers.IO) { writeWatchlist(app) }
+    }
+
+    fun writeWatchlist(context: Context): String? {
+        val host = context.applicationContext as? ObsiHost ?: return "No vault."
+        val s = host.settings.value
+        if (!VaultNotes.hasVault(s)) return "Pick your vault folder in Settings first."
+        val st = Movies.store(context)
+        val dir = VaultNotes.folder(context, s, ObsiFolder.of(s, "Movies"), true) ?: return "Could not open the vault folder."
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val text = WatchlistNote.markdown(st.wants.value, st.dropped.value, day)
+        return runCatching {
+            val f = dir.findFile(WatchlistNote.NAME) ?: dir.createFile("application/octet-stream", WatchlistNote.NAME) ?: error("no file")
+            context.contentResolver.openOutputStream(f.uri, "wt")!!.bufferedWriter().use { it.write(text) }
+            null
+        }.getOrElse { "Could not write the watchlist note." }
+    }
+
+    /** Saves your stars, Liked and review, then the note, so Reel gets them. */
+    fun rate(context: Context, id: String, change: (Movie) -> Movie) {
+        val st = Movies.store(context)
+        st.edit(id, change)
+        if (st.get(id)?.rating != 0.0) cancel(context, RATE_ID)
+        val app = context.applicationContext
+        scope.launch(Dispatchers.IO) { writeNote(app, id) }
     }
 
     fun pause(context: Context, id: String) { Movies.store(context).edit(id) { MovieClock.pause(it) }; show(context) }
     fun resume(context: Context, id: String) { Movies.store(context).edit(id) { MovieClock.resume(it) }; show(context) }
 
     /**
-     * With an OpenSubtitles key, gets the most used subtitles for the movie by itself, so its marks
-     * have words without a trip to Find subtitles. Quietly does nothing when it finds none.
+     * With a subtitle key, gets the movie's subtitles by itself, so its marks have words without a trip
+     * to Find subtitles. It tries each source in turn. Quietly does nothing when none has them.
      */
     private fun fetchSubs(context: Context, movieId: String) {
         val appCtx = context.applicationContext
         val st = Movies.store(appCtx)
-        val key = Secrets.open(st.settings.value.apiKey)
-        if (key.isBlank()) return
         scope.launch {
-            runCatching {
-                val m = st.get(movieId) ?: return@launch
-                val api = OpenSubtitles(key)
-                val hit = api.search(m.title, m.year, m.lang.ifBlank { st.settings.value.lang }).firstOrNull() ?: return@launch
-                val text = api.download(hit.fileId)
-                if (st.get(movieId)?.subs.isNullOrBlank()) setSubs(appCtx, movieId, text, "OpenSubtitles · " + hit.release.take(60))
+            if (SubtitleSources.any(appCtx)) runCatching {
+                val m = st.get(movieId) ?: return@runCatching
+                SubtitleSources.fetch(appCtx, m) { text, label -> st.get(movieId)?.subs.isNullOrBlank() && setSubs(appCtx, movieId, text, label) }
             }
+            // The subtitle search may have found the TMDB number: fill in the film and its guide.
+            runCatching { learnNow(appCtx, movieId) }
         }
     }
 
@@ -136,7 +221,7 @@ object MovieMarker {
 
     /** Follows what plays on the phone now, as the movie: the one already on, or a new one. Null when nothing plays. */
     fun follow(context: Context): Movie? = Movies.store(context).active ?: MediaNow.movie(context)?.let { p ->
-        val (t, y) = MovieTitle.clean(p.title.ifBlank { p.appName })
+        val (t, y) = MovieTitle.clean(MovieTitle.name(p.title, p.appName))
         start(context, t, y, Movies.PHONE, p)
     }
 
@@ -450,10 +535,12 @@ object MovieMarker {
     private fun ask(context: Context, p: MediaNow.Playing) {
         if (!canNotify(context)) return
         val (t, _) = MovieTitle.clean(p.title.ifBlank { p.appName })
+        // A web player often shows the website's name, not the movie's. Then say what plays, and ask which movie.
+        val site = MovieTitle.isSite(p.title, p.appName)
         val n = NotificationCompat.Builder(context, CHANNEL.also { channel(context) })
             .setSmallIcon(R.drawable.obsi_ic_quote)
-            .setContentTitle(t)
-            .setContentText("Playing in ${p.appName}. Tap to follow the words.")
+            .setContentTitle(if (site) "A movie is playing in ${p.appName}" else t)
+            .setContentText(if (site) "Tap to pick the movie and follow its words." else "Playing in ${p.appName}. Tap to follow the words.")
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)

@@ -22,8 +22,8 @@ import android.service.notification.NotificationListenerService
 object MediaNow {
     data class Playing(val pkg: String, val appName: String, val title: String, val posSec: Double, val durationSec: Double, val playing: Boolean)
 
-    /** Apps that play movies and shows. Anything else counts only when what it plays is long. */
-    private val videoApps = setOf(
+    /** Apps that play movies and shows, until you pick your own. Anything else counts only when what it plays is long. */
+    val videoApps = setOf(
         "com.instantbits.cast.webvideo", "com.instantbits.cast.webvideo.pro", "com.netflix.mediaclient", "com.disney.disneyplus",
         "com.amazon.avod.thirdpartyclient", "com.plexapp.android", "org.videolan.vlc", "com.mxtech.videoplayer.ad",
         "com.mxtech.videoplayer.pro", "com.wbd.stream", "com.hbo.hbonow", "com.apple.atve.androidtv.appletv", "com.apple.atve.android.appletv",
@@ -80,9 +80,26 @@ object MediaNow {
     }
 
     /** A movie-like thing another app is playing now: a video app, or anything long that is not music. */
-    fun movie(context: Context): Playing? = controllers(context).map { read(context, it) }
-        .filter { it.playing && it.pkg !in musicApps && (it.pkg in videoApps || it.durationSec >= LONG_SEC) }
-        .maxByOrNull { it.durationSec }
+    fun movie(context: Context): Playing? {
+        val s = Movies.store(context).settings.value
+        val mine = players(s)
+        return controllers(context).map { read(context, it) }
+            .filter { it.playing && (it.pkg in mine || (s.anyLong && it.pkg !in musicApps && it.durationSec >= LONG_SEC)) }
+            .maxByOrNull { (if (it.pkg in mine) 1e9 else 0.0) + it.durationSec }
+    }
+
+    /** The apps you picked, or the usual video apps when you picked none. */
+    fun players(s: MovieSettings): Set<String> = s.players?.toSet() ?: videoApps
+
+    /** Your apps that open from the home screen, name and package, by name. */
+    fun launchable(context: Context): List<Pair<String, String>> {
+        val pm = context.packageManager
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return runCatching { pm.queryIntentActivities(i, 0) }.getOrDefault(emptyList())
+            .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+            .filter { it.second != context.packageName }
+            .distinctBy { it.second }.sortedBy { it.first.lowercase() }
+    }
 
     /** Where [pkg] is now, playing or paused. Null when it has no session or gives no place. */
     fun place(context: Context, pkg: String): Playing? = controllers(context).firstOrNull { it.packageName == pkg }?.let { read(context, it) }

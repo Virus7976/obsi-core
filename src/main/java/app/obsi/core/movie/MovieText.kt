@@ -20,6 +20,19 @@ object MovieTitle {
         return l in junk || l.substringBefore('-') in junk || l.startsWith("x26") || l.startsWith("h26") || Regex("""\d{3,4}[pi]""").matches(l)
     }
 
+    private val domain = Regex("""\b[a-z0-9-]+\.(com|net|org|to|gd|tv|io|cc|me|co|ru|xyz|sx|lol|site|online|live|app|ws|pw|se|is|nu|cx|vip|top|pro|stream|watch|movie|movies|film)\b""", RegexOption.IGNORE_CASE)
+    private val siteWords = Regex("""\b(watch (free )?(movies|films|online)|free movies|movies (&|and) tv|tv sho(ws?)?|full movie online|stream(ing)? (free|online))\b""", RegexOption.IGNORE_CASE)
+
+    /** True when what a player shows is a website or the app, not a movie's name. Web players often show the site's title. */
+    fun isSite(title: String, appName: String = ""): Boolean {
+        val t = title.trim()
+        if (t.isBlank() || t.equals(appName.trim(), true)) return true
+        return domain.containsMatchIn(t) || siteWords.containsMatchIn(t) || t.startsWith("http", true)
+    }
+
+    /** The name to start with: the title, or the app's name when the title is a website. */
+    fun name(title: String, appName: String): String = if (isSite(title, appName)) appName.ifBlank { "Movie" } else title
+
     fun clean(raw: String): Pair<String, Int> {
         var s = raw.trim().replace(ext, "")
         // Brackets hold release details, like [YTS] or (1080p), except a year on its own.
@@ -196,13 +209,23 @@ object MovieNote {
         append("type: obsitube-movie\n")
         append("title: ").append(q(m.title)).append('\n')
         if (m.year > 0) append("year: ").append(m.year).append('\n')
+        // The movie's TMDB number: Reel and other trackers find this note by it.
+        if (m.tmdbId > 0) append("tmdb_id: ").append(m.tmdbId).append('\n')
+        m.film?.let { f ->
+            if (f.imdbId.isNotBlank()) append("imdb_id: ").append(f.imdbId).append('\n')
+            if (f.cert.isNotBlank()) append("rated: ").append(q(f.cert)).append('\n')
+            if (f.runtime > 0) append("runtime: ").append(f.runtime).append('\n')
+        }
         append("watched: ").append(watched).append('\n')
+        if (m.rating > 0) append("rating: ").append(if (m.rating % 1.0 == 0.0) m.rating.toInt().toString() else m.rating.toString()).append('\n')
+        if (m.liked) append("liked: true\n")
         if (m.playerName.isNotBlank()) append("where: ").append(q(m.playerName)).append('\n')
         if (m.subs.isNotBlank()) append("subtitles: ").append(q(m.subs)).append('\n')
         append("quotes: ").append(m.quotes.size).append('\n')
         append("updated: ").append(today).append('\n')
         append("tags:\n  - movie\n")
         append("---\n\n")
+        if (m.review.isNotBlank()) append("## Review\n\n").append(m.review.trim()).append("\n\n")
         for (h in m.quotes.sortedBy { quoteOrder(it.startSec) }) {
             val dot = HighlightColors.getOrNull(h.color)?.emoji.orEmpty()
             val lines = h.text.trim().lines().filter { it.isNotBlank() }
@@ -224,3 +247,24 @@ object MovieNote {
 
 /** Quotes in movie order; a quote with no known time (below 0) goes last. */
 fun quoteOrder(sec: Double): Double = if (sec < 0) Double.MAX_VALUE else sec
+
+/** The watchlist changes made here, as a note Reel reads: films to add, and films to take off. */
+object WatchlistNote {
+    const val NAME = "Watchlist.md"
+
+    fun markdown(wants: List<Want>, dropped: List<Int>, today: String): String = buildString {
+        append("---\n")
+        append("type: obsitube-watchlist\n")
+        append("want: [").append(wants.joinToString(", ") { it.tmdbId.toString() }).append("]\n")
+        append("dropped: [").append(dropped.joinToString(", ")).append("]\n")
+        append("updated: ").append(today).append('\n')
+        append("tags:\n  - movie\n")
+        append("---\n\n")
+        if (wants.isEmpty() && dropped.isEmpty()) append("Nothing waiting. Reel has every change.\n")
+        else {
+            if (wants.isNotEmpty()) append("Added on the phone, for Reel to add:\n\n")
+            wants.forEach { w -> append("- ").append(w.title).append(if (w.year > 0) " (${w.year})" else "").append('\n') }
+            if (dropped.isNotEmpty()) append("\nTaken off the watchlist on the phone: ").append(dropped.size).append('\n')
+        }
+    }
+}
