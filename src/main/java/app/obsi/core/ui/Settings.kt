@@ -146,10 +146,11 @@ fun SettingsScreen(
     }
 
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
+        // The file is read off the main thread: one on a cloud drive can take seconds to come.
+        if (uri != null) scope.launch {
             val before = app.settings.value.templates.map { it.id }.toSet()
             runCatching {
-                val text = ctx.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
+                val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() } }
                 set { ClipperImport.apply(text, it) }
             }.onSuccess {
                 val after = app.settings.value.templates
@@ -242,8 +243,8 @@ fun SettingsScreen(
             }.onSuccess { say("Saved your presets.") }.onFailure { say("Could not save the file.") }
         }
     }
-    val folderPicker =rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
+    val folderPicker = rememberVaultPicker { uri ->
+        run {
             runCatching {
                 ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             }

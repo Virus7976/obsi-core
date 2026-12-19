@@ -7,10 +7,144 @@ import java.text.Normalizer
  * as in Obsidian: the exact piece wins, then the start of a word, then a small typo, then the letters in order.
  */
 object Words {
-    /** Lowercase words only: no marks, accents or punctuation. */
+    /**
+     * Lowercase words only: no marks, accents or punctuation, as Clips' normalize (0.16.0 and later). Letters of
+     * every script count. Chinese and Japanese have no spaces, so each of their characters is a word.
+     */
     fun normalize(text: String): String =
+        Normalizer.normalize(text, Normalizer.Form.NFKD).replace(Regex("\\p{M}+"), "").lowercase(java.util.Locale.ROOT)
+            .replace(Regex("[’‘`']"), "").replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .let { spaceHanKana(it) }.replace(Regex("\\s+"), " ").trim()
+
+    /** A space on each side of every Chinese or Japanese character. Done by hand: Android's regex has no script names. */
+    private fun spaceHanKana(s: String): String {
+        if (s.none { it.code >= 0x3000 }) return s
+        val sb = StringBuilder(s.length * 2)
+        var i = 0
+        while (i < s.length) {
+            val cp = s.codePointAt(i)
+            val n = Character.charCount(cp)
+            val script = Character.UnicodeScript.of(cp)
+            if (script == Character.UnicodeScript.HAN || script == Character.UnicodeScript.HIRAGANA || script == Character.UnicodeScript.KATAKANA) {
+                sb.append(' ').append(s, i, i + n).append(' ')
+            } else sb.append(s, i, i + n)
+            i += n
+        }
+        return sb.toString()
+    }
+
+    /** The key Clips used before 0.16.0 (Latin letters only), kept so the same text gets the same old key. */
+    fun legacyNormalize(text: String): String =
         Normalizer.normalize(text, Normalizer.Form.NFKD).replace(Regex("[\\u0300-\\u036f]"), "").lowercase()
             .replace(Regex("[’‘`]"), "'").replace("'", "").replace(Regex("[^a-z0-9]+"), " ").trim()
+
+    /**
+     * [text] made easy to search, with where each of its letters came from: lowercase, accents off ("Café" is
+     * "cafe"), apostrophes out ("don’t" is "dont"), and every mark that is not a letter or a number a space.
+     * [Folded.from] maps a letter of [Folded.text] back to its place in [text], so a match can be shown there.
+     */
+    class Folded(val text: String, val from: IntArray, val original: String) {
+        /** [r], a range in [text], as the range of [original] it came from. */
+        fun back(r: IntRange): IntRange {
+            val a = from[r.first]
+            var b = from[r.last]
+            // A letter with an accent, or one from outside the first plane, is more than one char in the original.
+            while (b + 1 < original.length && (Character.isLowSurrogate(original[b + 1]) || isMark(original[b + 1].code))) b++
+            return a..b
+        }
+
+        /** True when [word] (folded, see [queryWords]) is anywhere in the text. Several words may be given, with one space between. */
+        fun has(word: String): Boolean = word.isNotEmpty() && (text.contains(word) || (word.indexOf(' ') >= 0 && squeezed.contains(word)))
+
+        /** The text with one space where it had several ("a,  b" folds to "a   b"), so a phrase is found across marks. */
+        private val squeezed: String by lazy { text.replace(Regex(" {2,}"), " ") }
+
+        /** How many times [word] is in the text. */
+        fun count(word: String): Int {
+            if (word.isEmpty()) return 0
+            var n = 0
+            var i = text.indexOf(word)
+            while (i >= 0) { n++; i = text.indexOf(word, i + word.length) }
+            return n
+        }
+
+        /** Where [word] is in the text, folded, at the start of a word when it is there, else the first place. -1 when not. */
+        fun at(word: String): Int {
+            if (word.isEmpty()) return -1
+            val first = text.indexOf(word)
+            var i = first
+            while (i >= 0) {
+                if (i == 0 || text[i - 1] == ' ') return i
+                i = text.indexOf(word, i + 1)
+            }
+            return first
+        }
+
+        /** True when [word] starts a word somewhere in the text. */
+        fun startsWord(word: String): Boolean = at(word).let { it >= 0 && (it == 0 || text[it - 1] == ' ') }
+
+        /** Where [word] is in [original] (see [at]), or null. */
+        fun find(word: String): IntRange? = at(word).takeIf { it >= 0 }?.let { back(it until it + word.length) }
+    }
+
+    private fun isMark(cp: Int): Boolean {
+        val t = Character.getType(cp)
+        return t == Character.NON_SPACING_MARK.toInt() || t == Character.COMBINING_SPACING_MARK.toInt() || t == Character.ENCLOSING_MARK.toInt()
+    }
+
+    /** True when [word] (folded, see [queryWords]) is in [text], folded. */
+    fun has(text: String, word: String): Boolean = word.isNotEmpty() && text.isNotEmpty() && fold(text).has(word)
+
+    /**
+     * [Omni.fuzzy] for a name (a title, a channel), that also finds it without accents or apostrophes: "cafe"
+     * finds "Café", "dont" finds "Don't". The better of the plain and the folded match; [Omni.Fuzzy.at] is in [text].
+     */
+    fun fuzzyName(text: String, word: String): app.obsi.core.data.Omni.Fuzzy? {
+        val plain = app.obsi.core.data.Omni.fuzzy(text, word)
+        val f = fold(text)
+        if (f.text == text.lowercase()) return plain
+        val m = app.obsi.core.data.Omni.fuzzy(f.text, word)?.let { m -> app.obsi.core.data.Omni.Fuzzy(m.score, m.at.map { f.from[it] }.distinct()) }
+        return if (m != null && (plain == null || m.score > plain.score)) m else plain
+    }
+
+    private fun dropped(c: Char) = c == '\'' || c == '’' || c == '‘' || c == '`'
+
+    /** See [Folded]. Plain ASCII text takes the quick way, with no change in length. */
+    fun fold(text: String): Folded {
+        val sb = StringBuilder(text.length)
+        var map = IntArray(text.length + 8)
+        fun put(c: Char, at: Int) {
+            if (sb.length >= map.size) map = map.copyOf(map.size * 2)
+            map[sb.length] = at
+            sb.append(if (Character.isLetterOrDigit(c)) c else ' ')
+        }
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c.code < 0x80) {
+                if (c != '\'' && c != '`') put(if (c in 'A'..'Z') c + 32 else c, i)
+                i++
+                continue
+            }
+            val cp = text.codePointAt(i)
+            val n = Character.charCount(cp)
+            if (!dropped(c)) {
+                val unit = String(Character.toChars(cp))
+                if (!isMark(cp)) {
+                    val plain = Normalizer.normalize(unit, Normalizer.Form.NFKD)
+                    for (ch in plain.lowercase(java.util.Locale.ROOT)) {
+                        if (isMark(ch.code) || dropped(ch)) continue
+                        put(ch, i)
+                    }
+                }
+            }
+            i += n
+        }
+        return Folded(sb.toString(), map.copyOf(sb.length), text)
+    }
+
+    /** The words of a search, folded as [fold] does, so "Don’t café" looks for "dont" and "cafe". */
+    fun queryWords(query: String): List<String> = fold(query).text.split(' ').filter { it.isNotEmpty() }
 
     /** A short stable id for a text: two FNV-1a hashes in base 36, as Clips makes them. */
     fun hashId(text: String): String {
@@ -46,8 +180,8 @@ object Words {
     /** A matched piece of text: start and end. */
     data class Match(val score: Int, val ranges: List<IntRange>)
 
-    private val wordRe = Regex("[a-z0-9']+")
-    private fun boundary(c: Char) = !(c in 'a'..'z' || c in '0'..'9')
+    private val wordRe = Regex("[\\p{L}\\p{N}']+")
+    private fun boundary(c: Char) = !(c in 'a'..'z' || c in '0'..'9' || (c.code >= 0x80 && Character.isLetterOrDigit(c)))
 
     /** How well one query word matches a lowercase text. Null when it does not match. */
     fun matchWord(word: String, lower: String): Match? {
@@ -93,17 +227,21 @@ object Words {
         return null
     }
 
-    /** Every query word must match. The total score and the matched ranges, or null. */
+    /**
+     * Every query word must match. The total score and the matched ranges (in [text]), or null. Both sides are
+     * folded first (see [fold]): "dont" finds "don’t", "cafe" finds "Café", "rock and roll" finds "rock-and-roll".
+     */
     fun fuzzyMatch(query: String, text: String): Match? {
-        val words = query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val words = queryWords(query)
         if (words.isEmpty()) return Match(0, emptyList())
-        val lower = text.lowercase()
+        val folded = fold(text)
+        val lower = folded.text
         var score = 0
         val ranges = ArrayList<IntRange>()
         for (w in words) {
             val m = matchWord(w, lower) ?: return null
             score += m.score
-            ranges += m.ranges
+            for (r in m.ranges) ranges += folded.back(r)
         }
         ranges.sortBy { it.first }
         val merged = ArrayList<IntRange>()

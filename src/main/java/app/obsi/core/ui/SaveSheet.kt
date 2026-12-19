@@ -294,15 +294,8 @@ fun SavePanel(
                 else -> send(kind)
             }
         }
-        val linkPicker = androidx.activity.compose.rememberLauncherForActivityResult(
-            androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
-        ) { uri ->
-            if (uri == null) return@rememberLauncherForActivityResult
-            runCatching {
-                ctx.contentResolver.takePersistableUriPermission(
-                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                )
-            }
+        // Checks the folder is a vault, and keeps access to it.
+        val linkPicker = rememberVaultPicker { uri ->
             val name = vault.ifBlank { android.net.Uri.decode(uri.toString()).substringAfterLast(':').substringAfterLast('/').ifBlank { "Vault" } }
             app.settings.update {
                 NoteKeeper.firstLink(it, it.copy(

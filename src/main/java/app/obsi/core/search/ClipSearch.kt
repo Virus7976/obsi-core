@@ -36,7 +36,7 @@ object ClipSearch {
 
     /** Matches where each word is there in full: the ones shown first. The rest are loose matches. */
     fun strong(hits: List<Hit>, query: String): List<Hit> {
-        val n = query.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+        val n = Words.queryWords(query).size
         return hits.filter { it.score >= 8 * n }
     }
 }

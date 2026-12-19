@@ -40,10 +40,28 @@ object Highlights {
         return if (s < 0 || e <= s) null else s until e
     }
 
+    /** Chinese and Japanese full stops, question and exclamation marks. They need no space after them. */
+    const val WIDE_SENTENCE_ENDS = "。！？｡"
+
+    /**
+     * True when a sentence ends at [i] in [text]: a line break, . ? ! with a space after it ("e.g., " is not an
+     * end), or a Chinese or Japanese 。 ！ ？, which never has a space after it.
+     */
+    fun endsSentence(text: CharSequence, i: Int): Boolean {
+        val c = text[i]
+        return c == '\n' || c in WIDE_SENTENCE_ENDS || (c in ".?!" && (i + 1 >= text.length || text[i + 1].isWhitespace()))
+    }
+
+    /** True when a word whose text is [w] ends a sentence: . ? ! or 。 ！ ？, perhaps with a closing quote or bracket after it. */
+    fun wordEndsSentence(w: CharSequence): Boolean {
+        val t = w.trimEnd().trimEnd('"', '\'', ')', ']', '”', '’', '」', '』', '）')
+        val c = t.lastOrNull() ?: return false
+        return c == '.' || c == '?' || c == '!' || c in WIDE_SENTENCE_ENDS
+    }
+
     /** [around] for plain text: what comes before [start] and after [end]. */
     fun aroundText(text: String, start: Int, end: Int, chars: Int = 350): Pair<String, String> {
-        // A sentence ends at a line break, or at . ? ! with a space after it ("e.g., " is not an end).
-        fun endsAt(i: Int) = text[i] == '\n' || (text[i] in ".?!" && (i + 1 >= text.length || text[i + 1].isWhitespace()))
+        fun endsAt(i: Int) = endsSentence(text, i)
         // Before: back [chars], then forward to the start of a sentence.
         var b = (start - chars).coerceAtLeast(0)
         if (b > 0) {

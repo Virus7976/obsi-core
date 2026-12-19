@@ -90,7 +90,7 @@ object Transcripts {
         val h = t / 3600
         val m = (t % 3600) / 60
         val s = t % 60
-        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+        return if (h > 0) "%d:%02d:%02d".format(java.util.Locale.ROOT, h, m, s) else "%d:%02d".format(java.util.Locale.ROOT, m, s)
     }
 
     private val stamp = Regex("""(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})""")
@@ -166,7 +166,7 @@ object Transcripts {
         append("WEBVTT\n\n")
         fun t(s: Double): String {
             val ms = (s * 1000).toLong().coerceAtLeast(0)
-            return "%02d:%02d:%02d.%03d".format(ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+            return "%02d:%02d:%02d.%03d".format(java.util.Locale.ROOT, ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
         }
         for (c in data.cues) append(t(c.start)).append(" --> ").append(t(c.start + c.dur)).append('\n').append(c.text).append("\n\n")
     }

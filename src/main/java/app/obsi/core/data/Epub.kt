@@ -33,11 +33,31 @@ object Epub {
 
     private class Item(val id: String, val href: String, val type: String, val props: String)
 
+    /** The most one page of text in a book may be. A real chapter is a few hundred KB; more is a broken or hostile file. */
+    internal const val MAX_TEXT = 32L * 1024 * 1024
+
+    /** The most one picture may be. A bigger one is left out, and the book still opens. */
+    internal const val MAX_PICTURE = 20L * 1024 * 1024
+
+    /** A book too big for the phone's memory, or with a page bigger than [MAX_TEXT]. */
+    class TooBig : java.io.IOException("This book is too big to open.")
+
     /**
      * Reads [file]. Pictures go into [pictures] (made when needed); without it they are left out.
-     * Returns null when the file is not an EPUB or has no text.
+     * Returns null when the file is not an EPUB or has no text. Throws [TooBig] when the book is too big to
+     * open, so the reader can say so instead of "no readable text".
      */
-    fun read(file: File, pictures: File? = null): Book? = runCatching {
+    fun read(file: File, pictures: File? = null): Book? = try {
+        readBook(file, pictures)
+    } catch (e: TooBig) {
+        throw e
+    } catch (e: OutOfMemoryError) {
+        throw TooBig()
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun readBook(file: File, pictures: File?): Book? =
         ZipFile(file).use { zip ->
             val z = BookZip(zip)
             val opfPath = z.opfPath() ?: return@use null
@@ -74,7 +94,7 @@ object Epub {
                 dir.mkdirs()
                 val ext = path.substringAfterLast('.', "img").lowercase().take(5)
                 val out = File(dir, "epub-" + hash(path) + "." + ext)
-                if (out.length() == 0L) zip.getInputStream(entry).use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+                if (out.length() == 0L && !copyCapped(zip, entry, out)) return@getOrPut null
                 out
             }
             // A picture written into the page itself ("data:image/png;base64,...") is saved as a file too.
@@ -108,7 +128,45 @@ object Epub {
             if (chapters.isEmpty()) return@use null
             Book(title.ifBlank { file.nameWithoutExtension }, author, language, series, seriesIndex, cover, chapters)
         }
-    }.getOrNull()
+
+    /** Copies a picture out of the book into [out]. False, and nothing written, when it is over [MAX_PICTURE]. */
+    private fun copyCapped(zip: ZipFile, entry: java.util.zip.ZipEntry, out: File): Boolean {
+        if (entry.size > MAX_PICTURE) return false
+        val tmp = File(out.path + ".part")
+        val ok = zip.getInputStream(entry).use { i ->
+            tmp.outputStream().use { o ->
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = i.read(buf)
+                    if (n < 0) break
+                    total += n
+                    // The size in the zip can lie: count what really comes out.
+                    if (total > MAX_PICTURE) return@use false
+                    o.write(buf, 0, n)
+                }
+                true
+            }
+        }
+        if (!ok || !tmp.renameTo(out)) { tmp.delete(); return false }
+        return true
+    }
+
+    /** All of a text entry, or [TooBig] when it is over [MAX_TEXT] (its size in the zip can lie, so the bytes are counted). */
+    internal fun readCapped(input: java.io.InputStream, size: Long, max: Long = MAX_TEXT): ByteArray {
+        if (size > max) throw TooBig()
+        val out = java.io.ByteArrayOutputStream(if (size in 1..max) size.toInt() else 64 * 1024)
+        val buf = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > max) throw TooBig()
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
 
     /**
      * Only the cover of [file], copied into [pictures]: fast, since no chapter is read. Null when the
@@ -126,7 +184,7 @@ object Epub {
                 val entry = z.entry(path) ?: return@cover null
                 pictures.mkdirs()
                 val out = File(pictures, "epub-" + hash(path) + "." + path.substringAfterLast('.', "img").lowercase().take(5))
-                if (out.length() == 0L) zip.getInputStream(entry).use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+                if (out.length() == 0L && !copyCapped(zip, entry, out)) return@cover null
                 out
             }
         }
@@ -154,7 +212,7 @@ object Epub {
         }
         private fun norm(p: String) = p.replace('\\', '/').removePrefix("./").trimStart('/').lowercase()
         fun entry(path: String): java.util.zip.ZipEntry? = zip.getEntry(path) ?: byNorm[norm(path)]
-        fun text(path: String): String? = entry(path)?.let { e -> zip.getInputStream(e).use { app.obsi.core.doc.TextBytes.xml(it.readBytes()) } }
+        fun text(path: String): String? = entry(path)?.let { e -> zip.getInputStream(e).use { app.obsi.core.doc.TextBytes.xml(readCapped(it, e.size)) } }
         /** Where the book's package file is: as the container names it, else the first .opf file. */
         fun opfPath(): String? {
             val container = text("META-INF/container.xml")
@@ -247,6 +305,8 @@ object Epub {
         val m = Regex("^data:image/([a-zA-Z0-9.+-]+)(;[^,]*)?,(.*)$", RegexOption.DOT_MATCHES_ALL).find(data.trim()) ?: return@runCatching null
         val ext = when (val t = m.groupValues[1].lowercase()) { "jpeg" -> "jpg"; "svg+xml" -> "svg"; else -> t.take(5) }
         val payload = m.groupValues[3]
+        // Base64 is a third bigger than the picture it holds.
+        if (payload.length > MAX_PICTURE / 3 * 4 + 4) return@runCatching null
         val bytes = if (m.groupValues[2].contains("base64", true)) java.util.Base64.getMimeDecoder().decode(payload)
             else decode(payload).toByteArray()
         if (bytes.isEmpty()) return@runCatching null

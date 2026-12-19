@@ -55,6 +55,7 @@ import app.obsi.core.data.AppSettings
 import app.obsi.core.data.NoteKeeper
 import app.obsi.core.share.ObsiSetup
 import app.obsi.core.share.SharedSetup
+import kotlinx.coroutines.launch
 
 /** One page of an app's own first-run steps. [ready] false greys out Next until the step is done; most steps can be skipped. */
 class OnboardingStep(
@@ -74,6 +75,51 @@ object Onboarding {
     fun folderName(s: AppSettings): String = s.vaultFolders[linkedVault(s)]?.let {
         android.net.Uri.decode(it).substringAfterLast(':').substringAfterLast('/')
     }.orEmpty()
+
+    /**
+     * True when the folder at [uri] is an Obsidian vault: it has the hidden .obsidian folder Obsidian makes in
+     * every vault. True too when the folder cannot be read, so a slow or odd phone never blocks the pick. Reads
+     * the folder, so call it off the main thread.
+     */
+    fun isVault(context: android.content.Context, uri: android.net.Uri): Boolean = runCatching {
+        val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, uri) ?: return@runCatching true
+        root.findFile(".obsidian")?.isDirectory == true
+    }.getOrDefault(true)
+}
+
+/** Opens the vault folder picker. See [rememberVaultPicker]. */
+class VaultPicker(val launch: (start: android.net.Uri?) -> Unit)
+
+/**
+ * The vault folder picker every screen uses: Android's folder picker, then a check that the folder is an Obsidian
+ * vault. A folder inside the vault (or a folder that holds the vault) is an easy mistake, and notes would go to
+ * the wrong place, so when the folder is not a vault it asks: Pick again, or Use anyway. [onPicked] gets the
+ * folder you keep, with access to it already kept.
+ */
+@Composable
+fun rememberVaultPicker(onPicked: (android.net.Uri) -> Unit): VaultPicker {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val picked = androidx.compose.runtime.rememberUpdatedState(onPicked)
+    var doubt by remember { mutableStateOf<android.net.Uri?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+        scope.launch {
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Onboarding.isVault(context, uri) }
+            if (ok) picked.value(uri) else { doubt = uri }
+        }
+    }
+    doubt?.let { uri ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { doubt = null },
+            title = { Text("This folder is not a vault") },
+            text = { Text("Pick the vault's top folder. It is the one with your notes in it, named like the vault in Obsidian.") },
+            confirmButton = { TextButton(onClick = { doubt = null; launcher.launch(uri) }) { Text("Pick again") } },
+            dismissButton = { TextButton(onClick = { doubt = null; picked.value(uri) }) { Text("Use anyway") } },
+        )
+    }
+    return remember(launcher) { VaultPicker { start -> launcher.launch(start) } }
 }
 
 /**
@@ -175,11 +221,9 @@ private fun VaultStep(settings: AppSettings, others: List<ObsiSetup>, locked: Li
     val host = context.applicationContext as ObsiHost
     val scheme = MaterialTheme.colorScheme
     var from by remember { mutableStateOf<ObsiSetup?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    val picker = rememberVaultPicker { uri ->
         val setup = from
         from = null
-        if (uri == null) return@rememberLauncherForActivityResult
-        runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
         if (setup != null) host.settings.update { NoteKeeper.firstLink(it, SharedSetup.apply(it, setup, uri.toString())) }
         else {
             val name = android.net.Uri.decode(uri.toString()).substringAfterLast(':').substringAfterLast('/').ifBlank { "Vault" }
@@ -228,6 +272,11 @@ private fun VaultStep(settings: AppSettings, others: List<ObsiSetup>, locked: Li
         tone = if (others.isEmpty()) PillTone.Main else PillTone.Quiet,
     )
     Text("No vault yet? Skip this. You can pick it later in Settings, then Obsidian.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+    Text(
+        "No Obsidian? You don't need it. Your highlights stay in ${Brand.name}, and you can share or export them any time.",
+        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+    )
+    TextButton(onClick = { openInBrowser(context, "https://obsidian.md") }) { Text("Get Obsidian") }
 }
 
 /**

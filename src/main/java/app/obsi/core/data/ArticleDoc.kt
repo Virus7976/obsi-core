@@ -53,17 +53,99 @@ object ArticleDoc {
     /** Pages smaller than this build fast enough, and are not kept on disk. */
     private const val KEEP_OVER = 200_000
 
+    /**
+     * True for a page whose words must stay as older versions cut them: Chinese, Japanese and Thai text was one
+     * "word" per run of letters between spaces, so a whole sentence was one word. Highlights and the reading place
+     * are saved by word number, so a page that already has them keeps the old cut. Pages with no such text are the
+     * same either way. Every page keeps the old cut until the app calls [keepOldCut], which knows the pages that
+     * had highlights before; from then on every other page gets real words.
+     */
+    @Volatile var keepWholeRuns: (id: String) -> Boolean = { true }
+
+    /**
+     * Sets [keepWholeRuns] from a list written down once. Call it when the library has loaded, with every page
+     * that has highlights or a reading place: the first call after this version writes those ids into [file];
+     * every later call only reads the list back. So pages from before keep their words, and pages added after
+     * (or opened for the first time) get real words, even once they have highlights of their own.
+     */
+    fun keepOldCut(file: java.io.File, ids: () -> Collection<String>) {
+        val old: Set<String> = runCatching {
+            if (file.exists()) file.readLines().filter { it.isNotBlank() }.toSet()
+            else ids().toSet().also { set ->
+                file.parentFile?.mkdirs()
+                val tmp = java.io.File(file.path + ".tmp")
+                tmp.writeText(set.joinToString("\n"))
+                if (!tmp.renameTo(file)) tmp.delete()
+            }
+        }.getOrDefault(emptySet())
+        keepWholeRuns = { it in old }
+    }
+
+    /** The key a page built with real Chinese, Japanese or Thai words is kept under. */
+    private const val SPLIT_TAG = "|cjk2"
+
+    /** Whether a built page has text that the two cuts make different, worked out once per page: a Bible is 4 million letters. */
+    private val splitKnown = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Built, Boolean>())
+
+    private fun hasSplit(b: Built): Boolean = splitKnown.getOrPut(b) { hasSplitText(b.doc.text) }
+
+    private fun remembered(key: String): Built? = synchronized(recent) { recent[key] }
+
+    private fun keep(key: String, built: Built) { synchronized(recent) { recent[key] = built } }
+
+    private fun readKept(key: String, ok: (Built) -> Boolean = { true }): Built? {
+        val f = diskCache?.let { java.io.File(it, BuiltFile.name(key)) }?.takeIf { it.exists() } ?: return null
+        val b = BuiltFile.read(f)?.takeIf(ok) ?: return null
+        f.setLastModified(System.currentTimeMillis())
+        keep(key, b)
+        return b
+    }
+
+    private fun writeKept(key: String, built: Built) {
+        val f = diskCache?.let { java.io.File(it, BuiltFile.name(key)) } ?: return
+        // Written on another thread, so the first open is not slower.
+        Thread { BuiltFile.write(f, built) }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+    }
+
+    /**
+     * One page out of the caches, or built. A page with no Chinese, Japanese or Thai text is the same in both
+     * cuts, so it stays under its old [base] key and a big book kept before this version is not built again.
+     */
+    private fun fromCaches(id: String, base: String, keepOnDisk: (String) -> Boolean, html: () -> String?, title: String, byline: String, lead: String): Built? {
+        val whole = keepWholeRuns(id)
+        if (whole) {
+            remembered(base)?.let { if (!hasSplit(it)) return it }
+            remembered("$base|whole")?.let { return it }
+        } else {
+            remembered(base + SPLIT_TAG)?.let { return it }
+            remembered(base)?.let { if (!hasSplit(it)) return it }
+        }
+        if (whole) {
+            readKept("$base|whole")?.let { return it }
+            // Kept before this version: built the old way, which is what this page needs.
+            readKept(base)?.let { return it }
+        } else {
+            readKept(base + SPLIT_TAG)?.let { return it }
+            // Kept before this version. Fine unless it holds text that is now cut into real words.
+            readKept(base) { !hasSplit(it) }?.let { return it }
+        }
+        val h = html() ?: return null
+        val built = build(h, title, byline, lead, splitRuns = !whole)
+        val split = hasSplit(built)
+        val key = when {
+            !split -> base
+            whole -> "$base|whole"
+            else -> base + SPLIT_TAG
+        }
+        keep(key, built)
+        if (keepOnDisk(h)) writeKept(key, built)
+        return built
+    }
+
     /** [build], kept for the last few pages, and big ones on disk. [id] names the article; a changed page is built again. */
     fun cached(id: String, html: String, title: String = "", byline: String = "", lead: String = ""): Built {
         val key = "$id|${html.length}|${html.hashCode()}|$title|$byline|$lead|$BUILD_VER"
-        synchronized(recent) { recent[key] }?.let { return it }
-        val file = diskCache?.takeIf { html.length > KEEP_OVER }?.let { java.io.File(it, BuiltFile.name(key)) }
-        file?.let { f -> BuiltFile.read(f)?.let { b -> f.setLastModified(System.currentTimeMillis()); synchronized(recent) { recent[key] = b }; return b } }
-        val built = build(html, title, byline, lead)
-        synchronized(recent) { recent[key] = built }
-        // Written on another thread, so the first open is not slower.
-        if (file != null) Thread { BuiltFile.write(file, built) }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
-        return built
+        return fromCaches(id, key, { html.length > KEEP_OVER }, { html }, title, byline, lead)!!
     }
 
     /**
@@ -74,15 +156,7 @@ object ArticleDoc {
     fun cached(id: String, stamp: String?, title: String, byline: String, lead: String, html: () -> String?): Built? {
         if (stamp == null) return html()?.let { cached(id, it, title, byline, lead) }
         val key = "$id|stamp:$stamp|$title|$byline|$lead|$BUILD_VER"
-        synchronized(recent) { recent[key] }?.let { return it }
-        val dir = diskCache
-        val file = dir?.let { java.io.File(it, BuiltFile.name(key)) }
-        file?.let { f -> BuiltFile.read(f)?.let { b -> f.setLastModified(System.currentTimeMillis()); synchronized(recent) { recent[key] = b }; return b } }
-        val h = html() ?: return null
-        val built = build(h, title, byline, lead)
-        synchronized(recent) { recent[key] = built }
-        if (file != null && h.length > KEEP_OVER) Thread { BuiltFile.write(file, built) }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
-        return built
+        return fromCaches(id, key, { it.length > KEEP_OVER }, html, title, byline, lead)
     }
 
     /**
@@ -103,8 +177,10 @@ object ArticleDoc {
     /**
      * [title] and [byline] go at the top of the page. They are not words, so a highlight never starts in
      * them. [lead] is the main picture, shown above the title when the article does not open with it.
+     * [splitRuns] cuts Chinese, Japanese and Thai text into real words (see [keepWholeRuns] for why it is off
+     * unless asked: word numbers are what highlights are saved by).
      */
-    fun build(html: String, title: String = "", byline: String = "", lead: String = ""): Built {
+    fun build(html: String, title: String = "", byline: String = "", lead: String = "", splitRuns: Boolean = false): Built {
         val root = Jsoup.parseBodyFragment(html).body()
         val sb = StringBuilder()
         val words = ArrayList<Word>()
@@ -157,14 +233,31 @@ object ArticleDoc {
                 var j = i
                 while (j < raw.length && !raw[j].isWhitespace()) j++
                 val c0 = sb.length
+                // Chinese, Japanese and Thai put no spaces between words: such a run is cut into its real words.
+                val cuts = if (splitRuns) splitWords(raw, i, j) else null
                 // A word right after a link or bold part with no space is the same word on the page.
-                val glued = c0 > paraStart && c0 != wordBreak && sb.last() != ' ' && sb.last() != '\n' && words.isNotEmpty() && words.last().charEnd == c0
+                // Not in Chinese, Japanese or Thai, where two runs side by side are two words.
+                val glued = c0 > paraStart && c0 != wordBreak && sb.last() != ' ' && sb.last() != '\n' && words.isNotEmpty() && words.last().charEnd == c0 &&
+                    !(cuts != null && isSplitChar(sb.last()))
                 sb.append(raw, i, j)
-                if (glued) {
-                    val w = words.removeAt(words.lastIndex)
-                    words += w.copy(charEnd = sb.length)
+                if (cuts == null) {
+                    if (glued) {
+                        val w = words.removeAt(words.lastIndex)
+                        words += w.copy(charEnd = sb.length)
+                    } else {
+                        words += Word(words.size.toDouble(), c0, sb.length)
+                    }
                 } else {
-                    words += Word(words.size.toDouble(), c0, sb.length)
+                    for ((k, end) in cuts.withIndex()) {
+                        val from = if (k == 0) c0 else c0 + (cuts[k - 1] - i)
+                        val to = c0 + (end - i)
+                        if (k == 0 && glued) {
+                            val w = words.removeAt(words.lastIndex)
+                            words += w.copy(charEnd = to)
+                        } else {
+                            words += Word(words.size.toDouble(), from, to)
+                        }
+                    }
                 }
                 i = j
             }
@@ -422,6 +515,56 @@ object ArticleDoc {
      * or it holds a "Back" link to where the note was called. A Bible can have thousands, and each one filled
      * Contents.
      */
+    /** Letters of the scripts that write words with no spaces between them: Chinese, Japanese, Thai, Lao, Khmer, Burmese. */
+    internal fun isSplitChar(c: Char): Boolean {
+        if (c.code < 0x0E00) return false
+        return when (Character.UnicodeScript.of(c.code)) {
+            Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA,
+            Character.UnicodeScript.THAI, Character.UnicodeScript.LAO, Character.UnicodeScript.KHMER,
+            Character.UnicodeScript.MYANMAR -> true
+            else -> false
+        }
+    }
+
+    /** True when [text] has any letter that [build] cuts into real words. */
+    internal fun hasSplitText(text: CharSequence): Boolean {
+        for (k in text.indices) if (text[k].code >= 0x0E00 && isSplitChar(text[k])) return true
+        return false
+    }
+
+    /**
+     * Where the words of [raw] from [i] to [j] (a run with no spaces) end, as offsets into [raw]; the last is [j].
+     * Null when the run has no Chinese, Japanese or Thai letter, so every other run stays one word as before.
+     * Marks like 。 or 」 join the word before them, as "end." does in English; a mark at the start joins the
+     * word after it.
+     */
+    internal fun splitWords(raw: String, i: Int, j: Int): List<Int>? {
+        var any = false
+        for (k in i until j) if (isSplitChar(raw[k])) { any = true; break }
+        if (!any) return null
+        val it = java.text.BreakIterator.getWordInstance(java.util.Locale.ROOT)
+        it.setText(raw.substring(i, j))
+        val ends = ArrayList<Int>()
+        var start = 0
+        var end = it.next()
+        // A start of marks only (an opening quote) waits for the word after it.
+        var pending = false
+        while (end != java.text.BreakIterator.DONE) {
+            var letter = false
+            for (k in start until end) if (Character.isLetterOrDigit(raw[i + k])) { letter = true; break }
+            when {
+                letter -> { ends += i + end; pending = false }
+                ends.isEmpty() -> pending = true
+                else -> ends[ends.lastIndex] = i + end
+            }
+            start = end
+            end = it.next()
+        }
+        if (ends.isEmpty()) return listOf(j)
+        ends[ends.lastIndex] = j
+        return ends
+    }
+
     internal fun isNote(h: Element): Boolean {
         var e: Element? = h
         while (e != null) {
