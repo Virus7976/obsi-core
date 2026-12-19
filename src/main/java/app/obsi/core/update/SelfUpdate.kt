@@ -52,7 +52,10 @@ sealed interface UpdateState {
     data object Idle : UpdateState
     data object Checking : UpdateState
     data object UpToDate : UpdateState
-    /** [skipped]: you tapped Skip this version. It does not pop up, but Settings still shows it and can install it. */
+    /**
+     * [skipped]: you tapped Skip this version, which means "not now": it does not pop up again for a day,
+     * but Settings still shows it (with its New mark, if you like) and can install it.
+     */
     data class Available(val info: UpdateInfo, val skipped: Boolean = false) : UpdateState
     data class Downloading(val info: UpdateInfo, val done: Long, val total: Long) : UpdateState
     data class Ready(val info: UpdateInfo, val file: File) : UpdateState
@@ -74,6 +77,24 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
 
     val currentVersion: String get() = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
 
+    private val prefs = context.getSharedPreferences("obsi-update", Context.MODE_PRIVATE)
+
+    /** How long Skip this version keeps the pop-up away. */
+    private val snoozeMs = 24 * 3600_000L
+
+    /** True while [version] was skipped less than a day ago: no pop-up for it. Settings still shows it. */
+    fun isSnoozed(version: String): Boolean =
+        version == settings.value.ignoredVersion && System.currentTimeMillis() - prefs.getLong("snoozedAt", 0L) < snoozeMs
+
+    /** Whether an update is out that you have not said "not now" to, for a New mark. */
+    val hasNew: Boolean get() = (_state.value as? UpdateState.Available)?.let { !it.skipped } == true
+
+    /** The app came to the front. Every app gets this from core; an app can also call it from its own resume. */
+    fun onAppFront() {
+        resumeWaiting()
+        checkIfDue()
+    }
+
     fun checkIfDue() {
         val s = settings.value
         if (s.autoCheckUpdates && System.currentTimeMillis() - s.lastUpdateCheck > 12 * 3600_000L) check()
@@ -85,7 +106,7 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
     }
 
     fun check() {
-        if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading) return
+        if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading || _state.value is UpdateState.Installing) return
         _state.value = UpdateState.Checking
         scope.launch {
             val s = settings.value
@@ -105,7 +126,7 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
             settings.update { it.copy(lastUpdateCheck = System.currentTimeMillis()) }
             val info = found
             _state.value = when {
-                info != null && newer(info.version, currentVersion) -> UpdateState.Available(info, skipped = info.version == s.ignoredVersion)
+                info != null && newer(info.version, currentVersion) -> UpdateState.Available(info, skipped = isSnoozed(info.version))
                 reached -> UpdateState.UpToDate
                 else -> UpdateState.Failed(errors.firstOrNull() ?: "No update source is set.")
             }
@@ -160,16 +181,19 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
         }
     }
 
+    /** "Not now": no pop-up for this version for a day. The update stays in Settings, ready to install. */
     fun ignore(info: UpdateInfo) {
         settings.update { it.copy(ignoredVersion = info.version) }
-        // Skip only stops the pop-up. The update stays in Settings, ready to install.
+        prefs.edit().putLong("snoozedAt", System.currentTimeMillis()).apply()
         _state.value = UpdateState.Available(info, skipped = true)
     }
+
+    private var downloadJob: kotlinx.coroutines.Job? = null
 
     fun download(info: UpdateInfo) {
         if (_state.value is UpdateState.Downloading) return
         _state.value = UpdateState.Downloading(info, 0, info.size)
-        scope.launch {
+        downloadJob = scope.launch {
             runCatching {
                 val dir = File(context.cacheDir, "updates").apply { deleteRecursively(); mkdirs() }
                 val file = File(dir, "marginalia-${info.version}.apk")
@@ -187,6 +211,7 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
                         body.byteStream().use { input ->
                             val buf = ByteArray(64 * 1024)
                             while (true) {
+                                if (coroutineContext[kotlinx.coroutines.Job]?.isActive == false) throw kotlinx.coroutines.CancellationException("Stopped")
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 out.write(buf, 0, n)
@@ -210,6 +235,8 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
                 if (installWhenDone) { installWhenDone = false; downloaded = ready; finishInstall() }
             }
                 .onFailure {
+                    // Stopped on purpose (you said no to Android's prompt): stopDownload already set the state.
+                    if (it is kotlinx.coroutines.CancellationException) return@onFailure
                     _state.value = UpdateState.Failed(it.message ?: "Download failed.")
                     WorkNotice.failed(context, "update", "Update not downloaded", it.message ?: "Download failed.")
                 }
@@ -245,10 +272,49 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
     )
 
+    /** An install waiting for Android's "allow installs from this app" page. It goes on when you come back. */
+    private var waitingFor: UpdateInfo? = null
+    private var waitingReady: UpdateState.Ready? = null
+
+    /** The installer's own "Install?" prompt, held when it came while the app was in the background. */
+    private var pendingConfirm: Intent? = null
+    private val _needsTap = MutableStateFlow(false)
+    /** True when Android's install prompt is waiting: a tap on the notification (or opening the app) shows it. */
+    val needsTap: StateFlow<Boolean> = _needsTap.asStateFlow()
+
+    private fun resumeWaiting() {
+        pendingConfirm?.let { confirm -> pendingConfirm = null; _needsTap.value = false; showConfirm(confirm) }
+        if (!canInstall()) return
+        waitingFor?.let { waitingFor = null; installFlow(it); return }
+        waitingReady?.let { waitingReady = null; install(it) }
+    }
+
+    /** Shows the installer's prompt when the app is in front; otherwise a notification that opens it. */
+    internal fun confirmNeeded(confirm: Intent) {
+        val front = runCatching {
+            androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+        }.getOrDefault(false)
+        if (front && showConfirm(confirm)) return
+        pendingConfirm = confirm
+        _needsTap.value = true
+        val info = (_state.value as? UpdateState.Installing)?.info
+        postTapToInstall("Tap to install ${Brand.name}${info?.let { " " + it.version } ?: ""}", "The update is downloaded.",
+            PendingIntent.getActivity(context, 7401, confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
+        )
+    }
+
+    private fun showConfirm(confirm: Intent): Boolean = runCatching {
+        context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); WorkNotice.cancel(context, "update")
+    }.isSuccess
+
+    /** Shows the waiting install prompt, for a "Tap to install" row. */
+    fun confirmInstall() { pendingConfirm?.let { pendingConfirm = null; _needsTap.value = false; showConfirm(it) } }
+
     /** The Install button. Approval first, then download, then install. */
     fun installFlow(info: UpdateInfo) {
         val method = settings.value.installMethod
-        if (method == "system" && !canInstall()) { askPermission(); return }
+        if (method == "system" && !canInstall()) { waitingFor = info; askPermission(); return }
+        waitingFor = null
         _notice.value = null
         sessionId = -1; approved = false; downloaded = null; installWhenDone = true
         if (method == "system" && Build.VERSION.SDK_INT >= 34) {
@@ -273,7 +339,8 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
 
     fun install(ready: UpdateState.Ready) {
         val method = settings.value.installMethod
-        if (method == "system" && !canInstall()) { askPermission(); return }
+        if (method == "system" && !canInstall()) { waitingReady = ready; askPermission(); return }
+        waitingReady = null
         downloaded = ready
         finishInstall()
     }
@@ -334,7 +401,59 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
         }.onFailure { _state.value = UpdateState.Failed(it.message ?: "Could not start the install.") }
     }
 
-    internal fun installFailed(message: String) { _state.value = UpdateState.Failed(message) }
+    /**
+     * The install stopped. When it was Android's up-front approval that was turned down (Android 14 and
+     * up), the download running for it stops too, and the update is back to its Install button: without
+     * this the download carried on and the screen waited for an OK that never came.
+     */
+    internal fun installFailed(message: String, preApproval: Boolean = false) {
+        val waitingForOk = sessionId >= 0 && !approved
+        if (preApproval || waitingForOk) {
+            val id = sessionId
+            sessionId = -1; approved = false; installWhenDone = false; downloaded = null
+            runCatching { if (id >= 0) context.packageManager.packageInstaller.abandonSession(id) }
+            val info = when (val s = _state.value) {
+                is UpdateState.Downloading -> s.info
+                is UpdateState.Installing -> s.info
+                is UpdateState.Ready -> s.info
+                else -> null
+            }
+            downloadJob?.cancel(); downloadJob = null
+            WorkNotice.cancel(context, "update")
+            _notice.value = "Install cancelled."
+            _state.value = if (info != null) UpdateState.Available(info, skipped = isSnoozed(info.version)) else UpdateState.Failed(message)
+            return
+        }
+        pendingConfirm = null; _needsTap.value = false
+        _state.value = UpdateState.Failed(message)
+    }
+
+    /** A notice that stays until tapped: the tap opens Android's install prompt. Same slot as the download notice. */
+    private fun postTapToInstall(title: String, text: String, tap: PendingIntent) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return
+        val nm = context.getSystemService(android.app.NotificationManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel("update") == null) {
+            nm.createNotificationChannel(android.app.NotificationChannel("update", "Updates", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        val n = androidx.core.app.NotificationCompat.Builder(context, "update")
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(title).setContentText(text)
+            .setContentIntent(tap).setAutoCancel(true)
+            .build()
+        runCatching { nm.notify("update", 7400, n) }
+    }
+
+    init {
+        // Each time the app comes to the front: look for an update when one is due, and carry on with an
+        // install that was waiting for you (for Android's "allow installs" page, or for a tap on its prompt).
+        runCatching {
+            androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+                override fun onStart(owner: androidx.lifecycle.LifecycleOwner) = onAppFront()
+            })
+        }
+    }
 }
 
 class InstallReceiver : BroadcastReceiver() {
@@ -344,11 +463,15 @@ class InstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) else intent.getParcelableExtra(Intent.EXTRA_INTENT)
-                confirm?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                // Android 10 and up blocks opening a screen from the background: then a notification asks for a tap.
+                confirm?.let { app.updates.confirmNeeded(it) }
             }
             PackageInstaller.STATUS_SUCCESS ->
                 if (intent.getBooleanExtra("android.content.pm.extra.PRE_APPROVAL", false)) app.updates.onPreapproved()
-            else -> app.updates.installFailed(intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "The install did not finish.")
+            else -> app.updates.installFailed(
+                intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "The install did not finish.",
+                preApproval = intent.getBooleanExtra("android.content.pm.extra.PRE_APPROVAL", false),
+            )
         }
     }
 }
