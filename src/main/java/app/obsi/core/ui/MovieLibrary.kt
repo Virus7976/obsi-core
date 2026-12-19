@@ -256,7 +256,7 @@ private fun PosterCell(i: MovieShelf.Item, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             Poster(i.poster, Modifier.fillMaxSize())
-            if (i.poster.isBlank()) Text(i.title, Modifier.padding(Space.s), style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+            if (i.poster.isBlank()) Icon(Icons.Rounded.Movie, null, Modifier.align(Alignment.Center).size(32.dp), tint = scheme.onSurfaceVariant)
             if (i.active) StatusDot(true, Modifier.align(Alignment.TopEnd).padding(Space.s))
         }
         Text(i.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)

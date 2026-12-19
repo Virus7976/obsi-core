@@ -97,8 +97,10 @@ fun FilmHeader(
     var more by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.l)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
-            Poster(poster, Modifier.width(96.dp).height(144.dp))
+        val facts0 = filmFacts(year, runtime, cert)
+        // Nothing known yet but the name: no empty box.
+        if (poster.isNotBlank() || facts0.isNotBlank() || people.isNotBlank() || genres.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
+            if (poster.isNotBlank()) Poster(poster, Modifier.width(96.dp).height(144.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 val facts = filmFacts(year, runtime, cert)
                 if (facts.isNotBlank()) Text(facts, style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = Tabular))
