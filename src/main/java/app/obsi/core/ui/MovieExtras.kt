@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Icon
@@ -165,7 +166,10 @@ internal suspend fun shareQuoteCard(ctx: Context, quote: String, i: MovieShelf.I
  * choices as the film page, so nothing is only in one place.
  */
 @Composable
-internal fun FilmActionsSheet(i: MovieShelf.Item, onDismiss: () -> Unit, onOpen: () -> Unit, onOpenMovie: (String) -> Unit) {
+internal fun FilmActionsSheet(
+    i: MovieShelf.Item, onDismiss: () -> Unit, onOpen: () -> Unit, onOpenMovie: (String) -> Unit,
+    onNotInterested: (() -> Unit)? = null,
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
@@ -188,6 +192,7 @@ internal fun FilmActionsSheet(i: MovieShelf.Item, onDismiss: () -> Unit, onOpen:
                     Text(i.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val line = listOfNotNull(i.year.takeIf { it > 0 }?.toString(), if (i.isTv) "Series" else null, shelfLine(i).ifBlank { null }).joinToString(" · ")
                     if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    imdbFor(film?.imdbId?.ifBlank { null } ?: i.reel?.imdbId.orEmpty(), i.tmdbId, i.isTv, i.reel?.imdbRating ?: 0.0)?.let { ImdbLine(it, Modifier.padding(top = Space.xs)) }
                 }
             }
             GroupCard {
@@ -207,6 +212,10 @@ internal fun FilmActionsSheet(i: MovieShelf.Item, onDismiss: () -> Unit, onOpen:
                     if (i.onWatchlist) "Take off the watchlist" else "Add to watchlist", null,
                     if (i.onWatchlist) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                     onClick = { toggleWant(ctx, i, film); onDismiss() },
+                )
+                if (onNotInterested != null) ListRow(
+                    "Not interested", "Discover stops showing it", Icons.Rounded.VisibilityOff,
+                    onClick = { onNotInterested(); onDismiss() },
                 )
             }
             if (quote != null || (i.reel != null && VaultNotes.hasVault(vault))) GroupCard(Modifier.padding(top = Space.m)) {

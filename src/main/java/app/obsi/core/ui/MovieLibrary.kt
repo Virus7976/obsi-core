@@ -7,6 +7,12 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -116,21 +122,13 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
     var query by rememberSaveable { mutableStateOf("") }
     var openKey by rememberSaveable { mutableStateOf<String?>(null) }
     var keyDialog by remember { mutableStateOf(false) }
-    // Films opened from Discover, search or "More like this", newest on top. Back goes down one.
-    // A film already on your shelf opens as its shelf item.
-    var stack by remember { mutableStateOf<List<FilmInfo>>(emptyList()) }
+    // Films opened from Discover, search or "More like this", newest on top. Back goes down one. Kept
+    // across a trip to the quotes screen and back, so you land on the film you left.
+    var stack by rememberSaveable(stateSaver = FilmStackSaver) { mutableStateOf<List<FilmInfo>>(emptyList()) }
     var holding by remember { mutableStateOf<MovieShelf.Item?>(null) }
     fun itemOf(f: FilmInfo) = shelf.firstOrNull { it.tmdbId == f.tmdbId && f.tmdbId > 0 && it.isTv == f.tv } ?: MovieShelf.found(f)
 
     val open = stack.lastOrNull()?.let(::itemOf) ?: openKey?.let { k -> shelf.firstOrNull { it.key == k } }
-    if (open != null) {
-        val back = { if (stack.isNotEmpty()) stack = stack.dropLast(1) else openKey = null }
-        BackHandler { back() }
-        androidx.compose.runtime.key(open.key) {
-            FilmPage(open, shelf, onBack = back, onOpenMovie = onOpen, onOpenFilm = { stack = stack + it })
-        }
-        return
-    }
     val tab = MovieShelf.Tab.entries.firstOrNull { it.name.lowercase() == view } ?: MovieShelf.Tab.WATCHED
     val discover = tab == MovieShelf.Tab.DISCOVER
     val diary = view == "diary"
@@ -143,126 +141,158 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
     // Films not on your shelf yet, from TMDB, as you type.
     var online by remember { mutableStateOf<List<app.obsi.core.movie.Tmdb.Film>>(emptyList()) }
     LaunchedEffect(q, hasKey) {
-        online = emptyList()
-        if (q.length < 2 || !hasKey) return@LaunchedEffect
+        if (q.length < 2 || !hasKey) { online = emptyList(); return@LaunchedEffect }
         kotlinx.coroutines.delay(400)
         val have = shelf.map { it.tmdbId }.toSet()
         online = runCatching { app.obsi.core.movie.Tmdb(tmdbKey).search(q) }.getOrDefault(emptyList()).filter { it.id !in have }.take(12)
     }
-    var rows by remember { mutableStateOf<List<app.obsi.core.movie.MovieDiscover.Row>?>(null) }
-    LaunchedEffect(discover && q.isEmpty(), hasKey) {
-        if (discover && hasKey) rows = app.obsi.core.movie.MovieDiscover.rows(ctx, shelf)
-    }
     val watching = movies.firstOrNull { it.active }
-    val posters = layout == "posters" || discover
+    val posters = layout == "posters"
+    // Each view keeps its own scroll place, so switching Watched → Discover → Watched lands where you were.
+    val places = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        val films = shelf.count { it.on(MovieShelf.Tab.WATCHED) }
-        SheetHeader(
-            "Movies", glanceCount(films)?.let { "$it watched" }, onBack = onBack, modifier = Modifier.padding(end = Space.xs),
-            trailing = { IconButton(onClick = onStart) { Icon(Icons.Rounded.FormatQuote, "Mark quotes in a movie") } },
-        )
-        SearchField(query, { query = it }, "Find a film", Modifier.padding(horizontal = Space.gutter, vertical = Space.xs))
-        if (q.isEmpty()) LazyRow(
-            Modifier.padding(top = Space.s, bottom = Space.xs), contentPadding = PaddingValues(horizontal = Space.gutter),
-            horizontalArrangement = Arrangement.spacedBy(Space.s),
+    Box(Modifier.fillMaxSize()) {
+        // The list stays put under an open film, so Back finds it exactly as you left it: same scroll,
+        // same Discover rows, nothing fetched again.
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding()
+                .then(if (open != null) Modifier.clearAndSetSemantics { } else Modifier),
         ) {
-            item("view") {
-                MenuChip(
-                    MovieShelf.Tab.entries.mapNotNull { t ->
-                        val n = shelf.count { it.on(t) }
-                        when {
-                            t == MovieShelf.Tab.DISCOVER -> MenuChoice("discover", "Discover")
-                            n > 0 || t == MovieShelf.Tab.WATCHED || t == tab -> MenuChoice(t.name.lowercase(), t.label, n)
-                            else -> null
+            val films = shelf.count { it.on(MovieShelf.Tab.WATCHED) }
+            SheetHeader(
+                "Movies", glanceCount(films)?.let { "$it watched" }, onBack = onBack, modifier = Modifier.padding(end = Space.xs),
+                trailing = {
+                    Row {
+                        if (discover && q.isEmpty() && hasKey) IconButton(onClick = { app.obsi.core.movie.MovieDiscover.refresh(ctx, shelf) }) {
+                            Icon(Icons.Rounded.Refresh, "New picks")
                         }
-                    } + listOfNotNull(
-                        MenuChoice("diary", "Diary").takeIf { shelf.any { it.viewings.isNotEmpty() } || diary },
-                        MenuChoice("stats", "Stats").takeIf { shelf.any { it.viewings.isNotEmpty() } || stats },
-                    ),
-                    view, { view = it; prefs.view = it },
-                )
-            }
-            if (!discover && !diary && !stats) {
-                item("sort") {
-                    SortChip(
-                        MovieShelf.Sort.entries.map { SortChoice(it.id, it.label, it.firstDown) }, sort, down,
-                        { s, d -> sort = s; down = d; prefs.sort = s; prefs.down = d },
+                        IconButton(onClick = onStart) { Icon(Icons.Rounded.FormatQuote, "Mark quotes in a movie") }
+                    }
+                },
+            )
+            SearchField(query, { query = it }, "Find a film", Modifier.padding(horizontal = Space.gutter, vertical = Space.xs))
+            if (q.isEmpty()) LazyRow(
+                Modifier.padding(top = Space.s, bottom = Space.xs), contentPadding = PaddingValues(horizontal = Space.gutter),
+                horizontalArrangement = Arrangement.spacedBy(Space.s),
+            ) {
+                item("view") {
+                    MenuChip(
+                        MovieShelf.Tab.entries.mapNotNull { t ->
+                            val n = shelf.count { it.on(t) }
+                            when {
+                                t == MovieShelf.Tab.DISCOVER -> MenuChoice("discover", "Discover")
+                                n > 0 || t == MovieShelf.Tab.WATCHED || t == tab -> MenuChoice(t.name.lowercase(), t.label, n)
+                                else -> null
+                            }
+                        } + listOfNotNull(
+                            MenuChoice("diary", "Diary").takeIf { shelf.any { it.viewings.isNotEmpty() } || diary },
+                            MenuChoice("stats", "Stats").takeIf { shelf.any { it.viewings.isNotEmpty() } || stats },
+                        ),
+                        view, { view = it; prefs.view = it },
                     )
                 }
-                item("layout") {
-                    MenuChip(listOf(MenuChoice("posters", "Posters"), MenuChoice("rows", "Rows")), layout, { layout = it; prefs.layout = it })
+                if (!discover && !diary && !stats) {
+                    item("sort") {
+                        SortChip(
+                            MovieShelf.Sort.entries.map { SortChoice(it.id, it.label, it.firstDown) }, sort, down,
+                            { s, d -> sort = s; down = d; prefs.sort = s; prefs.down = d },
+                        )
+                    }
+                    item("layout") {
+                        MenuChip(listOf(MenuChoice("posters", "Posters"), MenuChoice("rows", "Rows")), layout, { layout = it; prefs.layout = it })
+                    }
                 }
             }
-        }
-        if (busy && shelf.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Space.gutter))
+            if (busy && shelf.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Space.gutter))
 
-        @Composable fun Top() {
-            // The movie on now, one tap from its quotes.
-            if (watching != null && q.isEmpty()) GroupCard(Modifier.padding(vertical = Space.s)) {
-                ListRow(
-                    watching.title, "Watching now", Icons.Rounded.Movie, onClick = { onOpen(watching.id) },
-                    trailing = { RowAction("Mark quote", { MovieMarker.mark(ctx) }) },
-                )
+            @Composable fun Top() {
+                // The movie on now, one tap from its quotes.
+                if (watching != null && q.isEmpty()) GroupCard(Modifier.padding(vertical = Space.s)) {
+                    ListRow(
+                        watching.title, "Watching now", Icons.Rounded.Movie, onClick = { onOpen(watching.id) },
+                        trailing = { RowAction("Mark quote", { MovieMarker.mark(ctx) }) },
+                    )
+                }
             }
-        }
-        @Composable fun Empty() {
-            when {
-                q.isNotEmpty() && online.isEmpty() -> EmptyState(Icons.Rounded.Search, "Nothing called that", if (hasKey) "Try another name." else "Add a free TMDB key to search every film.")
-                q.isEmpty() && busy -> EmptyState(Icons.Rounded.Movie, "Reading your Reel library", "This takes a few seconds the first time.")
-                q.isEmpty() && tab == MovieShelf.Tab.WATCHLIST -> EmptyState(Icons.Rounded.BookmarkBorder, "Nothing to watch yet", "Add films from Discover or search.")
-                q.isEmpty() -> EmptyState(Icons.Rounded.Movie, "No films yet", "Mark quotes in a movie, or add films with Reel in Obsidian.", action = "Mark quotes in a movie", onAction = onStart)
+            @Composable fun Empty() {
+                when {
+                    q.isNotEmpty() && online.isEmpty() -> EmptyState(Icons.Rounded.Search, "Nothing called that", if (hasKey) "Try another name." else "Add a free TMDB key to search every film.")
+                    q.isEmpty() && busy -> EmptyState(Icons.Rounded.Movie, "Reading your Reel library", "This takes a few seconds the first time.")
+                    q.isEmpty() && tab == MovieShelf.Tab.WATCHLIST -> EmptyState(Icons.Rounded.BookmarkBorder, "Nothing to watch yet", "Add films from Discover or search.")
+                    q.isEmpty() -> EmptyState(Icons.Rounded.Movie, "No films yet", "Mark quotes in a movie, or add films with Reel in Obsidian.", action = "Mark quotes in a movie", onAction = onStart)
+                }
             }
-        }
-        @Composable fun Discover() {
-            when {
-                !hasKey -> EmptyState(Icons.Rounded.Search, "Films for you", "Discover comes from TMDB. It needs a free key.", action = "Add a TMDB key", onAction = { keyDialog = true })
-                rows == null -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = Space.l))
-                rows!!.isEmpty() -> EmptyState(Icons.Rounded.Search, "Nothing to show", "Check the internet.")
-                else -> Column(verticalArrangement = Arrangement.spacedBy(Space.l)) {
-                    rows!!.forEach { r ->
-                        Column {
-                            GroupLabel(r.title)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                                items(r.films, key = { it.id }) { f ->
-                                    Box(Modifier.width(104.dp)) { PosterCell(itemOf(filmOf(f)), onHold = { holding = itemOf(filmOf(f)) }) { stack = listOf(filmOf(f)) } }
-                                }
-                            }
+
+            val place = if (q.isNotEmpty()) "search" else if (discover) "discover" else "$view-$layout"
+            places.SaveableStateProvider(place) {
+                when {
+                    q.isEmpty() && discover -> DiscoverFeed(
+                        shelf, hasKey, ::itemOf,
+                        onOpen = { stack = listOf(it) }, onHold = { holding = it }, onKey = { keyDialog = true },
+                        top = { Column(Modifier.padding(horizontal = Space.gutter)) { Top() } },
+                    )
+                    q.isEmpty() && (diary || stats) -> LazyColumn(
+                        Modifier.fillMaxSize(), state = androidx.compose.foundation.lazy.rememberLazyListState(),
+                        contentPadding = PaddingValues(start = Space.gutter, end = Space.gutter, top = Space.xs, bottom = Space.xxl),
+                    ) {
+                        if (diary) item("diary") {
+                            val entries = remember(shelf) { app.obsi.core.movie.MovieStats.diary(shelf) }
+                            if (entries.isEmpty()) EmptyState(Icons.Rounded.EventAvailable, "No viewings yet", "Log a watch on any film, or mark quotes in one.")
+                            else DiaryList(entries, onOpen = { openKey = it.key }, onHold = { holding = it })
+                        }
+                        if (stats) item("stats") { StatsPanel(shelf) }
+                    }
+                    posters -> LazyVerticalGrid(
+                        GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), state = androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
+                        contentPadding = PaddingValues(start = Space.gutter, end = Space.gutter, top = Space.xs, bottom = Space.xxl),
+                        horizontalArrangement = Arrangement.spacedBy(Space.m), verticalArrangement = Arrangement.spacedBy(Space.l),
+                    ) {
+                        item(span = { GridItemSpan(maxLineSpan) }) { Top() }
+                        if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Empty() }
+                        items(shown.size, key = { shown[it].key }) { n -> PosterCell(shown[n], onHold = { holding = shown[n] }) { openKey = shown[n].key } }
+                        if (q.isNotEmpty() && online.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) { GroupLabel("On TMDB", Modifier.padding(top = Space.s)) }
+                            items(online.size, key = { "o" + online[it].id + online[it].tv }) { n -> PosterCell(itemOf(filmOf(online[n])), onHold = { holding = itemOf(filmOf(online[n])) }) { stack = listOf(filmOf(online[n])) } }
+                        }
+                    }
+                    else -> LazyColumn(
+                        Modifier.fillMaxSize(), state = androidx.compose.foundation.lazy.rememberLazyListState(),
+                        contentPadding = PaddingValues(start = Space.gutter, end = Space.gutter, top = Space.xs, bottom = Space.xxl),
+                    ) {
+                        item("top") { Top() }
+                        if (shown.isEmpty()) item("empty") { Empty() }
+                        items(shown, key = { it.key }) { i -> FilmRow(i, onHold = { holding = i }) { openKey = i.key } }
+                        if (q.isNotEmpty() && online.isNotEmpty()) {
+                            item("online") { GroupLabel("On TMDB", Modifier.padding(top = Space.s)) }
+                            items(online, key = { "o" + it.id + it.tv }) { f -> FilmRow(itemOf(filmOf(f)), onHold = { holding = itemOf(filmOf(f)) }) { stack = listOf(filmOf(f)) } }
                         }
                     }
                 }
             }
         }
 
-        if (q.isEmpty() && (diary || stats)) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Space.gutter, end = Space.gutter, top = Space.xs, bottom = Space.xxl)) {
-            if (diary) item("diary") {
-                val entries = remember(shelf) { app.obsi.core.movie.MovieStats.diary(shelf) }
-                if (entries.isEmpty()) EmptyState(Icons.Rounded.EventAvailable, "No viewings yet", "Log a watch on any film, or mark quotes in one.")
-                else DiaryList(entries, onOpen = { openKey = it.key }, onHold = { holding = it })
-            }
-            if (stats) item("stats") { StatsPanel(shelf) }
-        } else if (posters) LazyVerticalGrid(
-            GridCells.Adaptive(104.dp), Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = Space.gutter, end = Space.gutter, top = Space.xs, bottom = Space.xxl),
-            horizontalArrangement = Arrangement.spacedBy(Space.m), verticalArrangement = Arrangement.spacedBy(Space.l),
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) { Top() }
-            if (q.isEmpty() && discover) item(span = { GridItemSpan(maxLineSpan) }) { Discover() }
-            else {
-                if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Empty() }
-                items(shown.size, key = { shown[it].key }) { n -> PosterCell(shown[n], onHold = { holding = shown[n] }) { openKey = shown[n].key } }
-            }
-            if (q.isNotEmpty() && online.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) { GroupLabel("On TMDB", Modifier.padding(top = Space.s)) }
-                items(online.size, key = { "o" + online[it].id }) { n -> PosterCell(itemOf(filmOf(online[n])), onHold = { holding = itemOf(filmOf(online[n])) }) { stack = listOf(filmOf(online[n])) } }
-            }
-        } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Space.gutter, end = Space.gutter, top = Space.xs, bottom = Space.xxl)) {
-            item("top") { Top() }
-            if (shown.isEmpty()) item("empty") { Empty() }
-            items(shown, key = { it.key }) { i -> FilmRow(i, onHold = { holding = i }) { openKey = i.key } }
-            if (q.isNotEmpty() && online.isNotEmpty()) {
-                item("online") { GroupLabel("On TMDB", Modifier.padding(top = Space.s)) }
-                items(online, key = { "o" + it.id }) { f -> FilmRow(itemOf(filmOf(f)), onHold = { holding = itemOf(filmOf(f)) }) { stack = listOf(filmOf(f)) } }
+        // An open film slides in over the list, and slides away again on Back.
+        if (open != null) BackHandler { if (stack.isNotEmpty()) stack = stack.dropLast(1) else openKey = null }
+        androidx.compose.animation.AnimatedContent(
+            targetState = open,
+            contentKey = { it?.key },
+            transitionSpec = {
+                val move = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(340, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0.9f, 0.1f, 1f))
+                val fade = androidx.compose.animation.core.tween<Float>(200)
+                when {
+                    initialState == null -> (androidx.compose.animation.slideInHorizontally(move) { it } togetherWith androidx.compose.animation.fadeOut(fade))
+                    targetState == null -> (androidx.compose.animation.fadeIn(fade) togetherWith androidx.compose.animation.slideOutHorizontally(move) { it })
+                    else -> (androidx.compose.animation.slideInHorizontally(move) { it } togetherWith androidx.compose.animation.slideOutHorizontally(move) { -it / 4 })
+                }.apply { targetContentZIndex = if (targetState == null) -1f else 1f }
+            },
+            label = "film",
+        ) { film ->
+            if (film != null) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                FilmPage(
+                    film, shelf,
+                    onBack = { if (stack.isNotEmpty()) stack = stack.dropLast(1) else openKey = null },
+                    onOpenMovie = onOpen, onOpenFilm = { stack = stack + it },
+                )
             }
         }
     }
@@ -272,7 +302,113 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
             h, onDismiss = { holding = null },
             onOpen = { if (h.found != null) stack = listOf(h.found) else openKey = h.key },
             onOpenMovie = onOpen,
+            onNotInterested = if (h.found != null) ({ app.obsi.core.movie.MovieDiscover.dismiss(ctx, h.found) }) else null,
         )
+    }
+}
+
+/** The stack of open films, kept as text so it lives through a trip to another screen. */
+private val FilmStackSaver = androidx.compose.runtime.saveable.Saver<List<FilmInfo>, String>(
+    save = { Movies.json.encodeToString(kotlinx.serialization.builtins.ListSerializer(FilmInfo.serializer()), it.takeLast(8)) },
+    restore = { runCatching { Movies.json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(FilmInfo.serializer()), it) }.getOrDefault(emptyList()) },
+)
+
+/**
+ * Discover: rows of films, each scrolling sideways, that never end. Scrolling down adds rows; scrolling a
+ * row adds films. The feed itself lives in [app.obsi.core.movie.MovieDiscover], so it outlasts this screen.
+ */
+@Composable
+private fun DiscoverFeed(
+    shelf: List<MovieShelf.Item>, hasKey: Boolean, itemOf: (FilmInfo) -> MovieShelf.Item,
+    onOpen: (FilmInfo) -> Unit, onHold: (MovieShelf.Item) -> Unit, onKey: () -> Unit, top: @Composable () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val feed by app.obsi.core.movie.MovieDiscover.feed.collectAsState()
+    LaunchedEffect(shelf, hasKey) { app.obsi.core.movie.MovieDiscover.start(ctx, shelf) }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val nearEnd by remember {
+        androidx.compose.runtime.derivedStateOf {
+            val info = list.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount > 0 && last >= info.totalItemsCount - 3
+        }
+    }
+    LaunchedEffect(nearEnd, feed.rows.size, feed.loading) {
+        if (nearEnd && feed.rows.isNotEmpty() && !feed.loading) app.obsi.core.movie.MovieDiscover.more(ctx)
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = Space.xs, bottom = Space.xxl)) {
+        item("top") { top() }
+        when {
+            !hasKey || feed.problem == "key" -> item("key") {
+                EmptyState(Icons.Rounded.Search, "Films for you", "Discover comes from TMDB. It needs a free key.", action = "Add a TMDB key", onAction = onKey)
+            }
+            feed.rows.isEmpty() && feed.problem == "offline" -> item("offline") {
+                EmptyState(Icons.Rounded.Search, "Could not reach TMDB", "Check the internet.", action = "Try again",
+                    onAction = { app.obsi.core.movie.MovieDiscover.refresh(ctx, shelf) })
+            }
+            feed.rows.isEmpty() && feed.problem == "empty" -> item("empty") {
+                EmptyState(Icons.Rounded.Search, "Nothing new to show", "You have seen it all. Try New picks.", action = "New picks",
+                    onAction = { app.obsi.core.movie.MovieDiscover.refresh(ctx, shelf) })
+            }
+            else -> {
+                items(feed.rows, key = { it.id }) { row -> DiscoverRowView(row, itemOf, onOpen, onHold) }
+                if (feed.loading) items(if (feed.rows.isEmpty()) 3 else 1, key = { "wait$it" }) { DiscoverRowWaiting() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoverRowView(
+    row: app.obsi.core.movie.MovieDiscover.Row, itemOf: (FilmInfo) -> MovieShelf.Item,
+    onOpen: (FilmInfo) -> Unit, onHold: (MovieShelf.Item) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    val nearEnd by remember(row.films.size) {
+        androidx.compose.runtime.derivedStateOf { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= row.films.size - 6 }
+    }
+    LaunchedEffect(nearEnd, row.films.size) { if (nearEnd && !row.done) app.obsi.core.movie.MovieDiscover.next(ctx, row.id) }
+    Column(Modifier.padding(bottom = Space.l)) {
+        GroupLabel(row.title, Modifier.padding(horizontal = Space.gutter))
+        if (row.source.reason.isNotBlank()) Text(
+            row.source.reason, Modifier.padding(horizontal = Space.gutter + Space.xs).padding(bottom = Space.xs),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        LazyRow(
+            state = state, contentPadding = PaddingValues(horizontal = Space.gutter),
+            horizontalArrangement = Arrangement.spacedBy(Space.m),
+        ) {
+            items(row.films, key = { (if (it.tv) "t" else "m") + it.id }) { f ->
+                val info = filmOf(f)
+                Box(Modifier.width(112.dp)) { PosterCell(itemOf(info), onHold = { onHold(itemOf(info)) }) { onOpen(info) } }
+            }
+            if (row.loading) item("more") { Box(Modifier.width(112.dp)) { PosterWaiting() } }
+        }
+    }
+}
+
+/** A row still on its way: grey posters where the films will be, so nothing jumps when they come. */
+@Composable
+private fun DiscoverRowWaiting() {
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.padding(bottom = Space.l)) {
+        Box(
+            Modifier.padding(horizontal = Space.gutter + Space.xs, vertical = Space.m).width(140.dp).height(12.dp)
+                .clip(RoundedCornerShape(6.dp)).background(scheme.surfaceContainerHigh),
+        )
+        Row(Modifier.padding(horizontal = Space.gutter), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            repeat(4) { Box(Modifier.width(112.dp)) { PosterWaiting() } }
+        }
+    }
+}
+
+@Composable
+private fun PosterWaiting() {
+    val scheme = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(Radius.thumb)).background(scheme.surfaceContainerHigh))
+        Box(Modifier.fillMaxWidth(0.8f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(scheme.surfaceContainerHigh))
     }
 }
 
@@ -289,7 +425,13 @@ internal fun PosterCell(i: MovieShelf.Item, onHold: (() -> Unit)? = null, onClic
         }
         Text(i.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         val line = listOfNotNull(starText(i.rating).ifBlank { null }, if (i.liked) "♥" else null, if (i.quotes > 0) "“${i.quotes}”" else null).joinToString("  ")
-        if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        // Not rated by you yet (Discover, search, the watchlist): IMDb's rating helps you choose.
+        val imdb = if (i.rating <= 0.0) imdbFor(i) else null
+        if (line.isNotBlank() || imdb != null || i.found != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            if (imdb != null) ImdbChip(imdb)
+            if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            else if (i.year > 0 && i.found != null) Text(i.year.toString(), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -305,7 +447,11 @@ internal fun FilmRow(i: MovieShelf.Item, onHold: (() -> Unit)? = null, onClick: 
         Column(Modifier.weight(1f)) {
             Text(i.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val line = (if (i.active) "Watching now · " else "") + shelfLine(i)
-            if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            val imdb = if (i.rating <= 0.0) imdbFor(i) else null
+            if (line.isNotBlank() || imdb != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                if (imdb != null) ImdbChip(imdb)
+                if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -402,10 +548,11 @@ private fun FilmPage(
             item("film") {
                 val f = film
                 val people = r?.director.orEmpty().take(2).joinToString(", ").let { if (it.isBlank()) "" else (if (i.isTv) "Created by " else "Directed by ") + it }
+                val imdb = imdbFor(f?.imdbId?.ifBlank { null } ?: r?.imdbId.orEmpty(), i.tmdbId, i.isTv, r?.imdbRating ?: 0.0)
                 FilmHeader(
                     i.year, r?.runtime ?: f?.runtime ?: 0, r?.cert?.ifBlank { null } ?: f?.cert.orEmpty(),
                     i.poster.ifBlank { f?.poster.orEmpty() }, r?.overview?.ifBlank { null } ?: f?.overview.orEmpty(),
-                    people = people, genres = r?.genres?.ifEmpty { null } ?: f?.genres.orEmpty(),
+                    people = people, genres = r?.genres?.ifEmpty { null } ?: f?.genres.orEmpty(), imdb = imdb,
                 )
             }
 
@@ -521,8 +668,9 @@ private fun FilmPage(
                     if (r.director.isNotEmpty()) add((if (i.isTv) "Created by" else "Directed by") to r.director.joinToString(", "))
                     if (r.cast.isNotEmpty()) add("Cast" to r.cast.take(5).mapIndexed { n, c -> r.characters.getOrNull(n)?.ifBlank { null }?.let { "$c as $it" } ?: c }.joinToString(", "))
                     if (r.providers.isNotEmpty()) add("Streaming" to r.providers.joinToString(", "))
+                    // IMDb is in the header, fresh; the rest are as Reel wrote them.
                     val scores = listOfNotNull(
-                        r.imdbRating.takeIf { it > 0 }?.let { "IMDb $it" }, r.tomatoes.takeIf { it > 0 }?.let { "Tomatoes $it%" },
+                        r.tomatoes.takeIf { it > 0 }?.let { "Tomatoes $it%" },
                         r.metacritic.takeIf { it > 0 }?.let { "Metacritic $it" }, r.tmdbRating.takeIf { it > 0 }?.let { "TMDB $it" },
                     )
                     if (scores.isNotEmpty()) add("Scores" to scores.joinToString(" · "))

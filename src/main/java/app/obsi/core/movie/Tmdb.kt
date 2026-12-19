@@ -61,6 +61,28 @@ class Tmdb(private val key: String, private val http: OkHttpClient = client) {
         parse(get("$BASE/$path".toHttpUrl().newBuilder().addQueryParameter("include_adult", "false")))
     }
 
+    /** One page of a list, and how many pages TMDB says it has. */
+    data class Page(val films: List<Film>, val pages: Int)
+
+    /** Page [page] of a TMDB list, with extra query [params] (for "discover/movie" filters). */
+    suspend fun page(path: String, page: Int, params: Map<String, String> = emptyMap()): Page = withContext(Dispatchers.IO) {
+        if (key.isBlank()) throw OpenSubtitles.Problem("Add your TMDB key first.")
+        val b = "$BASE/$path".toHttpUrl().newBuilder().addQueryParameter("include_adult", "false").addQueryParameter("page", page.coerceIn(1, 500).toString())
+        params.forEach { (k, v) -> b.addQueryParameter(k, v) }
+        val text = get(b)
+        val total = (runCatching { Movies.json.parseToJsonElement(text) }.getOrNull() as? JsonObject)
+            ?.get("total_pages")?.let { (it as? JsonPrimitive)?.intOrNull } ?: page
+        Page(parse(text), total.coerceAtMost(500))
+    }
+
+    /** The IMDb id ("tt…") of a film or series, or "" when TMDB has none. */
+    suspend fun imdbId(id: Int, tv: Boolean): String = withContext(Dispatchers.IO) {
+        if (key.isBlank()) return@withContext ""
+        val text = get("$BASE/${if (tv) "tv" else "movie"}/$id/external_ids".toHttpUrl().newBuilder())
+        ((runCatching { Movies.json.parseToJsonElement(text) }.getOrNull() as? JsonObject)?.get("imdb_id") as? JsonPrimitive)
+            ?.contentOrNull.orEmpty().takeIf { it.startsWith("tt") }.orEmpty()
+    }
+
     private fun get(b: okhttp3.HttpUrl.Builder): String {
         // A long "read access token" goes in a header; the short v3 key goes in the address.
         val bearer = key.trim().startsWith("eyJ")

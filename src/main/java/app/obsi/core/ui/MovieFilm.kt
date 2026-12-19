@@ -93,16 +93,18 @@ fun prettyDay(iso: String): String = runCatching {
 fun FilmHeader(
     year: Int, runtime: Int, cert: String, poster: String, overview: String,
     modifier: Modifier = Modifier, people: String = "", genres: List<String> = emptyList(),
+    imdb: app.obsi.core.movie.ImdbRatings.Rating? = null,
 ) {
     var more by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.l)) {
         val facts0 = filmFacts(year, runtime, cert)
         // Nothing known yet but the name: no empty box.
-        if (poster.isNotBlank() || facts0.isNotBlank() || people.isNotBlank() || genres.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
+        if (poster.isNotBlank() || facts0.isNotBlank() || people.isNotBlank() || genres.isNotEmpty() || imdb != null) Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
             if (poster.isNotBlank()) Poster(poster, Modifier.width(96.dp).height(144.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 val facts = filmFacts(year, runtime, cert)
+                if (imdb != null) ImdbLine(imdb)
                 if (facts.isNotBlank()) Text(facts, style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = Tabular))
                 if (people.isNotBlank()) Text(people, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (genres.isNotEmpty()) Text(genres.take(3).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
