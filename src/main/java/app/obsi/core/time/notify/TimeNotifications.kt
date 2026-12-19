@@ -163,11 +163,9 @@ object TimeNotifications {
         )
         if (Build.VERSION.SDK_INT >= 29) b.setLocusId(LocusId("path:" + TimePaths.keyOf(e.shown)))
         b.setShortcutId("path:" + TimePaths.keyOf(e.shown))
-        if (Build.VERSION.SDK_INT >= 36) {
-            // Android 16 Live Update: the status-bar chip with the ticking time, the top of the shade and lock screen.
-            b.setRequestPromotedOngoing(true)
-            TimeActions.chipText(e.shown)?.let { b.setShortCriticalText(it) }
-        }
+        // Android 16 Live Update: the status-bar chip with the ticking time, the top of the shade and lock screen.
+        // The shared kit sets the extras Android reads, so this builds on every SDK.
+        app.obsi.core.notify.ObsiNotify.promote(b, TimeActions.chipText(e.shown))
         return runCatching { nm.notify(RUNNING_ID, b.build()); true }.getOrDefault(false)
     }
 
