@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -14,14 +17,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -159,7 +159,10 @@ fun RowDivider() {
     } else HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 }
 
-/** A small dialog that changes one line of text. */
+/**
+ * Changes one bit of text, in a bottom sheet like the rest of the app: the name on top, the box, then Save.
+ * The cursor starts at the end and the keyboard comes up once the sheet has stopped moving.
+ */
 @Composable
 fun TextDialog(
     title: String,
@@ -170,25 +173,36 @@ fun TextDialog(
     mono: Boolean = false,
     lines: Int = 1,
 ) {
-    // The cursor starts at the end, and the keyboard comes up by itself: you opened this to type.
-    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initial, androidx.compose.ui.text.TextRange(initial.length))) }
-    val v = field.text
+    var field by androidx.compose.runtime.saveable.rememberSaveable(title, initial, stateSaver = androidx.compose.ui.text.input.TextFieldValue.Saver) {
+        mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initial, androidx.compose.ui.text.TextRange(initial.length)))
+    }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
-    androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column {
-                OutlinedTextField(
-                    field, { field = it }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = lines == 1, minLines = lines,
-                    shape = RoundedCornerShape(16.dp),
-                    textStyle = if (mono) MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyLarge,
-                )
-                if (help != null) Text(help, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
-        confirmButton = { TextButton(onClick = { onDone(v); onDismiss() }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+    val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    androidx.compose.runtime.LaunchedEffect(Unit) { sheet.awaitOpen(); runCatching { focus.requestFocus() } }
+    val changed = field.text != initial
+    val save = { onDone(field.text); onDismiss() }
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+        Column(
+            Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SheetHeader(title)
+            ObsiField(
+                value = field,
+                onValueChange = { field = it },
+                label = title,
+                modifier = Modifier.focusRequester(focus),
+                singleLine = lines == 1,
+                minLines = lines,
+                maxLines = maxOf(lines, 8),
+                textStyle = if (mono) MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace) else null,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    imeAction = if (lines == 1) androidx.compose.ui.text.input.ImeAction.Done else androidx.compose.ui.text.input.ImeAction.Default,
+                ),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (changed) save() else onDismiss() }),
+            )
+            if (help != null) Text(help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            PillButton("Save", save, Modifier.fillMaxWidth(), enabled = changed)
+        }
+    }
 }

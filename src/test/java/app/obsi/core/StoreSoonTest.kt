@@ -1,6 +1,7 @@
 package app.obsi.core
 
 import app.obsi.core.data.JsonFileStore
+import app.obsi.core.data.StoreFiles
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -59,6 +60,46 @@ class StoreSoonTest {
         Thread.sleep(600)
         assertEquals("the waiting write found nothing left", 1, s.writes.get())
         assertEquals("2", s.f.readText())
+        dir.deleteRecursively()
+    }
+
+    @Test fun nothingIsWrittenWhileARestoreSwapsFilesIn(): Unit = runBlocking {
+        val dir = Files.createTempDirectory("soon").toFile()
+        val s = Place(File(dir, "p.json"), 60_000)
+        try {
+            StoreFiles.pauseWrites()
+            s.soon(3)
+            s.flushNow().join()
+            s.now(4)
+            Thread.sleep(200)
+            assertFalse("no save lands during the swap", s.f.exists())
+            assertEquals(0, s.writes.get())
+        } finally {
+            StoreFiles.resumeWrites()
+        }
+        // The restore did not go ahead: the newest value is still waiting and the next save writes it.
+        s.flushNow().join()
+        assertEquals("4", s.f.readText())
+        dir.deleteRecursively()
+    }
+
+    @Test fun pauseWaitsForASaveAlreadyRunning() {
+        val dir = Files.createTempDirectory("soon").toFile()
+        val f = File(dir, "p.json")
+        val started = java.util.concurrent.CountDownLatch(1)
+        val slow = object : JsonFileStore<Int>(f) {
+            override fun encode(value: Int): String { started.countDown(); Thread.sleep(300); return value.toString() }
+            override fun decode(text: String) = text.toInt()
+            fun now(v: Int) = persist(v)
+        }
+        try {
+            slow.now(9)
+            assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            StoreFiles.pauseWrites()
+            assertEquals("the running save finished before the pause returned", "9", f.readText())
+        } finally {
+            StoreFiles.resumeWrites()
+        }
         dir.deleteRecursively()
     }
 }

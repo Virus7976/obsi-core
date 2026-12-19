@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import app.obsi.core.Brand
 import app.obsi.core.ObsiApp
+import app.obsi.core.data.StoreFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -96,7 +97,15 @@ object SharedBackup {
             ready.forEach { it.first.delete() }
             throw e
         }
-        for ((tmp, target) in ready) if (!tmp.renameTo(target)) { target.delete(); tmp.renameTo(target) }
+        // From here the files on disk are the backup's. No store may save its old copy over them; the app
+        // is ended right after, so the pause is never lifted on success.
+        StoreFiles.pauseWrites()
+        try {
+            for ((tmp, target) in ready) if (!tmp.renameTo(target)) { target.delete(); tmp.renameTo(target) }
+        } catch (e: Throwable) {
+            StoreFiles.resumeWrites()
+            throw e
+        }
         return ready.size
     }
 

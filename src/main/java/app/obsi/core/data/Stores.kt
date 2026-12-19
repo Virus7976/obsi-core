@@ -54,9 +54,16 @@ abstract class JsonFileStore<T>(private val file: File) {
 
     private fun writeNewest(): Job = scope.launch {
         lock.withLock {
-            val next = synchronized(this@JsonFileStore) { pending.also { pending = NOTHING } }
-            @Suppress("UNCHECKED_CAST")
-            if (next !== NOTHING) runCatching { StoreFiles.write(file, backup, encode(next as T)) }.onFailure { StoreFiles.failed(file, it) }
+            // A restore is swapping files in: a save now would put the old data back over it. The value
+            // stays waiting, so it is written by the next save if the restore does not go ahead.
+            if (!StoreFiles.beginWrite()) return@withLock
+            try {
+                val next = synchronized(this@JsonFileStore) { pending.also { pending = NOTHING } }
+                @Suppress("UNCHECKED_CAST")
+                if (next !== NOTHING) runCatching { StoreFiles.write(file, backup, encode(next as T)) }.onFailure { StoreFiles.failed(file, it) }
+            } finally {
+                StoreFiles.endWrite()
+            }
         }
     }
 
@@ -109,6 +116,33 @@ object StoreFiles {
 
     /** A second copy, at most a day old. If a bad save also spoiled the last copy, this one is older. */
     fun day(file: File) = File(file.path + ".day")
+
+    /** True while a restore swaps files in. Stores write nothing then. */
+    @Volatile var paused = false
+        private set
+    private val writing = java.util.concurrent.atomic.AtomicInteger()
+
+    /**
+     * Stops every store from saving, and waits (at most [waitMillis]) for a save already running to end.
+     * A restore calls this just before it swaps its files in. The app is ended right after, so this is
+     * not undone on success; [resumeWrites] is for a restore that did not go ahead.
+     */
+    fun pauseWrites(waitMillis: Long = 3_000L) {
+        paused = true
+        val end = System.currentTimeMillis() + waitMillis
+        while (writing.get() > 0 && System.currentTimeMillis() < end) Thread.sleep(10)
+    }
+
+    fun resumeWrites() { paused = false }
+
+    /** A store about to save asks first. False while paused. Every true must be followed by [endWrite]. */
+    internal fun beginWrite(): Boolean {
+        writing.incrementAndGet()
+        if (paused) { writing.decrementAndGet(); return false }
+        return true
+    }
+
+    internal fun endWrite() { writing.decrementAndGet() }
 
     /** Told when a save fails, for example when the phone is full. The app shows a message. */
     @Volatile var onFail: ((String) -> Unit)? = null

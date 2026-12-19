@@ -85,13 +85,26 @@ fun ObsiAppsRow(modifier: Modifier = Modifier) {
     }
 }
 
-/** Loads the other apps' highlights once. Empty while it loads, and when none are there. */
+/**
+ * The other apps' highlights. A page opened again starts with what was read last time and brings it up
+ * to date behind the scenes, so the list does not empty and fill again (and lose its place) each visit.
+ * Empty the first time while it loads, and when none are there.
+ */
 @Composable
 fun rememberOtherHighlights(): List<SharedHighlight> {
     val context = LocalContext.current
-    var rows by remember { mutableStateOf(emptyList<SharedHighlight>()) }
-    LaunchedEffect(Unit) { rows = SharedHighlights.fromOthers(context).sortedByDescending { it.created } }
+    var rows by remember { mutableStateOf(OtherHighlightsCache.last) }
+    LaunchedEffect(Unit) {
+        val fresh = SharedHighlights.fromOthers(context).sortedByDescending { it.created }
+        OtherHighlightsCache.last = fresh
+        if (fresh != rows) rows = fresh
+    }
     return rows
+}
+
+/** What [rememberOtherHighlights] read last, for the next page that asks. */
+private object OtherHighlightsCache {
+    @Volatile var last: List<SharedHighlight> = emptyList()
 }
 
 /** Keeps the highlights whose words, note, title or tags hold every word of [query]. */

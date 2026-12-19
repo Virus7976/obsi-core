@@ -1084,7 +1084,10 @@ private fun UpdateGroup(s: app.obsi.core.data.AppSettings, set: ((app.obsi.core.
         }
         // The one action of the page, when there is something to install.
         when (val u = state) {
-            is app.obsi.core.update.UpdateState.Available -> PillButton("Install ${u.info.version}", { up.installFlow(u.info) }, Modifier.padding(horizontal = Space.gutter, vertical = Space.s))
+            is app.obsi.core.update.UpdateState.Available -> {
+                PillButton("Install ${u.info.version}", { up.installFlow(u.info) }, Modifier.padding(horizontal = Space.gutter, vertical = Space.s))
+                remember(u.info) { up.dataNote(u.info) }?.let { Caption(it) }
+            }
             is app.obsi.core.update.UpdateState.Ready -> PillButton("Install now", { up.install(u) }, Modifier.padding(horizontal = Space.gutter, vertical = Space.s))
             else -> {}
         }
@@ -1181,7 +1184,7 @@ private fun UpdateGroup(s: app.obsi.core.data.AppSettings, set: ((app.obsi.core.
                 MarkdownText(u.info.notes.trim().ifBlank { "No notes for this version." })
                 Spacer(Modifier.height(Space.l))
                 PillButton("Install", { notesOf = null; up.installFlow(u.info) })
-                Caption("Android asks for your OK, the download runs in the app, and the install follows.")
+                Caption(listOfNotNull(remember(u.info) { up.dataNote(u.info) }, "Android asks for your OK, the download runs in the app, and the install follows.").joinToString(" "))
             }
         }
     }

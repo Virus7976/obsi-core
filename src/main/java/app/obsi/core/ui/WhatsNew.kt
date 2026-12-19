@@ -269,6 +269,7 @@ fun UpdateReadySheet() {
             MarkdownText(info.notes.trim().ifBlank { "A new version is ready." })
             Spacer(Modifier.padding(top = Space.l))
             PillButton("Install", { later = info.version; host.updates.installFlow(info) })
+            androidx.compose.runtime.remember(info) { host.updates.dataNote(info) }?.let { Caption(it) }
             Spacer(Modifier.padding(top = Space.s))
             PillButton("Later", { later = info.version }, tone = PillTone.Quiet)
         }

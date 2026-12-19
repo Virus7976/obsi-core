@@ -323,9 +323,10 @@ private fun TextValueField(label: String, type: String, value: String, vault: St
     var focused by remember { mutableStateOf(false) }
     val used = usedValues(vault, label, value, focused && type != "number", listOf(value))
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedTextField(
-            value, onChange, Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
-            label = { Text(label) }, maxLines = 6, shape = MaterialTheme.shapes.large, trailingIcon = dataIcon,
+        ObsiField(
+            value = value, onValueChange = onChange, label = label,
+            modifier = Modifier.onFocusChanged { focused = it.isFocused },
+            singleLine = false, maxLines = 6, trailing = dataIcon,
             keyboardOptions = if (type == "number") KeyboardOptions(keyboardType = KeyboardType.Decimal) else KeyboardOptions.Default,
         )
         SuggestionRow(used, onChange)

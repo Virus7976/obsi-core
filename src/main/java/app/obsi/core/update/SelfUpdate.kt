@@ -169,6 +169,19 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
             return names.firstOrNull { n -> all.none { n.contains(it, true) } } ?: names.firstOrNull()
         }
 
+        /**
+         * What an install costs on a metered network, for a line under the Install button. Null on Wi-Fi:
+         * nothing to warn about there. [size] is the APK's size in bytes, 0 when the release did not say.
+         */
+        fun dataNote(size: Long, metered: Boolean): String? = when {
+            !metered -> null
+            size >= 1_000_000 -> "On mobile data: this uses about ${(size + 500_000) / 1_000_000} MB."
+            else -> "On mobile data: this download uses your data."
+        }
+
+        /** True when a file already on the phone is the whole update, so it needs no second download. */
+        fun alreadyDownloaded(fileLength: Long, size: Long): Boolean = size > 0 && fileLength == size
+
         fun newer(a: String, b: String): Boolean {
             fun parts(v: String) = v.removePrefix("v").split('.', '-').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
             val x = parts(a)
@@ -195,8 +208,12 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
         _state.value = UpdateState.Downloading(info, 0, info.size)
         downloadJob = scope.launch {
             runCatching {
-                val dir = File(context.cacheDir, "updates").apply { deleteRecursively(); mkdirs() }
+                val dir = File(context.cacheDir, "updates").apply { mkdirs() }
                 val file = File(dir, "marginalia-${info.version}.apk")
+                // Only this version's file stays. When it is already whole (an install that was cancelled
+                // or failed), it is used again: a second tap on Install costs no data.
+                dir.listFiles()?.forEach { if (it.name != file.name) it.deleteRecursively() }
+                if (alreadyDownloaded(file.length(), info.size)) return@runCatching file
                 val token = settings.value.updateToken
                 val req = Request.Builder().url(info.url).apply {
                     if (info.api) { header("Accept", "application/octet-stream"); header("Authorization", "Bearer $token") }
@@ -242,6 +259,9 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
                 }
         }
     }
+
+    /** The line to show under Install: how much mobile data it takes, or null on Wi-Fi. */
+    fun dataNote(info: UpdateInfo): String? = dataNote(info.size, app.obsi.core.data.Network.paysForData(context))
 
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 

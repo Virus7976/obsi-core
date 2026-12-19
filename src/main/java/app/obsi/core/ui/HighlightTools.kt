@@ -24,7 +24,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -219,7 +218,7 @@ fun TagsPanel(
 /** A highlight's note, to write or change. Empty takes the note away. */
 @Composable
 fun NotePanel(initial: String, onSave: (String) -> Unit, onBack: (() -> Unit)? = null) {
-    var field by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
+    var field by androidx.compose.runtime.saveable.rememberSaveable(initial, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(350); runCatching { focus.requestFocus() } }
     Column(
@@ -227,15 +226,14 @@ fun NotePanel(initial: String, onSave: (String) -> Unit, onBack: (() -> Unit)? =
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         SheetHeader(if (initial.isBlank()) "Add a note" else "Edit note", onBack = onBack)
-        OutlinedTextField(
-            field, { field = it },
-            Modifier.fillMaxWidth().padding(start = 12.dp).focusRequester(focus),
-            minLines = 3, maxLines = 10, shape = RoundedCornerShape(18.dp),
-            placeholder = { Text("Add a note") },
+        ObsiField(
+            value = field, onValueChange = { field = it }, label = "Note",
+            modifier = Modifier.padding(start = 12.dp).focusRequester(focus),
+            placeholder = "Leave it empty to take the note away", singleLine = false, minLines = 3, maxLines = 10,
         )
-        FilledTonalButton(
-            enabled = field.text.trim() != initial.trim(), onClick = { onSave(field.text.trim()) },
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp),
-        ) { Text("Save") }
+        PillButton(
+            "Save", { onSave(field.text.trim()) }, Modifier.fillMaxWidth().padding(start = 12.dp),
+            enabled = field.text.trim() != initial.trim(),
+        )
     }
 }

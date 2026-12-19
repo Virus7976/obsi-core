@@ -117,6 +117,12 @@ fun AllAppsReview(modifier: Modifier = Modifier) {
 @Composable
 fun rememberOthersDue(): Int {
     val context = LocalContext.current
-    val n by produceState(0, Unit) { value = SharedReview.fromOthers(context).size }
+    // Starts at the last count, so a badge does not drop to nothing and come back each time a page opens.
+    val n by produceState(OthersDueCache.last, Unit) { value = SharedReview.fromOthers(context).size.also { OthersDueCache.last = it } }
     return n
+}
+
+/** What [rememberOthersDue] counted last. */
+private object OthersDueCache {
+    @Volatile var last = 0
 }

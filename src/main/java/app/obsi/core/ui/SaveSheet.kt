@@ -397,14 +397,13 @@ fun SavePanel(
             }
             mine.forEach { p ->
                 Column {
-                    OutlinedTextField(
+                    ObsiField(
                         value = valueOf(p),
                         onValueChange = { overrides[p.property.id] = it },
-                        label = { Text(p.property.name) },
-                        modifier = Modifier.fillMaxWidth(),
+                        label = p.property.name,
+                        singleLine = false,
                         minLines = if (p.property.name.contains("idea", true)) 3 else 1,
                         maxLines = 8,
-                        shape = MaterialTheme.shapes.large,
                     )
                     if (canFillIn(p.property.name, p.type)) FillInRow(p.property.name, valueOf(p), vars, { overrides[p.property.id] = it })
                 }
@@ -431,10 +430,7 @@ fun SavePanel(
                     settings.vaults.forEach { v -> FilterChip(selected = v == vault, onClick = { vault = v }, label = { Text(v) }) }
                 }
             } else {
-                OutlinedTextField(
-                    value = vault, onValueChange = { vault = it }, label = { Text("Vault") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp),
-                )
+                ObsiField(value = vault, onValueChange = { vault = it }, label = "Vault")
             }
             if (key != null) OutlinedButton(
                 onClick = { pickFolder = true },
@@ -445,17 +441,13 @@ fun SavePanel(
                 Spacer(Modifier.width(8.dp))
                 Text(folder.ifBlank { "Vault root" }, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             } else {
-                OutlinedTextField(
-                    value = folder, onValueChange = { folder = it }, label = { Text("Folder") },
-                    supportingText = { Text("Add this vault's folder in Settings to search your folders.") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp),
+                ObsiField(
+                    value = folder, onValueChange = { folder = it }, label = "Folder",
+                    supporting = "Add this vault's folder in Settings to search your folders.",
                 )
             }
             if (schema) {
-                OutlinedTextField(
-                    value = subject, onValueChange = { subject = it }, label = { Text("Subject") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp),
-                )
+                ObsiField(value = subject, onValueChange = { subject = it }, label = "Subject")
                 val subjects = suggestFor((settings.recentSubjects + settings.nameSubject).filter { it.isNotBlank() }.distinctBy { it.lowercase() }, subject)
                 if (subjects.isNotEmpty()) Row(
                     Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
@@ -463,10 +455,7 @@ fun SavePanel(
                 ) {
                     subjects.forEach { s -> androidx.compose.material3.FilterChip(selected = false, onClick = { subject = s }, label = { Text(s) }) }
                 }
-                OutlinedTextField(
-                    value = desc, onValueChange = { desc = it }, label = { Text("Description") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp),
-                )
+                ObsiField(value = desc, onValueChange = { desc = it }, label = "Description")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Version", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                     TextButton(onClick = { versionPick = (version - 1).coerceAtLeast(1) }) { Text("−") }
@@ -474,10 +463,7 @@ fun SavePanel(
                     TextButton(onClick = { versionPick = version + 1 }) { Text("+") }
                 }
                 Text(finalName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-            } else OutlinedTextField(
-                value = name, onValueChange = { name = it }, label = { Text("Note name") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp),
-            )
+            } else ObsiField(value = name, onValueChange = { name = it }, label = "Note name")
 
             // ---- everything else
             if (details.isNotEmpty()) {
