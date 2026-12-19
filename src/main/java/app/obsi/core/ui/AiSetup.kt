@@ -205,6 +205,8 @@ fun AiPanel() {
             SwitchListRow("Suggest tags by themselves", if (c.tagIdeas == "ask") "Off: a Suggest tags button waits for a tap." else "A few tags appear once you finish a note.", c.tagIdeas != "ask") { v ->
                 store.update { it.copy(tagIdeas = if (v) "auto" else "ask") }
             }
+            // Fields, colours, words and highlights belong to the apps that save clips (Brand.app.clips).
+            if (app.obsi.core.Brand.app.clips) {
             RowDivider()
             SwitchListRow("Fill in fields by themselves", if (c.fillIns == "ask") "Off: a Write it for me button waits for a tap." else "Empty fields like Big Idea are filled when you save.", c.fillIns != "ask") { v ->
                 store.update { it.copy(fillIns = if (v) "auto" else "ask") }
@@ -252,6 +254,7 @@ fun AiPanel() {
                         onClick = if (left > 0) ({ app.obsi.core.ai.HighlightContext.addPast(ctx) }) else null,
                     )
                 }
+            }
             }
         }
 

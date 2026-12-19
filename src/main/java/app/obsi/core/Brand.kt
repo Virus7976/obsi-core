@@ -22,6 +22,12 @@ enum class ObsiApp(
     /** Plays something with a timeline: a highlight has a time, not only a place on a page. */
     val timed: Boolean get() = this == Tube || this == Learn
 
+    /**
+     * Saves clips from something it reads or plays: highlights, saved words, review cards, templates, a weekly note.
+     * ObsiTime keeps time entries instead, so shared screens leave those settings out for it.
+     */
+    val clips: Boolean get() = this != Time
+
     /** No longer made (Obsi Bible, after 0.18.0). Its old data still reads, but no app sends you to it. */
     val retired: Boolean get() = this == Bible
 

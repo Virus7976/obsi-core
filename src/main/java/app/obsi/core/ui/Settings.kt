@@ -197,7 +197,11 @@ fun SettingsScreen(
     fun hit(words: String) = query.isBlank() ||
         query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }.all { words.contains(it) }
     // a screen shows when it is open, or, while searching, when it matches
-    fun show(id: String, words: String) = if (query.isBlank()) page == id else hit(words)
+    // Reading, highlights, words, review cards, a weekly note and private items belong to the apps that save clips.
+    // ObsiTime keeps time entries, so its Settings leave them out (Brand.app.clips), in the menu and in search.
+    val clips = Brand.app.clips
+    val clipOnly = setOf("reading", "highlights", "vocabulary", "review", "weekly", "private", "export")
+    fun show(id: String, words: String) = (clips || id !in clipOnly) && (if (query.isBlank()) page == id else hit(words))
     // The player and lock screen are for the apps that play (ObsiTube, ObsiLearn). Caption client versions are ObsiTube's alone.
     val isTube = Brand.app.timed
     val isYouTube = Brand.app == ObsiApp.Tube
@@ -207,7 +211,7 @@ fun SettingsScreen(
         SettingsEntry("reading", "Reading", if (isTube) "Font, text size, the player" else "Font, text size, width", Icons.Rounded.MenuBook),
         SettingsEntry("highlights", "Highlights", "How words are marked and saved", Icons.Rounded.BorderColor),
         SettingsEntry("vocabulary", "Vocabulary", "Words you saved, in every Obsi app", androidx.compose.material.icons.Icons.Rounded.School),
-        SettingsEntry("obsidian", "Obsidian", "Vaults, templates, what a clip adds", Icons.Rounded.Description),
+        SettingsEntry("obsidian", "Obsidian", if (clips) "Vaults, templates, what a clip adds" else "Your vault and the Obsi folder", Icons.Rounded.Description),
         SettingsEntry("weekly", "Weekly note", "Your week, written into your own weekly note", Icons.Rounded.DateRange),
         SettingsEntry("review", "Review", "Memorize the quotes you pick", androidx.compose.material.icons.Icons.Rounded.Notifications),
         SettingsEntry("playback", "Playback and captions", "Autoplay, background, muting", Icons.Rounded.PlayCircle),
@@ -215,12 +219,12 @@ fun SettingsScreen(
         SettingsEntry("sync", "Sync settings", "The same settings in every Obsi app", Icons.Rounded.Sync),
         SettingsEntry("backup", "Backup", "Save every Obsi app to one file", androidx.compose.material.icons.Icons.Rounded.Backup),
         SettingsEntry("private", "Private", "Things only you can open, with a PIN", Icons.Rounded.Lock),
-        SettingsEntry("ai", "AI service", "Optional. Tag ideas, fill in fields, word notes", Icons.Rounded.Key),
+        SettingsEntry("ai", "AI service", if (clips) "Optional. Tag ideas, fill in fields, word notes" else "Optional. Tag ideas", Icons.Rounded.Key),
         SettingsEntry("permissions", "Permissions", "What Android lets the app do", Icons.Rounded.Lock),
         SettingsEntry("updates", "Updates", "Check for and install new versions", Icons.Rounded.SystemUpdate),
         SettingsEntry("whatsnew", "What's new", "What changed in each version", Icons.Rounded.NewReleases),
         SettingsEntry("advanced", "Advanced", "Caption client versions", Icons.Rounded.Tune),
-    ).filter { (isTube || it.id !in tubeOnly) && (isYouTube || it.id != "advanced") }
+    ).filter { (isTube || it.id !in tubeOnly) && (isYouTube || it.id != "advanced") && (clips || it.id !in clipOnly) }
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
@@ -292,8 +296,9 @@ fun SettingsScreen(
             item("search") {
                 if (page == null) SearchField(query, { query = it }, "Search settings")
                 if (query.isNotBlank() && !listOf(
-                        SettingsKeys.look, SettingsKeys.reading, SettingsKeys.highlights, SettingsKeys.updates,
-                        SettingsKeys.obsidian, SettingsKeys.review, SettingsKeys.vocabulary, PRIVATE_WORDS, SettingsKeys.sync, SettingsKeys.backup, SettingsKeys.ai, *(if (isTube) arrayOf(SettingsKeys.lock, SettingsKeys.playback, *(if (isYouTube) arrayOf(SettingsKeys.advanced) else emptyArray())) else emptyArray()),
+                        SettingsKeys.look, SettingsKeys.updates, SettingsKeys.obsidian, SettingsKeys.sync, SettingsKeys.backup, SettingsKeys.ai,
+                        *(if (clips) arrayOf(SettingsKeys.reading, SettingsKeys.highlights, SettingsKeys.review, SettingsKeys.vocabulary, PRIVATE_WORDS) else emptyArray()),
+                        *(if (isTube) arrayOf(SettingsKeys.lock, SettingsKeys.playback, *(if (isYouTube) arrayOf(SettingsKeys.advanced) else emptyArray())) else emptyArray()),
                     ).any { hit(it) }
                 ) {
                     Text("Nothing matches \"$query\"", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -301,11 +306,11 @@ fun SettingsScreen(
             }
 
             // Private is a page of its own too.
-            if (query.isNotBlank() && hit(PRIVATE_WORDS)) item("private-hit") {
+            if (clips && query.isNotBlank() && hit(PRIVATE_WORDS)) item("private-hit") {
                 Section("Private") { ListRow("Private", "Things only you can open, with a PIN", icon = Icons.Rounded.Lock, onClick = { query = ""; page = "private" }) }
             }
             // The vocabulary is a page of its own; while searching, a match leads to it.
-            if (query.isNotBlank() && hit(SettingsKeys.vocabulary)) item("vocab-hit") {
+            if (clips && query.isNotBlank() && hit(SettingsKeys.vocabulary)) item("vocab-hit") {
                 Section("Vocabulary") { ListRow("Your words", "Words you saved, in every Obsi app", icon = Icons.Rounded.School, onClick = { query = ""; page = "vocabulary" }) }
             }
             if (query.isBlank() && page == null) item("obsi-apps") { ObsiAppsSection() }
@@ -383,8 +388,9 @@ fun SettingsScreen(
                         allowReset = true,
                         onPick = { c -> set { it.copy(accentOverride = c) } },
                     )
-                    Label("Home tabs")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Home tabs, library layout and pull to refresh are the reading apps' home screen. ObsiTime has its own.
+                    if (clips) Label("Home tabs")
+                    if (clips) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         HomeTabs.forEach { (id, label) ->
                             val on = if (id == "review") s.reviewTab else id in s.homeTabs
                             FilterChip(
@@ -401,10 +407,12 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    Label("Library layout")
-                    Choices(LibraryLayouts, s.libraryLayout) { v -> set { it.copy(libraryLayout = v) } }
-                    Label("Pull to refresh")
-                    Choices(PixelChars, s.pixelChar) { v -> set { it.copy(pixelChar = v) } }
+                    if (clips) {
+                        Label("Library layout")
+                        Choices(LibraryLayouts, s.libraryLayout) { v -> set { it.copy(libraryLayout = v) } }
+                        Label("Pull to refresh")
+                        Choices(PixelChars, s.pixelChar) { v -> set { it.copy(pixelChar = v) } }
+                    }
                     Label("Motion")
                     Choices(listOf("calm" to "Calm", "lively" to "Lively", "playful" to "Playful"), s.motion) { v -> set { it.copy(motion = v) } }
                     SliderRow("Corner roundness", s.roundness, 0.4f..1.6f, "%.1fx".format(s.roundness)) { v -> set { it.copy(roundness = v) } }
@@ -522,7 +530,7 @@ fun SettingsScreen(
                     )), selectedTemplateId = it.selectedTemplateId.ifBlank { id }) }
                     onEditTemplate(id)
                 }
-                Section("Templates", action = {
+                if (clips) Section("Templates", action = {
                     Box {
                         IconButton(onClick = { templatesMore = true }) { Icon(Icons.Rounded.MoreVert, "More template choices", tint = scheme.onSurfaceVariant) }
                         DrawerMenu(templatesMore, { templatesMore = false }, shape = menuShape, containerColor = scheme.surfaceContainerHigh) {
@@ -605,7 +613,7 @@ fun SettingsScreen(
                 val waitingNotes by NoteKeeper.waiting.collectAsState()
                 val missingNotes by NoteKeeper.missing.collectAsState()
                 val unclipped by NoteKeeper.offer.collectAsState()
-                Section("Vaults", footer = "${Brand.name} reads your notes, folders and tags so you can pick them when you save. It writes only when you save a clip.") {
+                Section("Vaults", footer = if (clips) "${Brand.name} reads your notes, folders and tags so you can pick them when you save. It writes only when you save a clip." else "${Brand.name} writes your time into this vault, as Storage says.") {
                     // Notes not written yet, in one quiet line: "3 notes waiting: vault access lost".
                     NoteKeeper.summary(waitingNotes)?.let { line ->
                         val pick = NoteKeeper.needsVault(waitingNotes)
@@ -621,7 +629,7 @@ fun SettingsScreen(
                             TextButton(onClick = { NoteKeeper.saveMissingAgain() }) { Text("Save") }
                         }
                     }
-                    if (unclipped > 0 && s.vaultFolders.isNotEmpty()) {
+                    if (clips && unclipped > 0 && s.vaultFolders.isNotEmpty()) {
                         ListRow("Save $unclipped item${if (unclipped == 1) "" else "s"} with highlights but no note", icon = Icons.Rounded.Add) {
                             TextButton(onClick = { NoteKeeper.dismissOffer() }) { Text("Not now") }
                             TextButton(onClick = { NoteKeeper.saveUnclipped() }) { Text("Save") }
@@ -711,7 +719,7 @@ fun SettingsScreen(
                 // ----- Clip -----
                 var clipMenu by remember { mutableStateOf(false) }
                 val clipChoices = listOf("addToObsidian" to "Open Obsidian", "saveFile" to "Save a file", "copyToClipboard" to "Copy it", "share" to "Share it")
-                Section("Saving a clip") {
+                if (clips) Section("Saving a clip") {
                     Box {
                         ListRow(
                             "When I tap Clip", clipChoices.firstOrNull { it.first == s.saveBehavior }?.second ?: "Open Obsidian",
@@ -764,7 +772,7 @@ fun SettingsScreen(
                 // ----- Every clip -----
                 var addTag by remember { mutableStateOf(false) }
                 var addProp by remember { mutableStateOf(false) }
-                Section("Added to every clip", footer = "These go on every clip, whatever the template says. You can still remove one while you save.") {
+                if (clips) Section("Added to every clip", footer = "These go on every clip, whatever the template says. You can still remove one while you save.") {
                     if (s.autoTags.isNotEmpty()) FlowRow(
                         Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -807,7 +815,7 @@ fun SettingsScreen(
 
                 // ----- Note names -----
                 var editSubject by remember { mutableStateOf(false) }
-                Section("Note names") {
+                if (clips) Section("Note names") {
                     ListRow(
                         "Name by date, subject and description", "Like 2026-10-28_clipping_how-to-slow-time_v1",
                         onClick = { set { it.copy(nameSchema = !it.nameSchema) } },
