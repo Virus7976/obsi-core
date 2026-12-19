@@ -322,7 +322,7 @@ fun WatchSheet(
                 Spacer(Modifier.height(Space.s))
                 PillButton("Delete this watch", onClick = onDelete, tone = PillTone.Danger)
             }
-            Caption("Goes to Reel too.")
+            Caption(if (onDelete != null) "Changes go to Reel. A deleted watch stays in Reel: delete it there too." else "Goes to Reel too.")
         }
     }
     if (picking) {
