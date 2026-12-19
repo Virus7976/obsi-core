@@ -140,6 +140,20 @@ object PlaylistTree {
     /** Playlists only, for every "add to a playlist" picker: folders hold no videos. */
     fun lists(all: List<Playlist>): List<Playlist> = all.filterNot { it.folder }
 
+    /**
+     * [id] one place up ([by] = -1) or down (+1) in your order, among what sits beside it of its kind:
+     * folders with folders, playlists with playlists. At an end it stays where it is.
+     */
+    fun moveBy(all: List<Playlist>, id: String, by: Int): List<Playlist> {
+        val p = all.firstOrNull { it.id == id } ?: return all
+        val row = children(all, parentOf(all, p)).filter { it.folder == p.folder }
+        val other = row.getOrNull(row.indexOfFirst { it.id == id } + by) ?: return all
+        val a = all.indexOfFirst { it.id == id }
+        val b = all.indexOfFirst { it.id == other.id }
+        if (a < 0 || b < 0) return all
+        return all.toMutableList().also { it[a] = other; it[b] = p }
+    }
+
     /** A new folder's id. */
     fun newFolderId(now: Long = System.currentTimeMillis(), salt: Int = 0): String = "folder-" + now.toString(36) + (if (salt > 0) "-$salt" else "")
 }

@@ -106,4 +106,20 @@ class PlaylistTreeTest {
         assertFalse(back.single().folder)
         assertEquals(listOf("p1"), PlaylistTree.children(back, "").map { it.id })
     }
+
+    @Test fun moveUpAndDownStaysAmongItsKind() {
+        val top = all + list("focus", "", "v5") + folder("work")
+        // Folders first: music, work. Playlists: chill, focus.
+        assertEquals(listOf("music", "work", "chill", "focus"), PlaylistTree.children(top, "").map { it.id })
+        val up = PlaylistTree.moveBy(top, "focus", -1)
+        assertEquals(listOf("music", "work", "focus", "chill"), PlaylistTree.children(up, "").map { it.id })
+        // A playlist never jumps above a folder, and the first one stays where it is.
+        assertEquals(up, PlaylistTree.moveBy(up, "focus", -1))
+        val down = PlaylistTree.moveBy(top, "music", 1)
+        assertEquals(listOf("work", "music", "chill", "focus"), PlaylistTree.children(down, "").map { it.id })
+        // Inside a folder only its own things move; nothing is lost or added.
+        assertEquals(top.size, down.size)
+        assertEquals(top.toSet(), down.toSet())
+        assertEquals(PlaylistTree.children(top, "music"), PlaylistTree.children(down, "music"))
+    }
 }
