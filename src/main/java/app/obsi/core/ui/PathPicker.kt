@@ -62,7 +62,7 @@ fun pathColour(path: String, rows: Map<String, PathRow>): Color {
     else runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(MaterialTheme.colorScheme.primary)
 }
 
-/** "School/**Math**": the parents quiet, the last level strong. */
+/** "School / **Math**" (shown without the spaces): the parents quiet, the last level strong. */
 @Composable
 fun PathText(path: String, modifier: Modifier = Modifier, strong: Boolean = true) {
     val parent = TimePaths.parentOf(path)

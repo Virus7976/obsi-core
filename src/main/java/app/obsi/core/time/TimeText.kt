@@ -1,7 +1,7 @@
 package app.obsi.core.time
 
 /**
- * The time format shared with the Hours Obsidian plugin (src/core/*.ts). Every file in this package is a
+ * The time format shared with the Hours Obsidian plugin (the .ts files in src/core). Every file in this package is a
  * line-for-line port of the plugin's code, with the same tests, so the phone and the desktop read and write
  * the same bytes. Change both or neither.
  */
