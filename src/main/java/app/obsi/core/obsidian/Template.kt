@@ -203,23 +203,23 @@ object Template {
                     if (end < 0) { sb.append(pattern.substring(i)); i = pattern.length }
                     else { sb.append(pattern, i + 1, end); i = end + 1 }
                 }
-                at("YYYY") -> { sb.append("%04d".format(d.year)); i += 4 }
-                at("YY") -> { sb.append("%02d".format(d.year % 100)); i += 2 }
+                at("YYYY") -> { sb.append("%04d".format(Locale.ROOT, d.year)); i += 4 }
+                at("YY") -> { sb.append("%02d".format(Locale.ROOT, d.year % 100)); i += 2 }
                 at("MMMM") -> { sb.append(d.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)); i += 4 }
                 at("MMM") -> { sb.append(d.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)); i += 3 }
-                at("MM") -> { sb.append("%02d".format(d.monthValue)); i += 2 }
+                at("MM") -> { sb.append("%02d".format(Locale.ROOT, d.monthValue)); i += 2 }
                 at("M") -> { sb.append(d.monthValue); i += 1 }
-                at("DD") -> { sb.append("%02d".format(d.dayOfMonth)); i += 2 }
+                at("DD") -> { sb.append("%02d".format(Locale.ROOT, d.dayOfMonth)); i += 2 }
                 at("D") -> { sb.append(d.dayOfMonth); i += 1 }
                 at("dddd") -> { sb.append(d.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)); i += 4 }
                 at("ddd") -> { sb.append(d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)); i += 3 }
-                at("HH") -> { sb.append("%02d".format(d.hour)); i += 2 }
+                at("HH") -> { sb.append("%02d".format(Locale.ROOT, d.hour)); i += 2 }
                 at("H") -> { sb.append(d.hour); i += 1 }
-                at("hh") -> { sb.append("%02d".format(if (d.hour % 12 == 0) 12 else d.hour % 12)); i += 2 }
+                at("hh") -> { sb.append("%02d".format(Locale.ROOT, if (d.hour % 12 == 0) 12 else d.hour % 12)); i += 2 }
                 at("h") -> { sb.append(if (d.hour % 12 == 0) 12 else d.hour % 12); i += 1 }
-                at("mm") -> { sb.append("%02d".format(d.minute)); i += 2 }
+                at("mm") -> { sb.append("%02d".format(Locale.ROOT, d.minute)); i += 2 }
                 at("m") -> { sb.append(d.minute); i += 1 }
-                at("ss") -> { sb.append("%02d".format(d.second)); i += 2 }
+                at("ss") -> { sb.append("%02d".format(Locale.ROOT, d.second)); i += 2 }
                 at("s") -> { sb.append(d.second); i += 1 }
                 at("A") -> { sb.append(if (d.hour < 12) "AM" else "PM"); i += 1 }
                 at("a") -> { sb.append(if (d.hour < 12) "am" else "pm"); i += 1 }

@@ -296,7 +296,7 @@ object ReelLibrary {
             val clean = h.replace("Â", "")
             val iso = Regex("""\d{4}-\d{2}-\d{2}""").find(clean)?.value ?: Regex("""(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})""").find(clean)?.let { m ->
                 val mon = MONTHS.indexOf(m.groupValues[2].lowercase()) + 1
-                if (mon == 0) null else "%s-%02d-%02d".format(m.groupValues[3], mon, m.groupValues[1].toInt())
+                if (mon == 0) null else "%s-%02d-%02d".format(java.util.Locale.ROOT, m.groupValues[3], mon, m.groupValues[1].toInt())
             } ?: return
             val stars = clean.count { it == '★' } + if (clean.contains('½')) 0.5 else 0.0
             val ep = Regex("""^(S\d+E\d+[^·]*?)\s*·\s""").find(clean)?.groupValues?.get(1)?.trim().orEmpty()
