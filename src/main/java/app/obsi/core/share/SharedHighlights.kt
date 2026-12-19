@@ -104,6 +104,8 @@ class SharedHighlightsProvider : ContentProvider() {
         if (uri.lastPathSegment == "vocab") return context?.let { SharedVocab.cursor(it) }
         if (uri.lastPathSegment == "activity") return context?.let { app.obsi.core.data.SharedActivity.cursor(it) }
         if (uri.lastPathSegment == "search") return SharedSearch.cursor(selectionArgs?.firstOrNull().orEmpty())
+        // ObsiTime: what it is tracking now, for the time chip in the other apps.
+        if (uri.lastPathSegment == app.obsi.core.time.TimeShare.PATH) return app.obsi.core.time.TimeShare.cursor()
         // "picked": only the highlights you picked to memorize, built by core (SharedReview.picked), so no
         // app can send more. Older versions of the apps do not answer it, so their unpicked highlights never
         // reach Review. "due" stays for those older versions.
@@ -120,6 +122,8 @@ class SharedHighlightsProvider : ContentProvider() {
         // call() has no permission of its own, so check the same one the reads need.
         ctx.enforceCallingPermission(ctx.packageName + ".permission.OBSI_SHARE", "Only the Obsi apps may do this.")
         if (method == "review" && arg != null) SharedReview.act?.invoke(arg, extras?.getString("action") ?: "later")
+        // ObsiTime: "Track this" and Stop from the time chip in another app.
+        if (app.obsi.core.time.TimeShare.call(method, arg)) return null
         // Another app's Review number changed: kept, so this app's widgets never have to ask.
         if (method == app.obsi.core.OthersDue.METHOD) app.obsi.core.OthersDue.told(ctx, arg, extras?.getInt("count") ?: 0)
         return null

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -49,6 +50,7 @@ val ObsiApp.icon: ImageVector
         ObsiApp.Read -> Icons.AutoMirrored.Rounded.Article
         ObsiApp.Bible -> Icons.AutoMirrored.Rounded.MenuBook
         ObsiApp.Learn -> Icons.Rounded.School
+        ObsiApp.Time -> Icons.Rounded.Timer
     }
 
 /** The other Obsi apps, each one tap away. A missing app opens its download page. */

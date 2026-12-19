@@ -15,12 +15,14 @@
     <uses-permission android:name="app.marginalia.permission.OBSI_SHARE" />
     <uses-permission android:name="app.obsiread.permission.OBSI_SHARE" />
     <uses-permission android:name="app.obsilearn.permission.OBSI_SHARE" />
+    <uses-permission android:name="app.obsitime.permission.OBSI_SHARE" />
 
     <!-- Android 11 and up hides other apps unless they are named here. -->
     <queries>
         <package android:name="app.marginalia" />
         <package android:name="app.obsiread" />
         <package android:name="app.obsilearn" />
+        <package android:name="app.obsitime" />
         <!-- Settings, Movie quotes, Apps it watches: lists your apps, to pick the ones that play movies. -->
         <intent>
             <action android:name="android.intent.action.MAIN" />

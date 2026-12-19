@@ -23,6 +23,7 @@ object ObsiFolder {
         ObsiApp.Read -> "ObsiRead"
         ObsiApp.Learn -> "ObsiLearn"
         ObsiApp.Bible -> "Bible"
+        ObsiApp.Time -> "ObsiTime"
     }
 
     /** This app's folder, like "Obsi/ObsiRead". [sub] adds a folder under it. */

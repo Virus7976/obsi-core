@@ -16,7 +16,8 @@ enum class ObsiApp(
     Tube("ObsiTube", "app.marginalia", "Virus7976/obsidian-web-clipper-YouTube-android-Private", "video", "videos", "YouTube videos"),
     Read("ObsiRead", "app.obsiread", "Virus7976/obsiread", "article", "articles", "Web pages"),
     Bible("Obsi Bible", "app.obsibible", "Virus7976/obsi-bible", "passage", "passages", "The Bible"),
-    Learn("ObsiLearn", "app.obsilearn", "Virus7976/Obsi-Learn", "lesson", "lessons", "Video courses");
+    Learn("ObsiLearn", "app.obsilearn", "Virus7976/Obsi-Learn", "lesson", "lessons", "Video courses"),
+    Time("ObsiTime", "app.obsitime", "Virus7976/Obsitime", "entry", "entries", "Your time");
 
     /** Plays something with a timeline: a highlight has a time, not only a place on a page. */
     val timed: Boolean get() = this == Tube || this == Learn
@@ -49,6 +50,7 @@ object Brand {
             has("app.marginalia.MarginaliaApp") -> ObsiApp.Tube
             has("app.obsibible.ObsiBibleApp") -> ObsiApp.Bible
             has("app.obsilearn.ObsiLearnApp") -> ObsiApp.Learn
+            has("app.obsitime.ObsiTimeApp") -> ObsiApp.Time
             else -> ObsiApp.Read
         }
     }

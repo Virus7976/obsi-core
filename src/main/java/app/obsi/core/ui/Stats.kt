@@ -75,6 +75,7 @@ fun ObsiApp.statColor(): Color = when (this) {
     ObsiApp.Read -> Color(0xFFF2A33A)
     ObsiApp.Bible -> Color(0xFFB98BFF)
     ObsiApp.Learn -> Color(0xFF3FB68B)
+    ObsiApp.Time -> Color(0xFF4C7BD9)
 }
 
 /**
