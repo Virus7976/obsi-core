@@ -24,7 +24,8 @@ class TimeStoreTest {
         val s = makeStore(v, c)
         s.loadShared()
         val r = s.start("School/Math")
-        assertEquals("---\ntags:\n  - daily\nm_log:\nb_log:\n---\n# Saturday\n\n# Schedule\n\n# Time\n```hours\n```\n%% hours desk %%\n- 14:10 – **School/Math** ^${r.entry.id}\n%% /hours desk %%\n\n# Notes\n", v["Daily/2026-12-19.md"])
+        // No phone seen: this desk writes the totals too.
+        assertEquals("---\ntags:\n  - daily\nm_log:\nb_log:\ntime-total: 0\ntime-untracked: 0\ntime-good: 0\n---\n# Saturday\n\n# Schedule\n\n# Time\n```hours\n```\n%% hours desk %%\n- 14:10 – **School/Math** ^${r.entry.id}\n%% /hours desk %%\n\n# Notes\n", v["Daily/2026-12-19.md"])
         assertNull(r.ended)
         assertNull("no settings file is made just by tracking", v[SHARED])
         assertEquals(r.entry.id, s.running()!!.id)
@@ -66,7 +67,7 @@ class TimeStoreTest {
 
     @Test fun anotherDevicesRunningEntry() {
         val phoneNote = "# Time\n%% hours phone %%\n- 08:00 – **Phone** ^tphone1\n%% /hours phone %%\n"
-        val v = vault(mapOf("Daily/2026-12-19.md" to phoneNote))
+        val v = vault(mapOf(SHARED to "---\ndevices: { phone: UTC, desk: UTC }\n---\n", "Daily/2026-12-19.md" to phoneNote))
         val c = TestClock("2026-12-19 09:00")
         val s = makeStore(v, c)
         s.loadShared()
@@ -135,11 +136,69 @@ class TimeStoreTest {
         s.edit("2026-12-19", e!!.id, Edit(rating = 5))
         val note = v["Daily/2026-12-19.md"]!!
         assertTrue(note, note.startsWith("---\ntags:\n  - daily\nm_log:\nb_log:\ntime-total: 60\ntime-untracked: 0\ntime-good: 60\ntime-school: 60\ntime-rating: 5\n---\n"))
-        val v2 = vault()
+        // The phone as writer, and the phone has been seen: the desk writes no keys.
+        val v2 = vault(mapOf(SHARED to "---\ntotals-writer: phone\ndevices: { phone: America/Edmonton, desk: America/Edmonton }\n---\n"))
         val s2 = makeStore(v2, TestClock("2026-12-19 09:00"))
         s2.loadShared()
         s2.start("A")
         assertNull(TimeFrontmatter.read(v2["Daily/2026-12-19.md"]!!)["time-total"])
+    }
+
+    @Test fun standaloneNoPhoneEverSeenThisDeviceWritesTotals() {
+        // No settings file at all: the default writer is "phone", but no device has been seen.
+        val v = vault()
+        val c = TestClock("2026-12-19 09:00")
+        val s = makeStore(v, c, "desk", "America/Edmonton")
+        s.loadShared()
+        assertEquals("phone", s.shared.totalsWriter)
+        assertTrue(s.isTotalsWriter())
+        s.start("School/Math")
+        c.set("2026-12-19 10:00")
+        s.stop()
+        assertEquals("60", TimeFrontmatter.read(v["Daily/2026-12-19.md"]!!)["time-total"])
+        assertNull("still no settings file", v[SHARED])
+        // A settings file made on this desk records only the desk: it stays the writer.
+        s.setSetting("rounding") { it.copy(rounding = 5) }
+        assertEquals(mapOf("desk" to "America/Edmonton"), s.shared.devices)
+        assertEquals("phone", s.shared.totalsWriter)
+        assertEquals("desk", TimeShared.totalsWriterOf(s.shared))
+        assertTrue(s.isTotalsWriter())
+        // Two desktops, no phone: only the first by name writes.
+        val fm = "---\ntotals-writer: phone\ndevices: { laptop: UTC, desk: UTC }\n---\n"
+        val desk = makeStore(vault(mapOf(SHARED to fm)), c, "desk")
+        val laptop = makeStore(vault(mapOf(SHARED to fm)), c, "laptop")
+        desk.loadShared()
+        laptop.loadShared()
+        assertEquals(listOf(true, false), listOf(desk.isTotalsWriter(), laptop.isTotalsWriter()))
+        // Totals off: nobody writes.
+        val off = makeStore(vault(mapOf(SHARED to "---\ntotals: false\n---\n")), c, "desk")
+        off.loadShared()
+        assertFalse(off.isTotalsWriter())
+    }
+
+    @Test fun withAPhoneSeenOnlyTheChosenWriterWrites() {
+        val c = TestClock("2026-12-19 09:00")
+        val both = { writer: String -> "---\ntotals-writer: $writer\ndevices: { phone: UTC, desk: UTC }\n---\n" }
+        val writers = { writer: String ->
+            listOf("phone", "desk", "laptop").filter { dev ->
+                val s = makeStore(vault(mapOf(SHARED to both(writer))), c, dev)
+                s.loadShared()
+                s.isTotalsWriter()
+            }
+        }
+        assertEquals("the default: the phone writes once it has been seen", listOf("phone"), writers("phone"))
+        assertEquals(listOf("desk"), writers("desk"))
+        assertEquals("names compare cleaned", listOf("desk"), writers("Desk"))
+        assertEquals("a writer never seen: the first seen device by name", listOf("desk"), writers("laptop"))
+        assertEquals(listOf("desk"), writers("auto"))
+        // The desk is not the writer: tracking on it puts no totals in the note.
+        val v = vault(mapOf(SHARED to both("phone")))
+        val s = makeStore(v, c, "desk")
+        s.loadShared()
+        s.start("A")
+        c.set("2026-12-19 10:00")
+        s.stop()
+        assertNull(TimeFrontmatter.read(v["Daily/2026-12-19.md"]!!)["time-total"])
     }
 
     @Test fun totalsDropStaleKeysKeepOwn() {
@@ -159,7 +218,7 @@ class TimeStoreTest {
     }
 
     @Test fun createDailyOffEntriesWait() {
-        val v = vault(mapOf(SHARED to "---\ncreate-daily: false\n---\n"))
+        val v = vault(mapOf(SHARED to "---\ncreate-daily: false\ntotals: false\n---\n"))
         val c = TestClock("2026-12-19 09:00")
         val s = makeStore(v, c)
         s.loadShared()
@@ -322,7 +381,7 @@ class TimeStoreTest {
         val s = makeStore(v, TestClock("2026-12-19 09:00"))
         s.loadShared()
         s.start("A")
-        assertTrue(v["Journal/2026/12-19.md"]!!.startsWith("# Time\n%% hours desk %%\n- 09:00 – **A**"))
+        assertTrue(v["Journal/2026/12-19.md"]!!.contains("\n# Time\n%% hours desk %%\n- 09:00 – **A**"))
         assertEquals("2026-12-19", s.dateOf("Journal/2026/12-19.md"))
     }
 
