@@ -110,7 +110,7 @@ fun OnboardingScreen(pitch: String, steps: List<OnboardingStep>, onDone: () -> U
                         .background(if (i <= page) scheme.primary else scheme.outlineVariant))
                 }
             }
-            if (page < last) TextButton(onClick = { finish() }) { Text("Skip") }
+            if (page < last) RowAction("Skip", { finish() })
         }
         AnimatedContent(targetState = page, modifier = Modifier.weight(1f), label = "onboarding") { p ->
             Column(
@@ -124,7 +124,7 @@ fun OnboardingScreen(pitch: String, steps: List<OnboardingStep>, onDone: () -> U
                     2 -> {
                         Text("Permissions", style = MaterialTheme.typography.headlineMedium)
                         Text("Turn these on so ${Brand.name} works when the app is closed. Tap Allow, then come back.", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
-                        PermissionList()
+                        StartPermissions()
                     }
                     last -> {
                         Text("You are set", style = MaterialTheme.typography.headlineMedium)
@@ -139,12 +139,14 @@ fun OnboardingScreen(pitch: String, steps: List<OnboardingStep>, onDone: () -> U
             }
         }
         Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (page > 0) TextButton(onClick = { page-- }) { Text("Back") }
-            Spacer(Modifier.weight(1f))
+            if (page > 0) PillButton("Back", { page-- }, Modifier.weight(1f), tone = PillTone.Quiet)
+            else Spacer(Modifier.weight(1f))
             val stepReady = page !in 3 until last || steps[page - 3].ready()
-            Button(onClick = { if (page == last) finish() else page++ }, enabled = stepReady) {
-                Text(when (page) { 0 -> "Start"; last -> "Open ${Brand.name}"; else -> "Next" })
-            }
+            PillButton(
+                when (page) { 0 -> "Start"; last -> "Open ${Brand.name}"; else -> "Next" },
+                { if (page == last) finish() else page++ },
+                Modifier.weight(1f), enabled = stepReady,
+            )
         }
     }
 }
@@ -157,11 +159,12 @@ private fun Welcome(pitch: String, others: List<String>) {
     icon?.let { Image(it, null, Modifier.size(96.dp).clip(RoundedCornerShape(24.dp))) }
     Text("Welcome to ${Brand.name}", style = MaterialTheme.typography.headlineMedium)
     Text(pitch, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
-    if (others.isNotEmpty()) Surface(shape = RoundedCornerShape(16.dp), color = scheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("You have " + (if (others.size > 1) others.dropLast(1).joinToString(", ") + " and " + others.last() else others.single()), style = MaterialTheme.typography.titleSmall, color = scheme.onSecondaryContainer)
-            Text("${Brand.name} uses the same vault, tags and highlights. This takes a few taps.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSecondaryContainer)
-        }
+    if (others.isNotEmpty()) GroupCard {
+        ListRow(
+            "You have " + (if (others.size > 1) others.dropLast(1).joinToString(", ") + " and " + others.last() else others.single()),
+            "${Brand.name} uses the same vault, tags and highlights. This takes a few taps.",
+            Icons.Rounded.CheckCircle,
+        )
     }
 }
 
@@ -179,8 +182,17 @@ private fun VaultStep(settings: AppSettings, others: List<ObsiSetup>, locked: Li
         if (setup != null) host.settings.update { SharedSetup.apply(it, setup, uri.toString()) }
         else {
             val name = android.net.Uri.decode(uri.toString()).substringAfterLast(':').substringAfterLast('/').ifBlank { "Vault" }
-            // The folder you picked is the vault now, even if a template named another one first.
-            host.settings.update { it.copy(vaults = (it.vaults + name).distinct(), vault = if (it.vault in it.vaultFolders) it.vault else name, vaultFolders = it.vaultFolders + (name to uri.toString()), vaultFolderUri = uri.toString()) }
+            // The folder you picked is the vault now, even if a template named another one first. Picking again
+            // replaces the folder you linked before, so the old one is not left selected under its own name.
+            host.settings.update {
+                val old = Onboarding.linkedVault(it).takeIf { o -> o.isNotBlank() && o != name }
+                it.copy(
+                    vaults = (it.vaults - listOfNotNull(old).toSet() + name).distinct(),
+                    vault = name,
+                    vaultFolders = it.vaultFolders - listOfNotNull(old).toSet() + (name to uri.toString()),
+                    vaultFolderUri = uri.toString(),
+                )
+            }
         }
         val name = host.settings.value.vault
         if (name.isNotBlank()) host.vaults.refresh(name, force = true)
@@ -189,38 +201,69 @@ private fun VaultStep(settings: AppSettings, others: List<ObsiSetup>, locked: Li
     Text("${Brand.name} saves notes into your Obsidian vault folder. Pick it once.", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
     val linked = Onboarding.folderName(settings).ifBlank { Onboarding.linkedVault(settings) }.ifBlank { null }
     if (linked != null) {
-        Surface(shape = RoundedCornerShape(16.dp), color = scheme.primaryContainer.copy(alpha = 0.4f), modifier = Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.CheckCircle, null, tint = scheme.primary)
-                Spacer(Modifier.width(12.dp))
-                Text("Linked: $linked", style = MaterialTheme.typography.titleMedium)
-            }
+        GroupCard {
+            ListRow("Linked: $linked", icon = Icons.Rounded.CheckCircle)
+            ListRow(Icons.Rounded.Folder, "Pick a different folder") { from = null; picker.launch(null) }
         }
-        TextButton(onClick = { from = null; picker.launch(null) }) { Text("Pick a different folder") }
         return
     }
-    if (others.isEmpty() && locked.isNotEmpty()) {
-        Surface(shape = RoundedCornerShape(16.dp), color = scheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("${locked.joinToString(" and ") { it.title }} cannot share yet", style = MaterialTheme.typography.titleSmall, color = scheme.onErrorContainer)
-                Text(
-                    "${Brand.name} was put on this phone before ${if (locked.size > 1) "they were" else "it was"} updated, so Android keeps them apart. " +
-                        "Install ${Brand.name} again (its newest version), and your vault, look and highlights carry over.",
-                    style = MaterialTheme.typography.bodyMedium, color = scheme.onErrorContainer,
-                )
-            }
-        }
+    if (others.isEmpty() && locked.isNotEmpty()) GroupCard {
+        ListRow(
+            "${locked.joinToString(" and ") { it.title }} cannot share yet",
+            "${Brand.name} was put on this phone before ${if (locked.size > 1) "they were" else "it was"} updated, so Android keeps them apart. " +
+                "Install ${Brand.name} again (its newest version), and your vault, look and highlights carry over.",
+            titleColor = scheme.error,
+        )
     }
     others.firstOrNull()?.let { o ->
-        Button(onClick = { from = o; picker.launch(android.net.Uri.parse(o.folder)) }, modifier = Modifier.fillMaxWidth()) {
-            Text("Use “${o.vault.ifBlank { "your vault" }}”, like ${o.app.title}")
-        }
+        PillButton("Use “${o.vault.ifBlank { "your vault" }}”, like ${o.app.title}", { from = o; picker.launch(android.net.Uri.parse(o.folder)) }, Modifier.fillMaxWidth())
         Text("Android shows the folder picker at that vault. Tap Use this folder.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
     }
-    FilledTonalButton(onClick = { from = null; picker.launch(null) }, modifier = Modifier.fillMaxWidth()) {
-        Icon(Icons.Rounded.Folder, null)
-        Spacer(Modifier.width(8.dp))
-        Text(if (others.isEmpty()) "Pick the vault folder" else "Pick another folder")
-    }
+    PillButton(
+        if (others.isEmpty()) "Pick the vault folder" else "Pick another folder",
+        { from = null; picker.launch(null) }, Modifier.fillMaxWidth(),
+        tone = if (others.isEmpty()) PillTone.Main else PillTone.Quiet,
+    )
     Text("No vault yet? Skip this. You can pick it later in Settings, then Obsidian.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+}
+
+/**
+ * Only what the app needs from the start: notifications, and staying on in the background. Showing on the
+ * lock screen is asked in Settings when you turn that on, and installing updates when the first one is ready.
+ */
+@Composable
+private fun StartPermissions() {
+    val ctx = LocalContext.current
+    var asked by remember { mutableIntStateOf(0) }
+    // Each time you come back from Android's settings page, what you turned on shows at once.
+    var resumed by remember { mutableIntStateOf(0) }
+    val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(owner) {
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumed++ }
+        owner.lifecycle.addObserver(o)
+        onDispose { owner.lifecycle.removeObserver(o) }
+    }
+    val needs = remember(asked, resumed) { AppPermissions.all(ctx).filter { it.key == "notifications" || it.key == "background" } }
+    var pending by remember { mutableStateOf<AppPermissions.Need?>(null) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        // Android stops showing its pop-up after you say no twice. Then its settings page opens instead.
+        if (!ok) pending?.let { AppPermissions.open(ctx, it) }
+        asked++
+    }
+    if (needs.isEmpty()) {
+        Text("Nothing to turn on. Tap Next.", style = MaterialTheme.typography.bodyLarge)
+        return
+    }
+    GroupCard {
+        needs.forEach { n ->
+            val on = n.granted(ctx)
+            ListRow(n.title, n.why, trailing = {
+                if (on) Icon(Icons.Rounded.CheckCircle, "Allowed", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp).size(28.dp))
+                else RowAction("Allow", {
+                    val r = n.runtime
+                    if (r != null) { pending = n; ask.launch(r) } else AppPermissions.open(ctx, n)
+                })
+            })
+        }
+    }
 }

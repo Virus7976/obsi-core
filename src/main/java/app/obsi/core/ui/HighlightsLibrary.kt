@@ -43,6 +43,10 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.Tag
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.rounded.IosShare
@@ -111,6 +115,8 @@ private sealed interface LibSheet {
     class Colour(val es: List<Entry>) : LibSheet
     data object Books : LibSheet
     data object TagFilter : LibSheet
+    /** One highlight held: what can be done to it, with Select first. */
+    class Actions(val e: Entry) : LibSheet
 }
 
 /**
@@ -278,6 +284,11 @@ fun HighlightsLibrary(
         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
         toggle(e)
     }
+    /** A hold opens the highlight's actions, like a hold anywhere in the app. Select is the first row. */
+    fun holdActions(e: Entry) {
+        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+        sheet = LibSheet.Actions(e)
+    }
 
     // What the export holds, made once per change and not on every frame: a choice can read a whole PDF for its pages.
     var exporting by remember { mutableStateOf<List<Entry>?>(null) }
@@ -304,6 +315,31 @@ fun HighlightsLibrary(
         SmoothSheet(onDismissRequest = { sheet = null }, sheetState = state) {
             when (open) {
                 is LibSheet.Note -> NotePanel(open.e.h.note, onSave = { t -> edit(listOf(open.e)) { it.copy(note = t) }; sheet = null })
+                is LibSheet.Actions -> Column(
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val e = open.e
+                    SheetHeader("Highlight", e.video.title.ifBlank { null })
+                    GroupCard {
+                        ListRow(Icons.Rounded.CheckCircle, "Select") { sheet = null; toggle(e) }
+                    }
+                    GroupCard {
+                        if (reviews != null) {
+                            val on = memorized(e.h)
+                            ListRow(Icons.Rounded.Style, if (on) "Stop memorizing" else "Memorize") { sheet = null; memorize(listOf(e), !on) }
+                        }
+                        if (onEdit != null) {
+                            ListRow(Icons.Rounded.Notes, if (e.h.note.isBlank()) "Add a note" else "Edit note") { sheet = LibSheet.Note(e) }
+                            ListRow(Icons.Rounded.Tag, "Tags") { sheet = LibSheet.Tags(listOf(e)) }
+                            ListRow(Icons.Rounded.Palette, "Colour") { sheet = LibSheet.Colour(listOf(e)) }
+                        }
+                        ListRow(Icons.Rounded.ContentCopy, "Copy") { sheet = null; copy(e, false) }
+                        ListRow(Icons.Rounded.FormatQuote, "Copy as a quote") { sheet = null; copy(e, true) }
+                        ListRow(Icons.Rounded.IosShare, "Share") { sheet = null; shareText(ctx, quote(e)) }
+                        ListRow(Icons.Rounded.Delete, "Delete", MaterialTheme.colorScheme.error) { sheet = null; delete(listOf(e)) }
+                    }
+                }
                 is LibSheet.Tags -> {
                     val one = open.es.singleOrNull()
                     TagsPanel(
@@ -464,7 +500,7 @@ fun HighlightsLibrary(
             fun Card(e: Entry, showSource: Boolean) = HighlightCard(
                 e, tokens, showSource = showSource, placeText = place(e.video, e.h),
                 onOpen = { if (selecting) toggle(e) else openAt(e) },
-                onLongPress = { if (selecting) toggle(e) else startSelect(e) },
+                onLongPress = { if (selecting) toggle(e) else holdActions(e) },
                 selecting = selecting, isSelected = e.key in selected,
                 onCopy = { copy(e, it) }, onShare = { shareText(ctx, quote(e)) },
                 onDelete = { delete(listOf(e)) },
@@ -592,9 +628,10 @@ private fun HighlightCard(
     val long = e.h.text.length > 240
     val shape = RoundedCornerShape(22.dp)
     Surface(
-        shape = shape, color = if (isSelected) scheme.secondaryContainer else scheme.surfaceContainer,
-        border = if (isSelected) BorderStroke(2.dp, scheme.primary) else BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
-        modifier = Modifier.clip(shape).combinedClickable(onClick = onOpen, onLongClick = onLongPress, onLongClickLabel = "Select"),
+        // Picked: the one accent tint, no outline (docs/design-system.md, "Picked and on").
+        shape = shape, color = if (isSelected) selectedFill() else scheme.surfaceContainer,
+        border = if (isSelected) null else BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.clip(shape).combinedClickable(onClick = onOpen, onLongClick = onLongPress, onLongClickLabel = if (selecting) "Select" else "Actions"),
     ) {
         Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(5.dp).fillMaxHeight().background(tone))

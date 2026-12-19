@@ -85,16 +85,30 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** An open PDF for drawing its pages: the renderer, every page's size, and the lock it is used under. */
-class PdfFile internal constructor(private val fd: ParcelFileDescriptor, val renderer: PdfRenderer, val sizes: List<Pair<Int, Int>>) : java.io.Closeable {
+/**
+ * An open PDF for drawing its pages: the renderer, every page's size, and the lock it is used under.
+ * [sizes] starts with the first page's size for every page, so a long PDF shows at once; each page's real
+ * size comes in behind, and when a page is drawn.
+ */
+class PdfFile internal constructor(private val fd: ParcelFileDescriptor, val renderer: PdfRenderer, first: Pair<Int, Int>, count: Int) : java.io.Closeable {
     /** The renderer draws one page at a time. The page text reader uses this lock too. */
     val lock = Mutex()
-    override fun close() { runCatching { renderer.close() }; runCatching { fd.close() } }
+    private val measured = androidx.compose.runtime.mutableStateListOf<Pair<Int, Int>>().apply { repeat(count) { add(first) } }
+    /** Each page's width and height. A page not measured yet has the first page's size. */
+    val sizes: List<Pair<Int, Int>> get() = measured
+    @Volatile internal var closed = false
+        private set
+    /** Puts in a page's real size, read while the lock is held. */
+    internal fun measuredSize(i: Int, size: Pair<Int, Int>) {
+        if (i in measured.indices && measured[i] != size) measured[i] = size
+    }
+    override fun close() { closed = true; runCatching { renderer.close() }; runCatching { fd.close() } }
 }
 
 /**
- * Opens [file] and reads every page's size off the main thread: a long PDF has hundreds of pages to
- * open. Null while that runs; a failure when the PDF will not open. Closed when it leaves the screen.
+ * Opens [file] off the main thread and reads its first page's size; the other pages are measured
+ * behind, a page at a time, so a PDF with hundreds of pages opens at once. Null while it opens; a
+ * failure when the PDF will not open. Closed when it leaves the screen.
  */
 @Composable
 fun rememberPdfFile(file: File): Result<PdfFile>? {
@@ -104,12 +118,29 @@ fun rememberPdfFile(file: File): Result<PdfFile>? {
                 val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
                 try {
                     val renderer = PdfRenderer(fd)
-                    PdfFile(fd, renderer, (0 until renderer.pageCount).map { i -> renderer.openPage(i).use { it.width to it.height } })
+                    val count = renderer.pageCount
+                    val first = if (count > 0) renderer.openPage(0).use { it.width to it.height } else 612 to 792
+                    PdfFile(fd, renderer, first, count)
                 } catch (e: Throwable) { runCatching { fd.close() }; throw e }
             }
         }
         value = r
-        awaitDispose { r.getOrNull()?.let { pdf -> CoroutineScope(Dispatchers.IO).launch { pdf.lock.withLock { pdf.close() } } } }
+        val pdf = r.getOrNull()
+        // The real size of each page, behind: one page per turn of the lock, so drawing pages is never held up long.
+        val measuring = pdf?.let { p ->
+            launch(Dispatchers.IO) {
+                for (i in 1 until p.sizes.size) {
+                    p.lock.withLock {
+                        if (p.closed) return@launch
+                        runCatching { p.renderer.openPage(i).use { pg -> p.measuredSize(i, pg.width to pg.height) } }
+                    }
+                }
+            }
+        }
+        awaitDispose {
+            measuring?.cancel()
+            pdf?.let { p -> CoroutineScope(Dispatchers.IO).launch { p.lock.withLock { p.close() } } }
+        }
     }
     return opened
 }
@@ -305,8 +336,11 @@ fun PdfPageList(
                             cache.get(i) ?: runCatching {
                                 // One and a half times the screen, so text stays sharp at a light zoom. A very tall
                                 // page (a receipt, a long strip) is drawn narrower, so one page never needs hundreds of MB.
-                                val (outW, outH) = pdfPageSize(widthPx, w, h)
+                                if (pdf.closed) return@runCatching null
                                 renderer.openPage(i).use { p ->
+                                    // The page's own size, read now: [sizes] may still hold the first page's.
+                                    pdf.measuredSize(i, p.width to p.height)
+                                    val (outW, outH) = pdfPageSize(widthPx, p.width, p.height)
                                     Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888).also {
                                         it.eraseColor(android.graphics.Color.WHITE)
                                         p.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -321,7 +355,7 @@ fun PdfPageList(
                     if (sharp <= 1) { value = null; return@produceState }
                     value = withContext(Dispatchers.IO) {
                         lock.withLock {
-                            runCatching {
+                            if (pdf.closed) null else runCatching {
                                 var outW = sharpWidth(widthPx, sharp)
                                 var outH = (outW.toFloat() * h / w).toInt().coerceAtLeast(1)
                                 // A very tall page stays under a size a phone can hold.
