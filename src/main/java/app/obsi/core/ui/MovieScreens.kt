@@ -659,7 +659,7 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
     var year by remember(guess) { mutableStateOf((preset?.year ?: guess?.second)?.takeIf { it > 0 }?.toString().orEmpty()) }
     val settings by Movies.store(ctx).settings.collectAsState()
     val tmdbKey = remember(settings.tmdbKey) { Secrets.open(settings.tmdbKey) }
-    var film by remember { mutableStateOf<Tmdb.Film?>(preset?.takeIf { it.tmdbId > 0 }?.let { Tmdb.Film(it.tmdbId, it.title, it.year) }) }
+    var film by remember { mutableStateOf<Tmdb.Film?>(preset?.takeIf { it.tmdbId > 0 }?.let { Tmdb.Film(it.tmdbId, it.title, it.year, poster = it.poster) }) }
     var films by remember { mutableStateOf<List<Tmdb.Film>>(emptyList()) }
     var tmdbProblem by remember { mutableStateOf<String?>(null) }
     var keyDialog by remember { mutableStateOf(false) }
@@ -728,7 +728,7 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
                 // Known: the film itself, with a quiet way to pick another.
                 GroupCard {
                     Row(Modifier.fillMaxWidth().padding(Space.m), verticalAlignment = Alignment.CenterVertically) {
-                        Poster(info?.poster.orEmpty(), Modifier.width(44.dp).height(66.dp))
+                        Poster(info?.poster?.ifBlank { null } ?: picked.poster, Modifier.width(44.dp).height(66.dp))
                         Spacer(Modifier.width(Space.l))
                         Column(Modifier.weight(1f)) {
                             Text(picked.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
@@ -745,9 +745,20 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
                 AnimatedVisibility(films.isNotEmpty(), enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                     GroupCard(Modifier.padding(top = Space.s)) {
                         films.forEach { f ->
-                            ListRow(f.title, if (f.year > 0) f.year.toString() else null, Icons.Rounded.Movie, onClick = {
-                                film = f; title = f.title; year = f.year.takeIf { it > 0 }?.toString().orEmpty(); films = emptyList()
-                            })
+                            // The poster, so the right film is plain at a glance.
+                            Row(
+                                Modifier.fillMaxWidth().groupGap().clickable {
+                                    film = f; title = f.title; year = f.year.takeIf { it > 0 }?.toString().orEmpty(); films = emptyList()
+                                }.padding(horizontal = Space.m, vertical = Space.s),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Poster(f.poster, Modifier.width(40.dp).height(60.dp))
+                                Spacer(Modifier.width(Space.l))
+                                Column(Modifier.weight(1f)) {
+                                    Text(f.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
+                                    if (f.year > 0) Text(f.year.toString(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
                 }
