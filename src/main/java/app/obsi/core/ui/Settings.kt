@@ -25,6 +25,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -1025,163 +1028,166 @@ private fun PaletteMaker(onDismiss: () -> Unit, onSave: (app.obsi.core.data.Cust
 
 // ---------- updates ----------
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun UpdateGroup(s: app.obsi.core.data.AppSettings, set: ((app.obsi.core.data.AppSettings) -> app.obsi.core.data.AppSettings) -> Unit) {
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as ObsiHost
     val up = app.updates
     val state by up.state.collectAsState()
-    var advanced by remember { mutableStateOf(false) }
-    Group("Updates") {
-        Text("Version ${up.currentVersion}", style = MaterialTheme.typography.titleSmall)
+    val scheme = MaterialTheme.colorScheme
+    // The notes of the version found, drawn as text in a sheet.
+    var notesOf by remember { mutableStateOf<app.obsi.core.update.UpdateState.Available?>(null) }
+    // Which update source is being typed: "repo", "token" or "mirror".
+    var editing by remember { mutableStateOf<String?>(null) }
+    Column {
+        Section("Updates", footer = if (!up.canInstall()) "Android must allow ${Brand.name} to install apps. You are asked once, when you tap Install." else null) {
+            ListRow("Version", value = up.currentVersion)
+            when (val u = state) {
+                is app.obsi.core.update.UpdateState.Idle, is app.obsi.core.update.UpdateState.UpToDate -> ListRow(
+                    "Check for updates", if (u is app.obsi.core.update.UpdateState.UpToDate) "You have the newest version." else null,
+                    onClick = { up.check() },
+                )
+                is app.obsi.core.update.UpdateState.Checking -> ListRow("Checking…") { androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
+                is app.obsi.core.update.UpdateState.Available -> {
+                    ListRow(
+                        "Version ${u.info.version} is ready",
+                        if (u.skipped) "You skipped it, so it does not pop up. You can still install it." else "See what changed",
+                        titleColor = scheme.primary, onClick = { notesOf = u },
+                    )
+                    if (u.skipped) ListRow("Check again", onClick = { up.check() })
+                    else ListRow("Skip this version", onClick = { up.ignore(u.info) })
+                }
+                is app.obsi.core.update.UpdateState.Downloading -> {
+                    val frac = if (u.total > 0) (u.done.toFloat() / u.total).coerceIn(0f, 1f) else 0f
+                    ListRow("Downloading ${u.info.version}", value = "${u.done / 1_000_000} of ${if (u.total > 0) "${u.total / 1_000_000}" else "?"} MB")
+                    Box(Modifier.fillMaxWidth().groupGap().padding(horizontal = Space.l, vertical = Space.m)) {
+                        if (u.total > 0) androidx.compose.material3.LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+                        else androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                is app.obsi.core.update.UpdateState.Ready -> ListRow("Downloaded ${u.info.version}", "Ready to install")
+                is app.obsi.core.update.UpdateState.Installing -> ListRow("Installing ${u.info.version}", "Approve the prompt if Android shows one.") {
+                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                }
+                is app.obsi.core.update.UpdateState.Failed -> ListRow(u.message, subtitle = null, titleColor = scheme.error) { RowAction("Try again", { up.check() }) }
+            }
+            val notice by up.notice.collectAsState()
+            notice?.let { ListRow(it, titleColor = scheme.error) }
+            ListRow("Check on its own", "About twice a day, when you open the app.", onClick = { set { it.copy(autoCheckUpdates = !it.autoCheckUpdates) } }) {
+                androidx.compose.material3.Switch(checked = s.autoCheckUpdates, onCheckedChange = { v -> set { it.copy(autoCheckUpdates = v) } })
+            }
+        }
+        // The one action of the page, when there is something to install.
+        when (val u = state) {
+            is app.obsi.core.update.UpdateState.Available -> PillButton("Install ${u.info.version}", { up.installFlow(u.info) }, Modifier.padding(horizontal = Space.gutter, vertical = Space.s))
+            is app.obsi.core.update.UpdateState.Ready -> PillButton("Install now", { up.install(u) }, Modifier.padding(horizontal = Space.gutter, vertical = Space.s))
+            else -> {}
+        }
+
         // The last crash, when there was one, so it can be sent and fixed.
         val crashCtx = androidx.compose.ui.platform.LocalContext.current
         var crashAt by remember { mutableStateOf(CrashLog.at(crashCtx)) }
-        if (crashAt > 0) {
-            Text(
-                "The app closed by itself on " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(crashAt)) + ".",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { CrashLog.send(crashCtx) }, shapes = ButtonDefaults.shapes()) { Text("Send last crash") }
-                TextButton(onClick = { CrashLog.clear(crashCtx); crashAt = 0L }) { Text("Clear") }
+        if (crashAt > 0) Section("Last crash") {
+            ListRow(
+                "The app closed by itself",
+                java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(crashAt)),
+            ) {
+                RowAction("Send", { CrashLog.send(crashCtx) })
+                Spacer(Modifier.width(Space.s))
+                RowAction("Clear", { CrashLog.clear(crashCtx); crashAt = 0L })
             }
         }
-        when (val u = state) {
-            is app.obsi.core.update.UpdateState.Idle, is app.obsi.core.update.UpdateState.UpToDate -> {
-                Text(
-                    if (u is app.obsi.core.update.UpdateState.UpToDate) "You have the newest version." else "Not checked yet.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FilledTonalButton(onClick = { up.check() }, shapes = ButtonDefaults.shapes()) { Text("Check for updates") }
-            }
-            is app.obsi.core.update.UpdateState.Checking -> Text("Checking…", style = MaterialTheme.typography.bodyMedium)
-            is app.obsi.core.update.UpdateState.Available -> {
-                Text("Version ${u.info.version} is ready", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                if (u.info.notes.isNotBlank()) Text(u.info.notes.trim().take(600), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { up.installFlow(u.info) }, shapes = ButtonDefaults.shapes()) { Text("Install") }
-                    if (!u.skipped) TextButton(onClick = { up.ignore(u.info) }) { Text("Skip this version") }
-                    else TextButton(onClick = { up.check() }) { Text("Check again") }
-                }
-                if (u.skipped) Text(
-                    "You skipped this version, so it does not pop up. You can still install it here.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    "Tap once. Android asks for your OK, the download runs in the app, and the install follows.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            is app.obsi.core.update.UpdateState.Downloading -> {
-                val frac = if (u.total > 0) (u.done.toFloat() / u.total).coerceIn(0f, 1f) else 0f
-                Text(
-                    "Downloading ${u.info.version}  ·  ${u.done / 1_000_000} of ${if (u.total > 0) "${u.total / 1_000_000}" else "?"} MB",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                if (u.total > 0) androidx.compose.material3.LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
-                else androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-            is app.obsi.core.update.UpdateState.Ready -> {
-                Text("Downloaded ${u.info.version}.", style = MaterialTheme.typography.bodyMedium)
-                Button(onClick = { up.install(u) }, shapes = ButtonDefaults.shapes()) { Text("Install now") }
-            }
-            is app.obsi.core.update.UpdateState.Installing -> {
-                Text("Installing ${u.info.version}… Approve the prompt if Android shows one.", style = MaterialTheme.typography.bodyMedium)
-                androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-            is app.obsi.core.update.UpdateState.Failed -> {
-                Text(u.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                FilledTonalButton(onClick = { up.check() }, shapes = ButtonDefaults.shapes()) { Text("Try again") }
-            }
-        }
-        if (!up.canInstall()) {
-            Text(
-                "Android must allow ${Brand.name} to install apps. You are asked once, when you tap Install.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        val notice by up.notice.collectAsState()
-        notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-        Label("Install with")
-        Choices(listOf("system" to "Android", "shizuku" to "Shizuku", "adb" to "Wireless ADB"), s.installMethod) { v -> set { it.copy(installMethod = v) } }
+
         val ctx = LocalContext.current
         val scope = rememberCoroutineScope()
-        if (s.installMethod == "shizuku") {
-            val running = ShizukuInstaller.running()
-            Text(
-                when {
-                    !running -> "Shizuku is not running. Start it, then come back."
-                    ShizukuInstaller.allowed() -> "Shizuku is ready. Updates install without a prompt."
-                    else -> "Shizuku is running. Allow ${Brand.name} once."
-                },
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (running && !ShizukuInstaller.allowed()) {
-                FilledTonalButton(onClick = { ShizukuInstaller.askPermission() }, shapes = ButtonDefaults.shapes()) { Text("Allow in Shizuku") }
+        Section("Install with") {
+            Box(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m)) {
+                Choices(listOf("system" to "Android", "shizuku" to "Shizuku", "adb" to "Wireless ADB"), s.installMethod) { v -> set { it.copy(installMethod = v) } }
             }
-        }
-        if (s.installMethod == "adb") {
-            val adb = remember { AdbInstaller.get(ctx) }
-            var paired by remember { mutableStateOf(adb.paired()) }
-            var port by remember { mutableStateOf("") }
-            var code by remember { mutableStateOf("") }
-            var busy by remember { mutableStateOf(false) }
-            var msg by remember { mutableStateOf<String?>(null) }
-            Text(
-                if (paired) "Paired. Updates install on their own through wireless debugging."
-                else "Set up once. Turn on Developer options and Wireless debugging. Tap Pair device with pairing code. Type the port and the code here. Keep that Android dialog open while you tap Pair.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (!paired) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = port, onValueChange = { port = it.filter(Char::isDigit).take(5) }, singleLine = true,
-                        label = { Text("Port") }, modifier = Modifier.weight(1f),
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+            if (s.installMethod == "shizuku") {
+                val running = ShizukuInstaller.running()
+                ListRow(
+                    when {
+                        !running -> "Shizuku is not running"
+                        ShizukuInstaller.allowed() -> "Shizuku is ready"
+                        else -> "Shizuku is running"
+                    },
+                    when {
+                        !running -> "Start it, then come back."
+                        ShizukuInstaller.allowed() -> "Updates install without a prompt."
+                        else -> "Allow ${Brand.name} once."
+                    },
+                ) { if (running && !ShizukuInstaller.allowed()) RowAction("Allow", { ShizukuInstaller.askPermission() }) }
+            }
+            if (s.installMethod == "adb") {
+                val adb = remember { AdbInstaller.get(ctx) }
+                var paired by remember { mutableStateOf(adb.paired()) }
+                var port by remember { mutableStateOf("") }
+                var code by remember { mutableStateOf("") }
+                var busy by remember { mutableStateOf(false) }
+                var msg by remember { mutableStateOf<String?>(null) }
+                if (paired) ListRow("Paired", "Updates install on their own through wireless debugging.") {
+                    RowAction("Pair again", { java.io.File(ctx.filesDir, "adb_paired").delete(); paired = false })
+                } else {
+                    ListRow(
+                        "Set up once",
+                        "Turn on Developer options and Wireless debugging. Tap Pair device with pairing code. Type the port and the code here, and keep that Android dialog open while you tap Pair.",
                     )
-                    OutlinedTextField(
-                        value = code, onValueChange = { code = it.filter(Char::isDigit).take(6) }, singleLine = true,
-                        label = { Text("Code") }, modifier = Modifier.weight(1f),
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                    )
-                }
-                FilledTonalButton(
-                    enabled = !busy && port.isNotEmpty() && code.length == 6,
-                    onClick = {
+                    Row(Modifier.fillMaxWidth().groupGap().padding(horizontal = Space.l, vertical = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        ObsiField(
+                            port, { port = it.filter(Char::isDigit).take(5) }, "Port", Modifier.weight(1f),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        )
+                        ObsiField(
+                            code, { code = it.filter(Char::isDigit).take(6) }, "Code", Modifier.weight(1f),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        )
+                    }
+                    ListRow(if (busy) "Pairing…" else "Pair", msg, subtitleColor = scheme.error, onClick = {
+                        if (busy || port.isEmpty() || code.length != 6) return@ListRow
                         busy = true; msg = null
                         scope.launch {
                             val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { adb.pair(port.toInt(), code) }
                             busy = false
                             if (r == null) { paired = true; code = "" } else msg = r
                         }
-                    },
-                    shapes = ButtonDefaults.shapes(),
-                ) { Text(if (busy) "Pairing…" else "Pair") }
-                msg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            } else {
-                TextButton(onClick = { java.io.File(ctx.filesDir, "adb_paired").delete(); paired = false }) { Text("Pair again") }
+                    })
+                }
             }
         }
-        SwitchRow("Check on its own", "About twice a day, when you open the app.", s.autoCheckUpdates) { v -> set { it.copy(autoCheckUpdates = v) } }
-        TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide sources" else "Update sources") }
-        if (advanced) {
-            OutlinedTextField(
-                value = s.updateRepo, onValueChange = { v -> set { it.copy(updateRepo = v.trim()) } }, singleLine = true,
-                label = { Text("GitHub repo (owner/name)") }, modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = s.updateToken, onValueChange = { v -> set { it.copy(updateToken = v.trim()) } }, singleLine = true,
-                label = { Text("Access token, only for a private repo") },
-                supportingText = { Text("Needs read access to releases. It stays on this phone.") },
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = s.updateMirror, onValueChange = { v -> set { it.copy(updateMirror = v.trim()) } }, singleLine = true,
-                label = { Text("Mirror JSON link, optional") },
-                supportingText = { Text("Tried first. Shape: version, notes, url, size.") },
-                modifier = Modifier.fillMaxWidth(),
-            )
+
+        Section("Update sources") {
+            ListRow("GitHub repo", value = s.updateRepo.ifBlank { "Built in" }, onClick = { editing = "repo" })
+            ListRow("Access token", "Only for a private repo. It stays on this phone.", value = if (s.updateToken.isBlank()) "None" else "Set", onClick = { editing = "token" }) {
+                if (s.updateToken.isNotBlank()) RowAction("Remove", { set { it.copy(updateToken = "") } })
+            }
+            ListRow("Mirror link", "Tried first. JSON with version, notes, url, size.", value = if (s.updateMirror.isBlank()) "None" else "Set", onClick = { editing = "mirror" }) {
+                if (s.updateMirror.isNotBlank()) RowAction("Remove", { set { it.copy(updateMirror = "") } })
+            }
+        }
+    }
+
+    notesOf?.let { u ->
+        val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = false)
+        SmoothSheet(onDismissRequest = { notesOf = null }, sheetState = sheet) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = Space.l).padding(bottom = Space.l)) {
+                SheetHeader("Version ${u.info.version}", subtitle = "What changed")
+                Spacer(Modifier.height(Space.s))
+                MarkdownText(u.info.notes.trim().ifBlank { "No notes for this version." })
+                Spacer(Modifier.height(Space.l))
+                PillButton("Install", { notesOf = null; up.installFlow(u.info) })
+                Caption("Android asks for your OK, the download runs in the app, and the install follows.")
+            }
+        }
+    }
+    editing?.let { what ->
+        val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        SmoothSheet(onDismissRequest = { editing = null }, sheetState = sheet) {
+            when (what) {
+                "repo" -> TextStep("GitHub repo", s.updateRepo, placeholder = "owner/name", onBack = { editing = null }) { v -> set { it.copy(updateRepo = v.trim()) }; editing = null }
+                "token" -> TextStep("Access token", "", placeholder = "Needs read access to releases", onBack = { editing = null }) { v -> set { it.copy(updateToken = v.trim()) }; editing = null }
+                else -> TextStep("Mirror link", s.updateMirror, placeholder = "https://…", onBack = { editing = null }) { v -> set { it.copy(updateMirror = v.trim()) }; editing = null }
+            }
         }
     }
 }
