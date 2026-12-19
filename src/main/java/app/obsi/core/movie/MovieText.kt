@@ -3,6 +3,7 @@ package app.obsi.core.movie
 import app.obsi.core.data.Cue
 import app.obsi.core.data.Highlight
 import app.obsi.core.data.HighlightColors
+import app.obsi.core.data.NoteName
 import app.obsi.core.ai.HighlightContext
 import app.obsi.core.obsidian.NoteKit
 import kotlinx.serialization.Serializable
@@ -57,7 +58,7 @@ object MovieTitle {
 fun movieTime(sec: Double): String {
     val t = sec.coerceAtLeast(0.0).toLong()
     val h = t / 3600; val m = (t % 3600) / 60; val s = t % 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+    return if (h > 0) "%d:%02d:%02d".format(java.util.Locale.ROOT, h, m, s) else "%d:%02d".format(java.util.Locale.ROOT, m, s)
 }
 
 /** Reads 1:12:40, 12:40 or 40 as seconds. Null when it is not a time. */
@@ -294,36 +295,9 @@ object MovieNote {
             .replace("{season}", m.season.takeIf { it > 0 }?.toString().orEmpty()).replace("{episode}", m.episode.takeIf { it > 0 }?.toString().orEmpty())
             .replace("{episode_title}", m.episodeName)
             .replace("()", "").replace(Regex("""\s+"""), " ")
-        return safeName(raw).ifBlank { safeName(m.label).ifBlank { "Movie" } }
+        // The same safe name every Obsi app gives its notes.
+        return NoteName.safe(raw).ifBlank { NoteName.safe(m.label).ifBlank { "Movie" } }
     }
-
-    private val reserved = Regex("""(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$""")
-
-    /**
-     * A file name every phone, Obsidian and a [[link]] can hold: no \ / : * ? " < > | # ^ [ ] or control
-     * characters, at most [maxBytes] bytes of UTF-8 (cut between characters, never inside one), and never a
-     * name Windows keeps for itself. Can switch to a shared core helper (NoteName.safe) once there is one.
-     */
-    internal fun safeName(raw: String, maxBytes: Int = 200): String {
-        val out = StringBuilder()
-        var bytes = 0
-        var i = 0
-        while (i < raw.length) {
-            val c = raw.codePointAt(i)
-            i += Character.charCount(c)
-            if (c < 0x20 || c in 0x7f..0x9f || (c < 0x80 && "\\/:*?\"<>|#^[]".indexOf(c.toChar()) >= 0)) continue
-            val n = when { c < 0x80 -> 1; c < 0x800 -> 2; c < 0x10000 -> 3; else -> 4 }
-            if (bytes + n > maxBytes) break
-            bytes += n
-            out.appendCodePoint(c)
-        }
-        val name = out.toString().trim().trimEnd('.', ' ').trim()
-        return if (reserved.matches(name)) "_$name" else name
-    }
-
-    /** The link that opens this movie in ObsiTube at [sec]. The one place that builds it. */
-    private fun movieLink(id: String, sec: Double): String =
-        "obsitube://movie/" + java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20") + (if (sec >= 0) "?t=" + sec.toLong() else "")
 
     // ---------- one quote ----------
 
@@ -338,7 +312,7 @@ object MovieNote {
 
     /** The quote and its time line. A quote with no known time has its link after the words, as ObsiRead's do. */
     private fun head(m: Movie, h: Highlight): String {
-        val link = movieLink(m.id, h.startSec)
+        val link = app.obsi.core.link.Links.movieLink(m.id, h.startSec)
         val base = if (h.startSec >= 0) "> ${styled(h)}\n> [${movieTime(h.startSec)}]($link)" else "> ${styled(h)} [↗]($link)"
         // With no note the tags go on the time line, as in the other apps.
         return if (h.note.isBlank()) base + NoteKit.tagText(h) else base

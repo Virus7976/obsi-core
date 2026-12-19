@@ -173,7 +173,7 @@ And I promise you, the dawn is coming.
     }
 
     @Test fun fileNameDropsCharactersObsidianRejects() {
-        assertEquals("Mission Impossible  Fallout", MovieNote.fileName(movie().copy(title = "Mission: Impossible / Fallout")))
+        assertEquals("Mission Impossible Fallout", MovieNote.fileName(movie().copy(title = "Mission: Impossible / Fallout")))
     }
 
     @Test fun openSubtitlesSearchAndLink() {

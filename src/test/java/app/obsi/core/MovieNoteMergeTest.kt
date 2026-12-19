@@ -170,7 +170,7 @@ A paragraph I wrote myself in Obsidian.
         assertTrue(n.toByteArray(Charsets.UTF_8).size <= 200)
         assertEquals(66, n.length)
         assertEquals("Heat Why", MovieNote.fileName(movie().copy(title = "Heat #^[Why]|"), "{title}"))
-        assertEquals("_CON", MovieNote.fileName(movie().copy(title = "CON"), "{title}"))
+        assertEquals("CON_", MovieNote.fileName(movie().copy(title = "CON"), "{title}"))
         // An emoji is never cut in half.
         val e = MovieNote.fileName(movie().copy(title = "a" + "😀".repeat(80)), "{title}")
         assertTrue(e.toByteArray(Charsets.UTF_8).size <= 200)
