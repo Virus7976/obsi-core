@@ -213,6 +213,7 @@ fun SettingsScreen(
         SettingsEntry("lock", "Lock screen", "The player when the screen is off", Icons.Rounded.Lock),
         SettingsEntry("sync", "Sync settings", "The same settings in every Obsi app", Icons.Rounded.Sync),
         SettingsEntry("backup", "Backup", "Save every Obsi app to one file", androidx.compose.material.icons.Icons.Rounded.Backup),
+        SettingsEntry("private", "Private", "Things only you can open, with a PIN", Icons.Rounded.Lock),
         SettingsEntry("ai", "AI service", "Optional. Tag ideas, fill in fields, word notes", Icons.Rounded.Key),
         SettingsEntry("permissions", "Permissions", "What Android lets the app do", Icons.Rounded.Lock),
         SettingsEntry("updates", "Updates", "Check for and install new versions", Icons.Rounded.SystemUpdate),
@@ -264,6 +265,7 @@ fun SettingsScreen(
     }
 
     if (page == "whatsnew") { WhatsNewScreen { page = null }; return }
+    if (page == "private") { PrivatePlace(onBack = { page = null }); return }
     if (page == "vocabulary") { VocabularyScreen(onBack = { page = null }, onOpenUrl = { openInBrowser(ctx, it) }); return }
     androidx.compose.runtime.CompositionLocalProvider(LocalGroupTitles provides query.isNotBlank()) {
     Box(Modifier.fillMaxSize()) {
@@ -287,13 +289,17 @@ fun SettingsScreen(
                 if (page == null) SearchField(query, { query = it }, "Search settings")
                 if (query.isNotBlank() && !listOf(
                         SettingsKeys.look, SettingsKeys.reading, SettingsKeys.highlights, SettingsKeys.updates,
-                        SettingsKeys.obsidian, SettingsKeys.review, SettingsKeys.vocabulary, SettingsKeys.sync, SettingsKeys.backup, SettingsKeys.ai, *(if (isTube) arrayOf(SettingsKeys.lock, SettingsKeys.playback, *(if (isYouTube) arrayOf(SettingsKeys.advanced) else emptyArray())) else emptyArray()),
+                        SettingsKeys.obsidian, SettingsKeys.review, SettingsKeys.vocabulary, PRIVATE_WORDS, SettingsKeys.sync, SettingsKeys.backup, SettingsKeys.ai, *(if (isTube) arrayOf(SettingsKeys.lock, SettingsKeys.playback, *(if (isYouTube) arrayOf(SettingsKeys.advanced) else emptyArray())) else emptyArray()),
                     ).any { hit(it) }
                 ) {
                     Text("Nothing matches \"$query\"", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
+            // Private is a page of its own too.
+            if (query.isNotBlank() && hit(PRIVATE_WORDS)) item("private-hit") {
+                Section("Private") { ListRow("Private", "Things only you can open, with a PIN", icon = Icons.Rounded.Lock, onClick = { query = ""; page = "private" }) }
+            }
             // The vocabulary is a page of its own; while searching, a match leads to it.
             if (query.isNotBlank() && hit(SettingsKeys.vocabulary)) item("vocab-hit") {
                 Section("Vocabulary") { ListRow("Your words", "Words you saved, in every Obsi app", icon = Icons.Rounded.School, onClick = { query = ""; page = "vocabulary" }) }
@@ -309,7 +315,7 @@ fun SettingsScreen(
                     "" to appPages.map { it.id },
                     "Your notes" to listOf("obsidian", "highlights", "vocabulary", "review", "weekly"),
                     "Look and reading" to listOf("look", "reading", "playback", "lock"),
-                    "Your data" to listOf("sync", "backup", "ai"),
+                    "Your data" to listOf("sync", "backup", "private", "ai"),
                     "App" to listOf("updates", "whatsnew", "permissions", "advanced"),
                 ).map { (label, ids) -> label to ids.mapNotNull { byId[it] } }.filter { it.second.isNotEmpty() }
                 // Every entry shows once, in its group, or at the end if no group names it.
@@ -929,6 +935,9 @@ fun SettingsScreen(
 }
 
 /** A row in the Settings menu. An app passes its own as [SettingsScreen]'s appPages; they open the app's own screen. */
+/** What finds Settings › Private in the search box. */
+private const val PRIVATE_WORDS = "private privacy hide hidden secret lock pin password fingerprint face biometric whole app"
+
 class SettingsEntry(val id: String, val title: String, val hint: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
 /** Every setting name in each section, so the search box can find a section by what is inside it. */
@@ -1242,6 +1251,7 @@ private fun MenuRow(e: SettingsEntry, s: AppSettings, onClick: () -> Unit) {
             "lock" -> onOff(s.lockScreen)
             "sync" -> onOff(s.syncSettings)
             "backup" -> if (s.autoBackup) "Auto" else "Off"
+            "private" -> app.obsi.core.lock.PrivateMarks.count().let { n -> if (!app.obsi.core.lock.PrivateLock.setup.value.isSet) "Off" else if (n == 0) "On" else n.toString() }
             "ai" -> onOff(app.obsi.core.ai.Ai.readyNow)
             else -> null
         })

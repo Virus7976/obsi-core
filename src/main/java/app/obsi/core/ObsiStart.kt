@@ -22,6 +22,9 @@ object ObsiStart {
         CrashLog.install(app)
         // One vocabulary in every Obsi app and on every device.
         SharedVocab.start(app)
+        // What is marked private, and the lock that guards it (Settings › Private).
+        app.obsi.core.lock.PrivateMarks.init(app)
+        app.obsi.core.lock.PrivateLock.init(app)
         AutoBackup.later(app)
         warnWhenSavesFail(app)
     }

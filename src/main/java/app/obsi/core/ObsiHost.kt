@@ -36,4 +36,11 @@ interface ObsiHost {
      * False when the app has no player of its own: then the caller opens the link elsewhere.
      */
     fun playVideo(context: Context, videoId: String): Boolean = false
+
+    /**
+     * Everything marked private in this app, for the Private place in Settings: one [app.obsi.core.lock.PrivateItem]
+     * per marked item that still exists. Called off the main thread. Tapping one sets
+     * [app.obsi.core.lock.PrivateUi.opening]; the app opens it.
+     */
+    fun privateItems(): List<app.obsi.core.lock.PrivateItem> = emptyList()
 }
