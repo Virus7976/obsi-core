@@ -153,7 +153,7 @@ object StoreFiles {
     @Volatile var onBroken: ((String) -> Unit)? = null
 
     internal fun broken(file: File) {
-        android.util.Log.e("Obsi", "Could not read ${file.name}; saving it is blocked")
+        runCatching { android.util.Log.e("Obsi", "Could not read ${file.name}; saving it is blocked") }
         unreadable.update { it + file.name }
         runCatching { onBroken?.invoke(file.name) }
     }

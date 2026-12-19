@@ -7,7 +7,7 @@ import java.io.File
 
 /** Where you were in one item, and when you were there. */
 @Serializable
-data class Place(val sec: Double, val at: Long)
+data class SavedPlace(val sec: Double, val at: Long)
 
 /**
  * The playing or reading place of every item, in its own small file. The place changes every few seconds
@@ -16,20 +16,20 @@ data class Place(val sec: Double, val at: Long)
  * hundred bytes, at most once per [soonMillis]. The library takes the places in when it is read
  * ([mergeInto]) and carries them from then on, so this file only holds what the library file may lack.
  */
-class PlaceStore(file: File) : JsonFileStore<Map<String, Place>>(file) {
+class PlaceStore(file: File) : JsonFileStore<Map<String, SavedPlace>>(file) {
     override val soonMillis: Long = 2_000L
-    private val map: MutableMap<String, Place> by lazy { HashMap(readOrNull().orEmpty()) }
+    private val map: MutableMap<String, SavedPlace> by lazy { HashMap(readOrNull().orEmpty()) }
 
-    override fun encode(value: Map<String, Place>) = storeJson.encodeToString(serializer, value)
+    override fun encode(value: Map<String, SavedPlace>) = storeJson.encodeToString(serializer, value)
     override fun decode(text: String) = storeJson.decodeFromString(serializer, text)
 
     /** Every place kept, by item id. Reads the file the first time; call it off the main thread then. */
-    fun all(): Map<String, Place> = synchronized(this) { HashMap(map) }
+    fun all(): Map<String, SavedPlace> = synchronized(this) { HashMap(map) }
 
     /** Keeps [sec] as the place in [id]. Written a moment later, with whatever else changed by then. */
     fun put(id: String, sec: Double, at: Long = System.currentTimeMillis()) {
         val now = synchronized(this) {
-            map[id] = Place(sec, at)
+            map[id] = SavedPlace(sec, at)
             if (map.size > MAX) { val keep = trimmed(map, MAX); map.clear(); map.putAll(keep) }
             HashMap(map)
         }
@@ -43,7 +43,7 @@ class PlaceStore(file: File) : JsonFileStore<Map<String, Place>>(file) {
     }
 
     /** Drops the places [keep] says no to (already in the library file, or the item is gone). */
-    fun prune(keep: (String, Place) -> Boolean) {
+    fun prune(keep: (String, SavedPlace) -> Boolean) {
         val now = synchronized(this) {
             val before = map.size
             map.entries.removeAll { !keep(it.key, it.value) }
@@ -54,20 +54,20 @@ class PlaceStore(file: File) : JsonFileStore<Map<String, Place>>(file) {
     }
 
     companion object {
-        private val serializer = MapSerializer(String.serializer(), Place.serializer())
+        private val serializer = MapSerializer(String.serializer(), SavedPlace.serializer())
 
         /** The most places kept. The newest stay. */
         const val MAX = 1_000
 
         /** [m] with only its [max] newest places. Pure, for the tests. */
-        fun trimmed(m: Map<String, Place>, max: Int): Map<String, Place> =
+        fun trimmed(m: Map<String, SavedPlace>, max: Int): Map<String, SavedPlace> =
             if (m.size <= max) m else m.entries.sortedByDescending { it.value.at }.take(max).associate { it.key to it.value }
 
         /**
          * [items] with each newer place from [places] put in. [at] is when the item's own place was saved;
          * a place from the file wins only when it is newer. Items with nothing newer stay the same object.
          */
-        fun <T> mergeInto(items: List<T>, places: Map<String, Place>, id: (T) -> String, at: (T) -> Long, apply: (T, Place) -> T): List<T> {
+        fun <T> mergeInto(items: List<T>, places: Map<String, SavedPlace>, id: (T) -> String, at: (T) -> Long, apply: (T, SavedPlace) -> T): List<T> {
             if (places.isEmpty()) return items
             var changed = false
             val out = items.map { item ->
