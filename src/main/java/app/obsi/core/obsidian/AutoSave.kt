@@ -86,11 +86,12 @@ object AutoSave {
     }
 
     /**
-     * The item's note in [index]: where it was saved, else by its address, else by its obsi_id (a note moved
-     * or renamed in Obsidian keeps that). [noteForId] can take over the last step once VaultIndex has it.
+     * The item's note in [index]: first by its obsi_id (a note moved or renamed in Obsidian keeps that), then
+     * where it was saved, then by its address, then by an older obsi_id written without the app's name.
      */
     internal fun findInIndex(index: app.obsi.core.data.VaultIndex, notePath: String, url: String, itemId: String): NoteRef? =
-        notePath.takeIf { it.isNotBlank() }?.let { index.noteAt(it) }
+        itemId.takeIf { it.isNotBlank() }?.let { index.noteForId(NoteKit.obsiId(it)) }
+            ?: notePath.takeIf { it.isNotBlank() }?.let { index.noteAt(it) }
             // A blank address would match some other note with no source.
             ?: url.takeIf { it.isNotBlank() }?.let { index.noteForSource(it) }
             ?: itemId.takeIf { it.isNotBlank() }?.let { id -> index.notes.firstOrNull { n -> n.props["obsi_id"].orEmpty().any { ownsId(it, id) } } }
@@ -211,6 +212,8 @@ object AutoSave {
             message = "Saved ${notePath.substringAfterLast('/')} to Obsidian."
         }
         if (onlyExisting) item.touched() else item.saved(vault, notePath, ClipMemo(template.id, name, folder, vault, overrides, tags))
+        // The one Bases table of every Obsi note, put in once per vault (never written over).
+        ObsiBase.ensure(context, s)
         message
     }
 
