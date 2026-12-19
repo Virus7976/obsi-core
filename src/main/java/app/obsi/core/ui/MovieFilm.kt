@@ -7,15 +7,17 @@ import android.net.Uri
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,79 +25,103 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.StarHalf
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.obsi.core.movie.FilmInfo
-import app.obsi.core.movie.GuideTopic
 import app.obsi.core.movie.ParentsGuide
 import app.obsi.core.movie.Tmdb
 
+/** "★ 4½", or "" when not rated. */
+fun starText(r: Double): String = if (r <= 0) "" else "★ " + r.toInt().let { if (it > 0) it.toString() else "" } + if (r % 1.0 != 0.0) "½" else ""
+
+/** "2024 · 2 h 7 min · PG-13" */
+fun filmFacts(year: Int, runtime: Int, cert: String): String = listOfNotNull(
+    year.takeIf { it > 0 }?.toString(),
+    runtime.takeIf { it > 0 }?.let { if (it >= 60) "${it / 60} h ${it % 60} min" else "$it min" },
+    cert.ifBlank { null },
+).joinToString(" · ")
+
+/** "6 Dec 2026" from "2026-12-06". */
+fun prettyDay(iso: String): String = runCatching {
+    val d = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(iso)!!
+    java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.getDefault()).format(d)
+}.getOrDefault(iso)
+
 /**
- * The film itself, at the top of a movie: poster, year, length, rating, and the parents guide as one row
- * of chips you read at a glance. Tap the row for what viewers wrote. Shows nothing until TMDB is known.
+ * The film itself, at the top of a page: the poster, one grey line of facts, who made it, and the story.
+ * The story shows four lines; tap it for the rest. Nothing here is a button but the story.
  */
 @Composable
-fun FilmHeader(film: FilmInfo, modifier: Modifier = Modifier) {
-    var guide by remember { mutableStateOf(false) }
+fun FilmHeader(
+    year: Int, runtime: Int, cert: String, poster: String, overview: String,
+    modifier: Modifier = Modifier, people: String = "", genres: List<String> = emptyList(),
+) {
     var more by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
-    Column(modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Poster(film.poster, Modifier.width(92.dp).height(138.dp))
-            Column(Modifier.weight(1f).padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(facts(film), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-                if (film.genres.isNotEmpty()) {
-                    Text(film.genres.take(3).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                }
-                if (film.overview.isNotBlank()) {
-                    Text(
-                        film.overview, style = MaterialTheme.typography.bodySmall, color = scheme.onSurface,
-                        maxLines = if (more) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.animateContentSize().clickable { more = !more },
-                    )
-                }
+    Column(modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.l)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
+            Poster(poster, Modifier.width(96.dp).height(144.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                val facts = filmFacts(year, runtime, cert)
+                if (facts.isNotBlank()) Text(facts, style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = Tabular))
+                if (people.isNotBlank()) Text(people, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (genres.isNotEmpty()) Text(genres.take(3).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
             }
         }
-        GuideStrip(film) { guide = true }
+        if (overview.isNotBlank()) Text(
+            overview, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
+            maxLines = if (more) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.animateContentSize().clip(RoundedCornerShape(Radius.thumb)).clickable { more = !more },
+        )
     }
-    if (guide) GuideSheet(film) { guide = false }
 }
 
-/** "2008 · 2 h 6 min · PG-13" */
-private fun facts(f: FilmInfo): String = listOfNotNull(
-    f.year.takeIf { it > 0 }?.toString(),
-    f.runtime.takeIf { it > 0 }?.let { if (it >= 60) "${it / 60} h ${it % 60} min" else "$it min" },
-    f.cert.ifBlank { null },
-).joinToString(" · ")
+@Composable
+fun FilmHeader(film: FilmInfo, modifier: Modifier = Modifier) =
+    FilmHeader(film.year, film.runtime, film.cert, film.poster, film.overview, modifier, genres = film.genres)
 
 @Composable
 fun Poster(path: String, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    Box(modifier.clip(RoundedCornerShape(14.dp))) {
+    Box(modifier.clip(RoundedCornerShape(Radius.thumb))) {
         Surface(color = scheme.surfaceContainerHigh, modifier = Modifier.matchParentSize()) {}
         if (path.isNotBlank()) coil3.compose.AsyncImage(
             model = if (path.startsWith("/")) Tmdb.poster(path) else path, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize(),
@@ -103,139 +129,214 @@ fun Poster(path: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** How strong a guide level reads: red for severe, amber for moderate, quiet for mild and none. */
-@Composable
-private fun levelColor(rank: Int): Color {
-    val scheme = MaterialTheme.colorScheme
-    return when (rank) {
-        3 -> scheme.error
-        2 -> Color(0xFFD08A1E)
-        1 -> scheme.primary
-        0 -> scheme.outline
-        else -> scheme.outlineVariant
-    }
-}
-
 /**
- * The parents guide in one row: a chip per topic, coloured by how strong it is. Without the guide yet it
- * still shows the rating, so the row is never empty once the film is known.
+ * The parents guide in one line you read at a glance: the strong parts first ("Violence, language:
+ * moderate"), or a calm "Mild at most". Null while it is not known.
  */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun GuideStrip(film: FilmInfo, onOpen: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Surface(onClick = onOpen, shape = RoundedCornerShape(20.dp), color = scheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Parents guide", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                if (film.cert.isNotBlank()) Text(film.cert, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
-            }
-            val rated = film.guide.filter { it.rank >= 0 }
-            if (rated.isEmpty()) {
-                Text(
-                    when {
-                        film.imdbId.isBlank() -> ParentsGuide.certNote(film.cert).ifBlank { "No guide for this movie." }
-                        film.guideAt == 0L -> "Getting the guide…"
-                        else -> "IMDb has no guide for this movie yet. Tap to look on IMDb."
-                    },
-                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
-                )
-            } else FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                rated.forEach { t -> LevelChip(t) }
-            }
-        }
+fun guideLine(film: FilmInfo): String? {
+    val rated = film.guide.filter { it.rank >= 0 }
+    if (rated.isEmpty()) return when {
+        film.imdbId.isBlank() -> ParentsGuide.certNote(film.cert).ifBlank { null }
+        film.guideAt == 0L -> "Getting the guide…"
+        else -> "IMDb has no guide for this movie yet"
     }
+    val parts = rated.filter { it.rank >= 2 }.groupBy { it.level }.entries.sortedByDescending { e -> e.value.first().rank }
+        .map { (level, ts) -> ts.joinToString(", ") { it.short.lowercase() }.replaceFirstChar { it.uppercase() } + ": " + level.lowercase() }
+    return parts.joinToString(" · ").ifBlank { if (rated.all { it.rank == 0 }) "Nothing to note" else "Mild at most" }
 }
 
+/** One row for the parents guide: the rating at the right, the strong parts under the name. Tap it for the whole guide. */
 @Composable
-private fun LevelChip(t: GuideTopic) {
-    val c = levelColor(t.rank)
-    Surface(shape = RoundedCornerShape(50), color = c.copy(alpha = 0.14f)) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(c))
-            Spacer(Modifier.width(6.dp))
-            Text("${t.short} · ${t.level}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-        }
-    }
+fun GuideRow(film: FilmInfo, onOpen: () -> Unit) {
+    val severe = film.guide.any { it.rank >= 3 }
+    ListRow(
+        "Parents guide", guideLine(film), Icons.Rounded.Shield, onClick = onOpen, value = film.cert.ifBlank { null },
+        subtitleColor = if (severe) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
+    )
 }
 
-/** The whole guide: every topic open, with what viewers wrote. Nothing folded, so it reads in one scroll. */
+/** The whole guide: one group per topic with how strong it is at the right, and what viewers wrote under it. */
 @Composable
 fun GuideSheet(film: FilmInfo, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
-        Column(
-            Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
+        Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = Space.gutter).padding(bottom = Space.xl)) {
             SheetHeader("Parents guide", listOfNotNull(film.title.ifBlank { null }, film.cert.ifBlank { null }).joinToString(" · "))
             val note = ParentsGuide.certNote(film.cert)
-            if (note.isNotBlank()) Text("${film.cert}: $note", style = MaterialTheme.typography.bodyMedium)
-            if (film.guide.isEmpty()) Text(
-                "IMDb has no guide for this movie, or it could not be read.",
-                style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
-            )
+            if (note.isNotBlank()) Caption("${film.cert}: $note", Modifier.padding(bottom = Space.m))
+            if (film.guide.isEmpty()) Caption("IMDb has no guide for this movie, or it could not be read.")
             film.guide.forEach { t ->
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(t.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        if (t.level.isNotBlank()) Text(t.level, style = MaterialTheme.typography.labelLarge, color = levelColor(t.rank))
-                    }
-                    if (t.notes.isEmpty()) Text("No notes.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                    t.notes.forEach { n -> Text("• $n", style = MaterialTheme.typography.bodySmall) }
+                CapsLabel(t.title)
+                GroupCard {
+                    ListRow(
+                        t.level.ifBlank { "Not rated" }, null,
+                        titleColor = if (t.rank >= 3) scheme.error else androidx.compose.ui.graphics.Color.Unspecified,
+                    )
+                    if (t.notes.isNotEmpty()) Column(
+                        Modifier.fillMaxWidth().groupGap().padding(horizontal = Space.l, vertical = Space.m),
+                        verticalArrangement = Arrangement.spacedBy(Space.s),
+                    ) { t.notes.forEach { n -> Text(n, style = MaterialTheme.typography.bodyMedium) } }
                 }
             }
             if (film.imdbId.isNotBlank()) {
-                Text("Written by IMDb viewers.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                TextButton(onClick = {
+                Spacer(Modifier.height(Space.xl))
+                PillButton("See it on IMDb", onClick = {
                     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ParentsGuide.page(film.imdbId))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                }) { Text("See it on IMDb") }
+                }, tone = PillTone.Quiet)
+                Caption("Written by IMDb viewers.")
             }
         }
     }
 }
 
 /**
- * Your verdict, after the movie: stars in halves (tap a star; tap it again for a half), Liked, and a few
- * words. Everything saves at once and goes into the movie's note, where Reel reads it.
+ * Five stars in halves, like Reel: tap the left half of a star for a half, the right half for a whole
+ * star, and the stars you have for none.
  */
 @Composable
-fun RatingCard(rating: Double, liked: Boolean, review: String, onRate: (Double) -> Unit, onLike: () -> Unit, onReview: (String) -> Unit) {
+fun Stars(rating: Double, onRate: (Double) -> Unit, size: Dp = 28.dp, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    var writing by remember { mutableStateOf(false) }
-    Surface(shape = RoundedCornerShape(22.dp), color = scheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (rating > 0) "Your rating" else "How was it?", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                if (rating > 0) TextButton(onClick = { onRate(0.0) }) { Text("Clear") }
+    Row(modifier.semantics { contentDescription = if (rating > 0) "$rating stars" else "Not rated" }) {
+        for (i in 1..5) {
+            val icon = when {
+                rating >= i -> Icons.Rounded.Star
+                rating >= i - 0.5 -> Icons.AutoMirrored.Rounded.StarHalf
+                else -> Icons.Rounded.StarOutline
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                for (i in 1..5) {
-                    val icon = when {
-                        rating >= i -> Icons.Rounded.Star
-                        rating >= i - 0.5 -> Icons.AutoMirrored.Rounded.StarHalf
-                        else -> Icons.Rounded.StarOutline
+            Box(
+                Modifier.size(size + 8.dp).pointerInput(rating) {
+                    detectTapGestures { o ->
+                        val v = if (o.x < this.size.width / 2) i - 0.5 else i.toDouble()
+                        onRate(if (v == rating) 0.0 else v)
                     }
-                    androidx.compose.material3.IconButton(onClick = { onRate(if (rating == i.toDouble()) i - 0.5 else i.toDouble()) }) {
-                        androidx.compose.material3.Icon(icon, "$i stars", tint = if (rating >= i - 0.5) scheme.primary else scheme.outline, modifier = Modifier.size(32.dp))
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                androidx.compose.material3.IconButton(onClick = onLike) {
-                    androidx.compose.material3.Icon(
-                        if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        if (liked) "Liked" else "Like", tint = if (liked) scheme.error else scheme.outline,
-                    )
-                }
-            }
-            if (review.isNotBlank()) Text(
-                review, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable { writing = true }.padding(vertical = 4.dp),
-            ) else TextButton(onClick = { writing = true }, modifier = Modifier.padding(start = 0.dp)) { Text("Write a review") }
-            Text("Goes to Reel too.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                },
+                contentAlignment = Alignment.Center,
+            ) { Icon(icon, null, Modifier.size(size), tint = if (rating >= i - 0.5) scheme.primary else scheme.outline) }
         }
     }
-    if (writing) TextDialog("Review", review, onDone = { onReview(it.trim()) }, onDismiss = { writing = false }, help = "What did you think?", lines = 5)
+}
+
+/**
+ * Your verdict as rows of a group: the stars, Liked, and your review. Each change saves at once.
+ * The caller puts them in a [GroupCard] with any rows of its own.
+ */
+@Composable
+fun ColumnScope.VerdictRows(rating: Double, liked: Boolean, review: String, onRate: (Double) -> Unit, onLike: () -> Unit, onReview: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().groupGap().heightIn(min = 56.dp).padding(start = Space.l, end = Space.s),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(if (rating > 0) "Your rating" else "Rate it", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Stars(rating, onRate, size = 26.dp)
+    }
+    ListRow(
+        if (liked) "Liked" else "Like", null, if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+        titleColor = if (liked) scheme.primary else androidx.compose.ui.graphics.Color.Unspecified, onClick = onLike,
+    )
+    ListRow(if (review.isBlank()) "Write a review" else "Your review", review.ifBlank { null }, Icons.Rounded.EditNote, onClick = onReview)
+}
+
+/** What [WatchSheet] gives back. [day] is the time of day picked, in ms. */
+data class WatchLog(val day: Long, val rating: Double, val liked: Boolean, val review: String)
+
+/**
+ * One sheet for "Log a watch" and "How was it?": the day (only when [pickDay]), your stars, Liked, and
+ * your review, then Save. Goes to Reel through the movie's note.
+ */
+@Composable
+fun WatchSheet(
+    title: String,
+    subtitle: String?,
+    pickDay: Boolean,
+    start: WatchLog,
+    onDismiss: () -> Unit,
+    onSave: (WatchLog) -> Unit,
+    saveLabel: String = "Save",
+) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scheme = MaterialTheme.colorScheme
+    val today = remember { System.currentTimeMillis() }
+    val dayMs = 24 * 3600_000L
+    var day by remember { mutableLongStateOf(start.day) }
+    var rating by remember { mutableStateOf(start.rating) }
+    var liked by remember { mutableStateOf(start.liked) }
+    var review by remember { mutableStateOf(start.review) }
+    var picking by remember { mutableStateOf(false) }
+    fun same(a: Long, b: Long) = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).let { it.format(java.util.Date(a)) == it.format(java.util.Date(b)) }
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+        Column(Modifier.imePadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = Space.gutter).padding(bottom = Space.l)) {
+            SheetHeader(title, subtitle)
+            if (pickDay) {
+                CapsLabel("When")
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    val other = !same(day, today) && !same(day, today - dayMs)
+                    SoftPick("Today", same(day, today)) { day = today }
+                    SoftPick("Yesterday", same(day, today - dayMs)) { day = today - dayMs }
+                    SoftPick(if (other) java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(day)) else "Other day", other) { picking = true }
+                }
+            }
+            CapsLabel("Your rating")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Stars(rating, { rating = it }, size = 34.dp)
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { liked = !liked }) {
+                    Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "Liked" else "Like", tint = if (liked) scheme.primary else scheme.outline)
+                }
+            }
+            CapsLabel("Review")
+            BasicTextField(
+                review, { review = it },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+                cursorBrush = SolidColor(scheme.primary),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(RoundedCornerShape(Radius.tile))
+                    .background(scheme.surfaceContainerHigh).padding(Space.l),
+                decorationBox = { inner ->
+                    Box { if (review.isEmpty()) Text("What did you think?", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant); inner() }
+                },
+            )
+            Spacer(Modifier.height(Space.xl))
+            PillButton(saveLabel, onClick = { onSave(WatchLog(day, rating, liked, review.trim())) })
+            Caption("Goes to Reel too.")
+        }
+    }
+    if (picking) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = day)
+        DatePickerDialog(
+            onDismissRequest = { picking = false },
+            confirmButton = { TextButton(onClick = { state.selectedDateMillis?.let { day = it + 12 * 3600_000L }; picking = false }) { Text("Pick") } },
+            dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
+        ) { DatePicker(state) }
+    }
+}
+
+/** A pick as a soft pill: tinted in the accent when picked, never an outline. */
+@Composable
+fun SoftPick(label: String, selected: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    FilterChip(
+        selected = selected, onClick = onClick, label = { Text(label) }, shape = CircleShape, border = null,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = scheme.surfaceContainerHighest, labelColor = scheme.onSurface,
+            selectedContainerColor = scheme.primary.copy(alpha = SelectedTint), selectedLabelColor = scheme.primary,
+        ),
+    )
+}
+
+/** A whole review, to read. */
+@Composable
+fun ReviewSheet(title: String, text: String, onDismiss: () -> Unit, onEdit: (() -> Unit)? = null) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+        Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = Space.gutter).padding(bottom = Space.l)) {
+            SheetHeader(title)
+            Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = Space.xs, vertical = Space.s))
+            if (onEdit != null) {
+                Spacer(Modifier.height(Space.l))
+                PillButton("Edit", onClick = onEdit, tone = PillTone.Quiet)
+            }
+        }
+    }
 }

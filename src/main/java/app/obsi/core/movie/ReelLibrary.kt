@@ -44,6 +44,35 @@ data class ReelTitle(
     val director: List<String> = emptyList(),
     /** A poster the phone can show: a content:// file in the vault, or a web address. */
     val poster: String = "",
+    /** Every viewing, oldest first, as Reel keeps them in `watched`. */
+    val viewings: List<Viewing> = emptyList(),
+    val cast: List<String> = emptyList(),
+    /** Same order as [cast]. */
+    val characters: List<String> = emptyList(),
+    /** Streaming services in your region. */
+    val providers: List<String> = emptyList(),
+    val tmdbRating: Double = 0.0,
+    val imdbRating: Double = 0.0,
+    val imdbVotes: String = "",
+    val metacritic: Int = 0,
+    val tomatoes: Int = 0,
+    val collection: String = "",
+    val studios: List<String> = emptyList(),
+    /** A YouTube address. */
+    val trailer: String = "",
+    val releaseDate: String = "",
+    val lists: List<String> = emptyList(),
+    /** What viewers reported, from DoesTheDogDie. */
+    val topics: List<String> = emptyList(),
+    val wouldRewatch: Boolean = false,
+    /** Series only. */
+    val seasons: List<SeasonInfo> = emptyList(),
+    val totalEpisodes: Int = 0,
+    /** "Ended", "Returning Series"… */
+    val showStatus: String = "",
+    /** "S3E4". */
+    val lastEpisode: String = "",
+    val progress: Int = 0,
 ) {
     val isTv: Boolean get() = type == "tv"
 
@@ -53,6 +82,17 @@ data class ReelTitle(
         overview = overview, poster = poster, cert = cert, genres = genres,
     )
 }
+
+/** One time you watched it. [rating] 0 = no stars that day. */
+@Serializable
+data class Viewing(val date: String, val rating: Double = 0.0, val rewatch: Boolean = false)
+
+/** A season of a series: how many episodes you have seen of [total]. */
+@Serializable
+data class SeasonInfo(val n: Int, val seen: Int, val total: Int, val rating: Double = 0.0)
+
+/** A review in a Reel note: a `## 4 Aug 2026 · ★★★★½` heading and the words under it. */
+data class ReelReview(val date: String, val rating: Double, val text: String, val episode: String = "")
 
 /**
  * Reel's library, read from the vault, so the phone shows every film and series without opening Reel.
@@ -71,7 +111,11 @@ object ReelLibrary {
     private var loaded = false
 
     @Serializable
-    private data class Cache(val titles: List<ReelTitle> = emptyList())
+    private data class Cache(val titles: List<ReelTitle> = emptyList(), val v: Int = 0)
+
+    /** Raised when the kept list holds less than [parse] reads now: then every note is read again once. */
+    private const val CACHE_V = 2
+    @Volatile private var stale = false
 
     private fun cacheFile(context: Context) = File(File(context.applicationContext.filesDir, "movies").apply { mkdirs() }, "reel.json")
 
@@ -83,7 +127,7 @@ object ReelLibrary {
         loaded = true
         runCatching {
             val f = cacheFile(context)
-            if (f.exists()) _titles.value = Movies.json.decodeFromString(Cache.serializer(), f.readText()).titles
+            if (f.exists()) Movies.json.decodeFromString(Cache.serializer(), f.readText()).let { c -> _titles.value = c.titles; stale = c.v < CACHE_V }
         }
         val app = context.applicationContext
         scope.launch { runCatching { refresh(app) } }
@@ -99,7 +143,7 @@ object ReelLibrary {
                 val s = host.settings.value
                 if (!VaultNotes.hasVault(s)) return@withLock
                 val folders = folders(context)
-                val before = _titles.value.associateBy { it.path }
+                val before = if (stale) emptyMap() else _titles.value.associateBy { it.path }
                 val posters = HashMap<String, String>()
                 folders.posters.let { p ->
                     VaultNotes.folder(context, s, p, false)?.listFiles()?.forEach { f -> f.name?.let { posters["$p/$it"] = f.uri.toString() } }
@@ -125,7 +169,8 @@ object ReelLibrary {
                 if (Movies.store(context).settle(films.filter { it.status == "watchlist" }.map { it.tmdbId }.toSet(), films.map { it.tmdbId }.toSet())) {
                     MovieMarker.writeWatchlist(context)
                 }
-                runCatching { cacheFile(context).writeText(Movies.json.encodeToString(Cache.serializer(), Cache(out))) }
+                stale = false
+                runCatching { cacheFile(context).writeText(Movies.json.encodeToString(Cache.serializer(), Cache(out, CACHE_V))) }
             } finally {
                 _busy.value = false
             }
@@ -200,7 +245,73 @@ object ReelLibrary {
             runtime = (fm.str("runtime").ifBlank { fm.str("episode_runtime") }).toIntOrNull() ?: 0,
             cert = fm.str("certification"), imdbId = fm.str("imdb_id"), genres = fm.list("genres"),
             overview = fm.str("overview"), director = people, poster = poster,
+            viewings = fm.maps("watched").mapNotNull { m ->
+                val d = m["date"].orEmpty().trim()
+                if (!Regex("""\d{4}-\d{2}-\d{2}""").matches(d)) null
+                else Viewing(d, m["rating"]?.toDoubleOrNull() ?: 0.0, m["rewatch"] == "true")
+            }.ifEmpty { fm.list("watched").filter { Regex("""\d{4}-\d{2}-\d{2}""").matches(it) }.map { Viewing(it) } }.sortedBy { it.date },
+            cast = fm.list("cast").map { Frontmatter.linkText(it) }, characters = fm.list("characters"),
+            providers = fm.list("providers"), tmdbRating = fm.str("tmdb_rating").toDoubleOrNull() ?: 0.0,
+            imdbRating = fm.str("imdb_rating").toDoubleOrNull() ?: 0.0, imdbVotes = fm.str("imdb_votes"),
+            metacritic = fm.str("metacritic").toIntOrNull() ?: 0, tomatoes = fm.str("rotten_tomatoes").trimEnd('%').toIntOrNull() ?: 0,
+            collection = fm.str("collection"), studios = fm.list("production_companies"), trailer = fm.str("trailer"),
+            releaseDate = fm.str("release_date"), lists = fm.list("lists"), topics = fm.list("content_topics"),
+            wouldRewatch = fm.str("would_rewatch") == "true",
+            seasons = fm.maps("seasons").mapNotNull { m ->
+                val n = m["n"]?.toIntOrNull() ?: return@mapNotNull null
+                SeasonInfo(n, Ranges.count(m["watched"].orEmpty()), m["total"]?.toIntOrNull() ?: 0, m["rating"]?.toDoubleOrNull() ?: 0.0)
+            }.filter { it.n > 0 }.sortedBy { it.n },
+            totalEpisodes = fm.str("total_episodes").toIntOrNull() ?: 0, showStatus = fm.str("show_status"),
+            lastEpisode = fm.str("last_watched_ep"), progress = fm.str("progress").toDoubleOrNull()?.toInt() ?: 0,
         )
+    }
+
+    /** The whole note, for its reviews. Null without a vault or when it is gone. */
+    suspend fun readNote(context: Context, path: String): String? = withContext(Dispatchers.IO) {
+        val host = context.applicationContext as? ObsiHost ?: return@withContext null
+        val s = host.settings.value
+        val dir = VaultNotes.folder(context, s, path.substringBeforeLast('/', ""), false) ?: return@withContext null
+        val file = dir.findFile(path.substringAfterLast('/')) ?: return@withContext null
+        runCatching { context.contentResolver.openInputStream(file.uri)!!.bufferedReader().use { it.readText() } }.getOrNull()
+    }
+
+    private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+    /** The reviews in a note's body, newest first. Any `##` heading with a date is one, like Reel reads them. */
+    fun reviews(note: String): List<ReelReview> {
+        val body = note.replace("\r\n", "\n").replace(Regex("""^---\n[\s\S]*?\n---\n?"""), "")
+        val out = ArrayList<ReelReview>()
+        var head: String? = null
+        val text = StringBuilder()
+        fun flush() {
+            val h = head ?: return
+            head = null
+            // Older Reel wrote the dot between date and stars as "Â·".
+            val clean = h.replace("Â", "")
+            val iso = Regex("""\d{4}-\d{2}-\d{2}""").find(clean)?.value ?: Regex("""(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})""").find(clean)?.let { m ->
+                val mon = MONTHS.indexOf(m.groupValues[2].lowercase()) + 1
+                if (mon == 0) null else "%s-%02d-%02d".format(m.groupValues[3], mon, m.groupValues[1].toInt())
+            } ?: return
+            val stars = clean.count { it == '★' } + if (clean.contains('½')) 0.5 else 0.0
+            val ep = Regex("""^(S\d+E\d+[^·]*?)\s*·\s""").find(clean)?.groupValues?.get(1)?.trim().orEmpty()
+            out += ReelReview(iso, stars, text.toString().trim(), ep)
+            text.setLength(0)
+        }
+        for (line in body.lines()) {
+            if (line.startsWith("## ")) { flush(); head = line.removePrefix("## ").trim(); text.setLength(0) }
+            else if (line.startsWith("# ")) flush()
+            else if (head != null) text.append(line).append('\n')
+        }
+        flush()
+        return out.filter { it.text.isNotBlank() || it.rating > 0 }.sortedByDescending { it.date }
+    }
+}
+
+/** Reel's episode ranges, like "1-5,7-9". */
+object Ranges {
+    fun count(r: String): Int = r.split(',').sumOf { p ->
+        val bits = p.trim().split('-').mapNotNull { it.trim().toIntOrNull() }
+        when (bits.size) { 1 -> 1; 2 -> (bits[1] - bits[0] + 1).coerceAtLeast(0); else -> 0 }
     }
 }
 
@@ -208,9 +319,15 @@ object ReelLibrary {
  * Just enough YAML for frontmatter: `key: value` (quoted or not), and lists of `- item` under a key.
  * Lists of maps (like Reel's `watched`) are skipped; their totals have their own keys.
  */
-class Frontmatter private constructor(private val scalars: Map<String, String>, private val lists: Map<String, List<String>>) {
+class Frontmatter private constructor(
+    private val scalars: Map<String, String>,
+    private val lists: Map<String, List<String>>,
+    private val mapLists: Map<String, List<Map<String, String>>> = emptyMap(),
+) {
     fun str(k: String): String = scalars[k].orEmpty()
     fun list(k: String): List<String> = lists[k].orEmpty()
+    /** A list of maps, like Reel's `watched` or `seasons`. Values deeper than one level are skipped. */
+    fun maps(k: String): List<Map<String, String>> = mapLists[k].orEmpty()
 
     companion object {
         private val KEY = Regex("""^([A-Za-z_][\w-]*):\s*(.*)$""")
@@ -218,11 +335,15 @@ class Frontmatter private constructor(private val scalars: Map<String, String>, 
         fun read(yaml: String): Frontmatter {
             val scalars = HashMap<String, String>()
             val lists = HashMap<String, MutableList<String>>()
+            val maps = HashMap<String, MutableList<MutableMap<String, String>>>()
             var current: String? = null
+            var map: MutableMap<String, String>? = null
+            var mapIndent = 0
             for (raw in yaml.lines()) {
                 if (raw.isBlank()) continue
                 val top = !raw.startsWith(" ") && !raw.startsWith("\t") && !raw.startsWith("-")
                 if (top) {
+                    map = null
                     val m = KEY.find(raw)
                     if (m == null) { current = null; continue }
                     val k = m.groupValues[1]
@@ -230,17 +351,62 @@ class Frontmatter private constructor(private val scalars: Map<String, String>, 
                     if (v.isEmpty()) { current = k; lists[k] = ArrayList() }
                     else {
                         current = null
-                        if (v.startsWith("[") && v.endsWith("]")) lists[k] = v.drop(1).dropLast(1).split(',').map { unquote(it.trim()) }.filter { it.isNotEmpty() }.toMutableList()
+                        if (v.startsWith("[{")) maps[k] = splitTop(v.drop(1).dropLast(1)).mapNotNull { flowMap(it)?.toMutableMap() }.toMutableList()
+                        else if (v.startsWith("[") && v.endsWith("]")) lists[k] = v.drop(1).dropLast(1).split(',').map { unquote(it.trim()) }.filter { it.isNotEmpty() }.toMutableList()
                         else scalars[k] = unquote(v)
                     }
                     continue
                 }
                 val k = current ?: continue
                 val t = raw.trim()
-                // "- item" is a list item; "- date: …" starts a map, which is skipped.
-                if (t.startsWith("- ") && !KEY.matches(t.removePrefix("- ").trim())) lists[k]?.add(unquote(t.removePrefix("- ").trim()))
+                val indent = raw.length - raw.trimStart().length
+                if (t.startsWith("- ") || t == "-") {
+                    val item = t.removePrefix("-").trim()
+                    val kv = KEY.find(item)
+                    when {
+                        // "- {date: 2024-03-11, rating: 4.5}"
+                        item.startsWith("{") -> { map = null; flowMap(item)?.let { maps.getOrPut(k) { ArrayList() }.add(it.toMutableMap()) } }
+                        // "- date: 2024-03-11" starts a map; the lines under it add to it.
+                        kv != null -> {
+                            map = mutableMapOf(kv.groupValues[1] to unquote(kv.groupValues[2])).also { maps.getOrPut(k) { ArrayList() }.add(it) }
+                            mapIndent = indent + 2
+                        }
+                        else -> { map = null; lists[k]?.add(unquote(item)) }
+                    }
+                    continue
+                }
+                val kv = KEY.find(t)
+                val m = map
+                if (m != null && kv != null && indent <= mapIndent + 1 && indent >= mapIndent - 1) m[kv.groupValues[1]] = unquote(kv.groupValues[2])
             }
-            return Frontmatter(scalars, lists)
+            maps.forEach { (k, v) -> if (lists[k]?.isEmpty() == true) lists.remove(k); if (v.isEmpty()) maps.remove(k) }
+            return Frontmatter(scalars, lists, maps)
+        }
+
+        /** "a, {b: c}, 'd, e'" split at the commas outside quotes and braces. */
+        private fun splitTop(s: String): List<String> {
+            val out = ArrayList<String>(); val cur = StringBuilder(); var depth = 0; var q: Char? = null
+            for (c in s) {
+                when {
+                    q != null -> { if (c == q) q = null; cur.append(c) }
+                    c == '"' || c == '\'' -> { q = c; cur.append(c) }
+                    c == '{' || c == '[' -> { depth++; cur.append(c) }
+                    c == '}' || c == ']' -> { depth--; cur.append(c) }
+                    c == ',' && depth == 0 -> { out += cur.toString().trim(); cur.setLength(0) }
+                    else -> cur.append(c)
+                }
+            }
+            if (cur.isNotBlank()) out += cur.toString().trim()
+            return out
+        }
+
+        /** "{date: 2024-03-11, rating: 4.5}" as a map. */
+        private fun flowMap(s: String): Map<String, String>? {
+            val v = s.trim()
+            if (!v.startsWith("{") || !v.endsWith("}")) return null
+            return splitTop(v.drop(1).dropLast(1)).mapNotNull { p ->
+                val i = p.indexOf(':'); if (i <= 0) null else unquote(p.substring(0, i)) to unquote(p.substring(i + 1))
+            }.toMap()
         }
 
         fun unquote(v: String): String {

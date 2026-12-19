@@ -55,6 +55,10 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
@@ -167,6 +171,9 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
     var confirmRemove by remember { mutableStateOf(false) }
     var setTime by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf(false) }
+    // End, then "How was it?" at once, while it is fresh.
+    var verdict by remember { mutableStateOf(false) }
+    var writing by remember { mutableStateOf(false) }
     val cues = remember(m.subs, m.id, movies.size) { MovieMarker.cues(ctx, m.id) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
@@ -204,41 +211,41 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
             )
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp)) {
                 m.film?.let { f -> item("film") { FilmHeader(f) } }
+                // While it plays: where it is, the one big button, and the rest as quiet rows.
+                if (m.active) item("now") {
+                    Column(Modifier.padding(horizontal = Space.gutter, vertical = Space.s)) {
+                        Text(
+                            when (m.mode) {
+                                Movies.PHONE -> "Following ${m.playerName.ifBlank { "the player" }}"
+                                Movies.LISTEN -> if (m.clockKnown) "Listening · ${movieTime(MovieClock.now(m, tick))}" else "Listening for the last 30 seconds"
+                                else -> (if (m.clockSince > 0) "Clock · " else "Clock paused · ") + movieTime(MovieClock.now(m, tick))
+                            },
+                            Modifier.fillMaxWidth().padding(bottom = Space.m), style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = Tabular),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                        PillButton("Mark quote", onClick = { MovieMarker.mark(ctx)?.let(::say) })
+                        Spacer(Modifier.height(Space.l))
+                        GroupCard {
+                            if (m.mode == Movies.CLOCK) ListRow(
+                                if (m.clockSince > 0) "Pause the clock" else "Start the clock", null,
+                                if (m.clockSince > 0) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                onClick = { if (m.clockSince > 0) MovieMarker.pause(ctx, m.id) else MovieMarker.resume(ctx, m.id) },
+                            )
+                            if (m.mode != Movies.PHONE) ListRow(Icons.Rounded.Timer, "Set the time") { setTime = true }
+                            if (cues.isNotEmpty()) ListRow(Icons.Rounded.Subtitles, "Follow the words") { live = true }
+                            ListRow(Icons.Rounded.Stop, "End movie") { MovieMarker.end(ctx, m.id, askRating = false); verdict = true }
+                        }
+                    }
+                }
                 // After the movie: your verdict, saved to the note for Reel.
                 if (!m.active) item("rate") {
-                    RatingCard(
-                        m.rating, m.liked, m.review,
-                        onRate = { r -> MovieMarker.rate(ctx, m.id) { it.copy(rating = r) } },
-                        onLike = { MovieMarker.rate(ctx, m.id) { it.copy(liked = !it.liked) } },
-                        onReview = { t -> MovieMarker.rate(ctx, m.id) { it.copy(review = t) } },
-                    )
-                }
-                if (m.active) item("now") {
-                    Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(
-                                when (m.mode) {
-                                    Movies.PHONE -> "Following ${m.playerName.ifBlank { "the player" }}."
-                                    Movies.LISTEN -> if (m.clockKnown) "Listening. At ${movieTime(MovieClock.now(m, tick))}." else "Listening for the last 30 seconds."
-                                    else -> (if (m.clockSince > 0) "Clock at " else "Clock paused at ") + movieTime(MovieClock.now(m, tick))
-                                },
-                                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
-                            Button(onClick = { MovieMarker.mark(ctx)?.let(::say) }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                                Icon(Icons.Rounded.FormatQuote, null); Spacer(Modifier.width(8.dp)); Text("Mark quote")
-                            }
-                            // Wraps on a narrow phone, so no button is ever squeezed.
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (m.mode == Movies.CLOCK) {
-                                    FilledTonalButton(onClick = { if (m.clockSince > 0) MovieMarker.pause(ctx, m.id) else MovieMarker.resume(ctx, m.id) }) {
-                                        Text(if (m.clockSince > 0) "Pause" else "Play")
-                                    }
-                                }
-                                if (m.mode != Movies.PHONE) TextButton(onClick = { setTime = true }) { Text("Set time") }
-                                if (cues.isNotEmpty()) TextButton(onClick = { live = true }) { Text("Follow the words") }
-                                TextButton(onClick = { MovieMarker.end(ctx, m.id) }) { Text("End movie") }
-                            }
-                        }
+                    Section("Your verdict") {
+                        VerdictRows(
+                            m.rating, m.liked, m.review,
+                            onRate = { r -> MovieMarker.rate(ctx, m.id) { it.copy(rating = r) } },
+                            onLike = { MovieMarker.rate(ctx, m.id) { it.copy(liked = !it.liked) } },
+                            onReview = { writing = true },
+                        )
                     }
                 }
 
@@ -306,6 +313,15 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
         androidx.compose.material3.SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
     }
 
+    if (verdict) WatchSheet(
+        "How was it?", m.label, pickDay = false, start = WatchLog(m.startedAt, m.rating, m.liked, m.review),
+        onDismiss = { verdict = false },
+        onSave = { w -> verdict = false; MovieMarker.rate(ctx, m.id) { it.copy(rating = w.rating, liked = w.liked, review = w.review) }; onBack() },
+    )
+    if (writing) TextDialog(
+        "Review", m.review, onDone = { t -> MovieMarker.rate(ctx, m.id) { it.copy(review = t.trim()) } },
+        onDismiss = { writing = false }, help = "What did you think?", lines = 5,
+    )
     if (finding) SubtitleSheet(m, onDismiss = { finding = false }, onDone = { say(it); finding = false })
     if (setTime) TextDialog(
         "Where is the movie now?", movieTime(MovieClock.now(m)),
@@ -704,59 +720,85 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
     }
 
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
-        Column(Modifier.imePadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SheetHeader("Mark quotes in a movie", "Tap Mark quote when you hear a line you like.")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    title, { title = it; film = null }, Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Movie") },
-                    placeholder = if (site) ({ Text("Type the movie's name") }) else null,
-                    trailingIcon = if (film != null) ({ Icon(Icons.Rounded.Check, "Found at TMDB", tint = MaterialTheme.colorScheme.primary) }) else null,
-                )
-                OutlinedTextField(year, { year = it.filter(Char::isDigit).take(4); film = null }, Modifier.width(96.dp), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Year") })
-            }
-            // Pick the right movie as you type.
-            AnimatedVisibility(films.isNotEmpty(), enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        Column(Modifier.imePadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = Space.gutter).padding(bottom = Space.l)) {
+            SheetHeader("Mark quotes")
+            CapsLabel("Which movie")
+            val picked = film
+            if (picked != null) {
+                // Known: the film itself, with a quiet way to pick another.
                 GroupCard {
-                    films.forEachIndexed { i, f ->
-                        if (i > 0) RowDivider()
-                        ListRow(f.title, if (f.year > 0) f.year.toString() else null, Icons.Rounded.Movie, onClick = {
-                            film = f; title = f.title; year = f.year.takeIf { it > 0 }?.toString().orEmpty(); films = emptyList()
-                        })
+                    Row(Modifier.fillMaxWidth().padding(Space.m), verticalAlignment = Alignment.CenterVertically) {
+                        Poster(info?.poster.orEmpty(), Modifier.width(44.dp).height(66.dp))
+                        Spacer(Modifier.width(Space.l))
+                        Column(Modifier.weight(1f)) {
+                            Text(picked.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
+                            val facts = info?.let { filmFacts(it.year, it.runtime, it.cert) } ?: picked.year.takeIf { it > 0 }?.toString().orEmpty()
+                            if (facts.isNotBlank()) Text(facts, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        RowAction("Change", { film = null; info = null; title = ""; year = "" })
+                    }
+                    info?.let { GuideRow(it) { guideOpen = true } }
+                }
+            } else {
+                SearchField(title, { title = it; film = null }, if (site) "Type the movie's name" else "The movie's name")
+                // Pick the right movie as you type.
+                AnimatedVisibility(films.isNotEmpty(), enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                    GroupCard(Modifier.padding(top = Space.s)) {
+                        films.forEach { f ->
+                            ListRow(f.title, if (f.year > 0) f.year.toString() else null, Icons.Rounded.Movie, onClick = {
+                                film = f; title = f.title; year = f.year.takeIf { it > 0 }?.toString().orEmpty(); films = emptyList()
+                            })
+                        }
                     }
                 }
+                when {
+                    tmdbProblem != null -> Caption(tmdbProblem!!)
+                    tmdbKey.isBlank() -> TextButton(onClick = { keyDialog = true }) { Text("Pick the exact movie: add a free TMDB key") }
+                }
             }
-            when {
-                tmdbProblem != null -> Text(tmdbProblem!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                tmdbKey.isBlank() -> TextButton(onClick = { keyDialog = true }) { Text("Pick the exact movie: add a free TMDB key") }
-            }
-            // The parents guide, before you press Start.
-            AnimatedVisibility(info != null, enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                info?.let { GuideStrip(it) { guideOpen = true } }
-            }
-            SectionLabel("Where is it playing?", Modifier.padding(top = 4.dp))
-            GroupCard {
-                ModeRow(
-                    Icons.Rounded.PhoneAndroid, "On this phone, or cast from it",
-                    when { !access -> "Tap to let the app see what plays"; site -> "Playing in ${playing!!.appName}"; playing != null -> "${playing.appName}: ${playing.title.ifBlank { "playing" }}"; else -> "Play the movie first, then come back" },
-                    picked = mode == Movies.PHONE, enabled = true,
-                ) { if (!access) MediaNow.openAccessSettings(ctx) else if (playing != null) mode = Movies.PHONE }
-                RowDivider()
-                ModeRow(
-                    Icons.Rounded.Mic, "On a TV: listen for the line",
-                    if (canHear) "Keeps the last 30 seconds of sound. It is sent only when you tap Mark quote." else "Needs a transcript service in Settings › AI",
-                    picked = mode == Movies.LISTEN, enabled = canHear,
-                ) { mode = Movies.LISTEN }
-                RowDivider()
-                ModeRow(Icons.Rounded.Timer, "On a TV: use a clock", "Start it with the movie. Pause it when you pause.", picked = mode == Movies.CLOCK, enabled = true) { mode = Movies.CLOCK }
-            }
+            CapsLabel("Where is it playing")
+            ChoiceCards(
+                listOf(Movies.PHONE, Movies.LISTEN, Movies.CLOCK), mode,
+                label = { when (it) { Movies.PHONE -> "On this phone, or cast"; Movies.LISTEN -> "On a TV: listen"; else -> "On a TV: use a clock" } },
+                onPick = { p ->
+                    when {
+                        p == Movies.PHONE && !access -> MediaNow.openAccessSettings(ctx)
+                        p == Movies.PHONE && playing == null -> {}
+                        p == Movies.LISTEN && !canHear -> {}
+                        else -> mode = p
+                    }
+                },
+                icon = { when (it) { Movies.PHONE -> Icons.Rounded.PhoneAndroid; Movies.LISTEN -> Icons.Rounded.Mic; else -> Icons.Rounded.Timer } },
+                subtitle = {
+                    when (it) {
+                        Movies.PHONE -> when { !access -> "Tap to let the app see what plays"; site -> "Playing in ${playing!!.appName}"; playing != null -> "${playing.appName}: ${playing.title.ifBlank { "playing" }}"; else -> "Play the movie first, then come back" }
+                        Movies.LISTEN -> if (canHear) "Hears the line when you tap Mark quote" else "Needs a transcript service in Settings › AI"
+                        else -> "Start it with the movie. Pause it when you pause."
+                    }
+                },
+            )
             AnimatedVisibility(mode != Movies.PHONE, enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                OutlinedTextField(
-                    at, { at = it.filter { c -> c.isDigit() || c == ':' }.take(8) }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
-                    label = { Text("Movie time now") },
-                    placeholder = { Text(if (mode == Movies.CLOCK) "0:00 (it starts now)" else "Leave empty if you do not know") },
-                )
+                Column {
+                    CapsLabel("Movie time now")
+                    val scheme = MaterialTheme.colorScheme
+                    androidx.compose.foundation.text.BasicTextField(
+                        at, { at = it.filter { c -> c.isDigit() || c == ':' }.take(8) }, singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface, fontFeatureSettings = Tabular),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(scheme.primary),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(scheme.surfaceContainerHigh).padding(horizontal = Space.l, vertical = 14.dp),
+                        decorationBox = { inner ->
+                            Box {
+                                if (at.isEmpty()) Text(if (mode == Movies.CLOCK) "0:00, it starts now" else "Leave empty if you do not know", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
+                                inner()
+                            }
+                        },
+                    )
+                }
             }
-            Button(onClick = ::start, enabled = mode != Movies.PHONE || playing != null, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Start") }
+            Spacer(Modifier.height(Space.xl))
+            PillButton("Start", onClick = ::start, enabled = mode != Movies.PHONE || playing != null)
+            Caption("Tap Mark quote when you hear a line you like.")
         }
     }
     if (keyDialog) KeyDialog(MovieKey.TMDB, onDismiss = { keyDialog = false })

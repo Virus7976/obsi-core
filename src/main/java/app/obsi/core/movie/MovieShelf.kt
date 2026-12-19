@@ -30,7 +30,11 @@ object MovieShelf {
         val want: Want? = null,
         /** A film from TMDB that is not yet yours: Discover and search. */
         val found: FilmInfo? = null,
+        /** Every viewing, newest first: Reel's, with the days seen here that Reel has not taken yet. */
+        val viewings: List<Viewing> = emptyList(),
     ) {
+        val runtime: Int get() = reel?.runtime ?: movies.firstNotNullOfOrNull { it.film }?.runtime ?: found?.runtime ?: 0
+        val cert: String get() = reel?.cert?.ifBlank { null } ?: movies.firstNotNullOfOrNull { it.film }?.cert.orEmpty()
         val tmdbId: Int get() = reel?.tmdbId ?: movies.firstOrNull { it.tmdbId > 0 }?.tmdbId ?: want?.tmdbId ?: found?.tmdbId ?: 0
         val onWatchlist: Boolean get() = status == "watchlist"
         val active: Boolean get() = movies.any { it.active }
@@ -116,7 +120,53 @@ object MovieShelf {
             quotes = sorted.sumOf { it.quotes.size },
             reel = r,
             movies = sorted,
+            viewings = viewings(r, ended),
         )
+    }
+
+    /** Reel's viewings, plus each day seen here that Reel does not list yet, with that day's stars. */
+    fun viewings(r: ReelTitle?, ended: List<Movie>): List<Viewing> {
+        val reelDays = r?.viewings.orEmpty()
+        val have = reelDays.map { it.date }.toSet()
+        val here = ended.groupBy { day(it.startedAt) }.filterKeys { it !in have }.map { (d, ms) ->
+            Viewing(d, ms.firstOrNull { it.rating > 0 }?.rating ?: 0.0, rewatch = reelDays.isNotEmpty())
+        }
+        // A rating made here for a day Reel has wins until Reel takes it.
+        val rated = ended.filter { it.rating > 0 }.groupBy { day(it.startedAt) }.mapValues { it.value.first().rating }
+        return (reelDays.map { v -> rated[v.date]?.let { v.copy(rating = it) } ?: v } + here).sortedByDescending { it.date }
+    }
+
+    /** Ways to order the shelf, like Reel's. The first order is the natural one: newest, best or A to Z. */
+    enum class Sort(val id: String, val label: String, val firstDown: Boolean) {
+        WATCHED("watched", "Last watched", true),
+        RATING("rating", "My rating", true),
+        TITLE("title", "Title", false),
+        YEAR("year", "Year", true),
+        RUNTIME("runtime", "Length", true),
+        COUNT("count", "Times watched", true),
+        QUOTES("quotes", "Quotes", true);
+        companion object { fun of(id: String) = entries.firstOrNull { it.id == id } ?: WATCHED }
+    }
+
+    private fun plain(t: String) = t.lowercase().replace(Regex("^(the|a|an)\\s+"), "")
+
+    /** [items] in [sort]'s natural order, turned round when [down] differs from it. Missing values go last. */
+    fun sort(items: List<Item>, sort: Sort, down: Boolean): List<Item> {
+        val byTitle = compareBy<Item> { plain(it.title) }
+        fun <T : Comparable<T>> by(missing: (Item) -> Boolean, key: (Item) -> T): List<Item> {
+            val (none, some) = items.partition(missing)
+            val asc = some.sortedWith(compareBy<Item>(key).then(byTitle))
+            return (if (down) asc.reversed() else asc) + none.sortedWith(byTitle)
+        }
+        return when (sort) {
+            Sort.WATCHED -> by({ it.last.isBlank() && !it.active }) { (if (it.active) "9" else "") + it.last }
+            Sort.RATING -> by({ it.rating <= 0 }) { it.rating }
+            Sort.TITLE -> items.sortedWith(byTitle).let { if (down) it.reversed() else it }
+            Sort.YEAR -> by({ it.year <= 0 }) { it.year }
+            Sort.RUNTIME -> by({ it.runtime <= 0 }) { it.runtime }
+            Sort.COUNT -> by({ it.watchCount <= 0 }) { it.watchCount }
+            Sort.QUOTES -> by({ it.quotes <= 0 }) { it.quotes }
+        }
     }
 
     /** A TMDB film that is not on the shelf, for Discover and search. */

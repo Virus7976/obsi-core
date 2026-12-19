@@ -394,4 +394,59 @@ watch_count: 1
         assertTrue(md.contains("\ntype: obsitube-watchlist\n")); assertTrue(md.contains("\nwant: [603]\n")); assertTrue(md.contains("\ndropped: [438631]\n"))
         assertEquals(603, MovieShelf.found(app.obsi.core.movie.FilmInfo(tmdbId = 603, title = "The Matrix")).tmdbId)
     }
+
+    @Test fun reelHistorySeasonsAndDetailsAreRead() {
+        val yaml = """
+tmdb_id: 438631
+type: film
+title: Dune
+year: 2021
+cast:
+  - "[[Movies/People/Timothée Chalamet|Timothée Chalamet]]"
+characters: [Paul Atreides]
+providers: [Max]
+imdb_rating: 8.0
+rotten_tomatoes: 83%
+watched:
+  - date: 2024-03-11
+    rating: 4.5
+    rewatch: false
+  - {date: 2025-01-02, rating: 5, rewatch: true}
+""".trimStart()
+        val t = app.obsi.core.movie.ReelLibrary.parse("Movies/Dune (2021).md", 1L, yaml)!!
+        assertEquals(listOf("2024-03-11", "2025-01-02"), t.viewings.map { it.date })
+        assertEquals(4.5, t.viewings[0].rating, 0.0); assertTrue(t.viewings[1].rewatch)
+        assertEquals(listOf("Timothée Chalamet"), t.cast); assertEquals(listOf("Paul Atreides"), t.characters)
+        assertEquals(8.0, t.imdbRating, 0.0); assertEquals(83, t.tomatoes); assertEquals(listOf("Max"), t.providers)
+        val tv = app.obsi.core.movie.ReelLibrary.parse("Series/BB.md", 1L, "tmdb_id: 1396\ntype: tv\ntitle: BB\nseasons:\n  - n: 1\n    watched: \"1-5,7\"\n    total: 7\n    rating: 4.5\n  - {n: 2, watched: \"\", total: 13}\n")!!
+        assertEquals(2, tv.seasons.size); assertEquals(6, tv.seasons[0].seen); assertEquals(7, tv.seasons[0].total); assertEquals(0, tv.seasons[1].seen)
+    }
+
+    @Test fun reelReviewsAreReadFromHeadings() {
+        val note = "---\ntitle: Dune\n---\n\n## Notes\n\nmine\n\n## 11 Mar 2024 · ★★★★½\nThe desert holds up.\n\n## 2 Jan 2025 Â· ★★★★★\nBetter again.\n"
+        val r = app.obsi.core.movie.ReelLibrary.reviews(note)
+        assertEquals(listOf("2025-01-02", "2024-03-11"), r.map { it.date })
+        assertEquals(5.0, r[0].rating, 0.0); assertEquals(4.5, r[1].rating, 0.0); assertEquals("The desert holds up.", r[1].text)
+    }
+
+    @Test fun shelfSortsEachWayWithMissingLast() {
+        val base = app.obsi.core.movie.ReelLibrary.parse("Movies/1917 (2019).md", 5L, reelNote)!!
+        val a = base.copy(path = "a", tmdbId = 1, title = "The Alpha", rating = 3.0, year = 2001)
+        val b = base.copy(path = "b", tmdbId = 2, title = "Beta", rating = 0.0, year = 1999)
+        val c = base.copy(path = "c", tmdbId = 3, title = "Gamma", rating = 5.0, year = 0)
+        val shelf = MovieShelf.build(listOf(a, b, c), emptyList())
+        assertEquals(listOf("Gamma", "The Alpha", "Beta"), MovieShelf.sort(shelf, MovieShelf.Sort.RATING, true).map { it.title })
+        assertEquals(listOf("The Alpha", "Gamma", "Beta"), MovieShelf.sort(shelf, MovieShelf.Sort.RATING, false).map { it.title })
+        assertEquals(listOf("The Alpha", "Beta", "Gamma"), MovieShelf.sort(shelf, MovieShelf.Sort.TITLE, false).map { it.title })
+        assertEquals(listOf("Beta", "The Alpha", "Gamma"), MovieShelf.sort(shelf, MovieShelf.Sort.YEAR, false).map { it.title })
+    }
+
+    @Test fun aRatingMadeHereShowsOnReelsViewing() {
+        val reel = app.obsi.core.movie.ReelLibrary.parse("Movies/1917 (2019).md", 5L, reelNote)!!
+            .copy(viewings = listOf(app.obsi.core.movie.Viewing("2026-08-21", 3.0)))
+        val aug = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse("2026-08-21")!!.time + 43_200_000L
+        val here = Movie(id = "v", title = "1917", year = 2019, startedAt = aug, endedAt = aug + 1, tmdbId = 530915, rating = 4.5)
+        val item = MovieShelf.build(listOf(reel), listOf(here)).single()
+        assertEquals(1, item.viewings.size); assertEquals(4.5, item.viewings[0].rating, 0.0); assertEquals(1, item.watchCount)
+    }
 }
