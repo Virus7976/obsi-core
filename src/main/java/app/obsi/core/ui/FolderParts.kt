@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.Icon
@@ -254,6 +255,7 @@ fun NewFolderSheet(inside: String, onDismiss: () -> Unit, onCreate: (String) -> 
  * What you can do with one folder, from its hold menu or its Options: open it, make a folder inside it,
  * rename it, move it, put it higher or lower in your order, make it private, delete it. [extra] adds the
  * app's own rows, like Read all aloud, to the first group; it gets a function that closes the sheet.
+ * The first page stays short: Open, [extra], then More, which holds the rest and the app's [more] rows.
  *
  * [onMoved] gets the folder's old and new path after a rename or move, so an open screen can follow it.
  * [onDeleted] gets the folder's name and an undo; nothing inside a deleted folder is deleted.
@@ -271,10 +273,16 @@ fun FolderOptionsSheet(
     onDeleted: (name: String, undo: () -> Unit) -> Unit,
     sort: String = "",
     extra: @Composable ColumnScope.(close: () -> Unit) -> Unit = {},
+    more: @Composable ColumnScope.(close: () -> Unit, go: (String) -> Unit) -> Unit = { _, _ -> },
+    /** The app's own steps, opened from its [more] rows with go(key). Back returns to More. */
+    steps: @Composable (key: String, back: () -> Unit) -> Unit = { _, _ -> },
 ) {
     if (!view.has(path)) { LaunchedEffect(Unit) { onDismiss() }; return }
     var step by remember { mutableStateOf<String?>(null) }
-    val back = { step = null }
+    // A step opened from More goes back to More.
+    var parent by remember { mutableStateOf<String?>(null) }
+    val go: (String) -> Unit = { to -> parent = step; step = to }
+    val back = { step = if (step == "more") null else parent.takeIf { it != step } }
     val scheme = MaterialTheme.colorScheme
     val name = FolderTree.name(path)
     val up = FolderTree.parent(path)
@@ -282,7 +290,7 @@ fun FolderOptionsSheet(
     val siblings = view.children(up)
     val at = siblings.indexOfFirst { FolderTree.same(it, path) }
     SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
-        SheetPages(step, onBack = back) { page ->
+        SheetPages(step, onBack = back, depth = { when (it) { null -> 0; "more" -> 1; else -> 2 } }) { page ->
             when (page) {
                 null -> Column(
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 20.dp),
@@ -292,20 +300,28 @@ fun FolderOptionsSheet(
                     GroupCard {
                         if (onOpen != null) ListRow(Icons.Rounded.FolderOpen, "Open") { onOpen(); onDismiss() }
                         extra(onDismiss)
-                        ListRow(Icons.Rounded.CreateNewFolder, "New folder inside") { onNewInside(); onDismiss() }
+                        ListRow(Icons.Rounded.MoreHoriz, "More") { go("more") }
                     }
                     GroupCard {
-                        ListRow(Icons.Rounded.Edit, "Rename") { step = "rename" }
-                        ListRow(Icons.AutoMirrored.Rounded.DriveFileMove, "Move to a folder", subtitle = where.ifEmpty { "Now at the top" }) { step = "move" }
+                        ListRow(Icons.Rounded.Delete, "Delete folder", scheme.error) { go("delete") }
+                    }
+                }
+                "more" -> Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 8.dp, end = 20.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    SheetHeader("More", onBack = { step = null })
+                    GroupCard(Modifier.padding(start = 12.dp)) {
+                        ListRow(Icons.Rounded.CreateNewFolder, "New folder inside") { onNewInside(); onDismiss() }
+                        ListRow(Icons.Rounded.Edit, "Rename") { go("rename") }
+                        ListRow(Icons.AutoMirrored.Rounded.DriveFileMove, "Move to a folder", subtitle = where.ifEmpty { "Now at the top" }) { go("move") }
                         // One thumb, no dragging: each tap moves it one place and the sheet stays open.
                         if (sort.isEmpty() && siblings.size > 1 && at >= 0) {
                             if (at > 0) ListRow(Icons.Rounded.ArrowUpward, "Move up", subtitle = "${at + 1} of ${siblings.size}") { space.reorder(path, -1) }
                             if (at < siblings.lastIndex) ListRow(Icons.Rounded.ArrowDownward, "Move down", subtitle = "${at + 1} of ${siblings.size}") { space.reorder(path, 1) }
                         }
+                        more(onDismiss, go)
                         PrivateListRow(FolderTree.KIND, FolderTree.markId(space.space, path)) { onDismiss() }
-                    }
-                    GroupCard {
-                        ListRow(Icons.Rounded.Delete, "Delete folder", scheme.error, "What is in it is kept") { step = "delete" }
                     }
                 }
                 "rename" -> TextStep("Rename", name, "Folder name", onBack = back) { n ->
@@ -338,7 +354,7 @@ fun FolderOptionsSheet(
                         onDeleted(name, undo)
                     }
                 }
-                else -> LaunchedEffect(page) { step = null }
+                else -> if (page != null) steps(page) { back() }
             }
         }
     }

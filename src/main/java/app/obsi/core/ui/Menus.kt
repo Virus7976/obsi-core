@@ -251,14 +251,18 @@ fun SheetHeader(
 /**
  * Steps inside one sheet. [page] null is the first page; any other value is a deeper step that slides in
  * from the right, and slides back out to the right on Back. The sheet itself stays open the whole time.
+ * With steps inside steps (a More page, then one of its rows), give [depth]: a step with a bigger number
+ * slides in from the right, a smaller one slides back. Without it, only the first page counts as shallower.
  */
 @Composable
-fun <T> SheetPages(page: T?, onBack: () -> Unit, modifier: Modifier = Modifier, content: @Composable (T?) -> Unit) {
+fun <T> SheetPages(page: T?, onBack: () -> Unit, modifier: Modifier = Modifier, depth: ((T?) -> Int)? = null, content: @Composable (T?) -> Unit) {
     if (page != null) BackHandler(onBack = onBack)
     AnimatedContent(
         targetState = page,
         modifier = modifier,
-        transitionSpec = { pageSlide(deeper = initialState == null && targetState != null) },
+        transitionSpec = {
+            pageSlide(deeper = if (depth != null) depth(targetState) > depth(initialState) else initialState == null && targetState != null)
+        },
         label = "sheet pages",
     ) { content(it) }
 }
