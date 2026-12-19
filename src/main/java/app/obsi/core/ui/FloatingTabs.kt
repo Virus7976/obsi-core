@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
@@ -44,9 +45,23 @@ class TabItem(val id: String, val label: String, val icon: ImageVector, val badg
 /**
  * The tabs, as a floating bar at the bottom, the way Apple's own apps do it: an icon with a small name under
  * it, and a soft shape behind the chosen one that slides when you change tabs. [badge] "" is a dot.
+ *
+ * With another Obsi app on the phone, the bar is also the way there: hold it for the switcher, or swipe it
+ * sideways for the next app ([appSwitch]). With none, it is only the tabs.
  */
 @Composable
 fun FloatingTabs(tabs: List<TabItem>, selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
+    val switch = rememberAppSwitch()
+    Box(modifier.fillMaxWidth()) {
+        TabsBar(tabs, selected, onSelect, switch)
+        // The app a swipe goes to, in a pill above the bar while the finger is past the line.
+        AppSwitchHint(switch, Modifier.align(Alignment.TopCenter).offset(y = (-44).dp))
+    }
+    AppSwitcher(switch)
+}
+
+@Composable
+private fun TabsBar(tabs: List<TabItem>, selected: String, onSelect: (String) -> Unit, switch: AppSwitchState) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val ids = tabs.map { it.id }
@@ -56,7 +71,10 @@ fun FloatingTabs(tabs: List<TabItem>, selected: String, onSelect: (String) -> Un
     val x by animateFloatAsState(x0, spring(0.75f, 450f), label = "tabX")
     val w by animateFloatAsState(w0, spring(0.75f, 450f), label = "tabW")
     Surface(
-        modifier = modifier.fillMaxWidth().height(60.dp),
+        modifier = Modifier.fillMaxWidth().height(60.dp)
+            // Follows a sideways drag a little, so the swipe is felt before it lands.
+            .graphicsLayer { translationX = switch.drag }
+            .appSwitch(switch),
         shape = RoundedCornerShape(30.dp),
         color = scheme.surfaceContainerHigh,
         shadowElevation = 8.dp,
@@ -74,6 +92,7 @@ fun FloatingTabs(tabs: List<TabItem>, selected: String, onSelect: (String) -> Un
                     Column(
                         Modifier.weight(1f).fillMaxHeight()
                             .onGloballyPositioned { c -> bounds[i] = c.positionInParent().x to c.size.width.toFloat() }
+                            .switchAction(switch)
                             // No clip here: it cut the top off a count badge. The press ripple is a soft circle instead.
                             .clickable(
                                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },

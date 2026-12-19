@@ -171,6 +171,14 @@ fun ObsiAppsSection(modifier: Modifier = Modifier, sides: androidx.compose.ui.un
     Column(modifier.fillMaxWidth().padding(horizontal = sides, vertical = 8.dp)) {
         Text("Your Obsi apps", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
         ObsiAppsRow()
+        // How to switch without coming here. Only with another Obsi app on the phone: alone, nothing is said.
+        val context = LocalContext.current
+        val canSwitch = remember { app.obsi.core.link.AppSwitch.enabled(Brand.app, app.obsi.core.link.AppSwitch.installed(context)) }
+        if (canSwitch) Text(
+            "Hold the tab bar to switch apps. Swipe it sideways for the next one.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+        )
     }
 }
 

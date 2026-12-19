@@ -106,6 +106,8 @@ class SharedHighlightsProvider : ContentProvider() {
         if (uri.lastPathSegment == "search") return SharedSearch.cursor(selectionArgs?.firstOrNull().orEmpty())
         // ObsiTime: what it is tracking now, for the time chip in the other apps.
         if (uri.lastPathSegment == app.obsi.core.time.TimeShare.PATH) return app.obsi.core.time.TimeShare.cursor()
+        // "now": what plays and what waits in Review, for the other apps' switcher. Older apps do not answer it.
+        if (uri.lastPathSegment == app.obsi.core.link.AppSwitch.PATH) return context?.let { SharedNow.cursor(it) }
         // "picked": only the highlights you picked to memorize, built by core (SharedReview.picked), so no
         // app can send more. Older versions of the apps do not answer it, so their unpicked highlights never
         // reach Review. "due" stays for those older versions.
