@@ -19,6 +19,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -91,6 +92,31 @@ class PlayerWidget : AppWidgetProvider() {
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private var watching: Job? = null
+
+        /** True while the screen is on. No one sees a widget with the screen off, so it stops ticking then. */
+        private val screenOn = kotlinx.coroutines.flow.MutableStateFlow(true)
+        private var screenWatch: android.content.BroadcastReceiver? = null
+
+        /** Follows the screen going on and off. Drawn again the moment it comes on, so the time is right. */
+        private fun watchScreen(app: Context) {
+            if (screenWatch != null) return
+            screenOn.value = runCatching { app.getSystemService(android.os.PowerManager::class.java)?.isInteractive }.getOrNull() ?: true
+            val r = object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    when (i.action) {
+                        Intent.ACTION_SCREEN_OFF -> screenOn.value = false
+                        Intent.ACTION_SCREEN_ON -> { screenOn.value = true; refresh(app) }
+                    }
+                }
+            }
+            val filter = android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF) }
+            // Screen on/off are system broadcasts: they reach a not-exported receiver too.
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(r, filter, Context.RECEIVER_NOT_EXPORTED)
+                else app.registerReceiver(r, filter)
+                screenWatch = r
+            }
+        }
         private val cache = HashMap<String, WidgetPlayer>()
 
         /** The app's player for the widget, or null when the app has none. */
@@ -120,6 +146,7 @@ class PlayerWidget : AppWidgetProvider() {
             if (watching?.isActive == true) return
             val app = context.applicationContext
             val p = playerOf(app) ?: return
+            watchScreen(app)
             watching = scope.launch {
                 p.changes().collectLatest {
                     // No widget: nothing to draw and no ticking.
@@ -128,6 +155,8 @@ class PlayerWidget : AppWidgetProvider() {
                     while (p.now().playing) {
                         delay(TICK_MS)
                         if (ids(app).isEmpty()) break
+                        // Screen off: wait for it to come on (that draws) instead of drawing for no one.
+                        if (!screenOn.value) { screenOn.first { it }; continue }
                         refresh(app)
                     }
                 }
