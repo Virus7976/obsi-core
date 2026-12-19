@@ -91,6 +91,20 @@ class NoteBlocksTest {
         assertFalse(merge(m.text, a1, b2).changed)
     }
 
+    @Test fun anOldQuoteWithNoColourOrTimeIsUpgradedNotDoubled() {
+        // The exact note from the ObsiTube VaultTest: a quote line with no colour and no time line, at the end of the file.
+        val old = "---\ntitle: \"Eugenics debate\"\ntags:\n  - history\n---\n\nMy own words.\n\n> ==genetics and poverty==\n"
+        val a = Highlight("a", 3.0, 4.0, "genetics and poverty")
+        val b = Highlight("b", 9.0, 10.0, "a brand new thought", color = 2)
+        val m = merge(old, a, b)
+        assertTrue(m.text.contains("My own words."))
+        assertEquals(1, m.newHighlights)
+        assertEquals(1, count(m.text, "genetics and poverty"))
+        assertTrue(m.text, m.text.contains("> ==🟡genetics and poverty==\n> [0:03](https://y/3)\n\n^hl-a\n\n> ==🟢a brand new thought==\n> [0:09](https://y/9)\n\n^hl-b\n"))
+        assertTrue(m.text.startsWith("---\ntitle: \"Eugenics debate\"\ntags:\n  - history\n---\n\n"))
+        assertFalse(merge(m.text, a, b).changed)
+    }
+
     @Test fun anOldQuoteYouCannotTellApartIsLeftAloneAndNeverAdded() {
         // The app's words are shorter now: the longer quote holds them, so it is not added again.
         val old = "> ==🟡the quote, longer than now==\n> [0:01](https://y/1)\n"
