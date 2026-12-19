@@ -137,6 +137,18 @@ private class PageText(context: Context) : TextView(context) {
     private var spokenMove = 1f
     private var spokenColor = 0
     private var spokenChars: IntRange? = null
+    // A soft tint over a whole passage, like the paragraph a movie is in now.
+    private var litChars: IntRange? = null
+    private var litColor = 0
+    private var lit: List<android.graphics.RectF> = emptyList()
+
+    fun setLit(chars: IntRange?, color: Int) {
+        if (chars == litChars && color == litColor) return
+        litChars = chars
+        litColor = color
+        lit = layout?.let { l -> chars?.let { lineRects(l, it.first, it.last + 1) } }.orEmpty()
+        invalidate()
+    }
     private val mover = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 150
         interpolator = android.view.animation.DecelerateInterpolator()
@@ -267,6 +279,7 @@ private class PageText(context: Context) : TextView(context) {
             if (all.isEmpty()) null else android.graphics.RectF(0f, all.first().top, 0f, all.last().bottom) to m.color
         }
         spokenChars?.let { c -> spoken = lineRects(l, c.first, c.last + 1).firstOrNull() }
+        lit = litChars?.let { c -> lineRects(l, c.first, c.last + 1) }.orEmpty()
         val sp = l.text as? Spanned
         pictureRects = if (sp == null) emptyList() else pictureMarks.mapNotNull { m ->
             val block = sp.getSpans(m.start, m.start + 1, ImageBlock::class.java).firstOrNull() ?: return@mapNotNull null
@@ -308,6 +321,10 @@ private class PageText(context: Context) : TextView(context) {
             }
             canvas.save()
             canvas.translate(left, top)
+            if (lit.isNotEmpty()) {
+                ink.color = litColor
+                lit.forEach { canvas.drawRoundRect(it, r, r, ink) }
+            }
             rects.forEach { (rect, color) ->
                 ink.color = color
                 canvas.drawRoundRect(rect, r, r, ink)
@@ -1566,6 +1583,16 @@ class TranscriptView(context: Context) : ScrollView(context) {
         activeIdx = word
         val w = d.words.getOrNull(word)
         tv.setSpoken(w?.let { it.charStart until it.charEnd }, (s.accent and 0x00FFFFFF) or 0x66000000)
+    }
+
+    /** Tints words [first]..[last] softly, as one passage; -1 clears it. The lit word is cleared too. */
+    fun setActiveRange(first: Int, last: Int) {
+        val d = doc ?: return
+        val s = style ?: return
+        val a = d.words.getOrNull(first)
+        val b = d.words.getOrNull(last)
+        tv.setSpoken(null, 0)
+        tv.setLit(if (a == null || b == null) null else a.charStart until b.charEnd, (s.accent and 0x00FFFFFF) or 0x38000000)
     }
 
     /** Scroll to keep [word] in view. Backs off while the reader is touching or selecting. */

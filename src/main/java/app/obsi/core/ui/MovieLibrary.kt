@@ -319,7 +319,7 @@ private fun FilmPage(i: MovieShelf.Item, onBack: () -> Unit, onOpenMovie: (Strin
         // A film from Discover or the watchlist knows little yet: ask TMDB for the rest.
         if (f.imdbId.isBlank() && f.tmdbId > 0) {
             val key = app.obsi.core.data.Secrets.open(Movies.store(ctx).settings.value.tmdbKey)
-            if (key.isNotBlank()) runCatching { app.obsi.core.movie.Tmdb(key).details(f.tmdbId) }.getOrNull()?.let { d ->
+            if (key.isNotBlank()) runCatching { app.obsi.core.movie.Tmdb(key).let { t -> if (i.isTv) t.tvDetails(f.tmdbId) else t.details(f.tmdbId) } }.getOrNull()?.let { d ->
                 f = d.copy(poster = d.poster.ifBlank { f.poster }); film = f
             }
         }
@@ -526,7 +526,7 @@ private fun FilmPage(i: MovieShelf.Item, onBack: () -> Unit, onOpenMovie: (Strin
     if (starting) MovieStartSheet(
         onDismiss = { starting = false },
         onStarted = { id -> starting = false; onOpenMovie(id) },
-        preset = film ?: i.film(),
+        preset = film ?: i.film(), presetTv = i.isTv,
     )
 }
 

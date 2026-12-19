@@ -77,6 +77,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -323,10 +325,10 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
         onDismiss = { writing = false }, help = "What did you think?", lines = 5,
     )
     if (finding) SubtitleSheet(m, onDismiss = { finding = false }, onDone = { say(it); finding = false })
-    if (setTime) TextDialog(
-        "Where is the movie now?", movieTime(MovieClock.now(m)),
-        onDone = { t -> parseMovieTime(t)?.let { MovieMarker.setClock(ctx, m.id, it) } ?: say("Write it like 1:12:40.") },
-        onDismiss = { setTime = false }, help = "Hours, minutes and seconds, like 1:12:40.",
+    if (setTime) TimeSheet(
+        "Where is the movie now?", MovieClock.now(m),
+        onDismiss = { setTime = false }, onSave = { MovieMarker.setClock(ctx, m.id, it) },
+        caption = "Look at the player's time, then turn the wheels to match.",
     )
     if (rename) TextDialog("Name", m.title, onDone = { t -> if (t.isNotBlank()) st.edit(m.id) { it.copy(title = t.trim()) } }, onDismiss = { rename = false })
     if (confirmRemove) AlertDialog(
@@ -644,7 +646,7 @@ private fun AccountDialog(onDismiss: () -> Unit) {
 
 /** Starts a movie: its name, and where it plays, which says how marks find their place. */
 @Composable
-fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: app.obsi.core.movie.FilmInfo? = null) {
+fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: app.obsi.core.movie.FilmInfo? = null, presetTv: Boolean = false) {
     val ctx = LocalContext.current
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val resumed = rememberResumeCount()
@@ -659,7 +661,7 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
     var year by remember(guess) { mutableStateOf((preset?.year ?: guess?.second)?.takeIf { it > 0 }?.toString().orEmpty()) }
     val settings by Movies.store(ctx).settings.collectAsState()
     val tmdbKey = remember(settings.tmdbKey) { Secrets.open(settings.tmdbKey) }
-    var film by remember { mutableStateOf<Tmdb.Film?>(preset?.takeIf { it.tmdbId > 0 }?.let { Tmdb.Film(it.tmdbId, it.title, it.year, poster = it.poster) }) }
+    var film by remember { mutableStateOf<Tmdb.Film?>(preset?.takeIf { it.tmdbId > 0 }?.let { Tmdb.Film(it.tmdbId, it.title, it.year, poster = it.poster, tv = presetTv) }) }
     var films by remember { mutableStateOf<List<Tmdb.Film>>(emptyList()) }
     var tmdbProblem by remember { mutableStateOf<String?>(null) }
     var keyDialog by remember { mutableStateOf(false) }
@@ -671,11 +673,36 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
         info = null
         val f = film ?: return@LaunchedEffect
         val got = (if (preset?.tmdbId == f.id) preset else null)?.also { info = it }
-            ?: runCatching { Tmdb(tmdbKey).details(f.id) }.getOrNull() ?: return@LaunchedEffect
+            ?: runCatching { if (f.tv) Tmdb(tmdbKey).tvDetails(f.id) else Tmdb(tmdbKey).details(f.id) }.getOrNull() ?: return@LaunchedEffect
         if (got.guide.isNotEmpty()) { info = got; return@LaunchedEffect }
         info = got
         val guide = app.obsi.core.movie.ParentsGuide.fetch(got.imdbId)
         if (film?.id == f.id) info = got.copy(guide = guide, guideAt = System.currentTimeMillis())
+    }
+    // A series: which season and episode. It starts at the one after the last you watched here.
+    var seasons by remember { mutableStateOf<List<Tmdb.Season>>(emptyList()) }
+    var season by remember { mutableIntStateOf(1) }
+    var episodes by remember { mutableStateOf<List<Tmdb.Episode>>(emptyList()) }
+    var episode by remember { mutableIntStateOf(1) }
+    LaunchedEffect(film?.id, film?.tv) {
+        seasons = emptyList(); episodes = emptyList()
+        val f = film?.takeIf { it.tv } ?: return@LaunchedEffect
+        val got = runCatching { Tmdb(tmdbKey).seasons(f.id) }.getOrNull().orEmpty()
+        val last = Movies.store(ctx).movies.value.filter { it.show && it.tmdbId == f.id && it.season > 0 }.maxByOrNull { it.startedAt }
+        val (s0, e0) = when {
+            last == null -> (got.firstOrNull { it.n > 0 }?.n ?: 1) to 1
+            (got.firstOrNull { it.n == last.season }?.episodes ?: 0) > last.episode -> last.season to last.episode + 1
+            got.any { it.n == last.season + 1 } -> last.season + 1 to 1
+            else -> last.season to last.episode
+        }
+        seasons = got; season = s0; episode = e0
+    }
+    LaunchedEffect(film?.id, season, seasons) {
+        val f = film?.takeIf { it.tv } ?: return@LaunchedEffect
+        if (seasons.isEmpty()) return@LaunchedEffect
+        episodes = runCatching { Tmdb(tmdbKey).episodes(f.id, season) }.getOrNull().orEmpty()
+        val n = episodes.size.takeIf { it > 0 } ?: seasons.firstOrNull { it.n == season }?.episodes ?: 1
+        if (episode > n) episode = n
     }
     // No key yet: use the one Reel has, so it is typed once.
     LaunchedEffect(Unit) { if (tmdbKey.isBlank()) withContext(Dispatchers.IO) { ReelLink.adoptKey(ctx) } }
@@ -685,8 +712,9 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
         kotlinx.coroutines.delay(350)
         try {
             val y = year.toIntOrNull() ?: 0
-            var l = Tmdb(tmdbKey).search(title, y)
-            if (l.isEmpty() && y > 0) l = Tmdb(tmdbKey).search(title)
+            // Movies and series together: Corner Gas and Monk are found the same way as a film.
+            val all = Tmdb(tmdbKey).searchAll(title)
+            val l = all.filter { y == 0 || it.year == 0 || it.year == y }.ifEmpty { all }
             tmdbProblem = null
             // The player's own name, when TMDB is sure of it, is picked for you; you only check it.
             val sure = if (!autoPicked && guess != null && title == guess.first) Tmdb.sure(l, title, y) else null
@@ -694,13 +722,22 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
             if (sure != null) { film = sure; title = sure.title; year = sure.year.takeIf { it > 0 }?.toString().orEmpty() } else films = l.take(5)
         } catch (e: OpenSubtitles.Problem) { tmdbProblem = e.message; films = emptyList() }
     }
-    var at by remember { mutableStateOf("") }
+    // The movie's time now, from the wheels. Null: not known.
+    var atSec by remember { mutableStateOf<Double?>(null) }
+    var timing by remember { mutableStateOf(false) }
     var mode by remember(playing, canHear) { mutableStateOf(if (playing != null) Movies.PHONE else if (canHear) Movies.LISTEN else Movies.CLOCK) }
     var waitMode by remember { mutableStateOf<String?>(null) }
 
     fun go(chosen: String) {
         val (t, y) = if (title.isBlank()) MovieTitle.clean(playing?.let { MovieTitle.name(it.title, it.appName) } ?: "Movie") else title.trim() to (year.toIntOrNull() ?: 0)
-        val m = MovieMarker.start(ctx, t, y, chosen, if (chosen == Movies.PHONE) playing else null, parseMovieTime(at), film?.id ?: 0, info)
+        val f = film
+        val tv = f?.tv == true
+        val at = atSec ?: if (chosen == Movies.CLOCK) 0.0 else null
+        val m = MovieMarker.start(
+            ctx, t, y, chosen, if (chosen == Movies.PHONE) playing else null, at, f?.id ?: 0, info,
+            show = tv, season = if (tv) season else 0, episode = if (tv) episode else 0,
+            episodeName = if (tv) episodes.firstOrNull { it.n == episode }?.name.orEmpty() else "",
+        )
         onStarted(m.id)
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
@@ -722,7 +759,7 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(Modifier.imePadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = Space.gutter).padding(bottom = Space.l)) {
             SheetHeader("Mark quotes")
-            CapsLabel("Which movie")
+            CapsLabel("What are you watching")
             val picked = film
             if (picked != null) {
                 // Known: the film itself, with a quiet way to pick another.
@@ -732,15 +769,31 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
                         Spacer(Modifier.width(Space.l))
                         Column(Modifier.weight(1f)) {
                             Text(picked.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
-                            val facts = info?.let { filmFacts(it.year, it.runtime, it.cert) } ?: picked.year.takeIf { it > 0 }?.toString().orEmpty()
+                            val facts = (if (picked.tv) "Series · " else "") + (info?.let { filmFacts(it.year, it.runtime, it.cert) } ?: picked.year.takeIf { it > 0 }?.toString().orEmpty())
                             if (facts.isNotBlank()) Text(facts, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         RowAction("Change", { film = null; info = null; title = ""; year = "" })
                     }
                     info?.let { GuideRow(it) { guideOpen = true } }
                 }
+                if (picked.tv && seasons.isNotEmpty()) {
+                    CapsLabel("Which episode")
+                    Row(Modifier.fillMaxWidth().padding(bottom = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        Text("Season", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Episode", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        val sIdx = seasons.indexOfFirst { it.n == season }.coerceAtLeast(0)
+                        Wheel(seasons.size, sIdx, { i -> seasons.getOrNull(i)?.let { if (it.n != season) { season = it.n; episode = 1 } } }, Modifier.weight(1f)) { i ->
+                            seasons[i].n.let { n -> if (n == 0) "Extra" else n.toString() }
+                        }
+                        val count = episodes.size.takeIf { it > 0 } ?: seasons.getOrNull(sIdx)?.episodes ?: 1
+                        Wheel(count, (episode - 1).coerceIn(0, count - 1), { episode = it + 1 }, Modifier.weight(1f)) { (it + 1).toString() }
+                    }
+                    episodes.firstOrNull { it.n == episode }?.name?.takeIf { it.isNotBlank() }?.let { Caption(it) }
+                }
             } else {
-                SearchField(title, { title = it; film = null }, if (site) "Type the movie's name" else "The movie's name")
+                SearchField(title, { title = it; film = null }, "A movie or a show")
                 // Pick the right movie as you type.
                 AnimatedVisibility(films.isNotEmpty(), enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                     GroupCard(Modifier.padding(top = Space.s)) {
@@ -756,7 +809,8 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
                                 Spacer(Modifier.width(Space.l))
                                 Column(Modifier.weight(1f)) {
                                     Text(f.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
-                                    if (f.year > 0) Text(f.year.toString(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    val sub = listOfNotNull("Series".takeIf { f.tv }, f.year.takeIf { it > 0 }?.toString()).joinToString(" · ")
+                                    if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -764,7 +818,11 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
                 }
                 when {
                     tmdbProblem != null -> Caption(tmdbProblem!!)
-                    tmdbKey.isBlank() -> TextButton(onClick = { keyDialog = true }) { Text("Pick the exact movie: add a free TMDB key") }
+                    tmdbKey.isBlank() -> {
+                        Spacer(Modifier.height(Space.s))
+                        PillButton("Add a free TMDB key", onClick = { keyDialog = true }, tone = PillTone.Quiet)
+                        Caption("It finds the exact movie or episode, and its subtitles.")
+                    }
                 }
             }
             CapsLabel("Where is it playing")
@@ -788,23 +846,16 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
                     }
                 },
             )
-            AnimatedVisibility(mode != Movies.PHONE, enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            // A player that tells no place (a site, a casting app) needs the time too.
+            AnimatedVisibility(mode != Movies.PHONE || playing?.givesPlace == false, enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 Column {
-                    CapsLabel("Movie time now")
-                    val scheme = MaterialTheme.colorScheme
-                    androidx.compose.foundation.text.BasicTextField(
-                        at, { at = it.filter { c -> c.isDigit() || c == ':' }.take(8) }, singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface, fontFeatureSettings = Tabular),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(scheme.primary),
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(scheme.surfaceContainerHigh).padding(horizontal = Space.l, vertical = 14.dp),
-                        decorationBox = { inner ->
-                            Box {
-                                if (at.isEmpty()) Text(if (mode == Movies.CLOCK) "0:00, it starts now" else "Leave empty if you do not know", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
-                                inner()
-                            }
-                        },
-                    )
+                    CapsLabel("Time in the movie now")
+                    GroupCard {
+                        ListRow(
+                            Icons.Rounded.Timer,
+                            atSec?.let { movieTime(it) } ?: if (mode == Movies.LISTEN) "Not known: found from what it hears" else "0:00, it starts now",
+                        ) { timing = true }
+                    }
                 }
             }
             Spacer(Modifier.height(Space.xl))
@@ -814,6 +865,7 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
     }
     if (keyDialog) KeyDialog(MovieKey.TMDB, onDismiss = { keyDialog = false })
     if (guideOpen) info?.let { GuideSheet(it) { guideOpen = false } }
+    if (timing) TimeSheet("Time in the movie now", atSec ?: 0.0, onDismiss = { timing = false }, onSave = { atSec = it }, caption = "Look at the player's time, then turn the wheels to match.")
 }
 
 @Composable

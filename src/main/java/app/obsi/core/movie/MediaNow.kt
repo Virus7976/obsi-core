@@ -20,7 +20,10 @@ import android.service.notification.NotificationListenerService
  * too. Reading it needs Notification access for this app; no notification is ever read.
  */
 object MediaNow {
-    data class Playing(val pkg: String, val appName: String, val title: String, val posSec: Double, val durationSec: Double, val playing: Boolean)
+    data class Playing(val pkg: String, val appName: String, val title: String, val posSec: Double, val durationSec: Double, val playing: Boolean) {
+        /** False for a player that tells no place (many sites and casting apps): it only says playing or paused. */
+        val givesPlace: Boolean get() = durationSec > 0 || posSec > 0.5
+    }
 
     /** Apps that play movies and shows, until you pick your own. Anything else counts only when what it plays is long. */
     val videoApps = setOf(
@@ -79,12 +82,21 @@ object MediaNow {
         return Playing(c.packageName, appName(context, c.packageName), title, pos, dur, playing)
     }
 
+    /**
+     * Another app playing now: what a movie on a TV is cast from, or the site it plays in. Only one that
+     * plays: a player left paused hours ago is not the movie. Music apps and the Obsi apps are left out.
+     */
+    fun anyPlayer(context: Context): Playing? = controllers(context).map { read(context, it) }
+        .filter { it.playing && it.pkg !in musicApps && !it.pkg.startsWith("app.obsi") && it.pkg != "app.marginalia" }
+        .sortedByDescending { it.durationSec }
+        .firstOrNull()
+
     /** A movie-like thing another app is playing now: a video app, or anything long that is not music. */
     fun movie(context: Context): Playing? {
         val s = Movies.store(context).settings.value
         val mine = players(s)
         return controllers(context).map { read(context, it) }
-            .filter { it.playing && (it.pkg in mine || (s.anyLong && it.pkg !in musicApps && it.durationSec >= LONG_SEC)) }
+            .filter { it.playing && (it.pkg in mine || (s.anyLong && it.pkg !in musicApps && !it.pkg.startsWith("app.obsi") && (it.durationSec >= LONG_SEC || !it.givesPlace))) }
             .maxByOrNull { (if (it.pkg in mine) 1e9 else 0.0) + it.durationSec }
     }
 

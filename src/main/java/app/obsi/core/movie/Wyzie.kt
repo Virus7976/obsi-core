@@ -20,9 +20,11 @@ import java.util.concurrent.TimeUnit
 class Wyzie(private val key: String, private val http: OkHttpClient = client) {
     data class Hit(val url: String, val release: String, val lang: String, val downloads: Int)
 
-    suspend fun search(tmdbId: Int, lang: String): List<Hit> = withContext(Dispatchers.IO) {
+    /** With a [season] and [episode], [tmdbId] is a series and this finds that one episode. */
+    suspend fun search(tmdbId: Int, lang: String, season: Int = 0, episode: Int = 0): List<Hit> = withContext(Dispatchers.IO) {
         val url = "$BASE/search".toHttpUrl().newBuilder()
             .addQueryParameter("id", tmdbId.toString())
+            .apply { if (season > 0 && episode > 0) { addQueryParameter("season", season.toString()); addQueryParameter("episode", episode.toString()) } }
             .addQueryParameter("language", lang.ifBlank { "en" })
             .addQueryParameter("format", "srt")
             .addQueryParameter("sort", "downloads")

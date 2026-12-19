@@ -75,6 +75,14 @@ object MovieClock {
     fun set(m: Movie, sec: Double, nowMs: Long = System.currentTimeMillis()): Movie =
         m.copy(clockBase = sec.coerceAtLeast(0.0), clockSince = if (m.clockSince > 0) nowMs else 0L, clockKnown = true)
 
+    /** [m] after its player changed: a player with a place sets the clock; one without only pauses and starts it. */
+    fun follow(m: Movie, givesPlace: Boolean, playing: Boolean, posSec: Double, nowMs: Long = System.currentTimeMillis()): Movie = when {
+        givesPlace -> m.copy(clockBase = posSec, clockSince = if (playing) nowMs else 0L, clockKnown = true)
+        playing && m.clockSince == 0L -> resume(m, nowMs)
+        !playing && m.clockSince > 0L -> pause(m, nowMs)
+        else -> m
+    }
+
     fun pause(m: Movie, nowMs: Long = System.currentTimeMillis()): Movie =
         if (m.clockSince == 0L) m else m.copy(clockBase = now(m, nowMs), clockSince = 0L)
 
@@ -206,11 +214,17 @@ object MovieNote {
     fun markdown(m: Movie, watched: String, today: String = watched): String = buildString {
         fun q(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
         append("---\n")
-        append("type: obsitube-movie\n")
+        // An episode is its own kind of note, so Reel never logs a series as a film.
+        append(if (m.show) "type: obsitube-episode\n" else "type: obsitube-movie\n")
         append("title: ").append(q(m.title)).append('\n')
+        if (m.show) {
+            if (m.season > 0) append("season: ").append(m.season).append('\n')
+            if (m.episode > 0) append("episode: ").append(m.episode).append('\n')
+            if (m.episodeName.isNotBlank()) append("episode_title: ").append(q(m.episodeName)).append('\n')
+        }
         if (m.year > 0) append("year: ").append(m.year).append('\n')
         // The movie's TMDB number: Reel and other trackers find this note by it.
-        if (m.tmdbId > 0) append("tmdb_id: ").append(m.tmdbId).append('\n')
+        if (m.tmdbId > 0) append(if (m.show) "tmdb_tv_id: " else "tmdb_id: ").append(m.tmdbId).append('\n')
         m.film?.let { f ->
             if (f.imdbId.isNotBlank()) append("imdb_id: ").append(f.imdbId).append('\n')
             if (f.cert.isNotBlank()) append("rated: ").append(q(f.cert)).append('\n')
@@ -223,7 +237,7 @@ object MovieNote {
         if (m.subs.isNotBlank()) append("subtitles: ").append(q(m.subs)).append('\n')
         append("quotes: ").append(m.quotes.size).append('\n')
         append("updated: ").append(today).append('\n')
-        append("tags:\n  - movie\n")
+        append(if (m.show) "tags:\n  - series\n" else "tags:\n  - movie\n")
         append("---\n\n")
         if (m.review.isNotBlank()) append("## Review\n\n").append(m.review.trim()).append("\n\n")
         for (h in m.quotes.sortedBy { quoteOrder(it.startSec) }) {

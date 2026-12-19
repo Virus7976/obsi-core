@@ -17,7 +17,36 @@ import java.util.concurrent.TimeUnit
  * lets the subtitle sources find the exact movie, not one with a similar name.
  */
 class Tmdb(private val key: String, private val http: OkHttpClient = client) {
-    data class Film(val id: Int, val title: String, val year: Int, val original: String = "", val poster: String = "")
+    data class Film(val id: Int, val title: String, val year: Int, val original: String = "", val poster: String = "", val tv: Boolean = false)
+
+    /** One season of a series: its number, name and how many episodes it has. */
+    data class Season(val n: Int, val name: String, val episodes: Int)
+    data class Episode(val n: Int, val name: String)
+
+    /** Movies and series with this name, the best known first. People are left out. */
+    suspend fun searchAll(query: String): List<Film> = withContext(Dispatchers.IO) {
+        if (key.isBlank()) throw OpenSubtitles.Problem("Add your TMDB key first.")
+        parse(get("$BASE/search/multi".toHttpUrl().newBuilder().addQueryParameter("query", query.trim()).addQueryParameter("include_adult", "false")))
+    }
+
+    /** A series' seasons, specials last. */
+    suspend fun seasons(id: Int): List<Season> = withContext(Dispatchers.IO) {
+        if (key.isBlank()) throw OpenSubtitles.Problem("Add your TMDB key first.")
+        parseSeasons(get("$BASE/tv/$id".toHttpUrl().newBuilder()))
+    }
+
+    /** The episodes of one season. */
+    suspend fun episodes(id: Int, season: Int): List<Episode> = withContext(Dispatchers.IO) {
+        if (key.isBlank()) throw OpenSubtitles.Problem("Add your TMDB key first.")
+        parseEpisodes(get("$BASE/tv/$id/season/$season".toHttpUrl().newBuilder()))
+    }
+
+    /** One series in full, as a film page shows it. The rating is the US one, then any other. */
+    suspend fun tvDetails(id: Int): FilmInfo = withContext(Dispatchers.IO) {
+        if (key.isBlank()) throw OpenSubtitles.Problem("Add your TMDB key first.")
+        val text = get("$BASE/tv/$id".toHttpUrl().newBuilder().addQueryParameter("append_to_response", "content_ratings,external_ids"))
+        parseTvDetails(text) ?: throw OpenSubtitles.Problem("TMDB gave no details for that series.")
+    }
 
     /** One movie in full: what the film page shows. */
     suspend fun details(id: Int): FilmInfo = withContext(Dispatchers.IO) {
@@ -90,6 +119,7 @@ class Tmdb(private val key: String, private val http: OkHttpClient = client) {
             )
         }
 
+        /** Movies, and series from a mixed search. A series has a "name" and a first air date. */
         fun parse(text: String): List<Film> {
             val root = runCatching { Movies.json.parseToJsonElement(text) }.getOrNull() as? JsonObject ?: return emptyList()
             val list = root["results"] as? JsonArray ?: return emptyList()
@@ -97,9 +127,49 @@ class Tmdb(private val key: String, private val http: OkHttpClient = client) {
                 val o = e as? JsonObject ?: return@mapNotNull null
                 fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
                 val id = (o["id"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
-                val title = s("title")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                Film(id, title, s("release_date")?.take(4)?.toIntOrNull() ?: 0, s("original_title").orEmpty(), s("poster_path").orEmpty())
+                val kind = s("media_type")
+                if (kind != null && kind != "movie" && kind != "tv") return@mapNotNull null
+                val tv = kind == "tv"
+                val title = (if (tv) s("name") else s("title"))?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val day = if (tv) s("first_air_date") else s("release_date")
+                Film(id, title, day?.take(4)?.toIntOrNull() ?: 0, (if (tv) s("original_name") else s("original_title")).orEmpty(), s("poster_path").orEmpty(), tv)
             }
+        }
+
+        fun parseSeasons(text: String): List<Season> {
+            val o = runCatching { Movies.json.parseToJsonElement(text) }.getOrNull() as? JsonObject ?: return emptyList()
+            return (o["seasons"] as? JsonArray).orEmpty().mapNotNull { e ->
+                val s = e as? JsonObject ?: return@mapNotNull null
+                val n = (s["season_number"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+                val count = (s["episode_count"] as? JsonPrimitive)?.intOrNull ?: 0
+                if (count <= 0) return@mapNotNull null
+                Season(n, (s["name"] as? JsonPrimitive)?.contentOrNull.orEmpty(), count)
+            }.sortedBy { if (it.n == 0) Int.MAX_VALUE else it.n }
+        }
+
+        fun parseEpisodes(text: String): List<Episode> {
+            val o = runCatching { Movies.json.parseToJsonElement(text) }.getOrNull() as? JsonObject ?: return emptyList()
+            return (o["episodes"] as? JsonArray).orEmpty().mapNotNull { e ->
+                val s = e as? JsonObject ?: return@mapNotNull null
+                val n = (s["episode_number"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+                Episode(n, (s["name"] as? JsonPrimitive)?.contentOrNull.orEmpty())
+            }.sortedBy { it.n }
+        }
+
+        fun parseTvDetails(text: String): FilmInfo? {
+            val o = runCatching { Movies.json.parseToJsonElement(text) }.getOrNull() as? JsonObject ?: return null
+            fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val id = (o["id"] as? JsonPrimitive)?.intOrNull ?: return null
+            val genres = (o["genres"] as? JsonArray).orEmpty().mapNotNull { ((it as? JsonObject)?.get("name") as? JsonPrimitive)?.contentOrNull }
+            val imdb = (((o["external_ids"] as? JsonObject)?.get("imdb_id")) as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val ratings = ((o["content_ratings"] as? JsonObject)?.get("results") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+            fun r(x: JsonObject) = (x["rating"] as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+            val cert = (ratings.firstOrNull { (it["iso_3166_1"] as? JsonPrimitive)?.contentOrNull == "US" } ?: ratings.firstOrNull())?.let(::r).orEmpty()
+            val run = (o["episode_run_time"] as? JsonArray).orEmpty().firstNotNullOfOrNull { (it as? JsonPrimitive)?.intOrNull } ?: 0
+            return FilmInfo(
+                tmdbId = id, imdbId = imdb, title = s("name"), year = s("first_air_date").take(4).toIntOrNull() ?: 0,
+                runtime = run, overview = s("overview"), poster = s("poster_path"), backdrop = s("backdrop_path"), cert = cert, genres = genres,
+            )
         }
 
         /** The film that is plainly [title]: the same name, and the same year when one is known. Null when unsure. */

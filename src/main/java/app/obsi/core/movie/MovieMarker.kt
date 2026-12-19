@@ -56,22 +56,32 @@ object MovieMarker {
     // ---------- starting and ending ----------
 
     /** Starts a movie and makes it the one you are watching. [atSec] is the movie time now, when you know it. */
-    fun start(context: Context, title: String, year: Int, mode: String, player: MediaNow.Playing? = null, atSec: Double? = null, tmdbId: Int = 0, film: FilmInfo? = null): Movie {
+    fun start(
+        context: Context, title: String, year: Int, mode: String, player: MediaNow.Playing? = null, atSec: Double? = null, tmdbId: Int = 0, film: FilmInfo? = null,
+        show: Boolean = false, season: Int = 0, episode: Int = 0, episodeName: String = "",
+    ): Movie {
         val st = Movies.store(context)
         val now = System.currentTimeMillis()
         // The same movie again within a few hours carries on with it, even from another player or
         // way of marking, so its quotes stay in one note.
         val again = st.movies.value.lastOrNull { m ->
             m.title.equals(title.trim(), true) && (year == 0 || m.year == 0 || m.year == year) &&
+                m.show == show && m.season == season && m.episode == episode &&
                 (m.active || now - m.endedAt < 6 * 3600_000L)
         }
         if (again != null) st.movies.value.filter { it.active && it.id != again.id }.forEach { o -> st.edit(o.id) { it.copy(endedAt = now) } }
-        val base = again ?: Movie(id = Movies.newId(), title = title.trim().ifBlank { "Movie" }, year = year, startedAt = now, mode = mode, lang = st.settings.value.lang)
-        var m = base.copy(endedAt = 0L, player = player?.pkg ?: "", playerName = player?.appName ?: "", mode = mode, tmdbId = if (tmdbId > 0) tmdbId else base.tmdbId)
+        val base = again ?: Movie(
+            id = Movies.newId(), title = title.trim().ifBlank { "Movie" }, year = year, startedAt = now, mode = mode, lang = st.settings.value.lang,
+            show = show, season = season, episode = episode, episodeName = episodeName,
+        )
+        // On a TV, the phone may still play it (cast, or a site): its pause and play are followed.
+        val link = player ?: if (mode != Movies.PHONE) MediaNow.anyPlayer(context) else null
+        var m = base.copy(endedAt = 0L, player = link?.pkg ?: "", playerName = link?.appName ?: "", mode = mode, tmdbId = if (tmdbId > 0) tmdbId else base.tmdbId)
         if (film != null && film.tmdbId == m.tmdbId) m = m.copy(film = film)
         m = when {
-            player != null -> m.copy(clockBase = player.posSec, clockSince = if (player.playing) now else 0L, clockKnown = true)
-            atSec != null -> m.copy(clockBase = atSec, clockSince = now, clockKnown = true)
+            player != null && player.givesPlace -> m.copy(clockBase = player.posSec, clockSince = if (player.playing) now else 0L, clockKnown = true)
+            atSec != null -> m.copy(clockBase = atSec, clockSince = if (link == null || link.playing) now else 0L, clockKnown = true)
+            player != null -> m.copy(clockBase = 0.0, clockSince = if (player.playing) now else 0L, clockKnown = true)
             // Listening with no time given: the clock runs from now and is lined up by the first line found.
             else -> m.copy(clockBase = 0.0, clockSince = now, clockKnown = mode == Movies.CLOCK)
         }
@@ -101,7 +111,7 @@ object MovieMarker {
         var film = st.get(id)?.film?.takeIf { it.tmdbId == tmdb }
         if (film == null) {
             val key = SubtitleSources.keys(context).tmdb.ifBlank { return }
-            film = runCatching { Tmdb(key).details(tmdb) }.getOrNull() ?: return
+            film = runCatching { if (m0.show) Tmdb(key).tvDetails(tmdb) else Tmdb(key).details(tmdb) }.getOrNull() ?: return
             st.edit(id) { it.copy(film = film, year = if (it.year == 0) film.year else it.year) }
         }
         val dayAgo = System.currentTimeMillis() - 24 * 3600_000L
@@ -329,8 +339,14 @@ object MovieMarker {
     }
 
     /** Where the movie is now, in seconds, or -1 when that is not known. Asks the player itself when it is on this phone. */
+    /**
+     * [m] after its player [p] changed. A player that gives its place sets the clock; one that gives none
+     * (many sites and casting apps) only pauses and starts it, so the clock keeps the time you set.
+     */
+    fun follow(m: Movie, p: MediaNow.Playing, now: Long = System.currentTimeMillis()): Movie = MovieClock.follow(m, p.givesPlace, p.playing, p.posSec, now)
+
     fun posNow(context: Context, m: Movie, now: Long = System.currentTimeMillis()): Double = when {
-        m.mode == Movies.PHONE -> MediaNow.place(context, m.player)?.posSec ?: if (m.clockKnown) MovieClock.now(m, now) else -1.0
+        m.mode == Movies.PHONE -> MediaNow.place(context, m.player)?.takeIf { it.givesPlace }?.posSec ?: if (m.clockKnown) MovieClock.now(m, now) else -1.0
         m.clockKnown -> MovieClock.now(m, now)
         else -> -1.0
     }
@@ -418,11 +434,12 @@ object MovieMarker {
         val active = st.active
         if (active != null && active.mode == Movies.PHONE) {
             if (!MediaNow.alive(context, active.player)) end(context, active.id) else {
-                MediaNow.place(context, active.player)?.let { p ->
-                    st.edit(active.id) { it.copy(clockBase = p.posSec, clockSince = if (p.playing) System.currentTimeMillis() else 0L, clockKnown = true) }
-                }
+                MediaNow.place(context, active.player)?.let { p -> st.edit(active.id) { follow(it, p) } }
                 show(context)
             }
+        } else if (active != null && active.player.isNotBlank()) {
+            // On a TV with the phone casting or playing it: pause and play follow the player. Its place does too, when it gives one.
+            MediaNow.place(context, active.player)?.let { p -> st.edit(active.id) { follow(it, p) }; show(context) }
         }
         val now = st.active
         // The Obsi apps have their own highlighting, and their long podcasts are not movies.

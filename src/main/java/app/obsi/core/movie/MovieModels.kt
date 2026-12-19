@@ -53,10 +53,19 @@ data class Movie(
     val film: FilmInfo? = null,
     /** Where its note is in the vault, once written. */
     val notePath: String = "",
+    /** True for an episode of a series: [tmdbId] is then the series' TV number at TMDB. */
+    val show: Boolean = false,
+    val season: Int = 0,
+    val episode: Int = 0,
+    val episodeName: String = "",
     val updatedAt: Long = 0L,
 ) {
     val active: Boolean get() = endedAt == 0L
-    val label: String get() = if (year > 0) "$title ($year)" else title
+    val label: String get() = when {
+        show && season > 0 && episode > 0 -> "$title · S$season E$episode"
+        year > 0 -> "$title ($year)"
+        else -> title
+    }
     /** The marks you have not turned into a quote or put away. */
     val open: List<MovieMark> get() = marks.filter { !it.done }
 }

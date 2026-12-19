@@ -19,6 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -91,6 +93,8 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit, onMark:
     LaunchedEffect(Unit) { while (true) { delay(400); tick = System.currentTimeMillis() } }
     val pos = if (m.clockKnown) MovieClock.now(m, tick) else -1.0
     val activeWord = doc?.takeIf { pos >= 0 }?.wordAtTime(pos) ?: -1
+    // The whole paragraph is lit, not one word: the clock is never exact, so the line is somewhere in there.
+    val activePara = doc?.takeIf { activeWord >= 0 }?.paras?.indexOfFirst { activeWord <= it.lastWord } ?: -1
     // The button saves the line just said; when nothing was said just now, it makes a mark to finish later.
     val saves = m.mode != Movies.LISTEN && pos >= 0 && app.obsi.core.movie.QuoteFinder.lineAt(cues, pos, m.shiftSec) != null
     val colors = remember(doc, m.quotes) { doc?.let { Highlights.colorByWord(it.words, m.quotes) } }
@@ -124,10 +128,10 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit, onMark:
             when {
                 pos < 0 -> "Mark a line you know to line up the words"
                 m.mode == Movies.PHONE -> "${m.playerName.ifBlank { "Playing" }} · ${movieTime(pos)}"
-                else -> (if (m.clockSince > 0) "Clock " else "Clock paused ") + movieTime(pos)
+                else -> listOfNotNull(m.playerName.ifBlank { null }, if (m.clockSince > 0) movieTime(pos) else "Paused at " + movieTime(pos)).joinToString(" · ")
             },
             onBack = onList,
-            trailing = { androidx.compose.material3.TextButton(onClick = onList) { Text(if (m.quotes.isEmpty()) "Marks" else "Quotes ${m.quotes.size}") } },
+            trailing = { RowAction(if (m.quotes.isEmpty()) "Marks" else "Quotes ${m.quotes.size}", onList) },
         )
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
             val d = doc
@@ -149,7 +153,8 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit, onMark:
                     tv.currentColor = s.highlightColor
                     tv.bind(d, style)
                     colors?.let { tv.applyHighlights(it) }
-                    tv.setActive(activeWord)
+                    val p = d.paras.getOrNull(activePara)
+                    if (p != null) tv.setActiveRange(p.firstWord, p.lastWord) else tv.setActiveRange(-1, -1)
                 },
             )
             androidx.compose.animation.AnimatedVisibility(away && activeWord >= 0, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp), enter = fadeIn(), exit = fadeOut()) {
@@ -162,16 +167,25 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit, onMark:
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (m.mode == Movies.CLOCK) {
-                FilledTonalButton(onClick = { if (m.clockSince > 0) MovieMarker.pause(ctx, m.id) else MovieMarker.resume(ctx, m.id) }) {
-                    Text(if (m.clockSince > 0) "Pause" else "Play")
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = Space.gutter).padding(bottom = Space.m)) {
+            Text(
+                if (m.mode == Movies.PHONE) "Swipe over words to save them." else "Tap the line you hear to line up.",
+                Modifier.fillMaxWidth().padding(vertical = Space.s), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Space.m)) {
+                if (m.mode != Movies.PHONE) {
+                    val running = m.clockSince > 0
+                    Surface(
+                        onClick = { if (running) MovieMarker.pause(ctx, m.id) else MovieMarker.resume(ctx, m.id) },
+                        shape = androidx.compose.foundation.shape.CircleShape, color = scheme.surfaceContainerHighest, modifier = Modifier.size(52.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(if (running) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (running) "Pause the clock" else "Start the clock")
+                        }
+                    }
                 }
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(if (m.mode == Movies.PHONE) "Swipe over words to save them." else "Tap the line you hear to line up.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-            Button(onClick = onMark, modifier = Modifier.height(48.dp)) {
-                Icon(Icons.Rounded.FormatQuote, null); Spacer(Modifier.width(6.dp)); Text(if (saves) "Save line" else "Mark quote")
+                PillButton(if (saves) "Save line" else "Mark quote", onClick = onMark, modifier = Modifier.weight(1f))
             }
         }
     }

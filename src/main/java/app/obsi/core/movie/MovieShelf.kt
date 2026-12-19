@@ -69,15 +69,17 @@ object MovieShelf {
                 r0.tmdbId in wantIds && r0.status != "watchlist" && r0.watchCount == 0 -> r0.copy(status = "watchlist")
                 else -> r0
             }
-            val mine = if (r.isTv) emptyList() else left.filter { m ->
-                if (m.tmdbId > 0 && r.tmdbId > 0) m.tmdbId == r.tmdbId
+            // Episodes go with their series, movies with their film: a TV number and a film number can be the same.
+            val mine = left.filter { m ->
+                if (m.show != r.isTv) false
+                else if (m.tmdbId > 0 && r.tmdbId > 0) m.tmdbId == r.tmdbId
                 else norm(m.title) == norm(r.title) && (m.year == 0 || r.year == 0 || m.year == r.year)
             }
             left.removeAll(mine.toSet())
             out += merge(r, mine)
         }
         // Movies marked here that Reel does not have (yet): one item per film.
-        left.groupBy { if (it.tmdbId > 0) "t${it.tmdbId}" else "n" + norm(it.title) + it.year }.forEach { (k, ms) -> out += merge(null, ms, k) }
+        left.groupBy { if (it.tmdbId > 0) (if (it.show) "s" else "t") + it.tmdbId else "n" + norm(it.title) + it.year + it.show }.forEach { (k, ms) -> out += merge(null, ms, k) }
         // Wants Reel does not have yet, and no movie here either.
         val have = out.map { it.tmdbId }.filter { it > 0 }.toSet()
         for (w in wants) if (w.tmdbId !in have) out += Item(
@@ -106,7 +108,7 @@ object MovieShelf {
             title = r?.title ?: sorted.first().title,
             year = r?.year ?: sorted.first().year,
             poster = r?.poster?.ifBlank { null } ?: f?.poster.orEmpty(),
-            isTv = r?.isTv ?: false,
+            isTv = r?.isTv ?: sorted.any { it.show },
             status = when {
                 ended.isNotEmpty() && (r == null || r.status == "watchlist") -> "watched"
                 r != null -> r.status

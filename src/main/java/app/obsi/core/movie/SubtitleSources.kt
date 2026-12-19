@@ -45,6 +45,8 @@ object SubtitleSources {
      */
     suspend fun tmdbId(context: Context, m: Movie): Int {
         if (m.tmdbId > 0) return m.tmdbId
+        // A series' number is never guessed from a movie search.
+        if (m.show) return 0
         val k = keys(context)
         if (k.tmdb.isBlank()) return 0
         val f = runCatching { Tmdb.sure(Tmdb(k.tmdb).search(m.title, m.year), m.title, m.year) }.getOrNull() ?: return 0
@@ -59,9 +61,9 @@ object SubtitleSources {
         val id = if (title == m.title && year == m.year) tmdbId(context, m) else 0
         val out = ArrayList<Hit>()
         var problem: Exception? = null
-        if (k.wyzie.isNotBlank() && id > 0) runCatching { Wyzie(k.wyzie).search(id, lang) }
+        if (k.wyzie.isNotBlank() && id > 0) runCatching { Wyzie(k.wyzie).search(id, lang, m.season, m.episode) }
             .onSuccess { l -> l.take(15).mapTo(out) { Hit(WYZIE, it.url, title, year, it.release, it.downloads) } }.onFailure { problem = it as? Exception }
-        if (k.open.isNotBlank()) runCatching { open(k).search(title, year, lang, id) }
+        if (k.open.isNotBlank()) runCatching { open(k).search(title, year, lang, id, m.season, m.episode) }
             .onSuccess { l -> l.mapTo(out) { Hit(OPEN, it.fileId.toString(), it.title, it.year, it.release, it.downloads) } }.onFailure { problem = problem ?: it as? Exception }
         if (out.isEmpty()) problem?.let { throw it }
         return out
