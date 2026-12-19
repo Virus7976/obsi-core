@@ -95,6 +95,51 @@ class PlayerHost(
         _locked.value = false
     }
 
+    /** False while the screen is off. Then nothing ticks: no one can see the time. */
+    private var screenOn = power?.isInteractive ?: true
+
+    /** True while a screen of the app is on show (see [setSeen]). */
+    private var seen = false
+
+    /** How many pages follow the spoken word right now (see [followClosely]). */
+    private var fineHolds = 0
+
+    /**
+     * The screen and the keyguard, from Android's own broadcasts. The keyguard is looked at once, when the
+     * screen comes on, instead of on every tick of the clock.
+     */
+    private val screenWatch = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: android.content.Intent) {
+            when (intent.action) {
+                android.content.Intent.ACTION_SCREEN_OFF -> {
+                    screenOn = false
+                    main.removeCallbacks(tick)
+                }
+                android.content.Intent.ACTION_SCREEN_ON -> {
+                    screenOn = true
+                    if (keyguard?.isKeyguardLocked == true) phoneLocked.value = true else phoneUnlocked()
+                    // The time on screen is right the moment it lights up.
+                    kickTick()
+                }
+                android.content.Intent.ACTION_USER_PRESENT -> phoneUnlocked()
+            }
+        }
+    }
+
+    init {
+        runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(
+                application, screenWatch,
+                android.content.IntentFilter().apply {
+                    addAction(android.content.Intent.ACTION_SCREEN_OFF)
+                    addAction(android.content.Intent.ACTION_SCREEN_ON)
+                    addAction(android.content.Intent.ACTION_USER_PRESENT)
+                },
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
+    }
+
     /** A refused link stays refused. Asking again only adds seconds before the next source. */
     private val noRetryOnRefusal = object : DefaultLoadErrorHandlingPolicy() {
         override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
@@ -120,8 +165,45 @@ class PlayerHost(
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .setWakeMode(C.WAKE_MODE_NETWORK)
+            // Sound first, like a music app: up to ten minutes is fetched in one go, then the radio sleeps
+            // until about a minute is left. The byte cap keeps a video from filling the memory the same way;
+            // for a video it buffers about as much as before. One setting for both, as the player cannot
+            // swap it while it runs, and most of what plays here is listened to, not watched.
+            .setLoadControl(
+                androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(60_000, 600_000, 2_500, 5_000)
+                    .setTargetBufferBytes(32 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .build(),
+            )
             .build()
-            .also { it.addListener(listener) }
+            .also {
+                it.addListener(listener)
+                it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setAudioOffloadPreferences(offload(true)).build()
+            }
+    }
+
+    /**
+     * With no picture, the sound may be decoded by the phone's audio chip while the processor sleeps. Only
+     * where the chip can also change speed, so the speed buttons keep working. A picture turns it off by
+     * itself. A looping part turns it off too: the chip wakes the player only now and then, and the loop
+     * must turn at its end on time.
+     */
+    private fun offload(on: Boolean) =
+        androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()
+            .setAudioOffloadMode(
+                if (on) androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+                else androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED,
+            )
+            .setIsGaplessSupportRequired(false)
+            .setIsSpeedChangeSupportRequired(true)
+            .build()
+
+    private fun setOffload(on: Boolean) {
+        val p = exo.trackSelectionParameters
+        val want = offload(on)
+        if (p.audioOffloadPreferences == want) return
+        exo.trackSelectionParameters = p.buildUpon().setAudioOffloadPreferences(want).build()
     }
 
     /** The picture on the lock screen and in the notification, for an id. Only http, file and content links are used. */
@@ -220,7 +302,6 @@ class PlayerHost(
     private var freshTried = false
     private var job: Job? = null
     private var pausedByMute = false
-    private var lastSave = 0L
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -245,12 +326,31 @@ class PlayerHost(
                     durationSec = exo.duration.takeIf { d -> d != C.TIME_UNSET }?.div(1000.0) ?: it.durationSec,
                 )
             }
+            if (playbackState == Player.STATE_READY) { noteDuration(); armMarks() }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _state.update { it.copy(playing = isPlaying) }
-            if (isPlaying) kickPoll()
-            if (!isPlaying) savePosition()
+            if (isPlaying) {
+                main.removeCallbacks(idleStop)
+                kickTick()
+                armMarks()
+            } else {
+                main.removeCallbacks(tick)
+                savePosition()
+                armIdle()
+            }
+        }
+
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            // A seek, a loop going round, or the next one starting: the planned places move with it.
+            syncPosition()
+            armMarks()
+        }
+
+        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+            // The length is known now, or changed: the places near the end move.
+            if (exo.playbackState == Player.STATE_READY) { syncPosition(); armMarks() }
         }
 
         override fun onDeviceVolumeChanged(volume: Int, muted: Boolean) {
@@ -266,14 +366,18 @@ class PlayerHost(
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             // You pressed play yourself, so the volume no longer decides.
-            if (playWhenReady) { pausedByMute = false; kickPoll() }
+            if (playWhenReady) { pausedByMute = false; main.removeCallbacks(idleStop) }
             // Play after a long pause, from the app, the notification or a widget: the old links may be dead.
             // Get new ones first, at the same second, instead of failing.
             if (playWhenReady) {
                 // Play pressed while an error shows (a widget, the notification): try again, like Reload.
                 if (_state.value.error != null) main.post { if (_state.value.error != null) retry() }
-                else refreshIfOld()
-            }
+                else {
+                    refreshIfOld()
+                    // Let go of after a long pause (see [armIdle]): load it again at the same second.
+                    main.post { prepareIfLetGo() }
+                }
+            } else armIdle()
         }
 
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
@@ -304,6 +408,8 @@ class PlayerHost(
             )
             // After the new one is the one playing, so its speed is kept for it, not for the one that ended.
             applySpeed(a.next.id)
+            setWakeFor(a.streams)
+            armMarks()
             main.post { onAdvanced?.invoke(ended, a.next.id) }
         }
 
@@ -315,47 +421,180 @@ class PlayerHost(
         }
     }
 
-    private val poll = object : Runnable {
+    /** Where playback is, in seconds. Moves on screen only while a screen that shows it is on (see [state]). */
+    private val _position = MutableStateFlow(0.0)
+    val position: StateFlow<Double> = _position.asStateFlow()
+
+    /**
+     * Moves the time on screen. It runs only while sound plays and the screen is on, once a second, or four
+     * times a second while a page follows the spoken word or a screen of the app is open. With the screen
+     * off it does not run at all: the jobs that need a place in the video are messages to the player
+     * instead (see [armMarks]), so a phone in a pocket sleeps between them.
+     */
+    private val tick = object : Runnable {
         override fun run() {
-            // The unlock broadcast did not always arrive on the test phone, so ask directly.
-            if (phoneLocked.value && power?.isInteractive == true && keyguard?.isKeyguardLocked == false) phoneUnlocked()
-            val st = _state.value
-            // While a source loads, or after every source failed, the player has no position. The last good one stays.
-            if (st.videoId != null && !st.loading && st.error == null && exo.mediaItemCount > 0) {
-                var pos = exo.currentPosition / 1000.0
-                PlayerRules.loopJump(pos, abLoop.value)?.let { back -> exo.seekTo((back * 1000).toLong()); pos = back }
-                val dur = exo.duration.takeIf { it != C.TIME_UNSET }?.div(1000.0)
-                val vid = st.videoId
-                if (dur != null && dur > 0) readAt(vid, pos / dur)
-                if (dur != null && dur > 60) {
-                    if (pos >= dur * 0.95 && watchedId != vid) { watchedId = vid; onWatched?.invoke(vid) }
-                    else if (pos < dur * 0.5 && watchedId == vid) watchedId = null
-                }
-                _state.update { s ->
-                    if (kotlin.math.abs(s.positionSec - pos) < 0.04 && (dur == null || dur == s.durationSec)) s
-                    else s.copy(positionSec = pos, durationSec = dur ?: s.durationSec)
-                }
-                if (dur != null && dur > 0 && durationFor != vid) { durationFor = vid; onDuration?.invoke(vid, dur) }
-                val now = android.os.SystemClock.uptimeMillis()
-                if (exo.isPlaying && PlayerRules.saveDue(now, lastSave, SAVE_EVERY_MS)) { lastSave = now; savePosition() }
-                if (exo.isPlaying && dur != null && dur - pos <= AHEAD_SEC) loadAhead()
-            }
-            // Paused, nothing moves: the check stops until play is pressed, so a paused phone can sleep.
-            if (exo.isPlaying) main.postDelayed(this, 200)
-            else if (exo.playWhenReady || st.loading) main.postDelayed(this, 1000)
+            if (_state.value.videoId == null) return
+            syncPosition()
+            val ms = PowerRules.tickMs(screenOn, exo.isPlaying, seen || fineHolds > 0)
+            if (ms > 0) main.postDelayed(this, ms)
         }
     }
 
-    private fun kickPoll() {
-        main.removeCallbacks(poll)
-        main.post(poll)
+    private fun kickTick() {
+        main.removeCallbacks(tick)
+        if (_state.value.videoId != null) main.post(tick)
     }
+
+    /**
+     * A page that follows the spoken word asks for a quicker clock while it is on show. Call the function
+     * this gives back when it goes away. With the screen off the clock stops anyway.
+     */
+    fun followClosely(): () -> Unit {
+        fineHolds++
+        kickTick()
+        var done = false
+        return { if (!done) { done = true; fineHolds = (fineHolds - 1).coerceAtLeast(0) } }
+    }
+
+    /** Copies the player's place into [state] and [position], and gives it back in seconds. */
+    fun syncPosition(): Double {
+        val st = _state.value
+        // While a source loads, or after every source failed, the player has no position. The last good one stays.
+        if (st.videoId == null || st.loading || st.error != null || exo.mediaItemCount == 0 || exo.playerError != null) return st.positionSec
+        // Right as the next one starts, the player is already on it while the state still names the last one.
+        if (exo.currentMediaItem?.mediaId != st.videoId) return st.positionSec
+        val pos = exo.currentPosition / 1000.0
+        val dur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0 }?.div(1000.0)
+        _state.update { s ->
+            if (kotlin.math.abs(s.positionSec - pos) < 0.04 && (dur == null || dur == s.durationSec)) s
+            else s.copy(positionSec = pos, durationSec = dur ?: s.durationSec)
+        }
+        _position.value = pos
+        noteDuration()
+        return pos
+    }
+
+    /** Tells the app the length once per video or lesson, as soon as the player knows it. */
+    private fun noteDuration() {
+        val vid = _state.value.videoId ?: return
+        val dur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0 }?.div(1000.0) ?: return
+        if (durationFor != vid && exo.currentMediaItem?.mediaId == vid) { durationFor = vid; onDuration?.invoke(vid, dur) }
+    }
+
+    /** The messages waiting in the player, one per planned place. */
+    private val marks = ArrayList<androidx.media3.exoplayer.PlayerMessage>()
+
+    private fun dropMarks() {
+        marks.forEach { runCatching { it.cancel() } }
+        marks.clear()
+    }
+
+    /**
+     * Plans the jobs that belong to a place in the video as messages to the player: save the place every
+     * [SAVE_EVERY_MS] of playback, find the next one [AHEAD_SEC] before the end, count it watched, count a
+     * read-through, and loop a part. The player wakes the app only when it gets there. Planned again after
+     * every seek, a new one, a loop change and a change in length.
+     */
+    private fun armMarks() {
+        dropMarks()
+        val st = _state.value
+        val vid = st.videoId ?: return
+        if (st.loading || st.error != null || exo.mediaItemCount == 0) return
+        if (exo.playbackState == Player.STATE_IDLE || exo.currentMediaItem?.mediaId != vid) return
+        val posMs = exo.currentPosition
+        val durMs = exo.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+        if (durMs > 0) readAt(vid, posMs / durMs.toDouble())
+        // Back before the middle: it may count as watched again later.
+        if (durMs > PowerRules.WATCHED_MIN_MS && posMs < durMs / 2 && watchedId == vid) watchedId = null
+        val plan = PowerRules.marks(posMs, durMs, abLoop.value, SAVE_EVERY_MS, (AHEAD_SEC * 1000).toLong(), watched = watchedId == vid)
+        val index = exo.currentMediaItemIndex
+        for ((kind, at) in plan) {
+            if (PowerRules.dueNow(at, posMs)) { main.post { onMark(kind, vid) }; continue }
+            marks += exo.createMessage { _, _ -> onMark(kind, vid) }
+                .setLooper(Looper.getMainLooper())
+                .setPosition(index, at)
+                .setDeleteAfterDelivery(true)
+                .send()
+        }
+    }
+
+    /** Playback reached a planned place of [vid]. */
+    private fun onMark(kind: PowerRules.Mark, vid: String) {
+        if (_state.value.videoId != vid) return
+        when (kind) {
+            PowerRules.Mark.SAVE -> {
+                savePosition()
+                // The next save, and the rest planned again from here.
+                armMarks()
+            }
+            PowerRules.Mark.AHEAD -> if (exo.playWhenReady) loadAhead()
+            PowerRules.Mark.WATCHED -> if (watchedId != vid) {
+                syncPosition()
+                watchedId = vid
+                onWatched?.invoke(vid)
+            }
+            PowerRules.Mark.READ -> {
+                val dur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
+                readAt(vid, exo.currentPosition / dur.toDouble())
+            }
+            PowerRules.Mark.LOOP_END -> PlayerRules.loopJump(exo.currentPosition / 1000.0, abLoop.value)?.let { back ->
+                // The seek plans everything again, this end included.
+                seekTo(back)
+            }
+        }
+    }
+
+    /**
+     * Paused for [PowerRules.IDLE_STOP_MS] with no screen of the app open: the player lets go of the decoder,
+     * the buffer and the notification, like a music app. What plays and its place stay, so Play (from the
+     * app, a widget, a headset or the media card) loads it again at the same second. The timer counts time
+     * the phone is awake.
+     */
+    private val idleStop = Runnable {
+        val st = _state.value
+        if (st.videoId == null || st.loading || st.error != null || exo.playWhenReady || seen) return@Runnable
+        if (exo.playbackState == Player.STATE_IDLE) return@Runnable
+        savePosition()
+        dropAhead()
+        dropMarks()
+        exo.stop()
+    }
+
+    private fun armIdle() {
+        main.removeCallbacks(idleStop)
+        val st = _state.value
+        val loaded = st.videoId != null && st.error == null && !st.loading && exo.mediaItemCount > 0
+        if (PowerRules.idleStopArmed(exo.playWhenReady, seen, loaded, exo.playbackState == Player.STATE_IDLE)) {
+            main.postDelayed(idleStop, PowerRules.IDLE_STOP_MS)
+        }
+    }
+
+    /** Play was pressed on one the player let go of after a long pause: load it again where it was. */
+    private fun prepareIfLetGo() {
+        val st = _state.value
+        if (!exo.playWhenReady || st.videoId == null || st.loading || st.error != null) return
+        if (exo.playbackState == Player.STATE_IDLE && exo.mediaItemCount > 0 && exo.playerError == null) exo.prepare()
+    }
+
+    /** Keeps only the processor awake for a copy on the phone; a stream keeps the Wi-Fi awake too. */
+    private fun setWakeFor(s: Streams) {
+        exo.setWakeMode(if (isLocal(s)) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NETWORK)
+    }
+
+    private fun isLocal(s: Streams): Boolean =
+        PowerRules.localSource(s.via, s.audioUrl) &&
+            (s.videoUrl == null || PowerRules.localSource(s.via, s.videoUrl)) &&
+            (s.pictureUrl == null || PowerRules.localSource(s.via, s.pictureUrl))
 
     /**
      * False while no screen of the app is on show. Then the picture is not fetched or drawn, only the sound,
      * like a music app. It saves a lot of battery and data. The picture comes back when you open the app.
      */
     fun setSeen(seen: Boolean) {
+        this.seen = seen
+        // The clock changes speed, and a paused player may be let go of from now on, or not.
+        if (exo.isPlaying) kickTick()
+        armIdle()
         val p = exo.trackSelectionParameters
         if (p.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO) == !seen) return
         exo.trackSelectionParameters = p.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !seen).build()
@@ -363,6 +602,8 @@ class PlayerHost(
 
     /** Keeps the current second, wherever the app is: reader open, reader closed, or the queue moving on. */
     fun savePosition() {
+        // With the screen off the clock does not run, so the place comes from the player itself.
+        syncPosition()
         val s = _state.value
         val id = s.videoId ?: return
         if (s.positionSec > 1) onPosition?.invoke(id, s.positionSec)
@@ -417,8 +658,10 @@ class PlayerHost(
         current = null
         // "Show the video" on: the first source plays with its picture, not sound first and the picture after.
         _state.value = PlayerState(videoId = id, title = title, author = author, positionSec = startSec, loading = true, speed = _state.value.speed, videoOn = settings().pinPlayer && soundOnly?.invoke(id) != true)
-        main.removeCallbacks(poll)
-        main.post(poll)
+        // Nothing ticks or waits while it loads: playing starts the clock and plans the places again.
+        main.removeCallbacks(tick)
+        main.removeCallbacks(idleStop)
+        dropMarks()
         // A loop belongs to the one it was set on.
         if (!sameVideo) loopOff()
 
@@ -481,6 +724,7 @@ class PlayerHost(
         val st = _state.value
         val useVideo = st.videoOn && s.hasPicture
         applySpeed(st.videoId)
+        setWakeFor(s)
         exo.setMediaSource(sourceFor(s, st.videoId.orEmpty(), st.title, st.author, useVideo), (startSec * 1000).toLong())
         exo.prepare()
         exo.playWhenReady = autoplay
@@ -529,6 +773,8 @@ class PlayerHost(
             val useVideo = _state.value.videoOn && s.hasPicture && soundOnly?.invoke(n.id) != true
             exo.addMediaSource(sourceFor(s, n.id, n.title, n.author, useVideo))
             ahead = Ahead(n, s, useVideo)
+            // The next one comes over the network: keep the Wi-Fi awake for it while this one plays from the phone.
+            if (!isLocal(s)) exo.setWakeMode(C.WAKE_MODE_NETWORK)
         }
     }
 
@@ -546,6 +792,8 @@ class PlayerHost(
         val cur = _state.value.videoId
         val nextId = cur?.let { upNext?.invoke(it)?.id }
         if (ahead?.next?.id != nextId || (ahead == null && aheadKey != null)) dropAhead()
+        // Near the end already: the right one is looked up now, not at the next planned place.
+        armMarks()
     }
 
     private fun fail(message: String) {
@@ -641,6 +889,8 @@ class PlayerHost(
         if (minutes > 0) main.postDelayed(sleepNow, minutes * 60_000L)
         // Stop at the end of this one: nothing may wait behind it.
         if (minutes == SLEEP_AT_END) dropAhead()
+        // Turned off near the end: the next one may wait behind this one again.
+        armMarks()
     }
 
     /** True one time when it ended with the timer set to its end: nothing more plays. */
@@ -667,6 +917,7 @@ class PlayerHost(
         loop.value = on
         if (on) { abLoop.value = null; loopStart.value = null; dropAhead() }
         exo.repeatMode = if (on) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        armMarks()
     }
 
     /** Marks where the part to loop starts. The part loops once its end is set. */
@@ -685,6 +936,7 @@ class PlayerHost(
     /** Loops [range], or stops looping a part when it is null. */
     fun setLoopRange(range: LoopRange?) {
         abLoop.value = range
+        setOffload(range == null)
         loopStart.value = null
         if (range != null) {
             loop.value = false
@@ -692,6 +944,8 @@ class PlayerHost(
             dropAhead()
             if (exo.currentPosition / 1000.0 !in range.start..range.end) seekTo(range.start)
         }
+        // The end of the part is a planned place, so the player wakes the app only there.
+        armMarks()
     }
 
     /** No loop of any kind. */
@@ -699,6 +953,8 @@ class PlayerHost(
         if (loop.value) setLoop(false)
         abLoop.value = null
         loopStart.value = null
+        setOffload(true)
+        armMarks()
     }
 
     fun stop() {
@@ -709,7 +965,9 @@ class PlayerHost(
         queue = null
         exo.stop()
         exo.clearMediaItems()
-        main.removeCallbacks(poll)
+        main.removeCallbacks(tick)
+        main.removeCallbacks(idleStop)
+        dropMarks()
         _state.value = PlayerState(speed = _state.value.speed)
         _locked.value = false
     }

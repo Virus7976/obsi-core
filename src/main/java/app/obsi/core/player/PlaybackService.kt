@@ -17,6 +17,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -29,14 +30,20 @@ class PlaybackService : MediaSessionService() {
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
     private val host get() = application as PlayerApp
 
-    /** When the screen goes off while audio plays, show the lock screen player (if it is turned on). */
-    private val screenOff = object : android.content.BroadcastReceiver() {
+    /**
+     * When you wake a locked phone while sound plays, show the lock screen player (if it is turned on).
+     * Only then: never as the screen goes off. Opened with the screen off, it lit the screen again and again
+     * and drained the battery. Screen off and unlocking are followed by the player itself.
+     */
+    private val screenOn = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: Intent) {
+            if (intent.action != Intent.ACTION_SCREEN_ON) return
             val h = host
-            // You unlocked the phone yourself, so the touch lock is no longer needed.
-            if (intent.action == Intent.ACTION_USER_PRESENT) { h.player.phoneUnlocked(); return }
-            h.player.phoneLocked.value = true
-            if (h.settings.value.lockScreen && h.player.state.value.playing) {
+            val locked = getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
+            // Playing, or about to (a moment of buffering counts too).
+            val st = h.player.state.value
+            val playing = st.videoId != null && st.error == null && (st.playing || h.player.exo.playWhenReady)
+            if (PowerRules.shouldShowLockScreen(screenOn = true, locked = locked, playing = playing, enabled = h.settings.value.lockScreen)) {
                 LockScreenActivity.launch(this@PlaybackService)
             }
         }
@@ -45,7 +52,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         androidx.core.content.ContextCompat.registerReceiver(
-            this, screenOff, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_USER_PRESENT) },
+            this, screenOn, android.content.IntentFilter(Intent.ACTION_SCREEN_ON),
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         val h = host
@@ -100,9 +107,16 @@ class PlaybackService : MediaSessionService() {
             h.nowPlayingIntent(this),
             android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        // The lock button shows only on a locked phone with the lock screen player off. With it on, touch
+        // protection lives in the lock screen player, so locking and unlocking never redraw the notification.
+        fun lockKey(locked: Boolean, phone: Boolean, lockScreen: Boolean): Pair<Boolean, Boolean> {
+            val show = PowerRules.notificationLockButton(phone, lockScreen)
+            return show to (show && locked)
+        }
+        var shown = lockKey(player.locked.value, player.phoneLocked.value, h.settings.value.lockScreen)
         session = MediaSession.Builder(this, SkipPlayer(player.exo) { player.locked.value })
             .setSessionActivity(open)
-            .setMediaButtonPreferences(buttons(player.locked.value, player.phoneLocked.value))
+            .setMediaButtonPreferences(buttons(shown.second, shown.first))
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
                     val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(highlight).add(back10).add(fwd10).add(lock).build()
@@ -148,6 +162,8 @@ class PlaybackService : MediaSessionService() {
                         actionFwd10 -> player.skip(10.0)
                     }
                     if (customCommand.customAction == actionHighlight) {
+                        // The clock may be stopped (screen off), so the place comes from the player first.
+                        player.syncPosition()
                         // Off the main thread: it may read and lay out the transcript.
                         val ctx = applicationContext
                         h.appScope.launch {
@@ -159,10 +175,16 @@ class PlaybackService : MediaSessionService() {
                 }
             })
             .build()
-        // Swap the lock button between open and closed, and take it away once the phone is unlocked.
+        // Swap the lock button between open and closed, and take it away once the phone is unlocked. The
+        // notification is drawn again only when the buttons really change.
         scope.launch {
-            kotlinx.coroutines.flow.combine(player.locked, player.phoneLocked) { locked, phone -> locked to phone }
-                .collect { (locked, phone) -> session?.setMediaButtonPreferences(buttons(locked, phone)) }
+            kotlinx.coroutines.flow.combine(player.locked, player.phoneLocked, h.settings.state) { locked, phone, st -> lockKey(locked, phone, st.lockScreen) }
+                .distinctUntilChanged()
+                .collect { key ->
+                    if (key == shown) return@collect
+                    shown = key
+                    session?.setMediaButtonPreferences(buttons(key.second, key.first))
+                }
         }
         // The "Now playing" widget follows play, pause and the title from now on.
         app.obsi.core.widget.PlayerWidget.watch(this)
@@ -180,7 +202,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        runCatching { unregisterReceiver(screenOff) }
+        runCatching { unregisterReceiver(screenOn) }
         scope.cancel()
         session?.release()
         session = null

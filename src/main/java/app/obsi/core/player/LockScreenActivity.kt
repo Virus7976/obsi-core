@@ -29,8 +29,10 @@ class LockScreenActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Shown when you wake the phone, like a music app. It never turns the screen on by itself: it opens as the
-        // screen goes off, so turning it on made the screen time out, open it again and light up, over and over.
+        // Shown when you wake the phone, like a music app. It never turns the screen on by itself, and it is only
+        // opened once the screen is already on (see PlaybackService): opened as the screen went off, it made the
+        // screen light up, time out and open it again, over and over.
+        alive = true
         setShowWhenLocked(true)
         enableEdgeToEdge()
         val h = host
@@ -39,7 +41,7 @@ class LockScreenActivity : ComponentActivity() {
         setContent {
             val settings by h.settings.state.collectAsState()
             MarginaliaTheme(settings) {
-                LockScreen(h.lockHost, onUnlock = ::unlock, onClose = { finish() })
+                LockScreen(h.lockHost, onUnlock = ::unlock, onClose = { finish() }, followClosely = h.player::followClosely)
             }
         }
     }
@@ -50,9 +52,11 @@ class LockScreenActivity : ComponentActivity() {
         host.player.setLocked(true)
     }
 
-    // The screen went off: lock again for the next time it wakes.
+    // The screen went off: lock again for the next time it wakes. Nothing plays: go away, so a paused phone
+    // wakes to Android's own lock screen. It comes back the next time you wake the phone while sound plays.
     override fun onStop() {
         if (getSystemService(KeyguardManager::class.java).isKeyguardLocked) host.player.setLocked(true)
+        if (!host.player.exo.playWhenReady) finish()
         super.onStop()
     }
 
@@ -66,13 +70,18 @@ class LockScreenActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        alive = false
         runCatching { unregisterReceiver(unlocked) }
         super.onDestroy()
     }
 
     companion object {
+        /** True while one is open. It shows again by itself when the screen comes on, so none is started twice. */
+        @Volatile private var alive = false
+
         /** Shows the lock screen. Android may refuse from the background unless "display over other apps" is allowed. */
         fun launch(context: Context) {
+            if (alive) return
             val i = Intent(context, LockScreenActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
             runCatching { context.startActivity(i) }
