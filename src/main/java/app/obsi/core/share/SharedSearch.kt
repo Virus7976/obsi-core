@@ -48,15 +48,49 @@ object SharedSearch {
         return highlights(q, runCatching { SharedHighlights.source?.invoke() }.getOrNull().orEmpty().map { it.copy(app = Brand.app) })
     }
 
-    /** Highlights whose words, note, tags or context have every word of [query]. A match in the words or note ranks first. */
+    /**
+     * Text the way search compares it: lower case, accents taken off ("café" is "cafe"), curly quotes plain,
+     * and every run of other marks one space.
+     */
+    fun fold(s: String): String =
+        java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+            .lowercase()
+            .replace('’', '\'').replace('‘', '\'')
+            .replace(Regex("[^\\p{L}\\p{N}#'/_-]+"), " ")
+            .trim()
+
+    /** True when [word] (folded) starts a word in [hay] (folded): "art" finds "Art of war", not "start". */
+    internal fun startsAWord(hay: String, word: String): Boolean {
+        if (word.isEmpty()) return true
+        var i = hay.indexOf(word)
+        while (i >= 0) {
+            if (i == 0 || !hay[i - 1].isLetterOrDigit()) return true
+            i = hay.indexOf(word, i + 1)
+        }
+        return false
+    }
+
+    /**
+     * Highlights whose words, note, tags, place, item name (the video, book or source) or context have every word
+     * of [query], each at the start of a word. Case and accents do not matter. A word with a # in front is a tag:
+     * it matches only that tag, exactly. A match in the words or note ranks first.
+     */
     fun highlights(query: String, all: List<SharedHighlight>, limit: Int = 30): List<SharedHit> {
-        val words = query.lowercase().split(' ').filter { it.isNotBlank() }
-        if (words.isEmpty()) return emptyList()
+        val raw = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        val tags = raw.filter { it.startsWith("#") && it.length > 1 }.map { fold(it.trimStart('#')).replace(" ", "-") }
+        val words = raw.filter { !it.startsWith("#") }.map { fold(it) }.filter { it.isNotBlank() }
+        if (words.isEmpty() && tags.isEmpty()) return emptyList()
+        val phrase = words.joinToString(" ")
         return all.mapNotNull { h ->
-            val own = (h.text + " " + h.note + " " + h.tags.joinToString(" ") + " " + h.itemTitle).lowercase()
-            val hay = own + " " + h.headline.lowercase() + " " + h.about.lowercase()
-            if (!words.all { it in hay }) return@mapNotNull null
-            val score = 50.0 + (if (h.text.lowercase().contains(query.lowercase())) 30 else 0) - (if (words.all { it in own }) 0 else 15)
+            val have = h.tags.map { fold(it.trimStart('#')).replace(" ", "-") }
+            if (!tags.all { it in have }) return@mapNotNull null
+            val own = fold(h.text + " " + h.note + " " + h.tags.joinToString(" ") + " " + h.itemTitle + " " + h.place)
+            val hay = own + " " + fold(h.headline + " " + h.about)
+            if (!words.all { startsAWord(hay, it) }) return@mapNotNull null
+            val text = fold(h.text)
+            val score = 50.0 + (if (phrase.isNotEmpty() && startsAWord(text, phrase)) 30 else 0) -
+                (if (words.all { startsAWord(own, it) }) 0 else 15) + (if (tags.isNotEmpty()) 10 else 0)
             SharedHit(h.app, "highlight", h.itemTitle, h.place, h.text.ifBlank { h.note }.take(200), h.itemId, h.at, score, h.color)
         }.sortedByDescending { it.score }.take(limit)
     }

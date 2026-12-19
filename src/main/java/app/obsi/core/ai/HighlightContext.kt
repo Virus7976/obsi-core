@@ -10,6 +10,7 @@ import app.obsi.core.data.HighlightColors
 import app.obsi.core.data.HighlightLink
 import app.obsi.core.data.Highlights
 import app.obsi.core.data.TranscriptDoc
+import app.obsi.core.obsidian.NoteMerge
 import app.obsi.core.share.ReviewShare
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -565,9 +566,9 @@ object HighlightContext {
     fun overviewText(itemId: String, all: List<Highlight>): String =
         Regex("""\{\{([^}]+)\}\}""").replace(webs.value[itemId]?.overview.orEmpty()) { m -> "“" + short(all.firstOrNull { it.id == m.groupValues[1] }) + "”" }
 
-    private fun squash(s: String) = s.lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
-
     /** A line that starts a context callout: today's `[!context]`, or the `[!info] Context` of older versions. */
+    fun isContextStart(l: String): Boolean = calloutStart(l)
+
     private fun calloutStart(l: String): Boolean {
         val t = l.trim()
         return t.startsWith("> [!context]") || t.startsWith("> [!info] Context")
@@ -593,19 +594,35 @@ object HighlightContext {
         if (off && all.none { it.source != null } && !body.contains(SOURCE_LINE)) return body to 0
         val lines = body.split("\n").toMutableList()
         var changed = 0
-        fun quoteAt(text: String): Int {
-            val probe = squash(text.trim().lineSequence().first()).take(40)
-            if (probe.isEmpty()) return -1
-            return lines.indexOfFirst { it.trimStart().startsWith(">") && !it.contains("[!") && squash(it).contains(probe) }
-                .takeIf { it >= 0 } ?: lines.indexOfFirst { !it.trimStart().startsWith(">") && squash(it).contains(probe) && !it.startsWith("**") }
+        // A quote is found by its block id first, then by a line that is exactly its words. Never by a part of
+        // its words: a short highlight inside a longer quote must not take that quote's context.
+        fun quoteAt(h: Highlight): Int {
+            val id = "^" + blockId(h)
+            val e = lines.indexOfFirst { it.trim() == id || (it.trimStart().startsWith("**Context:**") && it.trimEnd().endsWith(" $id")) }
+            if (e >= 0) {
+                var k = e - 1
+                var near = -1
+                while (k >= 0 && !partStart.containsMatchIn(lines[k]) && !(idInLine.containsMatchIn(lines[k]) && !lines[k].contains("[[#^"))) {
+                    if (near < 0 && NoteMerge.isQuoteOf(lines[k], h.text)) near = k
+                    k--
+                }
+                if (near >= 0) {
+                    // The first line of that quote.
+                    while (near > 0 && lines[near].trimStart().startsWith(">") && lines[near - 1].trimStart().startsWith(">") && !calloutStart(lines[near - 1])) near--
+                    return near
+                }
+            }
+            return lines.indexOfFirst { NoteMerge.isQuoteOf(it, h.text) }
         }
         val shown = all.filter { it.text.isNotBlank() }
         var firstQuote = Int.MAX_VALUE
         // Last quote first, so the places of the ones above do not move.
-        val placed = shown.map { it to quoteAt(it.text) }.filter { it.second >= 0 }.sortedByDescending { it.second }
+        val placed = shown.map { it to quoteAt(it) }.filter { it.second >= 0 }.distinctBy { it.second }.sortedByDescending { it.second }
         for ((h, i) in placed) {
             firstQuote = minOf(firstQuote, i)
             var want = markdown(h, all, style)
+            // No context: the block keeps its id, so the note still finds it.
+            if (want.isBlank() && !off) want = "^" + blockId(h)
             // The quote's own lines: a > quote runs on; a one-line layout is just that line.
             var end = i
             if (lines[i].trimStart().startsWith(">")) while (end + 1 < lines.size && lines[end + 1].trimStart().startsWith(">") && !calloutStart(lines[end + 1])) end++
@@ -655,25 +672,33 @@ object HighlightContext {
             if (before.trimEnd() != after.trimEnd()) changed++
         }
         // The overview: brought up to date where it is, else put before the first quote.
+        // Recount: lines above the first quote did not move.
+        val q = if (firstQuote == Int.MAX_VALUE) -1 else all.filter { it.text.isNotBlank() }.map { quoteAt(it) }.filter { it >= 0 }.minOrNull() ?: firstQuote
+        val (out, n) = mergeOverview(lines.joinToString("\n"), itemId, all, style, q)
+        return out to changed + n
+    }
+
+    /**
+     * [body] with the "How these fit together" brought up to date where it is, or put in before line [before]
+     * (the first quote) when it is not there yet. Nothing is put in when [before] is -1. Also how many places
+     * changed: 0 or 1.
+     */
+    fun mergeOverview(body: String, itemId: String, all: List<Highlight>, style: String = "box", before: Int = -1): Pair<String, Int> {
         val over = overviewMarkdown(itemId, all, style)
-        if (over.isNotBlank()) {
-            val at = lines.indexOfFirst { it.trim().startsWith("> [!abstract] How these fit together") }
-            if (at >= 0) {
-                var end = at
-                while (end + 1 < lines.size && lines[end + 1].trimStart().startsWith(">")) end++
-                if (lines.subList(at, end + 1).joinToString("\n").trim() != over.trim()) {
-                    for (k in end downTo at) lines.removeAt(k)
-                    lines.addAll(at, over.split("\n"))
-                    changed++
-                }
-            } else if (firstQuote != Int.MAX_VALUE) {
-                // Recount: lines above the first quote did not move.
-                val q = all.filter { it.text.isNotBlank() }.map { quoteAt(it.text) }.filter { it >= 0 }.minOrNull() ?: firstQuote
-                lines.addAll(q, over.split("\n") + "")
-                changed++
-            }
+        if (over.isBlank()) return body to 0
+        val lines = body.split("\n").toMutableList()
+        val at = lines.indexOfFirst { it.trim().startsWith("> [!abstract] How these fit together") }
+        if (at >= 0) {
+            var end = at
+            while (end + 1 < lines.size && lines[end + 1].trimStart().startsWith(">")) end++
+            if (lines.subList(at, end + 1).joinToString("\n").trim() == over.trim()) return body to 0
+            for (k in end downTo at) lines.removeAt(k)
+            lines.addAll(at, over.split("\n"))
+            return lines.joinToString("\n") to 1
         }
-        return lines.joinToString("\n") to changed
+        if (before < 0 || before > lines.size) return body to 0
+        lines.addAll(before, over.split("\n") + "")
+        return lines.joinToString("\n") to 1
     }
 
     /** AI's words, tidy: no heading, no quotes around it, one paragraph. */

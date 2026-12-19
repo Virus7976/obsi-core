@@ -99,6 +99,17 @@ data class VaultIndex(
     fun noteForSource(url: String): NoteRef? =
         notes.firstOrNull { it.source.isNotBlank() && sameVideo(it.source, url) }
 
+    /**
+     * The note whose `obsi_id` property is [obsiId] (like "obsitube:dQw4w9WgXcQ", see NoteKit.obsiId), wherever
+     * it is now: it still finds a note you renamed or moved. When two notes have it (a copy), the one changed
+     * last. Null when none has it.
+     */
+    fun noteForId(obsiId: String): NoteRef? {
+        val want = obsiId.trim()
+        if (want.isEmpty()) return null
+        return notes.filter { n -> n.props["obsi_id"].orEmpty().any { it.trim().trim('"', '\'') == want } }.maxByOrNull { it.mtime }
+    }
+
     private fun sameVideo(a: String, b: String): Boolean = app.obsi.core.link.Sources.same(a, b)
 }
 

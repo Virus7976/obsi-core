@@ -61,10 +61,10 @@ class AutoSaveTest {
 
     @Test fun anEntryNamesItsChapterAndKeepsNotesAndTags() {
         val h = Highlight("h", 1.0, 2.0, "some\nwords", note = "mine", color = 2, tags = listOf("t"))
-        assertEquals("> ==\uD83D\uDFE2some words== [Ch 1 ↗](app://x)\n\nmine #t", NoteKit.entry(h, listOf(h), s, "40% in", "app://x", chapter = "Ch 1"))
+        assertEquals("> ==\uD83D\uDFE2some words== [Ch 1 ↗](app://x)\n\nmine #t\n\n^hl-h", NoteKit.entry(h, listOf(h), s, "40% in", "app://x", chapter = "Ch 1"))
         val n = Highlight("n", 1.0, 1.0, "", note = "just\nme")
-        assertEquals("- [40% in](app://x) just me", NoteKit.entry(n, listOf(n), s, "40% in", "app://x"))
-        assertEquals("- just me", NoteKit.entry(n, listOf(n), s, "40% in", "app://x", timedNote = false))
+        assertEquals("- [40% in](app://x) just me ^hl-n", NoteKit.entry(n, listOf(n), s, "40% in", "app://x"))
+        assertEquals("- just me ^hl-n", NoteKit.entry(n, listOf(n), s, "40% in", "app://x", timedNote = false))
     }
 
     @Test fun aPictureAloneIsAddedOnce() {
@@ -81,9 +81,10 @@ class AutoSaveTest {
         val h = Highlight("h", 1.0, 2.0, "some words")
         val item = Item("i2", listOf(h))
         val note = NoteKit.build(ClipTemplate(id = "t", name = "T", properties = emptyList()), mapOf(), s, "i2")
-        val old = "mine\n\n" + shape.entryWithoutChapter(item, h, s) + "\n\n## Vocabulary\n\n- **word**\n"
+        // Written before chapters and before ids: the quote line alone.
+        val old = "mine\n\n> ==\uD83D\uDFE1some words== [↗](app://x)\n\n## Vocabulary\n\n- **word**\n"
         val m = NoteMerge.merge(old, note, item, s, shape)
-        assertEquals("mine\n\n> ==\uD83D\uDFE1some words== [Ch 1 ↗](app://x)\n\n## Vocabulary\n\n- **word**\n", m.text)
+        assertEquals("mine\n\n> ==\uD83D\uDFE1some words== [Ch 1 ↗](app://x)\n\n^hl-h\n\n## Vocabulary\n\n- **word**\n", app.obsi.core.data.ObsidianText.splitFrontmatter(m.text).second)
         assertEquals(1, m.addedHighlights)
         assertFalse(NoteMerge.merge(m.text, note, item, s, shape).changed)
     }

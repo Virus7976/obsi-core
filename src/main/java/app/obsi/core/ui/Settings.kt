@@ -474,13 +474,19 @@ fun SettingsScreen(
                     ),
                     s.highlightFormat,
                 ) { v -> set { it.copy(highlightFormat = v) } }
+                // Clips reads a quote by its words, place and link: a layout without one of them is flagged.
+                val layoutProblem = NoteKit.layoutProblem(s.highlightFormat)
                 OutlinedTextField(
                     value = s.highlightFormat,
                     onValueChange = { v -> set { it.copy(highlightFormat = v) } },
                     modifier = Modifier.fillMaxWidth(),
-                    supportingText = { Text("Use {text}, {time} and {link}") },
+                    isError = layoutProblem != null,
+                    supportingText = { Text(layoutProblem ?: if (Brand.app.timed) "Use {text}, {time} and {link}" else "Use {text} and {link}, and {time} if you like") },
                     textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                 )
+                if (layoutProblem != null) {
+                    TextButton(onClick = { set { it.copy(highlightFormat = NoteKit.defaultLayout()) } }) { Text("Reset layout") }
+                }
             } }
 
             if (show("weekly", "weekly note week periodic notes calendar journals templater template summary obsidian")) item { Group("Weekly note") { WeeklyPanel() } }
