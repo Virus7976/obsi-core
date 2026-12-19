@@ -45,7 +45,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -75,8 +74,9 @@ data class ListenUi(
     val docId: String = "",
     val title: String = "",
     val source: String = "",
-    /** The paragraph being read, and the word in it as character offsets in that paragraph. */
+    /** The paragraph being read. It changes with each sentence, never with each word. */
     val para: Int = -1,
+    /** Always null now. The word being read is in [ReadAloud.follow], which only a page on screen collects. */
     val word: IntRange? = null,
     val line: Int = 0,
     val lines: Int = 0,
@@ -94,6 +94,9 @@ data class ListenUi(
     val sleepMinutes: Int = 0,
     val sleepLeft: Long = 0L,
 )
+
+/** The word being read: in paragraph [para] of document [docId], as character offsets in that paragraph. */
+data class ListenWord(val docId: String = "", val para: Int = -1, val word: IntRange? = null)
 
 /** How much of one document's audio is kept on the phone for [voiceId]. */
 data class KeepState(
@@ -129,6 +132,8 @@ class ReadAloud private constructor(private val app: Context) {
     val phone = PhoneVoices(app)
 
     private val cacheDir = File(app.cacheDir, "listen").apply { mkdirs() }
+    /** The lock screen pictures. Their own folder, so trimming the audio cache never takes one away. */
+    private val coverDir = File(app.cacheDir, "listen-art")
     private val keptRoot = File(app.filesDir, "listen/kept").apply { mkdirs() }
 
     /** One piece of text in the playlist. [offset] is where it starts in paragraph [para]. */
@@ -185,6 +190,21 @@ class ReadAloud private constructor(private val app: Context) {
     private val _ui = MutableStateFlow(ListenUi(speed = prefs.speed))
     val ui: StateFlow<ListenUi> = _ui.asStateFlow()
 
+    private val _follow = MutableStateFlow(ListenWord())
+    /**
+     * The word being read, for lighting it on the page. Collect it only while the page is on screen: while
+     * something collects it, the screen is on and the voice plays, the voice's place is checked at each word.
+     * With nobody collecting, nothing is checked at all; [ui] still moves on with each sentence.
+     */
+    val follow: StateFlow<ListenWord> = _follow.asStateFlow()
+
+    /** How many collect [follow] now, and whether the screen is on. The word is only followed with both. */
+    @Volatile private var watchers = 0
+    @Volatile private var screenOn = true
+
+    /** Your place, for [onPlace]: told at a new sentence at most once each 30 s, and always on pause and stop. */
+    private val place = PlaceGate()
+
     private val _voices = MutableStateFlow<List<SpeakerVoice>>(emptyList())
     /** Every voice that can be picked now: the phone's, then Microsoft's when a key is set. */
     val voices: StateFlow<List<SpeakerVoice>> = _voices.asStateFlow()
@@ -202,7 +222,8 @@ class ReadAloud private constructor(private val app: Context) {
         .setMediaSourceFactory(DefaultMediaSourceFactory(LineSourceFactory()))
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
         .setHandleAudioBecomingNoisy(true)
-        .setWakeMode(C.WAKE_MODE_NETWORK)
+        // Set again for each document in startWith: the Wi-Fi lock only for a voice that streams.
+        .setWakeMode(C.WAKE_MODE_LOCAL)
         .build()
 
     private var controller: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
@@ -216,8 +237,11 @@ class ReadAloud private constructor(private val app: Context) {
         player.setPlaybackSpeed(prefs.speed)
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                // Paused, stopped or at the end (not a wait for the next sentence): your place is told first,
+                // so an app that saves on pause saves the latest one.
+                if (!isPlaying && (!player.playWhenReady || player.playbackState != Player.STATE_BUFFERING)) flushPlace()
                 _ui.update { it.copy(playing = isPlaying, ended = if (isPlaying) false else it.ended) }
-                if (isPlaying) startTicker()
+                followCheck()
                 // Listening counts in Stats with the screen off too. Once only, with the reader open as well.
                 if (isPlaying) TimeCount.begin(app, COUNT_KEY, doc?.title.orEmpty()) else TimeCount.end(COUNT_KEY)
             }
@@ -238,6 +262,22 @@ class ReadAloud private constructor(private val app: Context) {
 
             override fun onPlayerError(error: PlaybackException) = onError(error)
         })
+        // The word is followed only while a page on screen collects it.
+        main.launch { _follow.subscriptionCount.collect { watchers = it; followCheck() } }
+        // And never with the screen off: a page left open under the lock screen still collects it.
+        runCatching {
+            screenOn = (app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+            val f = android.content.IntentFilter().apply {
+                addAction(android.content.Intent.ACTION_SCREEN_ON)
+                addAction(android.content.Intent.ACTION_SCREEN_OFF)
+            }
+            androidx.core.content.ContextCompat.registerReceiver(app, object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: Context, i: android.content.Intent) {
+                    screenOn = i.action == android.content.Intent.ACTION_SCREEN_ON
+                    followCheck()
+                }
+            }, f, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        }
         refreshVoices()
         // When the phone gets a network again, try the online voice at once instead of waiting.
         runCatching {
@@ -469,10 +509,11 @@ class ReadAloud private constructor(private val app: Context) {
      */
     private fun start(d: ListenDoc, fromPara: Int, picked: SpeakerVoice, play: Boolean, fromChar: Int = 0, announce: Boolean = false) {
         val gen = ++startGen
-        cached(d)?.let { startWith(it, d, fromPara, picked, play, fromChar, announce); return }
+        // The lock screen picture is drawn once into a file, off the screen's thread, then only its address is passed on.
+        if (coverMade(d)) cached(d)?.let { startWith(it, d, fromPara, picked, play, fromChar, announce); return }
         _ui.update { it.copy(loading = true, error = null) }
         main.launch {
-            val whole = withContext(Dispatchers.Default) { cut(d) }
+            val whole = withContext(Dispatchers.Default) { makeCover(d); cut(d) }
             if (gen != startGen) return@launch
             startWith(whole, d, fromPara, picked, play, fromChar, announce)
         }
@@ -503,6 +544,8 @@ class ReadAloud private constructor(private val app: Context) {
         val sayIt = announce && title.isNotBlank() &&
             (!voice.online || hasAudio(d.id, title, voice) || body.getOrNull(at)?.let { hasAudio(d.id, it.text, voice) } != true)
         val pieces = if (sayIt) body.take(at) + Line(d.id, -1, 0, title) + body.drop(at) else body
+        // Another document now (the queue moved on): the place in the last one is told before it goes.
+        if (doc?.id != d.id) flushPlace()
         doc = d
         lines = pieces
         lineStarts = IntArray(pieces.size + 1).also { a -> pieces.forEachIndexed { i, l -> a[i + 1] = a[i] + l.text.length } }
@@ -510,12 +553,17 @@ class ReadAloud private constructor(private val app: Context) {
         words.clear()
         chapters = ListenSkip.chapterStarts(d)
         sleptHere = false
+        // Every sentence item shares this one metadata, so moving to the next sentence changes nothing the
+        // notification shows. The picture is a file's address: no picture bytes ride along with each item.
         val meta = MediaMetadata.Builder()
             .setTitle(d.title).setDisplayTitle(d.title)
             .setArtist(listOf(d.source, voice.name).filter { it.isNotBlank() }.joinToString(" · "))
-            .setArtworkData(cover(d), MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            .apply { if (coverMade(d)) setArtworkUri(Uri.fromFile(coverFile(d))) }
             .build()
         itemMeta = meta
+        // The Wi-Fi lock is only for a voice that streams. A phone voice, or audio saved for this voice, needs no network.
+        val saved = _keeps.value[d.id]?.let { it.complete && it.voiceId == voice.id } == true
+        player.setWakeMode(if (ListenFollow.streams(voice.online, saved)) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
         itemDoc = d.id.hashCode()
         val first = at
         loadWindow(first)
@@ -650,6 +698,8 @@ class ReadAloud private constructor(private val app: Context) {
     fun pause() = player.pause()
 
     fun stop() {
+        // Your place is told before everything is let go.
+        flushPlace()
         startGen++
         cutCache = null
         sleepJob?.cancel()
@@ -666,6 +716,7 @@ class ReadAloud private constructor(private val app: Context) {
         lines = emptyList()
         lineStarts = IntArray(1)
         _ui.update { ListenUi(speed = it.speed, voice = it.voice) }
+        _follow.value = ListenWord()
     }
 
     /** Next sentence. */
@@ -798,8 +849,14 @@ class ReadAloud private constructor(private val app: Context) {
      */
     var upNext: (suspend (finished: String) -> Pair<ListenDoc, Int>?)? = null
 
-    /** Set by an app to save where you are: called with the document and the first word of each new paragraph. */
+    /**
+     * Set by an app to save where you are: called with the document and the first word of the paragraph
+     * being read. Called when a new sentence starts, at most once each 30 s, and always on pause and stop,
+     * so the app can write it at once and needs no timer of its own.
+     */
     var onPlace: ((docId: String, word: Int) -> Unit)? = null
+
+    private fun flushPlace() { place.flush()?.let { (id, w) -> onPlace?.invoke(id, w) } }
 
     private fun onEnded() {
         val stopHere = _ui.value.sleepMinutes == SLEEP_END || _ui.value.sleepMinutes == SLEEP_CHAPTER
@@ -842,22 +899,33 @@ class ReadAloud private constructor(private val app: Context) {
 
     // ---------- following along ----------
 
+    /** Follows the word only while it is watched, the screen is on and the voice plays. Else nothing runs at all. */
+    private fun followCheck() {
+        if (ListenFollow.shouldTick(player.isPlaying, watchers, screenOn)) startTicker()
+        else { ticker?.cancel(); ticker = null }
+    }
+
     private fun startTicker() {
         if (ticker?.isActive == true) return
         ticker = main.launch {
             while (isActive) {
-                tick()
+                // It wakes when the next word starts, not on a fixed beat.
+                val wait = tick()
                 if (!player.isPlaying) break
-                delay(50)
+                delay(wait)
             }
         }
     }
 
-    private fun tick() {
+    /**
+     * Brings [ui] and [follow] up to the voice. Runs at each new sentence (the player says so), on a seek, and
+     * while the word is watched. Gives back how long to wait before the next word starts, in ms.
+     */
+    private fun tick(): Long {
         val u = _ui.value
-        if (!u.active) return
+        if (!u.active) return ListenFollow.POLL_MS
         val i = cur
-        val line = lines.getOrNull(i) ?: return
+        val line = lines.getOrNull(i) ?: return ListenFollow.POLL_MS
         val t = player.currentPosition / 1000.0
         var ws = words[i]
         if (ws.isNullOrEmpty()) {
@@ -866,17 +934,25 @@ class ReadAloud private constructor(private val app: Context) {
         }
         val w = ws?.let { SpeechTimings.wordAt(it, t) }
         val range = w?.let { (line.offset + it.start) until (line.offset + it.end) }
-        if (u.para != line.para) doc?.let { d -> d.firstWords.getOrNull(line.para)?.let { w -> onPlace?.invoke(d.id, w) } }
+        val d = doc
+        if (u.para != line.para && d != null) d.firstWords.getOrNull(line.para)?.let { fw -> place.moved(d.id, fw) }
+        if (u.line != i) place.onLine()?.let { (id, fw) -> onPlace?.invoke(id, fw) }
+        val docId = d?.id.orEmpty()
         // Sleep at the end of the chapter: stop just as the next one starts, so a play begins with its heading.
         if (u.para != line.para && u.para >= 0 && line.para > u.para && u.sleepMinutes == SLEEP_CHAPTER && line.para in chapters) {
             player.pause()
             sleepStep = 0
             _ui.value = u.copy(line = i, para = line.para, word = null, sleepMinutes = 0, sleepLeft = 0, minutesLeft = minutesLeft(i))
-            return
+            _follow.value = ListenWord(docId, line.para, null)
+            return ListenFollow.POLL_MS
         }
-        if (u.line != i || u.para != line.para || u.word != range) {
-            _ui.value = u.copy(line = i, para = line.para, word = range, minutesLeft = if (u.line != i) minutesLeft(i) else u.minutesLeft)
+        // The player bar and the rest change once a sentence. Only the page that lights the word sees each word.
+        if (u.line != i || u.para != line.para) {
+            _ui.value = u.copy(line = i, para = line.para, word = null, minutesLeft = if (u.line != i) minutesLeft(i) else u.minutesLeft)
         }
+        val now = ListenWord(docId, line.para, range)
+        if (_follow.value != now) _follow.value = now
+        return ListenFollow.nextCheckMs(ws, t, player.playbackParameters.speed)
     }
 
     // ---------- audio files ----------
@@ -1176,22 +1252,42 @@ class ReadAloud private constructor(private val app: Context) {
 
     // ---------- the picture on the lock screen ----------
 
-    private fun cover(d: ListenDoc): ByteArray {
-        val size = 512
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        c.drawColor(Color.rgb(0x14, 0x14, 0x16))
-        val letter = (d.source.ifBlank { d.title }).trim().firstOrNull()?.uppercaseChar()?.toString() ?: "“"
-        val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0x55, 0x55, 0x5A); typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL); textSize = 220f; textAlign = Paint.Align.CENTER }
-        c.drawText(letter, size / 2f, 300f, big)
-        val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0x80, 0x80, 0x86); typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC); textSize = 36f; textAlign = Paint.Align.CENTER }
-        var name = d.source.ifBlank { "" }
-        while (name.isNotEmpty() && small.measureText(name) > size - 60) name = name.dropLast(2) + "…"
-        c.drawText(name, size / 2f, 380f, small)
-        val out = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-        bmp.recycle()
-        return out.toByteArray()
+    /** The big letter on the picture: the source's first letter, else the title's. */
+    private fun coverLetter(d: ListenDoc) = (d.source.ifBlank { d.title }).trim().firstOrNull()?.uppercaseChar()?.toString() ?: "“"
+
+    /** The picture's file. It depends only on the letter and the source, so one source has one file. */
+    private fun coverFile(d: ListenDoc) = File(coverDir, "cover-${sha1(coverLetter(d) + "|" + d.source).take(16)}.png")
+
+    /** The pictures known to be on disk, so the screen's thread never has to look. */
+    private val coversMade: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private fun coverMade(d: ListenDoc) = coverFile(d).path in coversMade
+
+    /** Draws the picture into its file once. Slow-ish (a PNG): call it off the screen's thread. */
+    private fun makeCover(d: ListenDoc) {
+        val f = coverFile(d)
+        if (f.path in coversMade) return
+        runCatching {
+            if (!(f.exists() && f.length() > 0)) {
+                coverDir.mkdirs()
+                val size = 512
+                val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val c = Canvas(bmp)
+                c.drawColor(Color.rgb(0x14, 0x14, 0x16))
+                val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0x55, 0x55, 0x5A); typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL); textSize = 220f; textAlign = Paint.Align.CENTER }
+                c.drawText(coverLetter(d), size / 2f, 300f, big)
+                val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0x80, 0x80, 0x86); typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC); textSize = 36f; textAlign = Paint.Align.CENTER }
+                var name = d.source.ifBlank { "" }
+                while (name.isNotEmpty() && small.measureText(name) > size - 60) name = name.dropLast(2) + "…"
+                c.drawText(name, size / 2f, 380f, small)
+                // Written beside it and moved in, so a half-written picture is never shown.
+                val tmp = File(coverDir, f.name + ".tmp")
+                tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+                if (!tmp.renameTo(f)) { tmp.delete(); return }
+            }
+            coversMade += f.path
+        }.onFailure { android.util.Log.w("ReadAloud", "No lock screen picture", it) }
     }
 
     /** Read aloud's key in [TimeCount]. */
@@ -1345,6 +1441,63 @@ object ListenWindow {
     fun drop(at: Int): Int = if (at > BEHIND * 2) at - BEHIND else 0
 }
 
+/** When to follow the word being read, and how often. Plain values, so a test can check it. */
+object ListenFollow {
+    /** The wait when the word times are not known yet. */
+    const val POLL_MS = 50L
+    const val MIN_MS = 16L
+    const val MAX_MS = 250L
+
+    /** The word is followed only while the voice plays, something on screen watches it, and the screen is on. */
+    fun shouldTick(playing: Boolean, watchers: Int, screenOn: Boolean): Boolean = playing && watchers > 0 && screenOn
+
+    /** Ms until the word after the one at [t] s starts, at [speed]. Never less than [MIN_MS] or more than [MAX_MS]. */
+    fun nextCheckMs(words: List<WordTime>?, t: Double, speed: Float): Long {
+        if (words.isNullOrEmpty()) return POLL_MS
+        val next = words.firstOrNull { it.at > t } ?: return MAX_MS
+        val ms = ((next.at - t) * 1000 / speed.coerceAtLeast(0.1f)).toLong() + 5
+        return ms.coerceIn(MIN_MS, MAX_MS)
+    }
+
+    /** The voice needs the network while it plays: an online voice with no audio saved for it. */
+    fun streams(online: Boolean, saved: Boolean): Boolean = online && !saved
+}
+
+/**
+ * When to tell the app your place. A new paragraph is noted with [moved]; it is told at the next sentence
+ * ([onLine]) when [gapMs] passed since the last time, and always on pause or stop ([flush]). The same place
+ * is never told twice in a row.
+ */
+class PlaceGate(private val gapMs: Long = 30_000L, private val clock: () -> Long = System::currentTimeMillis) {
+    private var pending: Pair<String, Int>? = null
+    private var told: Pair<String, Int>? = null
+    private var toldAt = 0L
+
+    /** The voice reached a new paragraph, whose first word is [word]. */
+    fun moved(docId: String, word: Int) {
+        val p = docId to word
+        pending = if (p == told) null else p
+    }
+
+    /** A new sentence started: the place to tell now, or null. */
+    fun onLine(): Pair<String, Int>? {
+        val p = pending ?: return null
+        val now = clock()
+        if (told != null && now - toldAt < gapMs) return null
+        return tell(p, now)
+    }
+
+    /** Paused or stopped: the place not told yet, or null. */
+    fun flush(): Pair<String, Int>? = pending?.let { tell(it, clock()) }
+
+    private fun tell(p: Pair<String, Int>, now: Long): Pair<String, Int> {
+        pending = null
+        told = p
+        toldAt = now
+        return p
+    }
+}
+
 /** How long to wait before trying the online voice again: soon at first, then less often. */
 private val RETRY_STEPS = longArrayOf(15_000, 30_000, 60_000, 120_000, 300_000)
 
@@ -1368,7 +1521,10 @@ private class ShakeWatch(context: Context, private val onShake: () -> Unit) : an
     fun start() {
         if (on) return
         val acc = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) ?: return
-        on = sm.registerListener(this, acc, android.hardware.SensorManager.SENSOR_DELAY_GAME)
+        // 25 a second, handed over in batches up to 0.4 s apart: the main processor can sleep between them.
+        // A shake is two moves within a second, so this is still plenty. The moves are timed by the
+        // sensor's own clock below, since a batch arrives all at once.
+        on = sm.registerListener(this, acc, SAMPLE_US, BATCH_US)
     }
 
     fun stop() {
@@ -1384,11 +1540,17 @@ private class ShakeWatch(context: Context, private val onShake: () -> Unit) : an
         if (g < 1.6f) { settled = true; return }
         if (g < 2.4f || !settled) return
         settled = false
-        val now = android.os.SystemClock.uptimeMillis()
+        // When the move happened, not when it arrived: a batch brings several moves at the same moment.
+        val now = e.timestamp / 1_000_000
         if (now - lastShake < 2_500) return
         if (now - lastPeak in 100..1_000) { lastShake = now; lastPeak = 0; onShake() }
         else lastPeak = now
     }
 
     override fun onAccuracyChanged(s: android.hardware.Sensor?, accuracy: Int) {}
+
+    private companion object {
+        const val SAMPLE_US = 40_000
+        const val BATCH_US = 400_000
+    }
 }

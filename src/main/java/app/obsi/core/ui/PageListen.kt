@@ -11,6 +11,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.repeatOnLifecycle
 import app.obsi.core.data.ArticleDoc
 import app.obsi.core.speech.ListenDoc
 import app.obsi.core.speech.ListenSkip
@@ -187,23 +188,29 @@ fun rememberPageListen(id: String, title: String, source: String, built: Article
         pl.para = heard.para
     }
     remember(id) { take(pl.engine.ui.value) }
+    LaunchedEffect(id) { pl.engine.ui.collect { take(it) } }
     val tv = pl.view
-    LaunchedEffect(id, tv, built) {
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(id, tv, built, owner) {
         // The word lit now: the page is told only when it changes.
         var lit = -1
-        pl.engine.ui.collect { heard ->
-            take(heard)
-            val view = tv ?: return@collect
-            val page = built?.doc ?: return@collect
-            val p = page.paras.getOrNull(heard.para)
-            val r = heard.word
-            if (!pl.hearing || p == null || r == null) { if (lit != -2) { view.setActive(-1); lit = -2 }; return@collect }
-            val w = page.wordAtChar(p.charStart + r.first)
-            if (w >= 0 && w != lit) {
-                lit = w
-                pl.heardWord = w
-                view.setActive(if (pl.engine.prefs.highlightWords) w else -1)
-                if (pl.engine.prefs.followAlong) view.follow(w)
+        // Only while the page is on screen: while anything collects the word, the voice's place is checked
+        // at each word. In the background, or with the screen off, nothing is checked.
+        owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            pl.engine.follow.collect { heard ->
+                val view = tv ?: return@collect
+                val page = built?.doc ?: return@collect
+                val p = page.paras.getOrNull(heard.para)
+                val r = heard.word
+                // The word carries its document, so a word of another page never lights this one.
+                if (heard.docId != id || p == null || r == null) { if (lit != -2) { view.setActive(-1); lit = -2 }; return@collect }
+                val w = page.wordAtChar(p.charStart + r.first)
+                if (w >= 0 && w != lit) {
+                    lit = w
+                    pl.heardWord = w
+                    view.setActive(if (pl.engine.prefs.highlightWords) w else -1)
+                    if (pl.engine.prefs.followAlong) view.follow(w)
+                }
             }
         }
     }
