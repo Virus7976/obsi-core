@@ -2173,14 +2173,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
 
     /** The sentence around character [at], so a word you keep is remembered in its place. */
     private fun sentenceAt(at: Int): String {
-        val t = tv.text ?: return ""
-        if (at !in 0..t.length) return ""
-        val stops = ".!?\n"
-        var a = at
-        while (a > 0 && at - a < 300 && t[a - 1] !in stops) a--
-        var b = at
-        while (b < t.length && b - at < 300 && t[b] !in stops) b++
-        return t.subSequence(a, (b + 1).coerceAtMost(t.length)).toString().trim()
+        // A sentence ends at . ? ! with a space after it, a line break, or a Chinese or Japanese full stop.
+        return Highlights.sentenceAround(tv.text ?: return "", at)
     }
 
     /** The paragraph the picked words are in, cut to about 600 letters around them. */
@@ -2206,21 +2200,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 b = t.indexOf('\n', b).let { if (it < 0) t.length else it }
             }
             "sentence" -> {
-                var s = a
-                while (s > 0) {
-                    val c = t[s - 1]
-                    if (c == '\n') break
-                    if ((c == '.' || c == '?' || c == '!') && s < t.length && t[s].isWhitespace()) break
-                    s--
-                }
-                while (s < t.length && t[s].isWhitespace()) s++
-                var e = maxOf(b, a)
-                while (e < t.length) {
-                    val c = t[e]
-                    if (c == '\n') break
-                    e++
-                    if (c == '.' || c == '?' || c == '!') break
-                }
+                val (s, e) = Highlights.sentenceRange(t, a, b)
                 a = s
                 b = e
             }

@@ -59,6 +59,40 @@ object Highlights {
         return c == '.' || c == '?' || c == '!' || c in WIDE_SENTENCE_ENDS
     }
 
+    /**
+     * The sentence around character [at] in [text], looking at most [reach] letters each way. It ends with its
+     * own full stop (. ? ! or 。！？), so a word you keep is remembered in its place.
+     */
+    fun sentenceAround(text: CharSequence, at: Int, reach: Int = 300): String {
+        if (at !in 0..text.length) return ""
+        var a = at
+        while (a > 0 && at - a < reach && !endsSentence(text, a - 1)) a--
+        var b = at
+        while (b < text.length && b - at < reach && !endsSentence(text, b)) b++
+        return text.subSequence(a, (b + 1).coerceAtMost(text.length)).toString().trim()
+    }
+
+    /**
+     * [start] to [end] grown to the whole sentence (or sentences) they are in, as a start and an end. Never
+     * crosses a line break. Leading spaces are left out; the end takes in the full stop.
+     */
+    fun sentenceRange(text: CharSequence, start: Int, end: Int): Pair<Int, Int> {
+        val a0 = minOf(start, end).coerceIn(0, text.length)
+        var s = a0
+        while (s > 0 && !endsSentence(text, s - 1)) s--
+        while (s < a0 && text[s].isWhitespace()) s++
+        var e = maxOf(start, end, s).coerceIn(0, text.length)
+        // Picked words that already end on a full stop keep that end.
+        if (e > a0 && endsSentence(text, e - 1)) return s to e
+        while (e < text.length) {
+            if (text[e] == '\n') break
+            val stop = endsSentence(text, e)
+            e++
+            if (stop) break
+        }
+        return s to e
+    }
+
     /** [around] for plain text: what comes before [start] and after [end]. */
     fun aroundText(text: String, start: Int, end: Int, chars: Int = 350): Pair<String, String> {
         fun endsAt(i: Int) = endsSentence(text, i)

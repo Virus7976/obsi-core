@@ -54,7 +54,7 @@ object QuickHighlight {
         fun endsSentence(i: Int): Boolean {
             val from = doc.words[i].charStart
             val to = if (i < doc.words.lastIndex) doc.words[i + 1].charStart else doc.text.length
-            return doc.text.substring(from, to).trimEnd().trimEnd('"', '\'', ')', '”').let { it.endsWith('.') || it.endsWith('?') || it.endsWith('!') }
+            return Highlights.wordEndsSentence(doc.text.substring(from, to))
         }
         var a = w
         while (a > 0 && w - a < 40 && !endsSentence(a - 1)) a--
