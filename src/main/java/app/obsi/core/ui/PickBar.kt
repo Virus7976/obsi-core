@@ -55,7 +55,13 @@ fun PickBar(
      * queue ([onQueue], the end). Without it, the button adds to the end at once.
      */
     onPlayNext: (() -> Unit)? = null,
+    /**
+     * What else can be done with the picked items, the same in every app (see [BulkActions]): Done and Move go
+     * on top beside Queue, the rest in ⋮ after Play.
+     */
+    bulk: BulkActions? = null,
 ) {
+    val (bulkTop, bulkMore) = remember(bulk) { bulk?.forPickBar() ?: (emptyList<SelectAction>() to emptyList()) }
     // Keep the last count while the bar slides away, so it does not read "0 picked" on the way out.
     val shown = remember { intArrayOf(0) }
     if (picking) shown[0] = count
@@ -80,11 +86,13 @@ fun PickBar(
                 if (any && onSelectAll != null) IconButton(onClick = onSelectAll) { Icon(Icons.Rounded.SelectAll, "Select all") }
                 if (any && onSave != null) IconButton(onClick = onSave) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Save to a playlist") }
                 if (any) actions()
-                val round = onSelectAll != null || onSave != null
+                if (any) bulkTop.forEach { a -> IconButton(onClick = a.onClick) { Icon(a.icon, a.label) } }
+                val round = onSelectAll != null || onSave != null || bulk != null
                 if (onPlayNext != null) QueueMenuButton(any, onPlayNext = onPlayNext, onAdd = onQueue, round = round)
                 else if (round) IconButton(onClick = onQueue, enabled = any) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue") }
                 else TextButton(onClick = onQueue, enabled = any) { Text("Add to queue") }
-                Button(onClick = onPlay, enabled = shown[0] > 0, shapes = ButtonDefaults.shapes(), modifier = Modifier.padding(end = 4.dp)) { Text("Play") }
+                Button(onClick = onPlay, enabled = shown[0] > 0, shapes = ButtonDefaults.shapes(), modifier = Modifier.padding(end = if (bulkMore.isEmpty()) 4.dp else 0.dp)) { Text("Play") }
+                MoreActions(bulkMore, any)
             }
         }
     }

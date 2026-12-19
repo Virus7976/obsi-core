@@ -25,8 +25,8 @@ object PrivateUi {
     /** An item tapped in the Private place. The app opens it, then sets this back to null. */
     val opening = MutableStateFlow<PrivateItem?>(null)
 
-    /** A "Make private" that waits for a lock to be set up first: (kind, id). */
-    val pendingMark = MutableStateFlow<Pair<String, String>?>(null)
+    /** A "Make private" that waits for a lock to be set up first: (kind, ids). One item, or many picked at once. */
+    val pendingMark = MutableStateFlow<Pair<String, List<String>>?>(null)
 
     /**
      * "Make private" from a hold menu. With a lock already set up it is marked at once; without one, the
@@ -38,7 +38,18 @@ object PrivateUi {
             PrivateMarks.set(kind, id, true)
             return true
         }
-        pendingMark.value = kind to id
+        pendingMark.value = kind to listOf(id)
+        return false
+    }
+
+    /** [makePrivate] for many picked at once: one lock setup, then all are marked. True when marked now. */
+    fun makePrivateAll(kind: String, ids: Collection<String>): Boolean {
+        if (ids.isEmpty()) return true
+        if (PrivateLock.setup.value.isSet) {
+            PrivateMarks.setMany(kind, ids, true)
+            return true
+        }
+        pendingMark.value = kind to ids.distinct()
         return false
     }
 

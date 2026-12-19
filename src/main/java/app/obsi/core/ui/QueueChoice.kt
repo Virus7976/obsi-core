@@ -35,8 +35,10 @@ import app.obsi.core.Brand
 import app.obsi.core.ObsiApp
 import app.obsi.core.data.PlayQueue
 import app.obsi.core.data.QueueAt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** The words for the queue in this app. ObsiRead calls it Up next, and you listen rather than play. */
@@ -124,6 +126,19 @@ fun QueueAddedHost(queue: PlayQueue, snackbar: SnackbarHostState) {
             val r = withTimeoutOrNull(NOTICE_MS) { snackbar.showSnackbar(QueueSnack(QueueWords.added(a.at, a.ids.size))) }
             if (r == SnackbarResult.ActionPerformed) queue.undo(a)
         }
+    }
+}
+
+/**
+ * The same one-line notice with Undo, for any change: "10 made private · Undo". Gone after three seconds,
+ * like the queue's. [undo] runs only when Undo is tapped. Draw [host] with [ObsiSnackbar].
+ */
+fun CoroutineScope.undoNotice(host: SnackbarHostState, said: String, undo: () -> Unit) {
+    launch {
+        host.currentSnackbarData?.dismiss()
+        // Cancelling showSnackbar (the timeout) takes the notice away.
+        val r = withTimeoutOrNull(NOTICE_MS) { host.showSnackbar(QueueSnack(said)) }
+        if (r == SnackbarResult.ActionPerformed) undo()
     }
 }
 

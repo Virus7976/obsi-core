@@ -16,6 +16,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -618,9 +619,10 @@ fun AppLockGate(settings: app.obsi.core.data.SettingsStore, content: @Composable
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     SetupPanel(
                         onDone = {
-                            PrivateMarks.set(waiting.first, waiting.second, true)
+                            PrivateMarks.setMany(waiting.first, waiting.second, true)
                             PrivateUi.pendingMark.value = null
-                            Toast.makeText(context, "Made private. Find it in Settings › Private.", Toast.LENGTH_SHORT).show()
+                            val what = if (waiting.second.size == 1) "it" else "them"
+                            Toast.makeText(context, "Made private. Find $what in Settings › Private.", Toast.LENGTH_SHORT).show()
                         },
                         onCancel = { PrivateUi.pendingMark.value = null },
                         modifier = Modifier.statusBarsPadding().navigationBarsPadding(),
@@ -701,6 +703,11 @@ private fun PrivateContents() {
     var askOff by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf(setOf<String>()) }
     val what = if (setup.isPin) "PIN" else "password"
+    // Hold a row to pick several, then Make not private for all of them at once, with Undo.
+    var picked by remember { mutableStateOf(listOf<String>()) }
+    val notices = remember { androidx.compose.material3.SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    fun togglePick(k: String) { picked = if (k in picked) picked - k else picked + k }
 
     if (changing) {
         BackHandler { changing = false }
@@ -708,6 +715,8 @@ private fun PrivateContents() {
         return
     }
 
+    if (picked.isNotEmpty()) BackHandler { picked = emptyList() }
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp)) {
         val list = items
         if (list == null) item("loading") {
@@ -730,8 +739,10 @@ private fun PrivateContents() {
                                     onToggle = if (p.children.isNotEmpty()) ({ open = if (k in open) open - k else open + k }) else null,
                                     onUnmark = {
                                         PrivateUi.makeNotPrivate(p.kind, p.id)
-                                        Toast.makeText(context, "Not private any more.", Toast.LENGTH_SHORT).show()
+                                        scope.undoNotice(notices, BulkWords.madeNotPrivate(1)) { PrivateMarks.set(p.kind, p.id, true) }
                                     },
+                                    picking = picked.isNotEmpty(), picked = k in picked,
+                                    onPick = { togglePick(k) },
                                 )
                                 if (k in open) p.children.forEach { c -> PrivateRow(c, child = true) }
                             }
@@ -759,6 +770,24 @@ private fun PrivateContents() {
         }
     }
 
+    SelectBar(
+        picking = picked.isNotEmpty(), count = picked.size, onCancel = { picked = emptyList() },
+        actions = BulkActions(
+            makeNotPrivate = {
+                // Keys are "kind:id"; each kind is undone with its own ids.
+                val byKind = picked.groupBy({ it.substringBefore(':') }, { it.substringAfter(':') })
+                byKind.forEach { (kind, ids) -> PrivateMarks.setMany(kind, ids, false) }
+                val n = picked.size
+                picked = emptyList()
+                scope.undoNotice(notices, BulkWords.madeNotPrivate(n)) { byKind.forEach { (kind, ids) -> PrivateMarks.setMany(kind, ids, true) } }
+            },
+            selectAll = { picked = items.orEmpty().map { it.kind + ":" + it.id } },
+        ).toSelectActions(),
+        modifier = Modifier.align(Alignment.TopCenter),
+    )
+    androidx.compose.material3.SnackbarHost(notices, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) { ObsiSnackbar(it) }
+    }
+
     if (askOff) AlertDialog(
         onDismissRequest = { askOff = false },
         title = { Text("Turn off the lock?") },
@@ -770,11 +799,19 @@ private fun PrivateContents() {
 
 /** One private thing: its picture, name and line under it. A tap opens it. */
 @Composable
-private fun PrivateRow(p: PrivateItem, child: Boolean = false, expanded: Boolean = false, onToggle: (() -> Unit)? = null, onUnmark: (() -> Unit)? = null) {
+private fun PrivateRow(
+    p: PrivateItem, child: Boolean = false, expanded: Boolean = false, onToggle: (() -> Unit)? = null, onUnmark: (() -> Unit)? = null,
+    /** Picking several: a tap picks, and hold starts picking. Null for a row inside another, which is not marked itself. */
+    picking: Boolean = false, picked: Boolean = false, onPick: (() -> Unit)? = null,
+) {
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().groupGap()
-            .clickable { if (p.opens) { PrivateUi.opening.value = p } else { onToggle?.invoke() } }
+            .background(if (picked) scheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+            .combinedClickable(
+                onLongClick = onPick,
+                onClick = { if (picking && onPick != null) onPick() else if (p.opens) { PrivateUi.opening.value = p } else { onToggle?.invoke() } },
+            )
             .padding(start = if (child) Space.xxl else Space.l, end = Space.xs, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -791,6 +828,6 @@ private fun PrivateRow(p: PrivateItem, child: Boolean = false, expanded: Boolean
         if (onToggle != null) IconButton(onClick = onToggle) {
             Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (expanded) "Hide what is inside" else "Show what is inside")
         }
-        if (onUnmark != null) IconButton(onClick = onUnmark) { Icon(Icons.Rounded.LockOpen, "Make not private", tint = scheme.onSurfaceVariant) }
+        if (onUnmark != null && !picking) IconButton(onClick = onUnmark) { Icon(Icons.Rounded.LockOpen, "Make not private", tint = scheme.onSurfaceVariant) }
     }
 }

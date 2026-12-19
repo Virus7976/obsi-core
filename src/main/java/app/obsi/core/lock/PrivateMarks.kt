@@ -58,6 +58,10 @@ object PrivateRules {
         return hidden.filter { it.startsWith(prefix) }.mapTo(HashSet()) { it.removePrefix(prefix) }
     }
 
+    /** [set] for each of [ids]. */
+    fun setMany(marks: List<PrivateMark>, kind: String, ids: Collection<String>, on: Boolean, now: Long): List<PrivateMark> =
+        ids.distinct().fold(marks) { acc, id -> set(acc, kind, id, on, now) }
+
     /** [marks] with [kind]/[id] set to [on] at [now]. Turning off a mark that never existed adds nothing. */
     fun set(marks: List<PrivateMark>, kind: String, id: String, on: Boolean, now: Long): List<PrivateMark> {
         val key = PrivateMark.keyOf(kind, id)
@@ -122,6 +126,14 @@ object PrivateMarks {
     fun set(kind: String, id: String, on: Boolean) {
         val s = store ?: return
         s.edit { PrivateRules.set(it, kind, id, on, System.currentTimeMillis()) }
+        _hidden.value = PrivateRules.hiddenKeys(s.state.value)
+    }
+
+    /** Marks many items private, or not private, in one write. */
+    fun setMany(kind: String, ids: Collection<String>, on: Boolean) {
+        val s = store ?: return
+        if (ids.isEmpty()) return
+        s.edit { PrivateRules.setMany(it, kind, ids, on, System.currentTimeMillis()) }
         _hidden.value = PrivateRules.hiddenKeys(s.state.value)
     }
 

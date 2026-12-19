@@ -80,27 +80,36 @@ fun SelectBar(
                     if (next != null) QueueMenuButton(any, onPlayNext = next, onAdd = a.onClick)
                     else IconButton(onClick = a.onClick, enabled = any) { Icon(a.icon, a.label) }
                 }
-                val more = actions.filter { !it.main }
-                if (more.isNotEmpty()) Box {
-                    var open by remember { mutableStateOf(false) }
-                    IconButton(onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, "More") }
-                    DrawerMenu(open, { open = false }) {
-                        more.forEach { a ->
-                            a.playNext?.let { next ->
-                                MenuItem(
-                                    text = { Text(QueueWords.next) },
-                                    onClick = { open = false; next() },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null) },
-                                )
-                            }
-                            MenuItem(
-                                text = { Text(a.label) },
-                                onClick = { open = false; a.onClick() },
-                                leadingIcon = { Icon(a.icon, null) },
-                            )
-                        }
-                    }
+                MoreActions(actions.filter { !it.main })
+            }
+        }
+    }
+}
+
+/** The ⋮ of a pick bar: [more] as menu rows, in their order. Shows nothing when [more] is empty. */
+@Composable
+internal fun MoreActions(more: List<SelectAction>, enabled: Boolean = true) {
+    if (more.isEmpty()) return
+    Box {
+        var open by remember { mutableStateOf(false) }
+        IconButton(onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+        DrawerMenu(open, { open = false }) {
+            more.forEach { a ->
+                a.playNext?.let { next ->
+                    MenuItem(
+                        text = { Text(QueueWords.next) },
+                        onClick = { open = false; next() },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null) },
+                        enabled = enabled,
+                    )
                 }
+                MenuItem(
+                    text = { Text(a.label) },
+                    onClick = { open = false; a.onClick() },
+                    leadingIcon = { Icon(a.icon, null) },
+                    // Select all works with nothing picked yet; the rest need something picked.
+                    enabled = enabled || a.label == "Select all",
+                )
             }
         }
     }
