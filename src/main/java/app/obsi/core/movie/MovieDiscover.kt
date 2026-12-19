@@ -39,6 +39,8 @@ object MovieDiscover {
         val firstPage: Int = 1,
         /** Set when the row comes from IMDb (no TMDB key): then [path] and [params] are not used. */
         val imdb: ImdbLists.Query? = null,
+        /** For a "Because you liked" row: that film's genres (TMDB numbers, or IMDb names), for when its list runs out. */
+        val genreHint: String = "",
     )
 
     data class Row(
@@ -47,14 +49,101 @@ object MovieDiscover {
         val next: Int = 1,
         val done: Boolean = false,
         val loading: Boolean = false,
-        /** Pages in a row that brought nothing new. Three ends the row. */
+        /** Pages in a row that brought nothing new. Three move the row on to its next source. */
         val misses: Int = 0,
         /** IMDb rows page by cursor, not by number. */
         val cursor: String = "",
+        /** Where the row goes on when [current] runs out, so it never ends. See [continuation]. */
+        val chain: List<Source> = emptyList(),
+        /** The source being paged now; null while it is still [source]. */
+        val now: Source? = null,
     ) {
         val id: String get() = source.id
         val title: String get() = source.title
+        val current: Source get() = now ?: source
     }
+
+    /**
+     * A page came in for row [r]: [fresh] is what it adds, [last] says the source has no more. When the
+     * source runs out (or three pages in a row add nothing) the row moves on to the next source in its
+     * chain, so it keeps going. It is done only when every source is spent.
+     */
+    fun step(r: Row, fresh: List<Tmdb.Film>, last: Boolean, cursor: String): Row {
+        val misses = if (fresh.isEmpty()) r.misses + 1 else 0
+        val grown = r.copy(films = r.films + fresh, next = r.next + 1, cursor = cursor, loading = false, misses = misses)
+        if (!last && misses < 3) return grown
+        val to = r.chain.firstOrNull() ?: return grown.copy(done = true)
+        return grown.copy(now = to, chain = r.chain.drop(1), next = to.firstPage, cursor = "", misses = 0, done = false)
+    }
+
+    /** TMDB's broad lists that go on for hundreds of pages: the last stop of every row. */
+    private fun forever(id: String, tv: Boolean = false): List<Source> {
+        val p = if (tv) "discover/tv" else "discover/movie"
+        return listOf(
+            Source("$id~pop", "", p, mapOf("sort_by" to "popularity.desc", "vote_count.gte" to "50")),
+            Source("$id~votes", "", p, mapOf("sort_by" to "vote_count.desc")),
+        )
+    }
+
+    private fun imdbForever(id: String, series: Boolean = false) = listOf(
+        Source("$id~ipop", "", "", imdb = ImdbLists.Query(series = series, minVotes = 300)),
+        Source("$id~ivotes", "", "", imdb = ImdbLists.Query(series = series, sort = "USER_RATING_COUNT", minVotes = 50)),
+    )
+
+    /**
+     * Where a row goes when its own list ends, staying near its theme: "Because you liked" moves to similar
+     * films, then the same genres; a genre by decade drops the decade, then the vote bar; everything ends in
+     * a broad list that has no real end.
+     */
+    fun continuation(s: Source): List<Source> {
+        val q = s.imdb
+        if (q != null) {
+            val out = ArrayList<Source>()
+            when {
+                q.like.isNotBlank() -> s.genreHint.split(',').map { it.trim() }.filter { it.isNotBlank() }.take(1).forEach { g ->
+                    out += Source("${s.id}~g", "", "", imdb = ImdbLists.Query(genre = g, sort = "USER_RATING_COUNT", minVotes = 10_000))
+                }
+                q.genre.isNotBlank() && (q.from.isNotBlank() || q.to.isNotBlank()) -> {
+                    out += Source("${s.id}~any", "", "", imdb = ImdbLists.Query(genre = q.genre, series = q.series, sort = "USER_RATING_COUNT", minVotes = 2_000))
+                    out += Source("${s.id}~low", "", "", imdb = ImdbLists.Query(genre = q.genre, series = q.series, minVotes = 200))
+                }
+                q.genre.isNotBlank() -> {
+                    out += Source("${s.id}~low", "", "", imdb = ImdbLists.Query(genre = q.genre, series = q.series, minVotes = 500))
+                    out += Source("${s.id}~lower", "", "", imdb = ImdbLists.Query(genre = q.genre, series = q.series, sort = "USER_RATING_COUNT", minVotes = 50))
+                }
+            }
+            return out + imdbForever(s.id, q.series)
+        }
+        val rec = Regex("^(movie|tv)/(\\d+)/recommendations$").find(s.path)
+        if (rec != null) {
+            val (kind, id) = rec.destructured
+            val out = arrayListOf(Source("${s.id}~similar", "", "$kind/$id/similar"))
+            if (kind == "movie" && s.genreHint.isNotBlank()) {
+                out += Source("${s.id}~g", "", "discover/movie", mapOf("with_genres" to s.genreHint.replace(',', '|'), "sort_by" to "vote_count.desc", "vote_count.gte" to "200"))
+            }
+            return out + forever(s.id, kind == "tv")
+        }
+        val tv = s.path.startsWith("tv/") || s.path.contains("/tv")
+        val genre = s.params["with_genres"]
+        if (genre != null) {
+            val out = ArrayList<Source>()
+            if (s.params.keys.any { it.startsWith("primary_release_date") }) {
+                out += Source("${s.id}~any", "", "discover/movie", mapOf("with_genres" to genre, "sort_by" to "vote_count.desc", "vote_count.gte" to "200"))
+            }
+            out += Source("${s.id}~low", "", "discover/movie", mapOf("with_genres" to genre, "sort_by" to "popularity.desc", "vote_count.gte" to "30"))
+            return out + forever(s.id)
+        }
+        s.params["primary_release_year"]?.let { y ->
+            return listOf(Source("${s.id}~more", "", "discover/movie", mapOf("primary_release_year" to y, "sort_by" to "popularity.desc"))) + forever(s.id)
+        }
+        // A broad list that already pages for ever goes on with itself sorted another way.
+        if (s.path == "discover/movie" || s.path == "discover/tv") return forever(s.id, tv).filter { it.params != s.params }
+        return forever(s.id, tv)
+    }
+
+    /** The films of [films] not yet shown, not yours ([have]) and not turned down ([hidden]). [seen] is updated. */
+    fun freshOf(films: List<Tmdb.Film>, have: Set<String>, hidden: Set<String>, seen: MutableSet<String>): List<Tmdb.Film> =
+        films.filter { f -> val k = keyOf(f); k !in have && k !in hidden && f.poster.isNotBlank() && seen.add(k) }
 
     data class Feed(
         val rows: List<Row> = emptyList(),
@@ -132,7 +221,8 @@ object MovieDiscover {
         val at = 1 + salt
         val pop = mapOf("sort_by" to "popularity.desc", "vote_count.gte" to "150")
         val personal = ArrayList<Source>()
-        for (s in seeds(shelf)) personal += Source("rec-${s.tmdbId}", "Because you liked ${s.title}", "movie/${s.tmdbId}/recommendations")
+        for (s in seeds(shelf)) personal += Source("rec-${s.tmdbId}", "Because you liked ${s.title}", "movie/${s.tmdbId}/recommendations",
+            genreHint = s.film()?.genres.orEmpty().mapNotNull { genres[it.trim().lowercase()] }.distinct().take(2).joinToString(","))
         for (s in seriesSeeds(shelf)) personal += Source("rect-${s.tmdbId}", "Because you liked ${s.title}", "tv/${s.tmdbId}/recommendations")
         val taste = tasteGenres(shelf).take(8)
         taste.forEachIndexed { n, (g, id) ->
@@ -166,7 +256,7 @@ object MovieDiscover {
     }
 
     /** IMDb's genre names, from the names Reel writes. */
-    private fun imdbGenre(name: String): String = when (name.trim().lowercase()) {
+    internal fun imdbGenre(name: String): String = when (name.trim().lowercase()) {
         "science fiction", "sci-fi" -> "Sci-Fi"
         else -> name.trim().split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
     }
@@ -176,7 +266,8 @@ object MovieDiscover {
         val personal = ArrayList<Source>()
         for (s in shelf.filter { !it.isTv && (it.rating >= 4.0 || it.liked) }.sortedByDescending { it.last }) {
             val imdb = s.reel?.imdbId?.ifBlank { null } ?: s.film()?.imdbId.orEmpty()
-            if (imdb.startsWith("tt")) personal += Source("like-$imdb", "Because you liked ${s.title}", "", imdb = ImdbLists.Query(like = imdb))
+            if (imdb.startsWith("tt")) personal += Source("like-$imdb", "Because you liked ${s.title}", "", imdb = ImdbLists.Query(like = imdb),
+                genreHint = s.film()?.genres.orEmpty().take(1).joinToString(",") { imdbGenre(it) })
             if (personal.size >= 8) break
         }
         val taste = tasteGenres(shelf).take(8)
@@ -266,23 +357,21 @@ object MovieDiscover {
 
     private fun sourceAt(i: Int): Source = if (i < plan.size) plan[i] else if (keyless) imdbTail(i - plan.size) else tail(i - plan.size, salt)
 
-    /** One page of a row, from TMDB or IMDb. */
-    private suspend fun fetch(api: Tmdb?, s: Source, page: Int, cursor: String): Fetched? = runCatching {
+    /** One page of a row, from TMDB or IMDb. Null when it could not be read. */
+    suspend fun fetch(api: Tmdb?, s: Source, page: Int, cursor: String): Fetched? = runCatching {
         if (s.imdb != null) ImdbLists.page(s.imdb, cursor).let { Fetched(it.films, it.next, it.next.isBlank()) }
         else if (api != null) api.page(s.path, page, s.params).let { Fetched(it.films, "", page >= it.pages) }
         else null
     }.getOrNull()
 
-    private data class Fetched(val films: List<Tmdb.Film>, val cursor: String, val last: Boolean)
+    data class Fetched(val films: List<Tmdb.Film>, val cursor: String, val last: Boolean)
 
-    private fun dismissed(context: Context): Set<String> =
+    fun dismissed(context: Context): Set<String> =
         context.getSharedPreferences("obsi-movie-discover", Context.MODE_PRIVATE).getStringSet("hidden", emptySet()).orEmpty()
 
     private fun fresh(context: Context, films: List<Tmdb.Film>): List<Tmdb.Film> {
         val hidden = dismissed(context)
-        return synchronized(seen) {
-            films.filter { f -> val k = keyOf(f); k !in have && k !in hidden && f.poster.isNotBlank() && seen.add(k) }
-        }
+        return synchronized(seen) { freshOf(films, have, hidden, seen) }
     }
 
     /**
@@ -291,6 +380,7 @@ object MovieDiscover {
      */
     fun start(context: Context, shelf: List<MovieShelf.Item>) {
         val ctx = context.applicationContext
+        ImdbRatings.warm(ctx)
         have = shelf.flatMap(::keysOf).toSet()
         val f = _feed.value
         val nowKeyless = SubtitleSources.tmdbKey(ctx).isBlank()
@@ -363,16 +453,16 @@ object MovieDiscover {
      * up to two pages further, so a row is not dropped just because it starts with films you know.
      */
     private suspend fun first(ctx: Context, api: Tmdb?, s: Source): Row? {
-        var page = s.firstPage
-        var cursor = ""
+        var row = Row(s, next = s.firstPage, chain = continuation(s))
         repeat(3) {
-            val got = fetch(api, s, page, cursor) ?: return if (it == 0) null else Row(s, done = true)
+            val got = fetch(api, row.current, row.next, row.cursor) ?: return if (it == 0) null else row.copy(done = true)
             val films = fresh(ctx, got.films)
-            if (films.isNotEmpty() || got.last) return Row(s, films, next = page + 1, done = got.last, cursor = got.cursor)
-            page += 1
-            cursor = got.cursor
+            // The ratings come with the page: the row shows with them, and no card asks on its own.
+            if (films.isNotEmpty()) ImdbRatings.fill(ctx, films.map(ImdbRatings.Ask::of))
+            row = step(row, films, got.last, got.cursor)
+            if (row.films.isNotEmpty()) return row
         }
-        return Row(s, done = true)
+        return row.copy(done = true)
     }
 
     /** Fetches the next page of one row. Called as you scroll near its end. */
@@ -383,13 +473,12 @@ object MovieDiscover {
         setRow(rowId) { it.copy(loading = true) }
         scope.launch {
             val key = SubtitleSources.tmdbKey(ctx)
-            val got = fetch(if (key.isBlank()) null else Tmdb(key), row.source, row.next, row.cursor)
+            val got = fetch(if (key.isBlank()) null else Tmdb(key), row.current, row.next, row.cursor)
             if (got == null) { setRow(rowId) { it.copy(loading = false) }; return@launch }
             val films = fresh(ctx, got.films)
-            setRow(rowId) { r ->
-                val misses = if (films.isEmpty()) r.misses + 1 else 0
-                r.copy(films = r.films + films, next = r.next + 1, cursor = got.cursor, loading = false, misses = misses, done = got.last || misses >= 3)
-            }
+            // Appended once its ratings are in (or after a moment's wait), so nothing on screen moves for them.
+            if (films.isNotEmpty()) ImdbRatings.fill(ctx, films.map(ImdbRatings.Ask::of))
+            setRow(rowId) { r -> if (r.current.id != row.current.id || r.next != row.next) r.copy(loading = false) else step(r, films, got.last, got.cursor) }
         }
     }
 

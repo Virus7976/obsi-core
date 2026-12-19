@@ -1,0 +1,377 @@
+{
+ "data": {
+  "name": {
+   "id": "nm0331516",
+   "nameText": {
+    "text": "Ryan Gosling"
+   },
+   "primaryImage": {
+    "url": "https://m.media-amazon.com/images/M/MV5BMTQzMjkwNTQ2OF5BMl5BanBnXkFtZTgwNTQ4MTQ4MTE@._V1_.jpg"
+   },
+   "bio": {
+    "text": {
+     "plainText": "Ryan Thomas Gosling was born in London, Ontario, Canada to his mother, Donna (Wilson), a secretary, and father, Thomas Ray Gosling, a traveling salesman. Ryan was the second of their two children, with an older sister, Mandi. His ancestry is French-Canadian, as well as English, Scottish, and Irish. The Gosling family moved to Cornwall, Ontario, where Ryan grew up and was home-schooled by his mothe"
+    }
+   },
+   "birthDate": {
+    "date": "1980-11-12",
+    "dateComponents": {
+     "year": 1980
+    }
+   },
+   "deathDate": null,
+   "birthLocation": {
+    "text": "London, Ontario, Canada"
+   },
+   "knownFor": {
+    "edges": [
+     {
+      "node": {
+       "title": {
+        "id": "tt1120985",
+        "titleText": {
+         "text": "Blue Valentine"
+        },
+        "titleType": {
+         "id": "movie"
+        },
+        "releaseYear": {
+         "year": 2010
+        },
+        "primaryImage": {
+         "url": "https://m.media-amazon.com/images/M/MV5BMTU4MTQ2MzA1Ml5BMl5BanBnXkFtZTcwODE3NTgwNA@@._V1_.jpg"
+        },
+        "ratingsSummary": {
+         "aggregateRating": 7.3,
+         "voteCount": 230156
+        }
+       },
+       "summary": {
+        "principalCharacters": [
+         {
+          "name": "Dean"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "node": {
+       "title": {
+        "id": "tt3783958",
+        "titleText": {
+         "text": "La La Land"
+        },
+        "titleType": {
+         "id": "movie"
+        },
+        "releaseYear": {
+         "year": 2016
+        },
+        "primaryImage": {
+         "url": "https://m.media-amazon.com/images/M/MV5BMDllYjliOTUtMDJjZC00ODIzLWJmNGMtOWI2NzQxMjA2NzdlXkEyXkFqcGc@._V1_.jpg"
+        },
+        "ratingsSummary": {
+         "aggregateRating": 8,
+         "voteCount": 787903
+        }
+       },
+       "summary": {
+        "principalCharacters": [
+         {
+          "name": "Sebastian"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "node": {
+       "title": {
+        "id": "tt0780504",
+        "titleText": {
+         "text": "Drive"
+        },
+        "titleType": {
+         "id": "movie"
+        },
+        "releaseYear": {
+         "year": 2011
+        },
+        "primaryImage": {
+         "url": "https://m.media-amazon.com/images/M/MV5BYTFmNTFlOTAtNzEyNi00MWU2LTg3MGEtYjA2NWY3MDliNjlkXkEyXkFqcGc@._V1_.jpg"
+        },
+        "ratingsSummary": {
+         "aggregateRating": 7.8,
+         "voteCount": 780952
+        }
+       },
+       "summary": {
+        "principalCharacters": [
+         {
+          "name": "Driver"
+         }
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "credits": {
+    "total": 8,
+    "pageInfo": {
+     "hasNextPage": false,
+     "endCursor": "bm0wMzMxNTE2L3R0Mzc1OTk1MjkvYWN0b3I="
+    },
+    "edges": [
+     {
+      "node": {
+       "category": {
+        "id": "actor"
+       },
+       "title": {
+        "id": "tt43711959",
+        "titleText": {
+         "text": "Ghost Rider"
+        },
+        "titleType": {
+         "id": "movie"
+        },
+        "releaseYear": {
+         "year": 2028
+        },
+        "primaryImage": {
+         "url": "https://m.media-amazon.com/images/M/MV5BOGJlYTk1Y2EtYTFmZi00NjIwLWFhOTMtMjdiNThhYTNlNDY5XkEyXkFqcGc@._V1_.jpg"
+        },
+        "ratingsSummary": {
+         "aggregateRating": null,
+         "voteCount": 0
+        }
+       },
+       "characters": [
+        {
+         "name": "Johnny Blaze"
+        },
+        {
+         "name": "Ghost Rider"
+        }
+       ]
+      }
+     },
+     {
+      "node": {
+       "category": {
+        "id": "actor"
+       },
+       "title": {
+        "id": "tt1684562",
+        "titleText": {
+         "text": "The Fall Guy"
+        },
+        "titleType": {
+         "id": "movie"
+        },
+        "releaseYear": {
+         "year": 2024
+        },
+        "primaryImage": {
+         "url": "https://m.media-amazon.com/images/M/MV5BM2U0MTJiYTItMjNiZS00MzU4LTkxYTAtYTU0ZGY1ODJhMjRhXkEyXkFqcGc@._V1_.jpg"
+        },
+        "ratingsSummary": {
+         "aggregateRating": 6.8,
+         "voteCount": 279027
+        }
+       },
+       "characters": [
+        {
+         "name": "Colt Seavers"
+        }
+       ]
+      }
+     },
+     {
+      "node": {
+       "category": {
+        "id": "actor"
+       },
+       "title": {
+        "id": "tt3783958",
+        "titleText": {
+         "text": "La La Land"
+        },
+        "titleType": {
+         "id": "movie"
+        },
+        "releaseYear": {
+         "year": 2016
+        },
+        "primaryImage": {
+         "url": "https://m.media-amazon.com/images/M/MV5BMDllYjliOTUtMDJjZC00ODIzLWJmNGMtOWI2NzQxMjA2NzdlXkEyXkFqcGc@._V1_.jpg"
+        },
+        "ratingsSummary": {
+         "aggregateRating": 8,
+         "voteCount": 787903
+        }
+       },
+       "characters": [
+        {
+         "name": "Sebastian"
+        }
+       ]
+      }
+     },
+     {
+      "node": {
+       "category": {
+        "id": "actor"
+       },
+       "title": {
+        "id": "tt0780504",
+        "titleText": {
+         "text": "Drive"
+        },
+        "titleType": {
+         "id": "movie"
+        },
+        "releaseYear": {
+         "year": 2011
+        },
+        "primaryImage": {
+         "url": "https://m.media-amazon.com/images/M/MV5BYTFmNTFlOTAtNzEyNi00MWU2LTg3MGEtYjA2NWY3MDliNjlkXkEyXkFqcGc@._V1_.jpg"
+        },
+        "ratingsSummary": {
+         "aggregateRating": 7.8,
+         "voteCount": 780952
+        }
+       },
+       "characters": [
+        {
+         "name": "Driver"
+        }
+       ]
+      }
+     },
+     {
+      "node": {
+       "category": {
+        "id": "actor"
+       },
+       "title": {
+        "id": "tt1503278",
+        "titleText": {
+         "text": "Drunk History"
+        },
+        "titleType": {
+         "id": "tvSeries"
+        },
+        "releaseYear": {
+         "year": 2007
+        },
+        "primaryImage": {
+         "url": "https://m.media-amazon.com/images/M/MV5BYzIwZGFmZjEtNzUyZS00YTE2LTk1MzMtNTcxNTU1ZThhNzZhXkEyXkFqcGc@._V1_.jpg"
+        },
+        "ratingsSummary": {
+         "aggregateRating": 8,
+         "voteCount": 2340
+        }
+       },
+       "characters": [
+        {
+         "name": "Dad"
+        }
+       ]
+      }
+     },
+     {
+      "node": {
+       "category": {
+        "id": "actor"
+       },
+       "title": {
+        "id": "tt0169516",
+        "titleText": {
+         "text": "Young Hercules"
+        },
+        "titleType": {
+         "id": "tvSeries"
+        },
+        "releaseYear": {
+         "year": 1998
+        },
+        "primaryImage": {
+         "url": "https://m.media-amazon.com/images/M/MV5BN2ExYTI3MmMtNjk5Yy00MjFkLWEzYjUtYzBlYzAwN2M1N2ZjXkEyXkFqcGc@._V1_.jpg"
+        },
+        "ratingsSummary": {
+         "aggregateRating": 5.7,
+         "voteCount": 2528
+        }
+       },
+       "characters": [
+        {
+         "name": "Hercules"
+        }
+       ]
+      }
+     },
+     {
+      "node": {
+       "category": {
+        "id": "actor"
+       },
+       "title": {
+        "id": "tt27579947",
+        "titleText": {
+         "text": "The Chase for Carrera"
+        },
+        "titleType": {
+         "id": "short"
+        },
+        "releaseYear": {
+         "year": 2023
+        },
+        "primaryImage": {
+         "url": "https://m.media-amazon.com/images/M/MV5BNDgxYTM5MjctNzk4ZS00Nzc3LTk0ZTgtYjFjZWE2MmFjNzFhXkEyXkFqcGc@._V1_.jpg"
+        },
+        "ratingsSummary": {
+         "aggregateRating": 7.4,
+         "voteCount": 464
+        }
+       },
+       "characters": [
+        {
+         "name": "Ryan"
+        }
+       ]
+      }
+     },
+     {
+      "node": {
+       "category": {
+        "id": "director"
+       },
+       "title": {
+        "id": "tt2366608",
+        "titleText": {
+         "text": "Lost River"
+        },
+        "titleType": {
+         "id": "movie"
+        },
+        "releaseYear": {
+         "year": 2014
+        },
+        "primaryImage": {
+         "url": "https://m.media-amazon.com/images/M/MV5BMTc4MzU4NDA2M15BMl5BanBnXkFtZTgwNTM3MDMzNDE@._V1_.jpg"
+        },
+        "ratingsSummary": {
+         "aggregateRating": 5.7,
+         "voteCount": 20221
+        }
+       }
+      }
+     }
+    ]
+   }
+  }
+ }
+}

@@ -8,6 +8,7 @@ import androidx.compose.material.icons.rounded.Lock
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -71,11 +72,13 @@ import androidx.compose.ui.unit.dp
 import app.obsi.core.movie.CastMember
 import app.obsi.core.movie.FilmInfo
 import app.obsi.core.movie.Movie
+import app.obsi.core.movie.MoreLike
 import app.obsi.core.movie.MovieMarker
 import app.obsi.core.movie.MovieShelf
 import app.obsi.core.movie.MovieStats
 import app.obsi.core.movie.Movies
 import app.obsi.core.movie.OpenCatalog
+import app.obsi.core.movie.PersonRef
 import app.obsi.core.movie.SubtitleSources
 import app.obsi.core.movie.Tmdb
 import app.obsi.core.movie.Trailer
@@ -115,11 +118,16 @@ internal object FullFilms {
 
     fun now(i: MovieShelf.Item): FilmInfo? = kept[i.key] ?: i.film()
 
+    /** True while a film still lacks its cast, trailer or IMDb id, so [get] will ask for the rest. */
+    fun thin(f: FilmInfo): Boolean = f.cast.isEmpty() || f.trailer.isBlank() || f.imdbId.isBlank()
+
+    /** True when [get] will answer at once: the film is complete, or it was already asked for this run. */
+    fun ready(i: MovieShelf.Item): Boolean = kept.containsKey(i.key) || i.key in asked || now(i)?.let { !thin(it) } == true
+
     suspend fun get(ctx: Context, i: MovieShelf.Item): FilmInfo? {
         kept[i.key]?.let { return it }
         val f = i.film() ?: return null
-        val thin = f.cast.isEmpty() || f.trailer.isBlank() || f.imdbId.isBlank()
-        if (!thin || !asked.add(i.key)) return f
+        if (!thin(f) || !asked.add(i.key)) return f
         val key = SubtitleSources.tmdbKey(ctx)
         val d = if (key.isNotBlank() && f.tmdbId > 0) runCatching { Tmdb(key).let { t -> if (i.isTv) t.tvDetails(f.tmdbId) else t.details(f.tmdbId) } }.getOrNull()
         // No key, or no TMDB number: IMDb has the story, length, genres and cast too.
@@ -263,18 +271,17 @@ internal fun FilmActionsSheet(
     )
 }
 
-/** The cast, with their photos, in one row you swipe. A tap looks the person up. */
+/** The cast, with their photos, in one row you swipe. A tap opens the person's page, here in the app. */
 @Composable
-internal fun CastRow(cast: List<CastMember>) {
-    val ctx = LocalContext.current
+internal fun CastRow(cast: List<CastMember>, onOpen: (PersonRef) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.padding(vertical = Space.s)) {
         GroupLabel("Cast", Modifier.padding(horizontal = Space.gutter))
         LazyRow(contentPadding = PaddingValues(horizontal = Space.gutter), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-            items(cast, key = { it.name + it.character }) { c ->
+            items(cast, key = { it.name + it.character }, contentType = { "person" }) { c ->
                 Column(
                     Modifier.width(76.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(Radius.thumb))
-                        .holdable(null) { openLink(ctx, "https://www.themoviedb.org/search/person?query=" + Uri.encode(c.name)) },
+                        .holdable(null) { onOpen(c.person) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(Modifier.size(64.dp).clip(CircleShape)) {
@@ -288,9 +295,10 @@ internal fun CastRow(cast: List<CastMember>) {
                         )
                     }
                     Spacer(Modifier.height(Space.xs))
-                    Text(c.name, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                    if (c.character.isNotBlank()) Text(
-                        c.character, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+                    // Two lines for the name and one for the role, always, so every cell is the same height.
+                    Text(c.name, style = MaterialTheme.typography.bodySmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    Text(
+                        c.character.ifBlank { " " }, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                     )
                 }
@@ -299,32 +307,56 @@ internal fun CastRow(cast: List<CastMember>) {
     }
 }
 
-/** Films like this one, from TMDB. Nothing shows when there is no key or no answer. */
+/** The cast row before the cast is known: grey circles, the same height as the real row, so nothing jumps. */
 @Composable
-internal fun MoreLikeThis(i: MovieShelf.Item, shelf: List<MovieShelf.Item>, onPick: (FilmInfo) -> Unit) {
-    val ctx = LocalContext.current
-    var films by remember(i.key) { mutableStateOf<List<Tmdb.Film>>(emptyList()) }
-    LaunchedEffect(i.key) {
-        val key = SubtitleSources.tmdbKey(ctx)
-        if (key.isNotBlank() && i.tmdbId > 0) {
-            val path = (if (i.isTv) "tv/" else "movie/") + i.tmdbId + "/recommendations"
-            films = runCatching { Tmdb(key).list(path) }.getOrDefault(emptyList()).filter { it.id != i.tmdbId }.take(12)
-            return@LaunchedEffect
+internal fun CastRowWaiting() {
+    val grey = MaterialTheme.colorScheme.surfaceContainerHigh
+    Column(Modifier.padding(vertical = Space.s)) {
+        GroupLabel("Cast", Modifier.padding(horizontal = Space.gutter))
+        Row(Modifier.padding(horizontal = Space.gutter), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            repeat(5) {
+                Column(Modifier.width(76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(64.dp).clip(CircleShape).background(grey))
+                    Spacer(Modifier.height(Space.xs))
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(" ", style = MaterialTheme.typography.bodySmall, minLines = 2)
+                        Box(Modifier.width(56.dp).height(10.dp).clip(CircleShape).background(grey))
+                    }
+                    Text(" ", style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
-        // No key: IMDb's own "more like this".
-        val imdb = i.reel?.imdbId?.ifBlank { null } ?: i.film()?.imdbId.orEmpty()
-        if (imdb.startsWith("tt")) films = runCatching { app.obsi.core.movie.ImdbLists.page(app.obsi.core.movie.ImdbLists.Query(like = imdb)).films }
-            .getOrDefault(emptyList()).filter { it.imdb != imdb }.take(12)
     }
-    if (films.isEmpty()) return
+}
+
+/**
+ * Films like this one, as a row that never ends (see [MoreLike]). The page starts it when it opens, so it is
+ * there before you scroll down; until the first films come, grey posters hold its place. Hold a poster for
+ * the same actions as anywhere else.
+ */
+@Composable
+internal fun MoreLikeThis(
+    like: MoreLike.Like, tv: Boolean, itemOf: (FilmInfo) -> MovieShelf.Item,
+    onPick: (FilmInfo) -> Unit, onHold: (MovieShelf.Item) -> Unit, onNearEnd: () -> Unit,
+) {
+    if (like.done && like.films.isEmpty()) return
+    val films = like.films
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    val near by remember(films.size) {
+        androidx.compose.runtime.derivedStateOf { films.isNotEmpty() && (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= films.size - 6 }
+    }
+    LaunchedEffect(near, films.size) { if (near && !like.done) onNearEnd() }
     Column(Modifier.padding(vertical = Space.s)) {
         GroupLabel("More like this", Modifier.padding(horizontal = Space.gutter))
-        LazyRow(contentPadding = PaddingValues(horizontal = Space.gutter), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-            items(films, key = { app.obsi.core.movie.MovieDiscover.keyOf(it) }) { f ->
-                val info = FilmInfo(tmdbId = f.id, imdbId = f.imdb, title = f.title, year = f.year, poster = f.poster, tv = if (f.id > 0) f.tv || i.isTv else f.tv)
-                val item = shelf.firstOrNull { f.id > 0 && it.tmdbId == f.id && it.isTv == info.tv } ?: MovieShelf.found(info)
-                Box(Modifier.width(96.dp)) { PosterCell(item) { onPick(info) } }
+        if (films.isEmpty()) Row(Modifier.padding(horizontal = Space.gutter), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            repeat(4) { Box(Modifier.width(96.dp)) { PosterWaiting() } }
+        } else LazyRow(state = state, contentPadding = PaddingValues(horizontal = Space.gutter), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            items(films, key = { app.obsi.core.movie.MovieDiscover.keyOf(it) }, contentType = { "poster" }) { f ->
+                val info = remember(f) { FilmInfo(tmdbId = f.id, imdbId = f.imdb, title = f.title, year = f.year, poster = f.poster, tv = if (f.id > 0) f.tv || tv else f.tv) }
+                val item = remember(info, itemOf) { itemOf(info) }
+                Box(Modifier.width(96.dp)) { PosterCell(item, onHold = { onHold(item) }) { onPick(info) } }
             }
+            if (!like.done) item("more", contentType = "wait") { Box(Modifier.width(96.dp)) { PosterWaiting() } }
         }
     }
 }

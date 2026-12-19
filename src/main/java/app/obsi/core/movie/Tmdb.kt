@@ -83,6 +83,18 @@ class Tmdb(private val key: String, private val http: OkHttpClient = client) {
             ?.contentOrNull.orEmpty().takeIf { it.startsWith("tt") }.orEmpty()
     }
 
+    /** A person's page as TMDB sends it: details, every credit, and their IMDb id. See [People.parseTmdb]. */
+    suspend fun personText(id: Int): String = withContext(Dispatchers.IO) {
+        if (key.isBlank()) throw OpenSubtitles.Problem("Add your TMDB key first.")
+        get("$BASE/person/$id".toHttpUrl().newBuilder().addQueryParameter("append_to_response", "combined_credits,external_ids"))
+    }
+
+    /** The TMDB number of the person called [name], or 0. */
+    suspend fun findPerson(name: String): Int = withContext(Dispatchers.IO) {
+        if (key.isBlank()) throw OpenSubtitles.Problem("Add your TMDB key first.")
+        People.parseTmdbSearch(get("$BASE/search/person".toHttpUrl().newBuilder().addQueryParameter("query", name.trim()).addQueryParameter("include_adult", "false")), name)
+    }
+
     private fun get(b: okhttp3.HttpUrl.Builder): String {
         // A long "read access token" goes in a header; the short v3 key goes in the address.
         val bearer = key.trim().startsWith("eyJ")
@@ -139,6 +151,7 @@ class Tmdb(private val key: String, private val http: OkHttpClient = client) {
                 runtime = (o["runtime"] as? JsonPrimitive)?.intOrNull ?: 0, overview = s("overview"),
                 poster = s("poster_path"), backdrop = s("backdrop_path"), cert = cert, genres = genres,
                 cast = parseCast(o), trailer = parseTrailer(o),
+                directors = parseDirectors(o).map { it.name }, directorPeople = parseDirectors(o),
             )
         }
 
@@ -147,8 +160,26 @@ class Tmdb(private val key: String, private val http: OkHttpClient = client) {
             ((o["credits"] as? JsonObject)?.get("cast") as? JsonArray).orEmpty().mapNotNull { e ->
                 val c = e as? JsonObject ?: return@mapNotNull null
                 fun s(k: String) = (c[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                s("name").takeIf { it.isNotBlank() }?.let { CastMember(it, s("character"), s("profile_path")) }
+                val id = (c["id"] as? JsonPrimitive)?.intOrNull ?: 0
+                s("name").takeIf { it.isNotBlank() }?.let { CastMember(it, s("character"), s("profile_path"), tmdbId = id) }
             }.take(15)
+
+        /** Who directed it, from an answer with "credits": up to two, with their TMDB numbers. */
+        fun parseDirectors(o: JsonObject): List<CastMember> =
+            ((o["credits"] as? JsonObject)?.get("crew") as? JsonArray).orEmpty().mapNotNull { e ->
+                val c = e as? JsonObject ?: return@mapNotNull null
+                fun s(k: String) = (c[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                if (s("job") != "Director") return@mapNotNull null
+                s("name").takeIf { it.isNotBlank() }?.let { CastMember(it, "Director", s("profile_path"), tmdbId = (c["id"] as? JsonPrimitive)?.intOrNull ?: 0) }
+            }.distinctBy { it.name }.take(2)
+
+        /** Who made a series, from its "created_by". */
+        fun parseCreators(o: JsonObject): List<CastMember> =
+            (o["created_by"] as? JsonArray).orEmpty().mapNotNull { e ->
+                val c = e as? JsonObject ?: return@mapNotNull null
+                fun s(k: String) = (c[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                s("name").takeIf { it.isNotBlank() }?.let { CastMember(it, "Creator", s("profile_path"), tmdbId = (c["id"] as? JsonPrimitive)?.intOrNull ?: 0) }
+            }.take(2)
 
         /** The best YouTube trailer from an answer with "videos": an official trailer first, then any trailer, then a teaser. */
         fun parseTrailer(o: JsonObject): String {
@@ -213,6 +244,7 @@ class Tmdb(private val key: String, private val http: OkHttpClient = client) {
                 tmdbId = id, imdbId = imdb, title = s("name"), year = s("first_air_date").take(4).toIntOrNull() ?: 0,
                 runtime = run, overview = s("overview"), poster = s("poster_path"), backdrop = s("backdrop_path"), cert = cert, genres = genres,
                 cast = parseCast(o), trailer = parseTrailer(o), tv = true,
+                directors = parseCreators(o).map { it.name }, directorPeople = parseCreators(o),
             )
         }
 

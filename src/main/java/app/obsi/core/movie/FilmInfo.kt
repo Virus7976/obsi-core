@@ -45,11 +45,15 @@ data class FilmInfo(
     val tv: Boolean = false,
     /** Who directed it (or created it, for a series). Filled from IMDb when there is no TMDB key. */
     val directors: List<String> = emptyList(),
+    /** The same people as [directors], with their TMDB or IMDb ids when known, so a tap opens their page. */
+    val directorPeople: List<CastMember> = emptyList(),
 )
 
-/** One actor: their name, who they play, and a TMDB photo path (may be ""). */
+/** One actor: their name, who they play, a TMDB photo path (may be ""), and their TMDB or IMDb id when known. */
 @Serializable
-data class CastMember(val name: String, val character: String = "", val photo: String = "")
+data class CastMember(val name: String, val character: String = "", val photo: String = "", val tmdbId: Int = 0, val imdbId: String = "") {
+    val person: PersonRef get() = PersonRef(name, tmdbId, imdbId)
+}
 
 /** One topic of a parents guide, like "Violence & Gore", with how strong it is and what viewers wrote. */
 @Serializable

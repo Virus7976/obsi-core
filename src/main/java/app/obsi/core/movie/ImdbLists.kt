@@ -44,6 +44,8 @@ object ImdbLists {
         val sort: String = "POPULARITY",
         /** For more like this: an IMDb id. Then the rest is not used. */
         val like: String = "",
+        /** Only titles these people ("nm…") were in or made. */
+        val names: List<String> = emptyList(),
     )
 
     /** The GraphQL for [q] after [cursor]. */
@@ -51,6 +53,8 @@ object ImdbLists {
         if (q.like.isNotBlank()) return "{title(id:\"${q.like}\"){moreLikeThisTitles(first:24){edges{node{$FIELDS}}}}}"
         val c = buildList {
             if (q.genre.isNotBlank()) add("genreConstraint:{allGenreIds:[\"${q.genre}\"]}")
+            val nm = q.names.filter { it.startsWith("nm") }.map { it.replace("\"", "") }
+            if (nm.isNotEmpty()) add("creditedNameConstraint:{anyNameIds:[" + nm.joinToString(",") { "\"$it\"" } + "]}")
             add("titleTypeConstraint:{anyTitleTypeIds:[${if (q.series) "\"tvSeries\",\"tvMiniSeries\"" else "\"movie\""}]}")
             if (q.from.isNotBlank() || q.to.isNotBlank()) add(
                 "releaseDateConstraint:{releaseDateRange:{" + listOfNotNull(
@@ -120,8 +124,8 @@ object ImdbLists {
     fun detailsQuery(imdbId: String) =
         "{title(id:\"$imdbId\"){id titleText{text} titleType{id} releaseYear{year} primaryImage{url} runtime{seconds} " +
             "plot{plotText{plainText}} genres{genres{text}} certificate{rating} ratingsSummary{aggregateRating voteCount} " +
-            "directors: credits(first:2,filter:{categories:[\"director\"]}){edges{node{name{nameText{text}}}}} " +
-            "cast: credits(first:10,filter:{categories:[\"actor\",\"actress\"]}){edges{node{name{nameText{text} primaryImage{url}} ... on Cast{characters{name}}}}}}}"
+            "directors: credits(first:2,filter:{categories:[\"director\"]}){edges{node{name{id nameText{text}}}}} " +
+            "cast: credits(first:10,filter:{categories:[\"actor\",\"actress\"]}){edges{node{name{id nameText{text} primaryImage{url}} ... on Cast{characters{name}}}}}}}"
 
     suspend fun details(imdbId: String, http: OkHttpClient = client): FilmInfo? = withContext(Dispatchers.IO) {
         if (!imdbId.startsWith("tt")) return@withContext null
@@ -144,9 +148,15 @@ object ImdbLists {
             val nm = n["name"] as? JsonObject
             val name = s(nm?.get("nameText") as? JsonObject, "text")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val role = ((n["characters"] as? JsonArray)?.firstOrNull() as? JsonObject)?.let { s(it, "name") }.orEmpty()
-            CastMember(name, role, smaller(s(nm?.get("primaryImage") as? JsonObject, "url").orEmpty()).replace("UX300", "UX185"))
+            CastMember(name, role, smaller(s(nm?.get("primaryImage") as? JsonObject, "url").orEmpty()).replace("UX300", "UX185"),
+                imdbId = s(nm, "id")?.takeIf { it.startsWith("nm") }.orEmpty())
         }
-        val directors = names("directors").mapNotNull { n -> s((n["name"] as? JsonObject)?.get("nameText") as? JsonObject, "text") }
+        val directorPeople = names("directors").mapNotNull { n ->
+            val nm = n["name"] as? JsonObject
+            s(nm?.get("nameText") as? JsonObject, "text")?.takeIf { it.isNotBlank() }
+                ?.let { CastMember(it, "Director", imdbId = s(nm, "id")?.takeIf { id -> id.startsWith("nm") }.orEmpty()) }
+        }
+        val directors = directorPeople.map { it.name }
         val rs = t["ratingsSummary"] as? JsonObject
         (rs?.get("aggregateRating") as? JsonPrimitive)?.doubleOrNull?.let { ImdbRatings.seed(id, it, (rs["voteCount"] as? JsonPrimitive)?.intOrNull ?: 0, fresh = true) }
         return FilmInfo(
@@ -157,7 +167,7 @@ object ImdbLists {
             poster = smaller(s(t["primaryImage"] as? JsonObject, "url").orEmpty()),
             cert = s(t["certificate"] as? JsonObject, "rating").orEmpty(),
             genres = (((t["genres"] as? JsonObject)?.get("genres")) as? JsonArray).orEmpty().mapNotNull { s(it as? JsonObject, "text") },
-            cast = cast, directors = directors, tv = kind == "tvSeries" || kind == "tvMiniSeries",
+            cast = cast, directors = directors, directorPeople = directorPeople, tv = kind == "tvSeries" || kind == "tvMiniSeries",
         )
     }
 }

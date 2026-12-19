@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -34,7 +35,8 @@ import java.util.concurrent.TimeUnit
 /**
  * IMDb's star rating for films and series, with no key: the same endpoint the parents guide reads.
  *
- * Cards ask for ratings as they come on screen. The asks are gathered for a moment and sent as one
+ * A page of films asks for its ratings together, when it is fetched, never card by card as they come on
+ * screen. The asks are gathered for a moment and sent as one
  * request, so a row of twenty posters costs one call to IMDb (plus one small TMDB call per film the
  * first time, to learn its IMDb id). Ratings are kept on the phone for a week, so they show at once
  * and offline. A film IMDb has no rating for shows nothing; nothing else depends on this.
@@ -68,13 +70,27 @@ object ImdbRatings {
     val ids: StateFlow<Map<String, String>> = _ids.asStateFlow()
 
     private val lock = Any()
-    private val wantTmdb = LinkedHashMap<String, Pair<Int, Boolean>>()
-    private val wantImdb = LinkedHashSet<String>()
-    private val wantTitle = LinkedHashMap<String, Triple<String, Int, Boolean>>()
+    private val queue = ArrayList<Ask>()
     private val asked = HashSet<String>()
     private var worker: Job? = null
     private var saver: Job? = null
     @Volatile private var loaded = false
+
+    /** One film to rate: by its IMDb id, else its TMDB number, else its name. */
+    data class Ask(val imdbId: String = "", val tmdbId: Int = 0, val tv: Boolean = false, val title: String = "", val year: Int = 0) {
+        companion object {
+            fun of(f: Tmdb.Film) = Ask(f.imdb, f.id, f.tv, f.title, f.year)
+        }
+    }
+
+    /** What one round asks for: TMDB numbers to turn into IMDb ids, IMDb ids to rate, and names to find. */
+    data class Batch(
+        val tmdb: Map<String, Pair<Int, Boolean>> = emptyMap(),
+        val imdb: List<String> = emptyList(),
+        val titles: Map<String, Triple<String, Int, Boolean>> = emptyMap(),
+    ) {
+        val isEmpty: Boolean get() = tmdb.isEmpty() && imdb.isEmpty() && titles.isEmpty()
+    }
 
     fun tmdbKey(tmdbId: Int, tv: Boolean) = (if (tv) "t" else "m") + tmdbId
 
@@ -88,80 +104,108 @@ object ImdbRatings {
         return if (id.isBlank()) null else _ratings.value[id]
     }
 
-    /** Asks for a rating soon. Cheap to call on every card: a film is asked for once per run. */
-    fun want(context: Context, imdbId: String, tmdbId: Int = 0, tv: Boolean = false, title: String = "", year: Int = 0) {
-        load(context)
-        val now = System.currentTimeMillis()
-        // No IMDb id, and no TMDB number or no TMDB key to turn it into one: find the film by its name.
-        val byName = !imdbId.startsWith("tt") && title.isNotBlank() && (tmdbId <= 0 || SubtitleSources.tmdbKey(context).isBlank())
+    /** Reads the kept ratings from the phone, off the main thread. Call early, before the first screen of films. */
+    fun warm(context: Context) {
+        if (loaded) return
+        val app = context.applicationContext
+        scope.launch { load(app) }
+    }
+
+    /** Asks for one rating soon. Prefer [ask] with a whole page: one round for all of them. */
+    fun want(context: Context, imdbId: String, tmdbId: Int = 0, tv: Boolean = false, title: String = "", year: Int = 0) =
+        ask(context, listOf(Ask(imdbId, tmdbId, tv, title, year)))
+
+    /**
+     * Asks for the ratings of a page of films at once. Never touches the disk or the network on the calling
+     * thread: the asks are sorted out in the background, each film is asked for once per run, and a rating
+     * kept from the last week is shown as it is.
+     */
+    fun ask(context: Context, asks: List<Ask>) {
+        if (asks.isEmpty()) return
+        val app = context.applicationContext
         synchronized(lock) {
-            if (byName) {
-                val k = titleKey(title, year, tv)
-                val known = _ids.value[k]
-                when {
-                    known == null -> if (asked.add(k)) wantTitle[k] = Triple(title, year, tv)
-                    known.isNotBlank() -> {
-                        val have = _ratings.value[known]
-                        if ((have == null || now - have.at > WEEK) && asked.add(known)) wantImdb += known
-                    }
-                }
-            } else if (imdbId.startsWith("tt")) {
-                val have = _ratings.value[imdbId]
-                if ((have == null || now - have.at > WEEK) && asked.add(imdbId)) wantImdb += imdbId
-            } else if (tmdbId > 0) {
-                val k = tmdbKey(tmdbId, tv)
-                val known = _ids.value[k]
-                when {
-                    known == null -> if (asked.add(k)) wantTmdb[k] = tmdbId to tv
-                    known.isNotBlank() -> {
-                        val have = _ratings.value[known]
-                        if ((have == null || now - have.at > WEEK) && asked.add(known)) wantImdb += known
-                    }
-                }
-            } else return
-            if (worker?.isActive != true) worker = scope.launch { drain(context.applicationContext) }
+            queue += asks
+            if (worker?.isActive != true) worker = scope.launch { drain(app) }
         }
     }
 
-    private suspend fun drain(context: Context) {
-        while (true) {
-            delay(150)  // gather the cards that come on screen together
-            val (tmdb, imdb, titles) = synchronized(lock) {
-                val t = wantTmdb.entries.take(40).map { it.key to it.value }
-                t.forEach { wantTmdb.remove(it.first) }
-                val i = wantImdb.take(50).toList()
-                wantImdb.removeAll(i.toSet())
-                val n = wantTitle.entries.take(12).map { it.key to it.value }
-                n.forEach { wantTitle.remove(it.first) }
-                if (t.isEmpty() && i.isEmpty() && n.isEmpty()) { worker = null; return }
-                Triple(t, i, n)
+    /**
+     * Asks for a page's ratings and waits for them, up to [waitMs], so the page can show with its ratings
+     * already in. Past that it returns, and the rest fill in place when they come.
+     */
+    suspend fun fill(context: Context, asks: List<Ask>, waitMs: Long = 1_500) {
+        ask(context, asks)
+        val w = synchronized(lock) { worker } ?: return
+        withTimeoutOrNull(waitMs) { w.join() }
+    }
+
+    /**
+     * Sorts [asks] into one round. A film already asked for this run ([asked]), or rated in the last week,
+     * is left out; [asked] is updated. No TMDB key (or no number): the film is found by its name.
+     */
+    fun plan(asks: List<Ask>, ids: Map<String, String>, ratings: Map<String, Rating>, now: Long, hasKey: Boolean, asked: MutableSet<String>): Batch {
+        val tmdb = LinkedHashMap<String, Pair<Int, Boolean>>()
+        val imdb = LinkedHashSet<String>()
+        val titles = LinkedHashMap<String, Triple<String, Int, Boolean>>()
+        fun rate(id: String) {
+            val have = ratings[id]
+            if ((have == null || now - have.at > WEEK) && asked.add(id)) imdb += id
+        }
+        for (a in asks) {
+            val byName = !a.imdbId.startsWith("tt") && a.title.isNotBlank() && (a.tmdbId <= 0 || !hasKey)
+            when {
+                byName -> {
+                    val k = titleKey(a.title, a.year, a.tv)
+                    val known = ids[k]
+                    if (known == null) { if (asked.add(k)) titles[k] = Triple(a.title, a.year, a.tv) } else if (known.isNotBlank()) rate(known)
+                }
+                a.imdbId.startsWith("tt") -> rate(a.imdbId)
+                a.tmdbId > 0 -> {
+                    val k = tmdbKey(a.tmdbId, a.tv)
+                    val known = ids[k]
+                    if (known == null) { if (asked.add(k)) tmdb[k] = a.tmdbId to a.tv } else if (known.isNotBlank()) rate(known)
+                }
             }
-            val ids = HashSet(imdb)
-            if (titles.isNotEmpty()) {
+        }
+        return Batch(tmdb, imdb.toList(), titles)
+    }
+
+    private suspend fun drain(context: Context) {
+        load(context)
+        val key = SubtitleSources.tmdbKey(context)
+        while (true) {
+            delay(80)  // gather the asks that come together
+            val batch = synchronized(lock) {
+                val raw = queue.toList()
+                queue.clear()
+                val b = plan(raw, _ids.value, _ratings.value, System.currentTimeMillis(), key.isNotBlank(), asked)
+                if (b.isEmpty && queue.isEmpty()) { worker = null; return }
+                b
+            }
+            val ids = LinkedHashSet(batch.imdb)
+            if (batch.titles.isNotEmpty()) {
                 val gate = Semaphore(3)
-                val found = coroutineScopeAll(titles.map { (k, v) ->
+                val found = coroutineScopeAll(batch.titles.map { (k, v) ->
                     suspend { gate.withPermit { k to runCatching { pick(OpenCatalog.search(v.first), v.first, v.second, v.third) }.getOrNull() } }
                 })
                 val learned = found.mapNotNull { (k, id) -> id?.let { k to it } }.toMap()
                 if (learned.isNotEmpty()) _ids.update { it + learned }
-                learned.values.filter { it.isNotBlank() }.forEach { ids += it }
+                learned.values.filter { it.isNotBlank() && asked.add(it) }.forEach { ids += it }
             }
-            if (tmdb.isNotEmpty()) {
-                val key = SubtitleSources.tmdbKey(context)
-                if (key.isNotBlank()) {
-                    val api = Tmdb(key)
-                    val gate = Semaphore(6)
-                    val found = coroutineScopeAll(tmdb.map { (k, v) ->
-                        suspend { gate.withPermit { k to runCatching { api.imdbId(v.first, v.second) }.getOrNull() } }
-                    })
-                    // A failed lookup is left unknown, so it is tried again next run; "" means TMDB has none.
-                    val learned = found.mapNotNull { (k, id) -> id?.let { k to it } }.toMap()
-                    if (learned.isNotEmpty()) _ids.update { it + learned }
-                    learned.values.filter { it.isNotBlank() && _ratings.value[it].let { r -> r == null || System.currentTimeMillis() - r.at > WEEK } }
-                        .forEach { ids += it }
-                }
+            if (batch.tmdb.isNotEmpty() && key.isNotBlank()) {
+                val api = Tmdb(key)
+                val gate = Semaphore(8)
+                val found = coroutineScopeAll(batch.tmdb.map { (k, v) ->
+                    suspend { gate.withPermit { k to runCatching { api.imdbId(v.first, v.second) }.getOrNull() } }
+                })
+                // A failed lookup is left unknown, so it is tried again next run; "" means TMDB has none.
+                val learned = found.mapNotNull { (k, id) -> id?.let { k to it } }.toMap()
+                if (learned.isNotEmpty()) _ids.update { it + learned }
+                learned.values.filter { it.isNotBlank() && _ratings.value[it].let { r -> r == null || System.currentTimeMillis() - r.at > WEEK } }
+                    .forEach { ids += it }
             }
             if (ids.isNotEmpty()) {
+                // One request per 25 films; the whole page goes to the map in one update, so the screen redraws once.
                 val got = ids.toList().chunked(25).flatMap { runCatching { fetch(it).entries }.getOrDefault(emptySet()) }
                 if (got.isNotEmpty()) _ratings.update { it + got.associate { e -> e.key to e.value } }
             }
@@ -210,9 +254,12 @@ object ImdbRatings {
 
     private fun file(context: Context) = File(context.applicationContext.filesDir, "imdb-ratings.json")
 
+    private val loadLock = Any()
+
+    /** Reads imdb-ratings.json. Only ever on the IO thread ([warm], or the background round). */
     private fun load(context: Context) {
         if (loaded) return
-        synchronized(lock) {
+        synchronized(loadLock) {
             if (loaded) return
             loaded = true
             val s = runCatching { Movies.json.decodeFromString(Saved.serializer(), file(context).readText()) }.getOrNull() ?: return

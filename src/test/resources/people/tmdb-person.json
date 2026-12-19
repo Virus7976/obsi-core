@@ -1,0 +1,33 @@
+{
+ "adult": false,
+ "also_known_as": ["Райан Гослинг"],
+ "biography": "Ryan Thomas Gosling (born November 12, 1980) is a Canadian actor.\n\nHe began his career as a child star on the Disney Channel's The Mickey Mouse Club.",
+ "birthday": "1980-11-12",
+ "deathday": null,
+ "gender": 2,
+ "homepage": null,
+ "id": 30614,
+ "imdb_id": "nm0331516",
+ "known_for_department": "Acting",
+ "name": "Ryan Gosling",
+ "place_of_birth": "London, Ontario, Canada",
+ "popularity": 41.5,
+ "profile_path": "/lyUyVARQKhGxaxy0FbPJCQRpiaW.jpg",
+ "combined_credits": {
+  "cast": [
+   {"id": 746036, "media_type": "movie", "title": "The Fall Guy", "original_title": "The Fall Guy", "release_date": "2024-04-24", "character": "Colt Seavers", "poster_path": "/tSz1qsmSJon0rqjHBxXZmrotuse.jpg", "vote_count": 3400, "popularity": 60.1, "genre_ids": [28, 35], "credit_id": "a1"},
+   {"id": 313369, "media_type": "movie", "title": "La La Land", "original_title": "La La Land", "release_date": "2016-12-01", "character": "Sebastian Wilder", "poster_path": "/uDO8zWDhfWwoFdKS4fzkUJt0Rf0.jpg", "vote_count": 17000, "popularity": 40.2, "genre_ids": [35, 18, 10749, 10402], "credit_id": "a2"},
+   {"id": 64690, "media_type": "movie", "title": "Drive", "original_title": "Drive", "release_date": "2011-09-15", "character": "Driver", "poster_path": "/602vevIURmpDfzbnv5Ubi6wIkQm.jpg", "vote_count": 12500, "popularity": 30.0, "genre_ids": [18, 53, 80], "credit_id": "a3"},
+   {"id": 1100, "media_type": "movie", "title": "Untitled Gosling Project", "release_date": "", "character": "", "poster_path": null, "vote_count": 0, "popularity": 1.0, "genre_ids": [], "credit_id": "a4"},
+   {"id": 2224, "media_type": "tv", "name": "The Tonight Show Starring Jimmy Fallon", "first_air_date": "2014-02-17", "character": "Self - Guest", "poster_path": "/xyz.jpg", "vote_count": 400, "popularity": 50.0, "genre_ids": [10767, 35], "episode_count": 4, "credit_id": "a5"},
+   {"id": 4552, "media_type": "tv", "name": "Young Hercules", "first_air_date": "1998-09-12", "character": "Hercules", "poster_path": "/yh.jpg", "vote_count": 60, "popularity": 8.0, "genre_ids": [10759], "episode_count": 50, "credit_id": "a6"},
+   {"id": 64690, "media_type": "movie", "title": "Drive", "release_date": "2011-09-15", "character": "Driver (voice)", "poster_path": "/602vevIURmpDfzbnv5Ubi6wIkQm.jpg", "vote_count": 12500, "popularity": 30.0, "genre_ids": [18], "credit_id": "a7"}
+  ],
+  "crew": [
+   {"id": 254191, "media_type": "movie", "title": "Lost River", "release_date": "2014-05-20", "job": "Director", "department": "Directing", "poster_path": "/lost.jpg", "vote_count": 500, "popularity": 6.0, "genre_ids": [14, 18], "credit_id": "c1"},
+   {"id": 254191, "media_type": "movie", "title": "Lost River", "release_date": "2014-05-20", "job": "Writer", "department": "Writing", "poster_path": "/lost.jpg", "vote_count": 500, "popularity": 6.0, "genre_ids": [14, 18], "credit_id": "c2"},
+   {"id": 64690, "media_type": "movie", "title": "Drive", "release_date": "2011-09-15", "job": "Producer", "department": "Production", "poster_path": "/602vevIURmpDfzbnv5Ubi6wIkQm.jpg", "vote_count": 12500, "popularity": 30.0, "genre_ids": [18], "credit_id": "c3"}
+  ]
+ },
+ "external_ids": {"imdb_id": "nm0331516", "facebook_id": null, "instagram_id": null}
+}
