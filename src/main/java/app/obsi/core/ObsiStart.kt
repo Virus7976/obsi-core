@@ -1,6 +1,8 @@
 package app.obsi.core
 
 import app.obsi.core.data.StoreFiles
+import app.obsi.core.lock.PrivateLock
+import app.obsi.core.lock.PrivateMarks
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -23,8 +25,8 @@ object ObsiStart {
         // One vocabulary in every Obsi app and on every device.
         SharedVocab.start(app)
         // What is marked private, and the lock that guards it (Settings › Private).
-        app.obsi.core.lock.PrivateMarks.init(app)
-        app.obsi.core.lock.PrivateLock.init(app)
+        PrivateMarks.init(app)
+        PrivateLock.init(app)
         AutoBackup.later(app)
         warnWhenSavesFail(app)
     }
