@@ -150,12 +150,12 @@ And I promise you, the dawn is coming.
         val md = MovieNote.markdown(m, "2026-12-18")
         assertEquals("The Dark Knight (2008)", MovieNote.fileName(m))
         assertTrue(md.startsWith("---\ntype: obsitube-movie\ntitle: \"The Dark Knight\"\nyear: 2008\nwatched: 2026-12-18\nwhere: \"Web Video Caster\"\n"))
-        // In movie order, with the colour first and the time under each quote.
-        val first = md.indexOf("> 🟡 You either die a hero,\n> or you live long enough")
-        val second = md.indexOf("> 🟢 The night is darkest")
+        // In movie order, in the Obsi highlight shape: marked words with the colour first, the time as a link, the id last.
+        val first = md.indexOf("> ==🟡You either die a hero, or you live long enough")
+        val second = md.indexOf("> ==🟢The night is darkest")
         assertTrue(first in 1 until second)
-        assertTrue(md.contains("> — 1:20\n"))
-        assertTrue(md.contains("> — 20:00\n\nHope\n"))
+        assertTrue(md.contains("> [1:20](obsitube://movie/m?t=80)\n\n^hl-a\n"))
+        assertTrue(md.contains("> [20:00](obsitube://movie/m?t=1200)\n\nHope\n\n^hl-b"))
     }
 
     @Test fun quoteWithNoTimeGoesLastWithNoTime() {
@@ -165,8 +165,10 @@ And I promise you, the dawn is coming.
         ))
         val md = MovieNote.markdown(m, "2026-12-18")
         assertTrue(md.indexOf("Timed line") < md.indexOf("Typed by hand"))
-        assertTrue(md.contains("> — 0:30\n"))
-        assertTrue(!md.contains("> — 0:00"))
+        assertTrue(md.contains("> [0:30](obsitube://movie/m?t=30)\n"))
+        // No time: the link opens the movie, after the words, as ObsiRead writes it.
+        assertTrue(md.contains("> ==🟡Typed by hand== [↗](obsitube://movie/m)\n"))
+        assertTrue(!md.contains("[0:00]"))
         assertTrue(!md.contains("-0:"))
     }
 
