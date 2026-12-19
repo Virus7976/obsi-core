@@ -1066,8 +1066,13 @@ private fun UpdateGroup(s: app.obsi.core.data.AppSettings, set: ((app.obsi.core.
                     }
                 }
                 is app.obsi.core.update.UpdateState.Ready -> ListRow("Downloaded ${u.info.version}", "Ready to install")
-                is app.obsi.core.update.UpdateState.Installing -> ListRow("Installing ${u.info.version}", "Approve the prompt if Android shows one.") {
-                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                is app.obsi.core.update.UpdateState.Installing -> {
+                    val tap by up.needsTap.collectAsState()
+                    if (tap) ListRow("Version ${u.info.version} is ready to install", "Android needs you to approve it.", titleColor = scheme.primary) {
+                        RowAction("Install", { up.confirmInstall() })
+                    } else ListRow("Installing ${u.info.version}", "Approve the prompt if Android shows one.") {
+                        androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    }
                 }
                 is app.obsi.core.update.UpdateState.Failed -> ListRow(u.message, subtitle = null, titleColor = scheme.error) { RowAction("Try again", { up.check() }) }
             }
