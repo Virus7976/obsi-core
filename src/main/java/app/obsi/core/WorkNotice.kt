@@ -68,6 +68,20 @@ object WorkNotice {
         nm.notify(tag, ID, n)
     }
 
+    /** The job waits for something (the charger). The notice says so and offers one button, like "Run now anyway". */
+    fun waiting(ctx: Context, tag: String, title: String, text: String, button: String, action: PendingIntent) {
+        Jobs.put(tag, title, text, 0, 0, Jobs.State.Running)
+        synchronized(lastPost) { lastPost.remove(tag) }
+        val nm = manager(ctx) ?: return
+        val n = builder(ctx, title, text)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setOngoing(true)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .addAction(0, button, action)
+            .build()
+        nm.notify(tag, ID, n)
+    }
+
     /** The job is done. The notice says what it did and stays until it is tapped or swiped away. */
     fun done(ctx: Context, tag: String, title: String, text: String) = Jobs.put(tag, title, text, 1, 1, Jobs.State.Done).let { end(ctx, tag, title, text, (synchronized(icons) { icons.remove(tag) } ?: android.R.drawable.stat_sys_download_done), 0) }
 
