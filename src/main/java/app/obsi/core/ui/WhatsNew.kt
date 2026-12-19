@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
@@ -25,13 +26,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -67,9 +68,13 @@ object ReleaseNotes {
         val first = lines.firstOrNull { it.isNotBlank() }.orEmpty()
         val title = if (first.startsWith("# ")) first.removePrefix("# ").trim() else "${Brand.name} $version"
         // The sheet shows words only. A picture in the notes is left to the release page.
-        val body = (if (first.startsWith("# ")) lines.dropWhile { it.isBlank() }.drop(1) else lines)
+        var rest = (if (first.startsWith("# ")) lines.dropWhile { it.isBlank() }.drop(1) else lines)
             .filterNot { it.trim().startsWith("![") }
-            .joinToString("\n").trim()
+            .dropWhile { it.isBlank() }
+        // The sheet has its own "What's new" heading, so one at the top of the notes would show twice.
+        if (rest.firstOrNull()?.trim()?.trimStart('#')?.trim()?.lowercase()?.replace('’', '\'')?.trimEnd(':') == "what's new" &&
+            rest.first().trim().startsWith("#")) rest = rest.drop(1)
+        val body = rest.joinToString("\n").trim()
         return Note(version, title, body)
     }
 
@@ -173,41 +178,99 @@ private fun changes(body: String): String? {
 }
 
 /**
- * Put once at the root of the app. After an update it shows what changed, one time.
+ * The sheets an app may open by itself when it starts: what changed, the crash report, an update, the
+ * permissions. Only one shows at a time, in that order, so two never open over each other.
+ */
+object LaunchSheets {
+    private val held = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    val busy: kotlinx.coroutines.flow.StateFlow<Set<String>> = held
+
+    fun hold(id: String) { held.value = held.value + id }
+    fun release(id: String) { held.value = held.value - id }
+}
+
+/**
+ * Put once at the root of the app. After an update it shows what changed, one time. Then the crash report,
+ * when the app closed by itself. Then the permissions still off.
  */
 @Composable
 fun WhatsNewAfterUpdate() {
     val ctx = LocalContext.current
     var notes by remember { mutableStateOf(emptyList<ReleaseNotes.Note>()) }
     var loaded by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { notes = withContext(Dispatchers.IO) { ReleaseNotes.unseen(ctx) }; loaded = true }
-    // What changed comes first. Missing permissions are asked for after it.
     var askCrash by remember { mutableStateOf(app.obsi.core.CrashLog.unasked(ctx)) }
-    if (notes.isEmpty() && loaded && askCrash) {
+    // Held until what changed and the crash report are done: the update sheet waits for them.
+    val busy = !loaded || notes.isNotEmpty() || askCrash
+    androidx.compose.runtime.DisposableEffect(busy) {
+        if (busy) LaunchSheets.hold("whatsnew") else LaunchSheets.release("whatsnew")
+        onDispose { LaunchSheets.release("whatsnew") }
+    }
+    LaunchedEffect(Unit) { notes = withContext(Dispatchers.IO) { ReleaseNotes.unseen(ctx) }; loaded = true }
+    if (!loaded) return
+    if (notes.isEmpty() && askCrash) {
         fun done() { app.obsi.core.CrashLog.markAsked(ctx); askCrash = false }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = ::done,
-            title = { Text("${Brand.name} closed by itself") },
-            text = { Text("Send the report so it can be fixed? It holds the app version, the phone model and the place in the code. No books, notes or links. You pick where it goes.") },
-            confirmButton = { Button(onClick = { done(); app.obsi.core.CrashLog.send(ctx) }) { Text("Send report") } },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = ::done) { Text("Not now") } },
-        )
+        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        SmoothSheet(onDismissRequest = ::done, sheetState = sheet) {
+            Column(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = Space.l).padding(bottom = Space.l),
+                verticalArrangement = Arrangement.spacedBy(Space.m),
+            ) {
+                SheetHeader("${Brand.name} closed by itself")
+                Text(
+                    "Send the report so it can be fixed? It holds the app version, the phone model and the place in the code. No books, notes or links. You pick where it goes.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                PillButton("Send report", { done(); app.obsi.core.CrashLog.send(ctx) })
+                PillButton("Not now", ::done, tone = PillTone.Quiet)
+            }
+        }
         return
     }
-    if (notes.isEmpty()) { if (loaded) PermissionsNag(); return }
+    if (notes.isEmpty()) { PermissionsNag(); return }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     fun close() { ReleaseNotes.markSeen(ctx); notes = emptyList() }
     SmoothSheet(onDismissRequest = ::close, sheetState = sheet) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 24.dp)) {
-            Text("What's new", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold))
-            Text("${Brand.name} ${notes.first().version}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.padding(top = 14.dp))
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = Space.l).padding(bottom = Space.l)) {
+            SheetHeader("What's new", subtitle = "${Brand.name} ${notes.first().version}")
+            Spacer(Modifier.padding(top = Space.s))
             notes.forEachIndexed { i, n ->
-                if (notes.size > 1) Text(n.version, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = if (i == 0) 0.dp else 18.dp, bottom = 6.dp))
+                if (notes.size > 1) Text(n.version, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = if (i == 0) 0.dp else Space.l, bottom = Space.xs))
                 MarkdownText(n.body)
             }
-            Spacer(Modifier.padding(top = 18.dp))
-            Button(onClick = ::close, modifier = Modifier.fillMaxWidth()) { Text("Got it") }
+            Spacer(Modifier.padding(top = Space.l))
+            PillButton("Got it", ::close)
+        }
+    }
+}
+
+/**
+ * Put once at the root of the app: a new version found says so in a sheet, with its notes drawn as text,
+ * not as raw Markdown. It waits until what's new and the crash report are closed. A skipped version does
+ * not pop up; Settings › Updates still shows it.
+ */
+@Composable
+fun UpdateReadySheet() {
+    val host = LocalContext.current.applicationContext as? app.obsi.core.ObsiHost ?: return
+    val update by host.updates.state.collectAsState()
+    val busy by LaunchSheets.busy.collectAsState()
+    var later by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val info = (update as? app.obsi.core.update.UpdateState.Available)?.takeIf { !it.skipped }?.info
+    val show = info != null && later != info.version && "whatsnew" !in busy
+    androidx.compose.runtime.DisposableEffect(show) {
+        if (show) LaunchSheets.hold("update") else LaunchSheets.release("update")
+        onDispose { LaunchSheets.release("update") }
+    }
+    if (!show || info == null) return
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    SmoothSheet(onDismissRequest = { later = info.version }, sheetState = sheet) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = Space.l).padding(bottom = Space.l)) {
+            SheetHeader("Update ready", subtitle = "${Brand.name} ${info.version}")
+            Spacer(Modifier.padding(top = Space.s))
+            MarkdownText(info.notes.trim().ifBlank { "A new version is ready." })
+            Spacer(Modifier.padding(top = Space.l))
+            PillButton("Install", { later = info.version; host.updates.installFlow(info) })
+            Spacer(Modifier.padding(top = Space.s))
+            PillButton("Later", { later = info.version }, tone = PillTone.Quiet)
         }
     }
 }

@@ -837,9 +837,11 @@ fun SettingsScreen(
             } }
 
             // ---------- permissions ----------
-            if (show("permissions", "permissions permission notifications background battery install updates overlay lock screen allow remind reminder ask")) item { Group("Permissions") {
+            if (show("permissions", "permissions permission notifications background battery install updates overlay lock screen allow remind reminder ask")) item { Section("Permissions", footer = "Only what a feature you use needs is asked for, at most once a week.") {
                 PermissionList()
-                SwitchRow("Remind me", "When one is off, ask each time the app opens.", s.askPermissions) { v -> set { it.copy(askPermissions = v) } }
+                ListRow("Remind me", onClick = { set { it.copy(askPermissions = !it.askPermissions) } }) {
+                    androidx.compose.material3.Switch(checked = s.askPermissions, onCheckedChange = { v -> set { it.copy(askPermissions = v) } })
+                }
             } }
 
             // ---------- lock screen ----------
