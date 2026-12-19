@@ -61,10 +61,12 @@ fun QuickPick(
     empty: String = "Nothing here yet.",
     /** Lets you pick what you typed when nothing matches, for example a model name the list does not show. */
     allowTyped: Boolean = false,
+    /** With [allowTyped]: the row that uses what you typed, like "New tag #work". */
+    typedTitle: (String) -> String = { "Use \"$it\"" },
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
-        QuickPickPanel(title, items, selected, onPick, placeholder, empty, allowTyped, ready = { sheet.awaitOpen() })
+        QuickPickPanel(title, items, selected, onPick, placeholder, empty, allowTyped, ready = { sheet.awaitOpen() }, typedTitle = typedTitle)
     }
 }
 
