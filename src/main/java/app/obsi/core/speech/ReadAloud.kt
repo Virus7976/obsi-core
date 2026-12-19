@@ -1455,7 +1455,7 @@ object ListenFollow {
     fun nextCheckMs(words: List<WordTime>?, t: Double, speed: Float): Long {
         if (words.isNullOrEmpty()) return POLL_MS
         val next = words.firstOrNull { it.at > t } ?: return MAX_MS
-        val ms = ((next.at - t) * 1000 / speed.coerceAtLeast(0.1f)).toLong() + 5
+        val ms = Math.round((next.at - t) * 1000 / speed.coerceAtLeast(0.1f)) + 5
         return ms.coerceIn(MIN_MS, MAX_MS)
     }
 
