@@ -27,13 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -57,12 +50,12 @@ fun PickBar(
     actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
     /** Only the number, for a bar with many buttons: "3" instead of "3 picked". */
     short: Boolean = false,
-    /** Holding Add to queue asks where: Play next or Add to end. A tap still runs [onQueue]. */
-    onQueueAt: ((app.obsi.core.data.QueueAt) -> Unit)? = null,
+    /**
+     * Play next for the picked items. With it, the queue button unrolls a small menu: Play next, and Add to
+     * queue ([onQueue], the end). Without it, the button adds to the end at once.
+     */
+    onPlayNext: (() -> Unit)? = null,
 ) {
-    var choosing by remember { mutableStateOf(false) }
-    if (choosing && onQueueAt != null) QueueChoiceSheet(onPick = onQueueAt, onDismiss = { choosing = false }, picks = false)
-    val hold: (() -> Unit)? = if (onQueueAt != null) ({ choosing = true }) else null
     // Keep the last count while the bar slides away, so it does not read "0 picked" on the way out.
     val shown = remember { intArrayOf(0) }
     if (picking) shown[0] = count
@@ -87,41 +80,12 @@ fun PickBar(
                 if (any && onSelectAll != null) IconButton(onClick = onSelectAll) { Icon(Icons.Rounded.SelectAll, "Select all") }
                 if (any && onSave != null) IconButton(onClick = onSave) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Save to a playlist") }
                 if (any) actions()
-                if (onSelectAll != null || onSave != null) HoldButton(onQueue, hold, any, round = true) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue") }
-                else HoldButton(onQueue, hold, any, round = false) {
-                    Text("Add to queue", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary.copy(alpha = if (any) 1f else 0.38f))
-                }
+                val round = onSelectAll != null || onSave != null
+                if (onPlayNext != null) QueueMenuButton(any, onPlayNext = onPlayNext, onAdd = onQueue, round = round)
+                else if (round) IconButton(onClick = onQueue, enabled = any) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue") }
+                else TextButton(onClick = onQueue, enabled = any) { Text("Add to queue") }
                 Button(onClick = onPlay, enabled = shown[0] > 0, shapes = ButtonDefaults.shapes(), modifier = Modifier.padding(end = 4.dp)) { Text("Play") }
             }
         }
-    }
-}
-
-/**
- * A button that also does something when held: a round icon button, or a text button. Without [onLongClick]
- * it is the plain Material button, so bars that pass none look and act as before.
- */
-@Composable
-internal fun HoldButton(onClick: () -> Unit, onLongClick: (() -> Unit)?, enabled: Boolean, round: Boolean, content: @Composable () -> Unit) {
-    if (onLongClick == null) {
-        if (round) IconButton(onClick = onClick, enabled = enabled) { content() } else TextButton(onClick = onClick, enabled = enabled) { content() }
-        return
-    }
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val shape = if (round) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(20.dp)
-    androidx.compose.foundation.layout.Box(
-        Modifier.minimumInteractiveComponentSize().clip(shape)
-            .combinedClickable(
-                enabled = enabled, role = androidx.compose.ui.semantics.Role.Button,
-                onLongClickLabel = "Choose where",
-                onLongClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onLongClick() },
-                onClick = onClick,
-            )
-            .then(if (round) Modifier.size(40.dp) else Modifier.padding(horizontal = 12.dp, vertical = 10.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        androidx.compose.runtime.CompositionLocalProvider(
-            androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f),
-        ) { content() }
     }
 }

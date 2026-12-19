@@ -1,26 +1,22 @@
 package app.obsi.core.data
 
-/** Where new things go in the play queue. */
+/**
+ * Where new things go in the play queue. The apps offer two: Play next ([AFTER_PICKS]) and Add to queue ([END]).
+ * Play next works like Spotify's: several picked one after another play in the order you picked them.
+ */
 enum class QueueAt {
-    /** Right after what is playing now: first in the queue. */
+    /** Right after what is playing now: first in the queue, in front of earlier picks. */
     NEXT,
-    /** After what is playing now and after everything you added with Play next or here since it started. */
+    /** Play next: after what is playing now and after everything you added with Play next since it started. */
     AFTER_PICKS,
-    /** At the end of the queue. */
-    END;
-
-    /** The settings word: "next", "picks" or "end". */
-    val key: String get() = when (this) { NEXT -> "next"; AFTER_PICKS -> "picks"; END -> "end" }
-
-    companion object {
-        fun of(key: String): QueueAt = entries.firstOrNull { it.key == key } ?: END
-    }
+    /** Add to queue: at the end. */
+    END,
 }
 
 /**
  * The queue holds only what is waiting: what plays now is not in it. [picks] are the ids you put in with
- * Play next or "after your picks" since the current item started. They sit together at the front, so
- * "after your picks" goes after them, and several adds keep the order you added them in.
+ * Play next since the current item started. They sit together at the front, so
+ * the next Play next goes after them, and several adds keep the order you added them in.
  */
 data class QueueOrder(val ids: List<String> = emptyList(), val picks: Set<String> = emptySet()) {
 
@@ -40,7 +36,7 @@ data class QueueOrder(val ids: List<String> = emptyList(), val picks: Set<String
         return QueueOrder(next, nextPicks.filterTo(LinkedHashSet()) { it in next })
     }
 
-    /** The current item changed: what you add next with "after your picks" goes right after it again. */
+    /** The current item changed: what you add next with Play next goes right after it again. */
     fun newCurrent(): QueueOrder = if (picks.isEmpty()) this else copy(picks = emptySet())
 
     /** [id] taken out of the queue. */

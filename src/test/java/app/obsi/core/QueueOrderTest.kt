@@ -1,6 +1,5 @@
 package app.obsi.core
 
-import app.obsi.core.data.QueueAdded
 import app.obsi.core.data.QueueAt
 import app.obsi.core.data.QueueOrder
 import org.junit.Assert.assertEquals
@@ -73,18 +72,32 @@ class QueueOrderTest {
         assertEquals(listOf("y", "z", "a", "b", "c"), picked.put(listOf("z"), QueueAt.AFTER_PICKS).ids)
     }
 
-    @Test fun theBarOffersTheOtherPlace() {
-        val before = start
-        fun added(at: QueueAt) = QueueAdded(listOf("x"), at, before, before.put(listOf("x"), at), 0L)
-        assertEquals(QueueAt.NEXT, added(QueueAt.END).other)
-        assertEquals(QueueAt.END, added(QueueAt.NEXT).other)
-        assertEquals(QueueAt.END, added(QueueAt.AFTER_PICKS).other)
+    // Play next in the apps is AFTER_PICKS: Spotify's order, not "the newest pick jumps the rest".
+    @Test fun playNextPicksPlayInTheOrderPicked() {
+        val q = start.put(listOf("x"), QueueAt.AFTER_PICKS).put(listOf("y"), QueueAt.AFTER_PICKS).put(listOf("z"), QueueAt.AFTER_PICKS)
+        assertEquals(listOf("x", "y", "z", "a", "b", "c"), q.ids)
+        // Add to queue in between does not join the run: it goes to the end, and the next Play next still follows z
+        val mixed = q.put(listOf("e"), QueueAt.END).put(listOf("w"), QueueAt.AFTER_PICKS)
+        assertEquals(listOf("x", "y", "z", "w", "a", "b", "c", "e"), mixed.ids)
     }
 
-    @Test fun settingsWordsRoundTrip() {
-        QueueAt.entries.forEach { assertEquals(it, QueueAt.of(it.key)) }
-        // anything unknown, or nothing set, keeps the old way: the end
-        assertEquals(QueueAt.END, QueueAt.of(""))
-        assertEquals(QueueAt.END, QueueAt.of("bogus"))
+    @Test fun playNextOnSomethingQueuedMovesItUpOnce() {
+        // c waits at the end; Play next brings it to the front, and it shows once
+        val q = start.put(listOf("c"), QueueAt.AFTER_PICKS)
+        assertEquals(listOf("c", "a", "b"), q.ids)
+        assertEquals(setOf("c"), q.picks)
+        // a second Play next goes after c, not in front of it
+        assertEquals(listOf("c", "b", "a"), q.put(listOf("b"), QueueAt.AFTER_PICKS).ids)
+    }
+
+    @Test fun playNextOnAnEmptyQueue() {
+        val q = QueueOrder().put(listOf("x"), QueueAt.AFTER_PICKS).put(listOf("y"), QueueAt.AFTER_PICKS)
+        assertEquals(listOf("x", "y"), q.ids)
+        assertEquals(listOf("x", "y", "e"), q.put(listOf("e"), QueueAt.END).ids)
+    }
+
+    @Test fun severalPickedTogetherKeepTheirOrderAndLaterPicksFollow() {
+        val q = start.put(listOf("x", "y"), QueueAt.AFTER_PICKS).put(listOf("z"), QueueAt.AFTER_PICKS)
+        assertEquals(listOf("x", "y", "z", "a", "b", "c"), q.ids)
     }
 }

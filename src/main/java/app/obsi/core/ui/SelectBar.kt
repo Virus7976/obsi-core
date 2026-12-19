@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Icon
@@ -33,13 +34,14 @@ import androidx.compose.ui.unit.dp
 
 /**
  * One thing a [SelectBar] can do with what is picked. [main] ones show as icons; the rest sit in the ⋮ menu.
- * Give an add-to-queue action [queueAt]: holding its icon then asks where, Play next or Add to end.
+ * Give the add-to-queue action [playNext]: its icon then unrolls a small menu, Play next and Add to queue
+ * ([onClick], the end). In the ⋮ menu it shows as those two rows.
  */
 data class SelectAction(
     val icon: ImageVector,
     val label: String,
     val main: Boolean = false,
-    val queueAt: ((app.obsi.core.data.QueueAt) -> Unit)? = null,
+    val playNext: (() -> Unit)? = null,
     val onClick: () -> Unit,
 )
 
@@ -58,8 +60,6 @@ fun SelectBar(
     // Keep the last count while the bar slides away, so it does not read "0 picked" on the way out.
     val shown = remember { intArrayOf(0) }
     if (picking) shown[0] = count
-    var choosing by remember { mutableStateOf<SelectAction?>(null) }
-    choosing?.let { a -> a.queueAt?.let { pick -> QueueChoiceSheet(onPick = pick, onDismiss = { choosing = null }, picks = false) } }
     AnimatedVisibility(
         picking, modifier,
         enter = slideInVertically { -it } + fadeIn(),
@@ -76,7 +76,9 @@ fun SelectBar(
                 Text(if (shown[0] == 0) "Tap to pick" else "${shown[0]} picked", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 val any = shown[0] > 0
                 actions.filter { it.main }.forEach { a ->
-                    HoldButton(a.onClick, if (a.queueAt != null) ({ choosing = a }) else null, any, round = true) { Icon(a.icon, a.label) }
+                    val next = a.playNext
+                    if (next != null) QueueMenuButton(any, onPlayNext = next, onAdd = a.onClick)
+                    else IconButton(onClick = a.onClick, enabled = any) { Icon(a.icon, a.label) }
                 }
                 val more = actions.filter { !it.main }
                 if (more.isNotEmpty()) Box {
@@ -84,6 +86,13 @@ fun SelectBar(
                     IconButton(onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, "More") }
                     DrawerMenu(open, { open = false }) {
                         more.forEach { a ->
+                            a.playNext?.let { next ->
+                                MenuItem(
+                                    text = { Text(QueueWords.next) },
+                                    onClick = { open = false; next() },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null) },
+                                )
+                            }
                             MenuItem(
                                 text = { Text(a.label) },
                                 onClick = { open = false; a.onClick() },

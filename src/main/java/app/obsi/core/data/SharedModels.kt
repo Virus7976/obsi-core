@@ -166,8 +166,6 @@ data class AppSettings(
     val tabsVersion: Int = 0,
     /** Video ids waiting to play, in order. */
     val queue: List<String> = emptyList(),
-    /** Where a plain add to the queue goes: "end" or "next". The bar after each add offers the other. */
-    val queueAddAt: String = "end",
     val pixelChar: String = "ghost", // ghost | heart | star | invader | off
     val customFontPath: String = "",
     val customFontName: String = "",
