@@ -3,6 +3,7 @@ package app.obsi.core
 import app.obsi.core.data.StoreFiles
 import app.obsi.core.lock.PrivateLock
 import app.obsi.core.lock.PrivateMarks
+import app.obsi.core.folder.FolderShelf
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -27,6 +28,8 @@ object ObsiStart {
         // What is marked private, and the lock that guards it (Settings › Private).
         PrivateMarks.init(app)
         PrivateLock.init(app)
+        // Folders you make, in every space of the app (articles, books, courses), kept and synced.
+        FolderShelf.init(app)
         AutoBackup.later(app)
         warnWhenSavesFail(app)
     }

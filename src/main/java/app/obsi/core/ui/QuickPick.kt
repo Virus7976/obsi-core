@@ -83,6 +83,9 @@ fun QuickPickPanel(
     allowTyped: Boolean = false,
     onBack: (() -> Unit)? = null,
     ready: suspend () -> Unit = { kotlinx.coroutines.delay(350) },
+    /** With [allowTyped]: the row that uses what you typed, like "New folder \"Work\"". */
+    typedTitle: (String) -> String = { "Use \"$it\"" },
+    typedSubtitle: String = "Not in the list, but you can still use it",
 ) {
     var query by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
@@ -129,7 +132,7 @@ fun QuickPickPanel(
                 else if (shown.isEmpty() && !offerTyped) item { Text("Nothing matches \"$typed\".", Modifier.padding(24.dp), color = scheme.onSurfaceVariant) }
                 items(shown, key = { it.first.id }) { (item, at) -> PickRow(item, at, item.id == selected) { onPick(item) } }
                 if (offerTyped) item(key = "\u0000typed") {
-                    PickRow(PickItem(typed, "Use \"$typed\"", "Not in the list, but you can still use it"), emptyList(), false) { onPick(PickItem(typed, typed)) }
+                    PickRow(PickItem(typed, typedTitle(typed), typedSubtitle), emptyList(), false) { onPick(PickItem(typed, typed)) }
                 }
             }
         }
