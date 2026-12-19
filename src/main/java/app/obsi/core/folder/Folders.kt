@@ -352,6 +352,12 @@ class FolderView(
     /** The items you can see right in [at]. For the top, those in no folder. */
     fun itemsIn(at: String): List<String> = directIds[FolderTree.clean(at).lowercase()].orEmpty()
 
+    /** The items you can see in [at] and every folder inside it. */
+    fun itemsUnder(at: String): List<String> {
+        val k = FolderTree.clean(at).lowercase()
+        return directIds.filterKeys { key -> k.isEmpty() || key == k || key.startsWith("$k/") }.values.flatten()
+    }
+
     /** The folder [id] lives in, as spelled. "" for the top or an item not known. */
     fun folderOf(id: String): String = folderOfId[id].orEmpty()
 
