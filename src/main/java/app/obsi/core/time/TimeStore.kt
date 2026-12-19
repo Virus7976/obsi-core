@@ -138,6 +138,28 @@ class TimeStore(private val env: StoreEnv) {
         setSetting("devices") { it.copy(devices = it.devices + (device to z)) }
     }
 
+    /**
+     * This device takes a new name (store.ts renameDevice): its place in `devices` moves from [from] to [to], and
+     * so does the totals writer when it was this device. Else the old name would stay "seen" and could be picked
+     * to write the totals with no device left to write them. Call it before the new name is in use. Nothing when
+     * the names clean to the same one or there is no settings file.
+     */
+    fun renameDevice(from: String, to: String) {
+        val old = TimeDoc.cleanDevice(from)
+        val next = TimeDoc.cleanDevice(to)
+        if (next == old || env.io.read(TimeShared.SHARED_PATH) == null) return
+        loadShared()
+        val devices = LinkedHashMap<String, String>()
+        for ((k, v) in shared.devices) if (TimeDoc.cleanDevice(k) != old) devices[k] = v
+        devices[next] = env.zone.ifEmpty { shared.devices[old].orEmpty() }
+        val writer = TimeDoc.cleanDevice(shared.totalsWriter) == old
+        val s = shared.copy(devices = devices, totalsWriter = if (writer) next else shared.totalsWriter)
+        editShared { l ->
+            TimeShared.setShared(l, "devices", s)
+            if (writer) TimeShared.setShared(l, "totalsWriter", s)
+        }
+    }
+
     fun rowMap(): Map<String, PathRow> = rows.associateBy { TimePaths.keyOf(it.path) }
 
     fun row(path: String): PathRow = rowMap()[TimePaths.keyOf(path)] ?: PathRow.empty(path)

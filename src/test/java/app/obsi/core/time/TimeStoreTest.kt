@@ -170,6 +170,23 @@ class TimeStoreTest {
         desk.loadShared()
         laptop.loadShared()
         assertEquals(listOf(true, false), listOf(desk.isTotalsWriter(), laptop.isTotalsWriter()))
+        // Renaming the only desk keeps it the writer: its old name leaves `devices`.
+        s.renameDevice("desk", "Office")
+        assertEquals(mapOf("office" to "America/Edmonton"), s.shared.devices)
+        val office = makeStore(v, c, "office", "America/Edmonton")
+        office.loadShared()
+        assertTrue(office.isTotalsWriter())
+        // A writer picked by name follows the rename.
+        val named = makeStore(vault(mapOf(SHARED to "---\ntotals-writer: desk\ndevices: { phone: UTC, desk: UTC }\n---\n")), c, "desk", "UTC")
+        named.loadShared()
+        named.renameDevice("desk", "laptop")
+        assertEquals("laptop", named.shared.totalsWriter)
+        assertEquals(mapOf("phone" to "UTC", "laptop" to "UTC"), named.shared.devices)
+        // Same name, or no settings file: nothing changes.
+        val bare = vault()
+        makeStore(bare, c, "desk", "UTC").renameDevice("desk", "Desk")
+        makeStore(bare, c, "desk", "UTC").renameDevice("desk", "laptop")
+        assertNull(bare[SHARED])
         // Totals off: nobody writes.
         val off = makeStore(vault(mapOf(SHARED to "---\ntotals: false\n---\n")), c, "desk")
         off.loadShared()
