@@ -165,7 +165,10 @@ object TimeNotifications {
         b.setShortcutId("path:" + TimePaths.keyOf(e.shown))
         // Android 16 Live Update: the status-bar chip with the ticking time, the top of the shade and lock screen.
         // The shared kit sets the extras Android reads, so this builds on every SDK.
-        app.obsi.core.notify.ObsiNotify.promote(b, TimeActions.chipText(e.shown))
+        b.addExtras(android.os.Bundle().apply {
+            putBoolean(app.obsi.core.notify.NoticeRules.EXTRA_PROMOTE, true)
+            TimeActions.chipText(e.shown)?.let { putString(app.obsi.core.notify.NoticeRules.EXTRA_CHIP, it.take(app.obsi.core.notify.NoticeRules.CHIP_MAX)) }
+        })
         return runCatching { nm.notify(RUNNING_ID, b.build()); true }.getOrDefault(false)
     }
 
