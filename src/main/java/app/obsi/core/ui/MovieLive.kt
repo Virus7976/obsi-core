@@ -230,6 +230,7 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
     fun mark() { MovieMarker.mark(ctx)?.let(::say) }
     fun lineText(i: Int) = LiveWords.cleanLine(QuoteFinder.lineText(cues, i))
 
+    val share = rememberQuoteShare()
     if (lining) LineUpSheet(m.id, cues, onDismiss = { lining = false })
     if (reading) ReadingSheet(onDismiss = { reading = false }, behavior = false)
     TextToolsSheets(textTools, source = m.label, sourceId = m.id, lang = m.lang, onOpenUrl = { openInBrowser(ctx, it) })
@@ -255,8 +256,7 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
             onCopy = { tappedLine = -1; Sender.copy(ctx, lineText(i)); say("Copied.") },
             onShare = {
                 tappedLine = -1
-                val t = lineText(i)
-                scope.launch { shareMovieQuote(ctx, t, m, true) }
+                share.card(QuoteShares.ofLine(m, lineText(i), at))
             },
         )
     }
@@ -319,7 +319,7 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
                         }
                         tv.onErase = { a, b -> keep { Highlights.erase(it, d.words, d::plainText, a, b) } }
                         tv.onNote = { a, b -> tv.onPaint(a, b, s.highlightColor) }
-                        tv.onShareText = { t -> scope.launch { shareMovieQuote(ctx, t, m, true) } }
+                        tv.onShareText = { t -> share.menu(QuoteShares.ofLine(m, t)) }
                         textTools.attach(tv)
                         tv.currentColor = s.highlightColor
                         tv.bind(d, style)
@@ -352,6 +352,7 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
                     HighlightNoteBar(
                         itemId = m.id,
                         h = h,
+                        share = QuoteShares.ofMovie(m, h),
                         focusNow = s.noteAfterHighlight && h.id == justMade && h.note.isBlank(),
                         onNote = { text -> editQuote(h.id) { it.copy(note = text) } },
                         tags = h.tags,

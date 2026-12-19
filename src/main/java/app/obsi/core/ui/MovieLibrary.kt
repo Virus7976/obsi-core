@@ -717,6 +717,7 @@ private fun FilmPage(
     var editingViewing by remember { mutableStateOf<app.obsi.core.movie.Viewing?>(null) }
     var partialMenu by remember { mutableStateOf(false) }
     val snack = remember { androidx.compose.material3.SnackbarHostState() }
+    val share = rememberQuoteShare()
     fun change(c: (Movie) -> Movie) { val m = verdictMovie(ctx, i, film); MovieMarker.rate(ctx, m.id, c) }
     val owned = i.found == null && (i.reel != null || i.movies.isNotEmpty() || i.want != null)
     val watched = i.last.isNotBlank() || i.viewings.isNotEmpty()
@@ -738,7 +739,7 @@ private fun FilmPage(
                         val trailer = film?.trailer?.ifBlank { null } ?: r?.trailer.orEmpty()
                         if (trailer.isNotBlank()) MenuItem({ Text("Trailer") }, { menu = false; playTrailer(ctx, trailer) }, leadingIcon = { Icon(Icons.Rounded.PlayCircleOutline, null) })
                         bestQuote(i)?.let { (m, q) ->
-                            MenuItem({ Text("Share a quote") }, { menu = false; scope.launch { shareQuoteCard(ctx, q, i, m, dark) } }, leadingIcon = { Icon(Icons.Rounded.Image, null) })
+                            MenuItem({ Text("Share a quote") }, { menu = false; share.card(QuoteShares.ofFilm(i, m, m.quotes.first { it.text == q })) }, leadingIcon = { Icon(Icons.Rounded.Image, null) })
                         }
                         MenuDivider()
                         MenuLabel("Look it up")
@@ -870,7 +871,7 @@ private fun FilmPage(
                         Text(
                             "“${h.text}”",
                             Modifier.fillMaxWidth().groupGap()
-                                .holdable({ scope.launch { shareQuoteCard(ctx, h.text, i, from, dark) } }) { from?.let { onOpenMovie(it.id) } }
+                                .holdable({ share.menu(QuoteShares.ofFilm(i, from, h), from?.let { QuoteShares.movieActions(ctx, it.id, h) } ?: QuoteActions()) }) { from?.let { onOpenMovie(it.id) } }
                                 .padding(horizontal = Space.l, vertical = Space.m),
                             style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis,
                         )

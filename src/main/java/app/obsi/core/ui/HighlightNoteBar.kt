@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Sell
@@ -72,6 +73,7 @@ import app.obsi.core.data.HighlightColors
 import app.obsi.core.data.OmniKind
 import app.obsi.core.data.ReviewCards
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Note editor for one highlight, the same in every Obsi app. It sits on the keyboard and pushes the text up,
@@ -97,8 +99,12 @@ fun HighlightNoteBar(
     onClose: () -> Unit,
     reviews: ReviewCards?,
     emptyLabel: String = "Note",
+    /** What Share offers, when the screen knows more than the item id (a film's poster). Null looks it up by [itemId]. */
+    share: QuoteShare? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val sharer = rememberQuoteShare()
+    val shareScope = androidx.compose.runtime.rememberCoroutineScope()
     var text by remember(h.id) { mutableStateOf(h.note) }
     var tagMode by remember(h.id) { mutableStateOf(false) }
     var colorOpen by remember(h.id) { mutableStateOf(false) }
@@ -222,6 +228,10 @@ fun HighlightNoteBar(
                 if (h.text.isNotBlank() && itemId.isNotBlank() && app.obsi.core.source.SourceFinder.host != null) IconButton(onClick = { finding = true }, Modifier.size(40.dp)) {
                     Icon(Icons.Rounded.TravelExplore, "Find the source", tint = if (h.source != null) scheme.primary else scheme.onSurfaceVariant)
                 }
+                // Share as a card, Share as text or Copy.
+                if (h.text.isNotBlank() || h.note.isNotBlank()) IconButton(onClick = {
+                    shareScope.launch { sharer.menu(share ?: QuoteShares.ofHighlight(itemId, h)) }
+                }, Modifier.size(40.dp)) { Icon(Icons.Rounded.IosShare, "Share", tint = scheme.onSurfaceVariant) }
                 Spacer(Modifier.weight(1f))
                 // Only highlights you pick come up in Review.
                 if (reviews != null) MemorizeChip(reviews, h.id)

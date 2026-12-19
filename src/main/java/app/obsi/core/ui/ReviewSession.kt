@@ -193,6 +193,7 @@ fun ReviewSession(
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val context = androidx.compose.ui.platform.LocalContext.current
+    val sharer = rememberQuoteShare()
     val host = context.applicationContext as ObsiHost
     val settings by remember { host.settings.state }.collectAsState()
     val recall = settings.reviewRecall
@@ -396,7 +397,7 @@ fun ReviewSession(
                     if (quotable) MenuItem(
                         text = { MenuText("Share", null) },
                         leadingIcon = { Icon(Icons.Rounded.Share, null) },
-                        onClick = { menu = false; item?.let { e -> shareText(context, quoteText(e.highlight.text.ifBlank { e.highlight.note }, e.itemTitle, e.place)) } },
+                        onClick = { menu = false; item?.let { e -> sharer.menu(QuoteShares.ofHighlight(e.highlight, e.itemTitle, place = e.place, itemId = e.itemId)) } },
                     )
                     if (mine && onEditNote != null) MenuItem(
                         text = { MenuText("Edit note", null) },

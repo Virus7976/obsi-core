@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -243,6 +244,9 @@ fun HighlightsLibrary(
     OnChanged("$query|$onlyNotes|$colors|$byVideo|$oldest|$tagSel|$bookSel|$memOnly") { list.scrollToItem(0) }
 
     fun openAt(e: Entry) = onOpen(e.video.id, e.h)
+    // Share as a card: the card editor, with the source's name, author and place.
+    val sharer = rememberQuoteShare()
+    fun shareCard(e: Entry) = sharer.card(QuoteShares.ofHighlight(e.h, e.video.title, e.video.author, place(e.video, e.h), e.video.id))
     fun quote(e: Entry) = quoteText(e.words, if (oneVideo && e.video.title.isBlank()) "" else e.video.title, place(e.video, e.h))
 
     fun copyText(text: String, label: String = "Copied.") {
@@ -343,7 +347,8 @@ fun HighlightsLibrary(
                         ListRow(Icons.Rounded.ContentCopy, "Copy") { sheet = null; copy(e, false) }
                         ListRow(Icons.Rounded.FormatQuote, "Copy as a quote") { sheet = null; copy(e, true) }
                         if (e.h.text.isNotBlank()) ListRow(Icons.Rounded.TravelExplore, "Find the source") { sheet = null; finding = e }
-                        ListRow(Icons.Rounded.IosShare, "Share") { sheet = null; shareText(ctx, quote(e)) }
+                        ListRow(Icons.Rounded.Image, "Share as a card") { sheet = null; shareCard(e) }
+                        ListRow(Icons.Rounded.IosShare, "Share as text") { sheet = null; shareText(ctx, quote(e)) }
                         ListRow(Icons.Rounded.Delete, "Delete", MaterialTheme.colorScheme.error) { sheet = null; delete(listOf(e)) }
                     }
                 }
@@ -509,7 +514,7 @@ fun HighlightsLibrary(
                 onOpen = { if (selecting) toggle(e) else openAt(e) },
                 onLongPress = { if (selecting) toggle(e) else holdActions(e) },
                 selecting = selecting, isSelected = e.key in selected,
-                onCopy = { copy(e, it) }, onShare = { shareText(ctx, quote(e)) },
+                onCopy = { copy(e, it) }, onShare = { shareText(ctx, quote(e)) }, onShareCard = { shareCard(e) },
                 onDelete = { delete(listOf(e)) },
                 memorized = if (reviews != null) memorized(e.h) else null,
                 onMemorize = { memorize(listOf(e), !memorized(e.h)) },
@@ -615,6 +620,7 @@ private fun HighlightCard(
     isSelected: Boolean,
     onCopy: (asQuote: Boolean) -> Unit,
     onShare: () -> Unit,
+    onShareCard: () -> Unit,
     onDelete: () -> Unit,
     /** Null: no Memorize in the menu. */
     memorized: Boolean?,
@@ -709,7 +715,8 @@ private fun HighlightCard(
                             MenuItem(text = { Text("Copy") }, onClick = { menu = false; onCopy(false) })
                             MenuItem(text = { Text("Copy as a quote") }, onClick = { menu = false; onCopy(true) })
                             onFindSource?.let { f -> MenuItem(text = { Text("Find the source") }, onClick = { menu = false; f() }) }
-                            MenuItem(text = { Text("Share") }, onClick = { menu = false; onShare() })
+                            MenuItem(text = { Text("Share as a card") }, onClick = { menu = false; onShareCard() })
+                            MenuItem(text = { Text("Share as text") }, onClick = { menu = false; onShare() })
                             MenuItem(text = { Text("Delete", color = scheme.error) }, onClick = { menu = false; onDelete() })
                         }
                     }

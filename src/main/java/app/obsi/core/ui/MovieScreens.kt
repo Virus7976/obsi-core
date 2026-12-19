@@ -41,7 +41,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Person
@@ -199,7 +198,7 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
         }
     }
     fun saveNote() = scope.launch(Dispatchers.IO) { MovieMarker.writeNote(ctx, m.id) }
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val share = rememberQuoteShare()
 
     // While it plays and has words, the movie opens on its words, following along.
     var live by androidx.compose.runtime.saveable.rememberSaveable(m.id) { mutableStateOf(m.active && cues.isNotEmpty()) }
@@ -323,7 +322,7 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                 if (m.quotes.isNotEmpty()) item("quotes-label") { GroupLabel("Quotes", Modifier.padding(start = Space.gutter, end = Space.gutter, top = Space.m), trailing = "Hold one to share it") }
                 items(m.quotes.sortedBy { quoteOrder(it.startSec) }, key = { "q" + it.id }) { h ->
                     QuoteRow(h, onNote = { note -> st.edit(m.id) { x -> x.copy(quotes = x.quotes.map { if (it.id == h.id) it.copy(note = note) else it }) }; saveNote() },
-                        onShare = { scope.launch { shareMovieQuote(ctx, h.text, m, dark) } }) {
+                        onShare = { share.card(QuoteShares.ofMovie(m, h)) }, onHold = { share.menu(QuoteShares.ofMovie(m, h), QuoteShares.movieActions(ctx, m.id, h)) }) {
                         st.edit(m.id) { x -> x.copy(quotes = x.quotes.filterNot { it.id == h.id }) }
                         saveNote()
                     }
@@ -524,10 +523,10 @@ private fun MarkCard(m: Movie, k: MovieMark, cues: List<app.obsi.core.data.Cue>,
 }
 
 @Composable
-private fun QuoteRow(h: Highlight, onNote: (String) -> Unit, onShare: () -> Unit, onRemove: () -> Unit) {
+private fun QuoteRow(h: Highlight, onNote: (String) -> Unit, onShare: () -> Unit, onHold: () -> Unit = onShare, onRemove: () -> Unit) {
     var editing by remember { mutableStateOf(false) }
     Surface(shape = RoundedCornerShape(Radius.group), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = Space.xs)) {
-        Row(Modifier.holdable(onShare) { editing = true }.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)) {
+        Row(Modifier.holdable(onHold) { editing = true }.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)) {
             Box(Modifier.padding(top = 6.dp).size(10.dp).clip(RoundedCornerShape(5.dp)).background(Color(HighlightColors.getOrElse(h.color) { HighlightColors[0] }.ui)))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -535,7 +534,7 @@ private fun QuoteRow(h: Highlight, onNote: (String) -> Unit, onShare: () -> Unit
                 if (h.startSec >= 0) Text(movieTime(h.startSec), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (h.note.isNotBlank()) Text(h.note, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            IconButton(onClick = onShare) { Icon(Icons.Rounded.IosShare, "Share as a picture") }
+            IconButton(onClick = onShare) { Icon(Icons.Rounded.IosShare, "Share as a card") }
             IconButton(onClick = onRemove) { Icon(Icons.Rounded.Close, "Remove quote") }
         }
     }
