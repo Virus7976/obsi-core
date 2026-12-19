@@ -172,6 +172,31 @@ object SourceRules {
      * True when a video likely holds many people's words, so the channel is not who said them: a
      * motivational mix, "best quotes", speeches, a tribute, or a description that names a speaker at each time.
      */
+    /** Words a video title adds that are never who said something: "En vivo", "Official video", "Lyrics". */
+    private val notAName = Regex(
+        """^(en vivo|live|official|official (music )?video|official audio|audio|video|lyrics?|lyric video|letra|remix|acoustic|ac[uú]stico|hd|4k|1080p|full|clip|trailer|teaser|cover|karaoke|extended|version|edit|explicit|clean|remastered|visuali[sz]er)$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** False for a name that is only title filler, like "En Vivo" or "Official Video", or too short to mean anyone. */
+    fun realName(name: String): Boolean {
+        val n = name.trim().trim('(', ')', '[', ']', '-', '|', ' ')
+        return n.length >= 2 && !notAName.matches(n) && n.any { it.isLetter() }
+    }
+
+    /**
+     * True when two titles are the same work: "Despacito ft. Daddy Yankee" and "Despacito (En Vivo)". A quote found
+     * in another upload of the very song or talk it was heard in has no other source to show.
+     */
+    fun sameWork(a: String, b: String): Boolean {
+        fun core(t: String) = t.lowercase().replace(Regex("""[\(\[].*?[\)\]]"""), " ")
+            .replace(Regex("""\b(ft|feat|featuring)\b.*"""), " ").split(Regex("""\s+[-–|:]\s+""")).map { it.replace(Regex("""[^\p{L}\p{N} ]"""), " ").trim() }
+            .filter { it.length >= 4 }
+        // The work is the last part: "Artist - Song". Two talks by one person are not the same work.
+        val x = core(a).lastOrNull() ?: return false
+        return core(b).lastOrNull() == x
+    }
+
     fun looksMixed(title: String, channel: String, description: String = ""): Boolean {
         if (mixedTitle.containsMatchIn(title)) return true
         if (RealAuthor.soundsLikeReposts(channel) && Regex("""\b(motivat\w*|inspir\w*|quotes?|wisdom|speeches|mindset|compilations?)\b""", RegexOption.IGNORE_CASE).containsMatchIn(channel)) return true

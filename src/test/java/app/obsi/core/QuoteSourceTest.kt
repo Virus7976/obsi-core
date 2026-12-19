@@ -224,4 +224,17 @@ class QuoteSourceTest {
         assertEquals("What is love", SourceNotes.fileName("What is love?"))
         assertEquals("[[Obsi/Sources/Tom Jerry|Tom / Jerry]]", SourceNotes.noteLink(QuoteSource("Tom | Jerry")))
     }
+
+    @Test fun titleFillerIsNeverASourceName() {
+        assertFalse(app.obsi.core.source.SourceRules.realName("En Vivo"))
+        assertFalse(app.obsi.core.source.SourceRules.realName("Official Video"))
+        assertFalse(app.obsi.core.source.SourceRules.realName("(Lyrics)"))
+        assertTrue(app.obsi.core.source.SourceRules.realName("The Simpsons"))
+        assertTrue(app.obsi.core.source.SourceRules.realName("Luis Fonsi"))
+    }
+
+    @Test fun anotherUploadOfTheSameSongIsNotASource() {
+        assertTrue(app.obsi.core.source.SourceRules.sameWork("Luis Fonsi - Despacito (En Vivo)", "Luis Fonsi - Despacito ft. Daddy Yankee"))
+        assertFalse(app.obsi.core.source.SourceRules.sameWork("Rocky Balboa - Speech to his son", "Rocky Balboa - Final round"))
+    }
 }

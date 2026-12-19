@@ -257,7 +257,7 @@ object SourceFinder {
     private suspend fun youtube(searcher: ObsiHost, quote: String, name: String?, item: Item, rejected: Set<String>, noVideos: Set<String>): QuoteSource? {
         val query = if (name != null) "$name ${SourceRules.phrase(quote, 10)}" else "\"${SourceRules.phrase(quote, 12)}\""
         val hits = searcher.findVideos(query, 10)
-            .filter { it.id != item.videoId && it.id !in noVideos && !SourceRules.looksMixed(it.title, it.channel) }
+            .filter { it.id != item.videoId && it.id !in noVideos && !SourceRules.looksMixed(it.title, it.channel) && !SourceRules.sameWork(it.title, item.title) }
             .sortedWith(
                 compareBy<VideoHit> { v -> if (name != null && (v.title.contains(name, true) || RealAuthor.same(v.channel, name))) 0 else 1 }
                     .thenByDescending { it.views }
@@ -268,8 +268,8 @@ object SourceFinder {
             val at = SourceRules.inCaptions(quote, cues) ?: continue
             val kind = if (Regex("""\b(speech|commencement|address|talk|sermon|lecture)\b""", RegexOption.IGNORE_CASE).containsMatchIn(v.title)) "speech" else ""
             if (name != null) return QuoteSource(name, kind, 76, "youtube", v.id, at, v.title)
-            val titled = RealAuthor.fromTitle(v.title, v.channel)?.name
-            val who = titled ?: v.channel.ifBlank { return null }
+            val titled = RealAuthor.fromTitle(v.title, v.channel)?.name?.takeIf { SourceRules.realName(it) }
+            val who = titled ?: v.channel.takeIf { SourceRules.realName(it) } ?: continue
             if (rejected.any { RealAuthor.same(it, who) }) continue
             return QuoteSource(who, kind, if (titled != null) 72 else 64, "youtube", v.id, at, v.title)
         }
