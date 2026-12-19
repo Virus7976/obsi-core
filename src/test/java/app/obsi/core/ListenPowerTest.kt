@@ -23,10 +23,10 @@ class ListenPowerTest {
     private val ws = listOf(WordTime(0.0, 0, 3), WordTime(0.4, 4, 8), WordTime(1.0, 9, 12))
 
     @Test fun nextCheckWaitsForTheNextWord() {
-        // At 0.1 s the next word starts at 0.4 s: about 300 ms, plus a few so it is surely there.
-        assertEquals(305L, ListenFollow.nextCheckMs(ws, 0.1, 1f))
+        // At 0.2 s the next word starts at 0.4 s: about 200 ms, plus a few so it is surely there.
+        assertEquals(205L, ListenFollow.nextCheckMs(ws, 0.2, 1f))
         // Twice as fast: half the wait.
-        assertEquals(155L, ListenFollow.nextCheckMs(ws, 0.1, 2f))
+        assertEquals(105L, ListenFollow.nextCheckMs(ws, 0.2, 2f))
     }
 
     @Test fun nextCheckStaysInBounds() {
