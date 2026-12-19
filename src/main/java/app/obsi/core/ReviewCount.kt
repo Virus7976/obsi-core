@@ -38,14 +38,32 @@ object ReviewCount {
         return count(made, schedule, others, now, settings.reviewNewPerDay, settings.reviewMaxPerDay)
     }
 
-    /** How many cards the other Obsi apps on this phone send to Review. */
-    suspend fun others(context: Context): Int = runCatching { SharedReview.fromOthers(context).size }.getOrDefault(0)
+    /**
+     * How many cards the other Obsi apps on this phone send to Review. Asks each of them, which starts any
+     * that is not running: use it only with this app on screen. Each answer is kept for [othersCached].
+     */
+    suspend fun others(context: Context): Int = withContext(Dispatchers.IO) {
+        Brand.others.filter { it.installed(context) }.sumOf { other ->
+            runCatching { app.obsi.core.share.SharedHighlights.read(context, other, "picked").size }.getOrNull()
+                ?.also { OthersDue.put(context, other, it) } ?: OthersDue.get(context, other)
+        }
+    }
 
-    /** Today's whole count, the other apps' cards included. */
+    /**
+     * The other apps' cards as last heard: from [others], or sent by those apps when their count changed
+     * ([OthersDue.tell]). Starts no other app, so widgets, alarms and anything in the background use this.
+     */
+    fun othersCached(context: Context): Int = Brand.others.filter { it.installed(context) }.sumOf { OthersDue.get(context, it) }
+
+    /** Today's whole count, the other apps' cards included. Asks the other apps: with this app on screen only. */
     suspend fun today(context: Context, now: Long = System.currentTimeMillis()): Int {
         val o = others(context)
         return withContext(Dispatchers.Default) { local(context, o, now) }
     }
+
+    /** Today's whole count, with the other apps' cards as last heard. Starts no other app. */
+    suspend fun todayCached(context: Context, now: Long = System.currentTimeMillis()): Int =
+        withContext(Dispatchers.Default) { local(context, othersCached(context), now) }
 
     /** Review at a glance, for Stats: what you memorize, what you studied today, what comes up this week, what you know well. */
     data class Summary(val memorizing: Int, val studiedToday: Int, val thisWeek: Int, val wellKnown: Int)

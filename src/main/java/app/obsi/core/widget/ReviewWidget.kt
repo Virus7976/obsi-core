@@ -137,10 +137,13 @@ class ReviewWidget : AppWidgetProvider() {
 
         private suspend fun draw(context: Context, manager: AppWidgetManager, ids: IntArray) {
             val now = System.currentTimeMillis()
-            val others = ReviewCount.others(context)
+            // The other apps' number as last heard: a widget never starts the other apps to ask.
+            val others = ReviewCount.othersCached(context)
             val l = runCatching { load(context, now, others) }.getOrNull()
-            // Nothing to show now: draw again when the next card is ready, or as the day turns over, not an hour late.
-            wakeAt(context, l?.pick?.takeIf { it.card == null }?.nextAt)
+            // Nothing to show now: draw again when the next card is ready. Either way, draw again as the day
+            // turns over, when new cards come due. This alarm is the only time the widget wakes by itself.
+            val dayTurn = ReviewCards.nextDayStart(now)
+            wakeAt(context, minOf(l?.pick?.takeIf { it.card == null }?.nextAt ?: dayTurn, dayTurn))
             val p = prefs(context)
             for (wid in ids) {
                 val revealed = l?.pick?.card?.id?.let { it == p.getString(KEY + wid, null) } == true

@@ -50,6 +50,8 @@ object OnLeave {
     fun run(context: Context) {
         scope.launch {
             runCatching { app.obsi.core.obsidian.WeeklyNote.onLeave(context) }
+            // The other apps' widgets show this app's Review number: they are told only when it changed.
+            runCatching { app.obsi.core.OthersDue.tell(context) }
             runCatching { app.obsi.core.widget.HighlightWidget.refresh(context) }
             runCatching { app.obsi.core.widget.ReviewWidget.refresh(context) }
             runCatching { app.obsi.core.widget.ContinueWidget.refresh(context) }

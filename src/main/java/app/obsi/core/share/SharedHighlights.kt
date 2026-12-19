@@ -120,6 +120,8 @@ class SharedHighlightsProvider : ContentProvider() {
         // call() has no permission of its own, so check the same one the reads need.
         ctx.enforceCallingPermission(ctx.packageName + ".permission.OBSI_SHARE", "Only the Obsi apps may do this.")
         if (method == "review" && arg != null) SharedReview.act?.invoke(arg, extras?.getString("action") ?: "later")
+        // Another app's Review number changed: kept, so this app's widgets never have to ask.
+        if (method == app.obsi.core.OthersDue.METHOD) app.obsi.core.OthersDue.told(ctx, arg, extras?.getInt("count") ?: 0)
         return null
     }
 

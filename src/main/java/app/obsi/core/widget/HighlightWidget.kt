@@ -10,6 +10,7 @@ import android.content.Intent
 import android.view.View
 import android.widget.RemoteViews
 import app.obsi.core.Brand
+import app.obsi.core.ObsiApp
 import app.obsi.core.R
 import app.obsi.core.data.Activity
 import app.obsi.core.link.Links
@@ -30,18 +31,58 @@ class HighlightWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val done = goAsync()
         scope.launch {
-            try { draw(context, manager, ids) } finally { done.finish() }
+            // From the system (added, or the day turned over): drawn from what is kept, starting no other app.
+            try { draw(context, manager, ids, live = false); wakeAtDayTurn(context, ids.isNotEmpty()) } finally { done.finish() }
         }
     }
 
     companion object {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        /** Draws every widget of this app again. Cheap when there are none. */
-        suspend fun refresh(context: Context) {
+        /**
+         * Draws every widget of this app again. Cheap when there are none. [live] asks the other Obsi apps for
+         * their highlights and time, which starts any that is not running: only when you just left this app.
+         */
+        suspend fun refresh(context: Context, live: Boolean = true) {
             val m = AppWidgetManager.getInstance(context)
             val ids = m.getAppWidgetIds(ComponentName(context, HighlightWidget::class.java))
-            if (ids.isNotEmpty()) draw(context, m, ids)
+            if (ids.isNotEmpty()) draw(context, m, ids, live)
+            wakeAtDayTurn(context, ids.isNotEmpty())
+        }
+
+        private fun prefs(context: Context) = context.getSharedPreferences("obsi-highlight-widget", Context.MODE_PRIVATE)
+
+        /**
+         * The next day's highlight and the streak, worked out on a live draw, so the draw as the day turns
+         * over shows them without asking the other apps.
+         */
+        private fun keepForTomorrow(context: Context, h: SharedHighlight?, streak: Int, day: LocalDate) {
+            val e = prefs(context).edit().clear().putString("day", day.toString()).putInt("streak", streak)
+            if (h != null) e.putString("app", h.app.name).putString("item", h.itemId).putString("title", h.itemTitle)
+                .putString("text", h.text).putString("at", h.at).putString("place", h.place)
+            e.apply()
+        }
+
+        /** What [keepForTomorrow] kept for [day], or null. */
+        private fun kept(context: Context, day: LocalDate): Pair<SharedHighlight?, Int>? {
+            val p = prefs(context)
+            if (p.getString("day", null) != day.toString()) return null
+            val from = p.getString("app", null)?.let { n -> ObsiApp.entries.firstOrNull { it.name == n } }
+            val h = from?.let { SharedHighlight(it, p.getString("item", "").orEmpty(), p.getString("title", "").orEmpty(), p.getString("text", "").orEmpty(), "", 0L, p.getString("at", "").orEmpty(), p.getString("place", "").orEmpty(), 0L) }
+            return h to p.getInt("streak", 0)
+        }
+
+        /** One alarm as the day turns over, delivered when the phone is next awake: a new highlight each day. */
+        private fun wakeAtDayTurn(context: Context, any: Boolean) {
+            val alarms = context.getSystemService(android.app.AlarmManager::class.java) ?: return
+            val m = AppWidgetManager.getInstance(context)
+            val i = Intent(context, HighlightWidget::class.java).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, m.getAppWidgetIds(ComponentName(context, HighlightWidget::class.java)))
+            val p = PendingIntent.getBroadcast(context, 19_997, i, FLAGS)
+            alarms.cancel(p)
+            if (!any) return
+            val next = LocalDate.now().plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            runCatching { alarms.set(android.app.AlarmManager.RTC, next + 60_000L, p) }
         }
 
         /** The highlight for [day]: the same one all day, a new one each day, short enough to read at a glance. */
@@ -53,19 +94,23 @@ class HighlightWidget : AppWidgetProvider() {
             return list[i]
         }
 
-        private suspend fun draw(context: Context, manager: AppWidgetManager, ids: IntArray) {
-            val data = runCatching { Activity.raw(context) }.getOrNull()
-            val stats = data?.let { runCatching { Activity.build(it.days, it.highlights) }.getOrNull() }
-            // The one Review count, the same as the Home badge and Review itself.
-            val due = runCatching { ReviewCount.today(context) }.getOrDefault(0)
+        private suspend fun draw(context: Context, manager: AppWidgetManager, ids: IntArray, live: Boolean) {
             val today = LocalDate.now()
-            val h = data?.let { pick(it.highlights, today) }
+            // Live: every app's days and highlights. Otherwise only this app's, and what a live draw kept for today.
+            val data = runCatching { if (live) Activity.raw(context) else Activity.own(context) }.getOrNull()
+            val stats = data?.let { runCatching { Activity.build(it.days, it.highlights) }.getOrNull() }
+            // The one Review count, the same as the Home badge and Review itself; the other apps' part as last heard.
+            val due = runCatching { ReviewCount.todayCached(context) }.getOrDefault(0)
+            val keep = if (live) null else kept(context, today)
+            val h = keep?.first ?: data?.let { pick(it.highlights, today) }
+            if (live && data != null) keepForTomorrow(context, pick(data.highlights, today.plusDays(1)), stats?.streak ?: 0, today.plusDays(1))
+            val streak = maxOf(stats?.streak ?: 0, keep?.second ?: 0)
             val todaySec = stats?.week?.lastOrNull()?.second?.values?.sum() ?: 0
 
             val v = RemoteViews(context.packageName, R.layout.obsi_widget)
             val top = buildList {
                 add(if (todaySec >= 60) "Today ${Activity.duration(todaySec)}" else "Today")
-                stats?.streak?.takeIf { it > 1 }?.let { add("$it-day streak") }
+                streak.takeIf { it > 1 }?.let { add("$it-day streak") }
             }.joinToString("  ·  ")
             v.setTextViewText(R.id.obsi_widget_top, top)
             if (h != null) {

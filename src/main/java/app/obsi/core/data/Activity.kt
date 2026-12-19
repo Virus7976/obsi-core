@@ -150,6 +150,13 @@ object Activity {
         StatsData(days, (own + SharedHighlights.fromOthers(context)).filter { it.text.isNotBlank() || it.note.isNotBlank() })
     }
 
+    /** Only this app's days and highlights: asks no other app, so it starts none. For a widget in the background. */
+    fun own(context: Context): StatsData {
+        val days = mapOf(Brand.app to log(context).state.value.days)
+        val own = runCatching { SharedHighlights.source?.invoke() }.getOrNull().orEmpty().map { it.copy(app = Brand.app) }
+        return StatsData(days, own.filter { it.text.isNotBlank() || it.note.isNotBlank() })
+    }
+
     /** Reads this app and every other Obsi app on the phone. An app that is missing or old adds nothing. */
     suspend fun load(context: Context): Stats = withContext(Dispatchers.IO) {
         val days = HashMap<ObsiApp, Map<String, DayActivity>>()
