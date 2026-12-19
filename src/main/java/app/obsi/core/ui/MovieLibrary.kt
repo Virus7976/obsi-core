@@ -671,7 +671,6 @@ private fun FilmPage(
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val dark = scheme.surface.luminance() < 0.5f
     var film by remember(i.key) { mutableStateOf(FullFilms.now(i)) }
     // False while the rest of the film is still being asked for: grey rows hold the places of the cast and the
     // guide meanwhile, so nothing below them jumps when they come.
@@ -739,7 +738,7 @@ private fun FilmPage(
                         val trailer = film?.trailer?.ifBlank { null } ?: r?.trailer.orEmpty()
                         if (trailer.isNotBlank()) MenuItem({ Text("Trailer") }, { menu = false; playTrailer(ctx, trailer) }, leadingIcon = { Icon(Icons.Rounded.PlayCircleOutline, null) })
                         bestQuote(i)?.let { (m, q) ->
-                            MenuItem({ Text("Share a quote") }, { menu = false; share.card(QuoteShares.ofFilm(i, m, m.quotes.first { it.text == q })) }, leadingIcon = { Icon(Icons.Rounded.Image, null) })
+                            MenuItem({ Text("Share a quote") }, { menu = false; share.card(QuoteShares.ofFilm(i, m, q)) }, leadingIcon = { Icon(Icons.Rounded.Image, null) })
                         }
                         MenuDivider()
                         MenuLabel("Look it up")
@@ -755,12 +754,14 @@ private fun FilmPage(
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = Space.xxl)) {
             item("film") {
                 val f = film
-                val people = r?.director.orEmpty().ifEmpty { f?.directors.orEmpty() }.take(2).joinToString(", ").let { if (it.isBlank()) "" else (if (i.isTv) "Created by " else "Directed by ") + it }
                 val imdb = imdbFor(f?.imdbId?.ifBlank { null } ?: r?.imdbId.orEmpty(), i.tmdbId, i.isTv, r?.imdbRating ?: 0.0, i.title, i.year)
                 FilmHeader(
                     i.year, r?.runtime ?: f?.runtime ?: 0, r?.cert?.ifBlank { null } ?: f?.cert.orEmpty(),
                     i.poster.ifBlank { f?.poster.orEmpty() }, r?.overview?.ifBlank { null } ?: f?.overview.orEmpty(),
-                    people = people, genres = r?.genres?.ifEmpty { null } ?: f?.genres.orEmpty(), imdb = imdb,
+                    genres = r?.genres?.ifEmpty { null } ?: f?.genres.orEmpty(), imdb = imdb,
+                    // "Directed by" names open each person's page, like the Details rows.
+                    madeBy = if (i.isTv) "Created by" else "Directed by",
+                    makers = directors.map { d -> d.name to { onOpenPerson(d.person) } },
                 )
             }
 

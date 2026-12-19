@@ -69,6 +69,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.obsi.core.data.Highlight
 import app.obsi.core.movie.CastMember
 import app.obsi.core.movie.FilmInfo
 import app.obsi.core.movie.Movie
@@ -168,20 +169,10 @@ internal fun toggleLiked(ctx: Context, i: MovieShelf.Item, film: FilmInfo?) {
 }
 
 /** The quote to share for a film: the first in the film, from the newest movie with quotes. */
-internal fun bestQuote(i: MovieShelf.Item): Pair<Movie, String>? =
+internal fun bestQuote(i: MovieShelf.Item): Pair<Movie, Highlight>? =
     i.movies.firstOrNull { it.quotes.isNotEmpty() }?.let { m ->
-        m.quotes.minByOrNull { app.obsi.core.movie.quoteOrder(it.startSec) }?.let { m to it.text }
+        m.quotes.minByOrNull { app.obsi.core.movie.quoteOrder(it.startSec) }?.let { m to it }
     }
-
-/** Shares one quote as a picture card, with the poster. */
-internal suspend fun shareQuoteCard(ctx: Context, quote: String, i: MovieShelf.Item, m: Movie?, dark: Boolean) {
-    val detail = listOfNotNull(
-        i.year.takeIf { it > 0 }?.toString(),
-        m?.takeIf { it.show && it.season > 0 }?.let { "S${it.season} E${it.episode}" },
-    ).joinToString(" · ")
-    val poster = i.poster.ifBlank { m?.film?.poster.orEmpty() }
-    QuoteCard.share(ctx, quote, i.title, detail, if (poster.startsWith("/")) Tmdb.poster(poster, "w500") else poster, dark)
-}
 
 /**
  * Hold a film anywhere on the Movies screen: everything you can do with it, in one sheet. The same
@@ -193,9 +184,7 @@ internal fun FilmActionsSheet(
     onNotInterested: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
-    val dark = scheme.surface.luminance() < 0.5f
     var film by remember(i.key) { mutableStateOf(FullFilms.now(i)) }
     LaunchedEffect(i.key) { film = FullFilms.get(ctx, i) }
     var logging by remember { mutableStateOf(false) }
@@ -205,8 +194,13 @@ internal fun FilmActionsSheet(
     val trailer = film?.trailer?.ifBlank { null } ?: i.reel?.trailer?.ifBlank { null }
     val quote = bestQuote(i)
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    // Share a quote opens the card editor in place of this sheet; closing the editor closes both.
+    val share = rememberQuoteShare()
+    var sharing by remember { mutableStateOf(false) }
+    val shareClosed = sharing && share.open == null
+    LaunchedEffect(shareClosed) { if (shareClosed) onDismiss() }
 
-    if (!logging && !starting) SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    if (!logging && !starting && !sharing) SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = Space.gutter).padding(bottom = Space.l)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = Space.m)) {
                 Poster(i.poster.ifBlank { film?.poster.orEmpty() }, Modifier.width(48.dp).height(72.dp))
@@ -241,8 +235,9 @@ internal fun FilmActionsSheet(
                 )
             }
             if (quote != null || (i.reel != null && VaultNotes.hasVault(vault))) GroupCard(Modifier.padding(top = Space.m)) {
-                if (quote != null) ListRow("Share a quote", "“${quote.second}”", Icons.Rounded.Image, onClick = {
-                    scope.launch { shareQuoteCard(ctx, quote.second, i, quote.first, dark) }; onDismiss()
+                if (quote != null) ListRow("Share a quote", "“${quote.second.text}”", Icons.Rounded.Image, onClick = {
+                    sharing = true
+                    share.card(QuoteShares.ofFilm(i, quote.first, quote.second))
                 })
                 val r = i.reel
                 if (r != null && VaultNotes.hasVault(vault)) ListRow("Open note", null, Icons.AutoMirrored.Rounded.OpenInNew, onClick = {
@@ -532,14 +527,4 @@ private fun BigNumber(value: String, label: String) {
         Text(value, style = MaterialTheme.typography.headlineSmall)
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-}
-
-/** Shares a quote from one movie as a picture card. */
-internal suspend fun shareMovieQuote(ctx: Context, quote: String, m: Movie, dark: Boolean) {
-    val detail = listOfNotNull(
-        m.year.takeIf { it > 0 }?.toString(),
-        m.takeIf { it.show && it.season > 0 }?.let { "S${it.season} E${it.episode}" + it.episodeName.ifBlank { null }?.let { n -> " · $n" }.orEmpty() },
-    ).joinToString(" · ")
-    val poster = m.film?.poster.orEmpty()
-    QuoteCard.share(ctx, quote, m.title, detail, if (poster.startsWith("/")) Tmdb.poster(poster, "w500") else poster, dark)
 }

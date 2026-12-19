@@ -97,19 +97,38 @@ fun FilmHeader(
     year: Int, runtime: Int, cert: String, poster: String, overview: String,
     modifier: Modifier = Modifier, people: String = "", genres: List<String> = emptyList(),
     imdb: app.obsi.core.movie.ImdbRatings.Rating? = null,
+    /** "Directed by" or "Created by", said before [makers]. */
+    madeBy: String = "",
+    /** Who made it, each name with what a tap on it does (their page). Shown in place of [people]. */
+    makers: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
     var more by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.l)) {
         val facts0 = filmFacts(year, runtime, cert)
         // Nothing known yet but the name: no empty box.
-        if (poster.isNotBlank() || facts0.isNotBlank() || people.isNotBlank() || genres.isNotEmpty() || imdb != null) Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
+        if (poster.isNotBlank() || facts0.isNotBlank() || people.isNotBlank() || makers.isNotEmpty() || genres.isNotEmpty() || imdb != null) Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
             if (poster.isNotBlank()) Poster(poster, Modifier.width(96.dp).height(144.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 val facts = filmFacts(year, runtime, cert)
                 if (imdb != null) ImdbLine(imdb)
                 if (facts.isNotBlank()) Text(facts, style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = Tabular))
-                if (people.isNotBlank()) Text(people, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (makers.isNotEmpty()) {
+                    // Each name is a link to that person's page; the words around it are not.
+                    val linkStyle = androidx.compose.ui.text.TextLinkStyles(
+                        androidx.compose.ui.text.SpanStyle(color = scheme.onSurface, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+                    )
+                    val line = androidx.compose.ui.text.buildAnnotatedString {
+                        if (madeBy.isNotBlank()) append("$madeBy ")
+                        makers.forEachIndexed { n, (name, open) ->
+                            if (n > 0) append(", ")
+                            pushLink(androidx.compose.ui.text.LinkAnnotation.Clickable("maker$n", linkStyle) { open() })
+                            append(name)
+                            pop()
+                        }
+                    }
+                    Text(line, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                } else if (people.isNotBlank()) Text(people, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (genres.isNotEmpty()) Text(genres.take(3).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
             }
         }
