@@ -20,13 +20,14 @@ import com.google.common.util.concurrent.ListenableFuture
  * controls: back a sentence, play or pause, next sentence. Headphone and car buttons do the same.
  * Each app that reads aloud declares it in its own manifest (ObsiTube and the others have their own player service).
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class ReadAloudService : MediaSessionService() {
     private var session: MediaSession? = null
 
     override fun onCreate() {
         super.onCreate()
         // The notification's small icon is the app's own mark, like every other Obsi notification.
-        MediaNotice.use(this)
+        MediaNotice.provider(this)?.let { setMediaNotificationProvider(it) }
         val engine = ReadAloud.get(this)
         val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)

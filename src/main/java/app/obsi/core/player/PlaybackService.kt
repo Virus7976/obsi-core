@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
  * with a player; the app's Application is a [PlayerApp]. Declare it in the app's manifest with
  * foregroundServiceType="mediaPlayback".
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
@@ -53,7 +54,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         // The notification's small icon is the app's own mark, like every other Obsi notification.
-        MediaNotice.use(this)
+        MediaNotice.provider(this)?.let { setMediaNotificationProvider(it) }
         androidx.core.content.ContextCompat.registerReceiver(
             this, screenOn, android.content.IntentFilter(Intent.ACTION_SCREEN_ON),
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,

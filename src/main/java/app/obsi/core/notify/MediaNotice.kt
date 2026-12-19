@@ -13,12 +13,11 @@ import app.obsi.core.R
  */
 @OptIn(UnstableApi::class)
 object MediaNotice {
-    /** Call first thing in the service's onCreate, before the session is made. */
-    fun use(service: MediaSessionService) {
-        runCatching {
-            val provider = DefaultMediaNotificationProvider.Builder(service).build()
-            provider.setSmallIcon(R.drawable.obsi_ic_notify)
-            service.setMediaNotificationProvider(provider)
-        }
-    }
+    /**
+     * The provider to hand to setMediaNotificationProvider, first thing in the service's onCreate, before the
+     * session is made. The service calls it itself: that method is protected. Null when it cannot be made.
+     */
+    fun provider(service: MediaSessionService): DefaultMediaNotificationProvider? = runCatching {
+        DefaultMediaNotificationProvider.Builder(service).build().apply { setSmallIcon(R.drawable.obsi_ic_notify) }
+    }.getOrNull()
 }
