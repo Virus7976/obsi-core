@@ -54,8 +54,9 @@ object Links {
         if (intent?.getStringExtra(EXTRA_FROM) != null) return false
         val to = target(text) ?: return false
         if (to == Brand.app) return false
-        // A video file goes to ObsiLearn only when it is on the phone. Otherwise the app that got it keeps it.
-        if (to == ObsiApp.Learn && !to.installed(context)) return false
+        // Handed on only to an app that is on the phone. Otherwise the app that got it keeps it (and says
+        // plainly when it cannot use it), instead of sending you to a download page.
+        if (!to.installed(context)) return false
         handOff(context, to, text)
         return true
     }
