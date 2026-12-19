@@ -206,13 +206,47 @@ object MovieDiscover {
         return out
     }
 
-    /** IMDb's endless tail: the best of each year going back, films then series. */
+    /** IMDb's main genres, for rows anyone would want before any are known from your shelf. */
+    val imdbGenres = listOf(
+        "Action", "Comedy", "Drama", "Thriller", "Sci-Fi", "Crime", "Adventure", "Romance", "Horror", "Mystery",
+        "Animation", "Fantasy", "Family", "War", "History", "Biography", "Music", "Western", "Documentary", "Sport",
+    )
+
+    /**
+     * IMDb's endless tail, best first: each genre, popular then acclaimed; then the best of each year back to
+     * 1950, with series from 1990; then each genre by decade. Every row asks for enough votes that only films
+     * people actually know come back, so the bottom of the feed is as good as the top. Row [n] is fixed, so
+     * the same scroll gives the same rows.
+     */
     fun imdbTail(n: Int, thisYear: Int = Calendar.getInstance().get(Calendar.YEAR)): Source {
-        val span = thisYear - 1930
-        val series = (n / span) % 2 == 1
-        val year = thisYear - 1 - (n % span)
-        return Source(if (series) "iyear-tv-$year-$n" else "iyear-$year-$n", if (series) "Series from $year" else "Best of $year", "",
-            imdb = ImdbLists.Query(series = series, from = "$year-01-01", to = "$year-12-31", sort = "USER_RATING_COUNT"))
+        val genres = imdbGenres
+        val g2 = genres.size * 2
+        if (n < g2) {
+            val g = genres[n / 2]
+            return if (n % 2 == 0) Source("ig-pop-$g", "Popular ${g.lowercase()}", "",
+                imdb = ImdbLists.Query(genre = g, minVotes = 15_000))
+            else Source("ig-top-$g", "Acclaimed ${g.lowercase()}", "",
+                imdb = ImdbLists.Query(genre = g, sort = "USER_RATING", minVotes = 40_000))
+        }
+        val years = ArrayList<Pair<Int, Boolean>>()
+        for (y in thisYear - 1 downTo 1950) { years += y to false; if (y >= 1990) years += y to true }
+        val k = n - g2
+        if (k < years.size) {
+            val (y, tv) = years[k]
+            return Source(if (tv) "iy-tv-$y" else "iy-$y", if (tv) "Series from $y" else "Best of $y", "",
+                imdb = ImdbLists.Query(series = tv, from = "$y-01-01", to = "$y-12-31", sort = "USER_RATING_COUNT",
+                    minVotes = if (tv) 5_000 else if (y < 1980) 8_000 else 20_000))
+        }
+        val decades = listOf(2020, 2010, 2000, 1990, 1980, 1970, 1960)
+        val combos = genres.size * decades.size
+        val j = (k - years.size) % combos
+        val round = (k - years.size) / combos
+        val g = genres[j % genres.size]
+        val d = decades[j / genres.size]
+        // Past every combination the rows come round again with a lower bar, so there is always more.
+        return Source("igd-$g-$d-$round", "$g from the ${d.toString().takeLast(2)}s", "",
+            imdb = ImdbLists.Query(genre = g, from = "$d-01-01", to = "${d + 9}-12-31", sort = "USER_RATING_COUNT",
+                minVotes = (10_000 shr round.coerceAtMost(6)).coerceAtLeast(300)))
     }
 
     /**

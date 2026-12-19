@@ -71,9 +71,12 @@ class DiscoverFeedTest {
         val plan = MovieDiscover.imdbPlan(listOf(item(1, "Heat", 4.5, listOf("Science Fiction"))), thisYear = 2026)
         assertTrue(plan.all { it.imdb != null })
         assertTrue(plan.any { it.imdb!!.genre == "Sci-Fi" })
-        val tail = (0 until 300).map { MovieDiscover.imdbTail(it, 2026).id }
-        assertEquals(tail.size, tail.toSet().size)
-        assertTrue(tail.any { it.startsWith("iyear-tv-") })
+        val rows = (0 until 600).map { MovieDiscover.imdbTail(it, 2026) }
+        assertEquals(rows.size, rows.map { it.id }.toSet().size)
+        assertTrue(rows.any { it.id.startsWith("iy-tv-") })
+        // Only titles people know: every row asks for votes, and no year before 1950.
+        assertTrue(rows.all { it.imdb!!.minVotes > 0 })
+        assertTrue(rows.none { it.title == "Best of 1949" || it.title == "Series from 1989" })
     }
 
     @Test fun imdbSearchIsAskedForWithItsFilters() {
