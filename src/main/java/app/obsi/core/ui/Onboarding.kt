@@ -204,6 +204,7 @@ private fun VaultStep(settings: AppSettings, others: List<ObsiSetup>, locked: Li
         GroupCard {
             ListRow("Linked: $linked", icon = Icons.Rounded.CheckCircle)
             ListRow(Icons.Rounded.Folder, "Pick a different folder") { from = null; picker.launch(null) }
+            if (Brand.app == app.obsi.core.ObsiApp.Tube) OpenLinksRow()
         }
         return
     }

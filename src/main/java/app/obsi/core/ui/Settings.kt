@@ -720,6 +720,9 @@ fun SettingsScreen(
                     ) { Switch(checked = s.prefillExisting, onCheckedChange = { v -> set { it.copy(prefillExisting = v) } }) }
                 }
 
+                // ----- Links in your notes: a youtube.com link opens ObsiTube on this phone, once Android allows it. -----
+                if (isYouTube) Section("Links in your notes", footer = OPEN_LINKS_HELP) { OpenLinksRow() }
+
                 // ----- Every clip -----
                 var addTag by remember { mutableStateOf(false) }
                 var addProp by remember { mutableStateOf(false) }
