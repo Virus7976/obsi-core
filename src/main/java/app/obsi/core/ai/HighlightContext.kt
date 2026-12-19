@@ -510,16 +510,26 @@ object HighlightContext {
      * person's words. Empty when it has none.
      */
     fun markdown(h: Highlight, all: List<Highlight>, style: String = "box"): String {
-        if (h.about.isBlank() || style == "off") return ""
+        // Who first said it (see app.obsi.core.source.SourceFinder): a fact, so it is written even with context off.
+        val src = app.obsi.core.source.SourceNotes.inContext(h)
+        if (h.about.isBlank() || style == "off") {
+            if (src.isEmpty()) return ""
+            return if (style == "box") "> [!context] Source\n> $src\n\n^${blockId(h)}" else "$SOURCE_LINE$src ^${blockId(h)}"
+        }
         val one = h.about.trim().replace(Regex("""\s*\n\s*"""), " ")
         val links = linkLine(h, all)
         val head = h.headline.replace(Regex("""\s+"""), " ").trim()
         return if (style == "text") {
-            "**Context:** " + (if (head.isNotEmpty()) "**$head.** " else "") + "$one ^${blockId(h)}" + (if (links.isNotBlank()) "\n\n**Linked:** $links" else "")
+            "**Context:** " + (if (head.isNotEmpty()) "**$head.** " else "") + one + (if (src.isNotEmpty()) " Source: $src" else "") + " ^${blockId(h)}" +
+                (if (links.isNotBlank()) "\n\n**Linked:** $links" else "")
         } else {
-            "> [!context] ${head.ifEmpty { "Context" }}\n> $one" + (if (links.isNotBlank()) "\n>\n> **Linked:** $links" else "") + "\n\n^${blockId(h)}"
+            "> [!context] ${head.ifEmpty { "Context" }}\n> $one" + (if (src.isNotEmpty()) "\n>\n> Source: $src" else "") +
+                (if (links.isNotBlank()) "\n>\n> **Linked:** $links" else "") + "\n\n^${blockId(h)}"
         }
     }
+
+    /** How a highlight's source starts when it has no context: a context line, so Clips reads it as context, not as your note. */
+    const val SOURCE_LINE = "**Context:** Source: "
 
     /** "How these fit together" for the top of the note. Empty when there is none. */
     fun overviewMarkdown(itemId: String, all: List<Highlight>, style: String = "box"): String {
@@ -548,6 +558,9 @@ object HighlightContext {
     /** A line that is part of a context block, in any style or version. */
     private val ownLine = Regex("""^\s*(\*\*Context:\*\*|\*\*Linked:\*\*|\^hl-[a-z0-9]+\s*$)""")
 
+    /** A line that holds a highlight's block id. */
+    private val idInLine = Regex("""\^hl-[a-z0-9]+""")
+
     /** A line where a new part of the note starts: a heading, a rule or a code fence. */
     private val partStart = Regex("""^(#{1,6}\s|---\s*$|\s*```)""")
 
@@ -557,7 +570,9 @@ object HighlightContext {
      * together" goes before the first quote. Also how many places changed.
      */
     fun mergeInto(body: String, itemId: String, all: List<Highlight>, style: String = "box"): Pair<String, Int> {
-        if (style == "off") return body to 0
+        // Context off: only the source lines are kept up to date. Any context written before stays as it is.
+        val off = style == "off"
+        if (off && all.none { it.source != null } && !body.contains(SOURCE_LINE)) return body to 0
         val lines = body.split("\n").toMutableList()
         var changed = 0
         fun quoteAt(text: String): Int {
@@ -572,7 +587,7 @@ object HighlightContext {
         val placed = shown.map { it to quoteAt(it.text) }.filter { it.second >= 0 }.sortedByDescending { it.second }
         for ((h, i) in placed) {
             firstQuote = minOf(firstQuote, i)
-            val want = markdown(h, all, style)
+            var want = markdown(h, all, style)
             // The quote's own lines: a > quote runs on; a one-line layout is just that line.
             var end = i
             if (lines[i].trimStart().startsWith(">")) while (end + 1 < lines.size && lines[end + 1].trimStart().startsWith(">") && !calloutStart(lines[end + 1])) end++
@@ -589,6 +604,8 @@ object HighlightContext {
             while (k < stop) {
                 val l = lines[k]
                 when {
+                    // Context off: only the app's own source line is taken out, never a context block.
+                    off -> if (l.startsWith(SOURCE_LINE)) { lines.removeAt(k); stop--; removed = true } else k++
                     calloutStart(l) -> {
                         var e = k
                         while (e + 1 < stop && lines[e + 1].trimStart().startsWith(">")) e++
@@ -606,6 +623,8 @@ object HighlightContext {
                     if (lines[r].isBlank() && r + 1 < stop && lines[r + 1].isBlank()) { lines.removeAt(r); stop-- } else r++
                 }
             }
+            // Context off: a block id left from context made before stays the only one.
+            if (off && want.isNotBlank() && (end + 1 until stop).any { idInLine.containsMatchIn(lines[it]) }) want = want.replace(Regex(""" \^hl-[a-z0-9]+$"""), "")
             if (want.isNotBlank()) {
                 // After the last line of the person's note and tags.
                 var last = stop - 1

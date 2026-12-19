@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Sell
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -104,6 +105,7 @@ fun HighlightNoteBar(
     var newTag by remember(h.id) { mutableStateOf("") }
     var linking by remember(h.id) { mutableStateOf(false) }
     var noteFocus by remember(h.id) { mutableStateOf(false) }
+    var finding by remember(h.id) { mutableStateOf(false) }
     // Playback stays paused for the whole note: the box, the tag entry and the link picker. Only leaving all of them lets it go on.
     LaunchedEffect(noteFocus, tagMode, linking) { onTyping(noteFocus || tagMode || linking) }
     // True when the picker was opened by typing [[, so the typed brackets are replaced and not doubled.
@@ -143,6 +145,7 @@ fun HighlightNoteBar(
                 IconButton(onClick = { if (newTag.isNotBlank()) addTag(newTag); onNote(text); onClose() }) { Icon(Icons.Rounded.Check, "Done", tint = scheme.primary) }
             }
             HighlightAbout(itemId, h)
+            QuoteSourceLine(h, Modifier.padding(horizontal = 4.dp))
             val noteFocusReq = remember(h.id) { FocusRequester() }
             val keys = LocalSoftwareKeyboardController.current
             // A new highlight with "Write a note right away" on: the note box takes the keyboard, so the keyboard's mic is one tap away.
@@ -215,6 +218,10 @@ fun HighlightNoteBar(
                 if (vault != null) IconButton(onClick = { linkTyped = false; linking = true }, Modifier.size(40.dp)) {
                     Icon(Icons.Rounded.Link, "Link a note", tint = scheme.onSurfaceVariant)
                 }
+                // Who first said it: the person, show or film, not the mix it was heard in.
+                if (h.text.isNotBlank() && itemId.isNotBlank() && app.obsi.core.source.SourceFinder.host != null) IconButton(onClick = { finding = true }, Modifier.size(40.dp)) {
+                    Icon(Icons.Rounded.TravelExplore, "Find the source", tint = if (h.source != null) scheme.primary else scheme.onSurfaceVariant)
+                }
                 Spacer(Modifier.weight(1f))
                 // Only highlights you pick come up in Review.
                 if (reviews != null) MemorizeChip(reviews, h.id)
@@ -223,6 +230,8 @@ fun HighlightNoteBar(
             }
         }
     }
+
+    if (finding) FindSourceSheet(itemId, h, onDismiss = { finding = false })
 
     if (linking && vault != null) OmniSheet(
         vault = vault, title = "Link a note",

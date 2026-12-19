@@ -29,6 +29,10 @@ object ObsiFolder {
     fun of(s: AppSettings, sub: String = "", app: ObsiApp = Brand.app): String =
         listOf(root(s), name(app), sub.trim('/')).filter { it.isNotBlank() }.joinToString("/")
 
+    /** A folder every Obsi app shares, like "Obsi/Sources": under the top folder, beside the apps' own. */
+    fun shared(s: AppSettings, sub: String): String =
+        listOf(root(s), sub.trim('/')).filter { it.isNotBlank() }.joinToString("/")
+
     /**
      * Moves every file from [from] into [to], both folders in the vault. [to] is made when it is missing.
      * A file whose name is already in [to] stays where it is, so nothing is written over. [from] is removed

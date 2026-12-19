@@ -62,6 +62,8 @@ data class Highlight(
     val colourIdea: Int = -1,
     /** The colour this had before AI changed it, so you can undo it: -1 when AI did not change it. */
     val colourWas: Int = -1,
+    /** Who first said it, when it is a quote: a person, a show, a film. Null until found (see app.obsi.core.source.SourceFinder). */
+    val source: QuoteSource? = null,
 )
 
 /** A link from one highlight to another in the same item: its [id], and one sentence on why they connect. */

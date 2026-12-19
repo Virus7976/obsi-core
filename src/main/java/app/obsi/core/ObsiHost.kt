@@ -46,4 +46,13 @@ interface ObsiHost {
      * [app.obsi.core.lock.PrivateUi.opening]; the app opens it.
      */
     fun privateItems(): List<app.obsi.core.lock.PrivateItem> = emptyList()
+
+    /**
+     * YouTube videos for a search, best first, for "Find the source". Empty when the app cannot search
+     * YouTube: then only Wikiquote is asked. Called off the main thread.
+     */
+    suspend fun findVideos(query: String, max: Int = 8): List<app.obsi.core.data.VideoHit> = emptyList()
+
+    /** The captions of a YouTube video, to check where a quote is said in it. Null when the app cannot get them. */
+    suspend fun captionsOf(videoId: String): List<app.obsi.core.data.Cue>? = null
 }

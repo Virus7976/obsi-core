@@ -513,7 +513,7 @@ fun MarksSheet(
     fun hit(vararg fields: String) = tokens.all { t -> fields.any { it.lowercase().contains(t) } }
     val allMarks = highlights.filter { it.w0 >= 0 }.sortedBy { it.w0 }
     val used = allMarks.map { it.color }.distinct().sorted()
-    val shownMarks = allMarks.filter { (colors.isEmpty() || it.color in colors) && (!onlyNotes || it.note.isNotBlank()) && hit(it.text, it.note, it.tags.joinToString(" "), it.headline, it.about) }
+    val shownMarks = allMarks.filter { (colors.isEmpty() || it.color in colors) && (!onlyNotes || it.note.isNotBlank()) && hit(it.text, it.note, it.tags.joinToString(" "), it.headline, it.about, it.source?.name.orEmpty()) }
     val shownBooks = bookmarks.sortedBy { it.word }.filter { hit(it.label) }
     SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
@@ -606,6 +606,7 @@ fun MarksSheet(
                         Box(Modifier.width(4.dp).fillMaxHeight().background(accent))
                         Column(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (h.text.isNotBlank()) Text(marks(h.text, tokens, scheme.primary), maxLines = 6, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                            QuoteSourceLine(h)
                             if (h.note.isNotBlank()) Text(
                                 marks(h.note, tokens, scheme.primary),
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(scheme.surfaceContainerHighest).padding(horizontal = 10.dp, vertical = 6.dp),

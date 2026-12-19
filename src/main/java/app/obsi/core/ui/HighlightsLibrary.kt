@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.rounded.IosShare
@@ -164,6 +165,8 @@ fun HighlightsLibrary(
     var bookSel by androidx.compose.runtime.saveable.rememberSaveable(stateSaver = textSet) { mutableStateOf(setOf<String>()) }
     var selected by androidx.compose.runtime.saveable.rememberSaveable(stateSaver = textSet) { mutableStateOf(setOf<String>()) }
     var sheet by remember { mutableStateOf<LibSheet?>(null) }
+    // The highlight whose source is being looked up, from its menu.
+    var finding by remember { mutableStateOf<Entry?>(null) }
 
     val noReviews = remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, ReviewCard>()) }
     val cards by (reviews?.cards ?: noReviews).collectAsState()
@@ -206,7 +209,8 @@ fun HighlightsLibrary(
     }
     val pool = remember(byKey) {
         byKey.first.map { (k, e) ->
-            app.obsi.core.search.SearchItem(k, e.h.text, e.h.note, listOf(e.h.headline, e.h.about).filter { it.isNotBlank() }.joinToString("\n"), e.video.title, e.h.tags, e.video.author)
+            // Who first said it counts too: "simpsons" finds a Simpsons line heard in a motivation mix.
+            app.obsi.core.search.SearchItem(k, e.h.text, e.h.note, listOf(e.h.headline, e.h.about, e.h.source?.name.orEmpty()).filter { it.isNotBlank() }.joinToString("\n"), e.video.title, e.h.tags, e.video.author)
         } + byKey.second.map { (k, h) ->
             app.obsi.core.search.SearchItem(k, h.text, h.note, listOf(h.headline, h.about).filter { it.isNotBlank() }.joinToString("\n"), h.itemTitle, h.tags, h.place)
         }
@@ -310,6 +314,8 @@ fun HighlightsLibrary(
         ExportSheet("Export highlights", choices, onDismiss = { exporting = null })
     }
 
+    finding?.let { f -> FindSourceSheet(f.video.id, f.h, onDismiss = { finding = null }) }
+
     sheet?.let { open ->
         val state = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
         SmoothSheet(onDismissRequest = { sheet = null }, sheetState = state) {
@@ -336,6 +342,7 @@ fun HighlightsLibrary(
                         }
                         ListRow(Icons.Rounded.ContentCopy, "Copy") { sheet = null; copy(e, false) }
                         ListRow(Icons.Rounded.FormatQuote, "Copy as a quote") { sheet = null; copy(e, true) }
+                        if (e.h.text.isNotBlank()) ListRow(Icons.Rounded.TravelExplore, "Find the source") { sheet = null; finding = e }
                         ListRow(Icons.Rounded.IosShare, "Share") { sheet = null; shareText(ctx, quote(e)) }
                         ListRow(Icons.Rounded.Delete, "Delete", MaterialTheme.colorScheme.error) { sheet = null; delete(listOf(e)) }
                     }
@@ -510,6 +517,7 @@ fun HighlightsLibrary(
                 onTags = if (onEdit != null) ({ sheet = LibSheet.Tags(listOf(e)) }) else null,
                 onColour = if (onEdit != null) ({ sheet = LibSheet.Colour(listOf(e)) }) else null,
                 context = context?.let { f -> suspend { f(e.video, e.h) } },
+                onFindSource = if (e.h.text.isNotBlank()) ({ finding = e }) else null,
             )
 
             if (searching && view.empty && all.isNotEmpty()) {
@@ -615,6 +623,8 @@ private fun HighlightCard(
     onTags: (() -> Unit)?,
     onColour: (() -> Unit)?,
     context: (suspend () -> Pair<String, String>?)? = null,
+    /** Looks up who first said it. Null hides Find the source. */
+    onFindSource: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     // The words around it, read when Context is tapped. Shown faint above and below the highlight.
@@ -646,6 +656,7 @@ private fun HighlightCard(
                     maxLines = if (expanded) Int.MAX_VALUE else 6, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(end = 12.dp),
                 )
+                QuoteSourceLine(e.h, Modifier.padding(top = 4.dp, end = 12.dp))
                 if (aroundOpen) around?.second?.takeIf { it.isNotBlank() }?.let { a ->
                     Text(a, style = faint, color = scheme.onSurfaceVariant.copy(alpha = 0.75f), modifier = Modifier.padding(end = 12.dp, top = 6.dp))
                 }
@@ -697,6 +708,7 @@ private fun HighlightCard(
                             onColour?.let { f -> MenuItem(text = { Text("Colour") }, onClick = { menu = false; f() }) }
                             MenuItem(text = { Text("Copy") }, onClick = { menu = false; onCopy(false) })
                             MenuItem(text = { Text("Copy as a quote") }, onClick = { menu = false; onCopy(true) })
+                            onFindSource?.let { f -> MenuItem(text = { Text("Find the source") }, onClick = { menu = false; f() }) }
                             MenuItem(text = { Text("Share") }, onClick = { menu = false; onShare() })
                             MenuItem(text = { Text("Delete", color = scheme.error) }, onClick = { menu = false; onDelete() })
                         }
