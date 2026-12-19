@@ -149,7 +149,9 @@ And I promise you, the dawn is coming.
         )
         val md = MovieNote.markdown(m, "2026-12-18")
         assertEquals("The Dark Knight (2008)", MovieNote.fileName(m))
-        assertTrue(md.startsWith("---\ntype: obsitube-movie\ntitle: \"The Dark Knight\"\nyear: 2008\nwatched: 2026-12-18\nwhere: \"Web Video Caster\"\n"))
+        // The properties every Obsi note has, written the shared way (NoteKit), the movie's first.
+        assertTrue(md.startsWith("---\ntype: \"obsitube-movie\"\ntitle: \"The Dark Knight\"\nyear: 2008\nwatched: 2026-12-18\nwhere: \"Web Video Caster\"\n"))
+        assertTrue(md.contains("\nobsi_id: \"obsitube:movie:m\"\napp: \"ObsiTube\"\nhighlights: 2\n"))
         // In movie order, in the Obsi highlight shape: marked words with the colour first, the time as a link, the id last.
         val first = md.indexOf("> ==🟡You either die a hero, or you live long enough")
         val second = md.indexOf("> ==🟢The night is darkest")
@@ -314,7 +316,7 @@ And I promise you, the dawn is coming.
     @Test fun noteCarriesTheFilmFacts() {
         val f = app.obsi.core.movie.FilmInfo(tmdbId = 78, imdbId = "tt0083658", cert = "R", runtime = 117)
         val md = MovieNote.markdown(Movie(id = "m", title = "Blade Runner", year = 1982, startedAt = 0L, tmdbId = 78, film = f), "2026-12-18")
-        assertTrue(md.contains("\nimdb_id: tt0083658\n")); assertTrue(md.contains("\nrated: \"R\"\n")); assertTrue(md.contains("\nruntime: 117\n"))
+        assertTrue(md.contains("\nimdb_id: \"tt0083658\"\n")); assertTrue(md.contains("\nrated: \"R\"\n")); assertTrue(md.contains("\nruntime: 117\n"))
     }
 
     @Test fun noteCarriesYourVerdictForReel() {

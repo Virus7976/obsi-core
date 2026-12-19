@@ -1,12 +1,20 @@
 package app.obsi.core.movie
 
+import app.obsi.core.ObsiApp
+import app.obsi.core.data.AppSettings
 import app.obsi.core.data.Cue
 import app.obsi.core.data.Highlight
-import app.obsi.core.data.HighlightColors
 import app.obsi.core.data.NoteName
+import app.obsi.core.data.TemplateProperty
+import app.obsi.core.data.VocabWord
 import app.obsi.core.ai.HighlightContext
+import app.obsi.core.link.Links
+import app.obsi.core.obsidian.BuiltNote
+import app.obsi.core.obsidian.BuiltProperty
 import app.obsi.core.obsidian.NoteKit
-import kotlinx.serialization.Serializable
+import app.obsi.core.obsidian.NoteMerge
+import app.obsi.core.obsidian.NoteShape
+import app.obsi.core.obsidian.Template
 
 /** A movie name as a player shows it, made plain: "The.Dark.Knight.2008.1080p.BluRay.x264.mkv" is "The Dark Knight", 2008. */
 object MovieTitle {
@@ -259,34 +267,17 @@ object QuoteFinder {
 }
 
 /**
- * What the app last wrote into a movie's note, kept on the phone, so the next write can tell your edits in
- * Obsidian from its own: a part you changed is kept, a part only the app wrote is brought up to date.
- */
-@Serializable
-data class MovieNoteWritten(
-    /** The review as last written. Null when none was. */
-    val review: String? = null,
-    /** Each quote's block id (hl-…) and what was written for it. */
-    val quotes: Map<String, MovieNoteWritten.Part> = emptyMap(),
-) {
-    @Serializable
-    data class Part(
-        /** The note and tags the app wrote under the quote. */
-        val middle: String = "",
-        /** The whole block as written. Empty when it held words of yours: then it is never removed on its own. */
-        val block: String = "",
-        /** The block as the app alone would write it, so a block you deleted in Obsidian stays out until the app changes it. */
-        val app: String = "",
-    )
-}
-
-/**
- * The movie's note in the vault: one note per movie, its quotes in movie order, in the shape every Obsi app
- * writes and Clips reads: `> ==🟡words==`, `> [1:23:45](link)`, your note and #tags, then `^hl-id`.
+ * The movie's note in the vault, made the way every Obsi note is made. One note per movie:
+ * - its properties go through [NoteKit] like a video's, with the obsi_id, type, app, highlights and updated every
+ *   Obsi note carries, your always-on tags and properties, and the ones Reel reads (tmdb_id, watched, rating…);
+ * - each quote is a highlight as [NoteKit.entry] writes it: `> ==🟡words==`, `> [1:23:45](obsitube://movie/…)`,
+ *   your note and #tags, the AI context in its `[!context]` callout, then `^hl-id`;
+ * - it is merged into the note in the vault by [NoteMerge], the code every Obsi note is merged with: quotes found
+ *   by their id and brought up to date in place, your own paragraphs kept, new quotes put in by their time.
  *
- * The note is merged, never written over: the app's properties are replaced, each quote is found by its
- * ^hl- id (or, in notes from before ids, by its words) and only the app's parts of it change. Your own
- * paragraphs, your Review and anything else you wrote stay where they are.
+ * Only three things are a movie's own, done before the shared merge (see [merge]): notes in the shape of older
+ * versions get their quotes in the shared shape, the movie's own properties it no longer has are taken out (a watch
+ * you take back leaves Reel's history), and the Review follows the app's review unless you changed it in Obsidian.
  */
 object MovieNote {
     fun fileName(m: Movie, pattern: String = ""): String {
@@ -299,171 +290,151 @@ object MovieNote {
         return NoteName.safe(raw).ifBlank { NoteName.safe(m.label).ifBlank { "Movie" } }
     }
 
-    // ---------- one quote ----------
+    /** What an item id starts with when it is a movie, in the shared note code and in AI context. */
+    const val PREFIX = "movie:"
+
+    /** The movie's item id: "movie:<id>". Its note's obsi_id is "obsitube:movie:<id>". */
+    fun itemId(m: Movie): String = PREFIX + m.id
+
+    fun itemId(movieId: String): String = PREFIX + movieId
+
+    /** True when [itemId] is a movie's. */
+    fun isMovie(itemId: String): Boolean = itemId.startsWith(PREFIX)
+
+    /** The movie's own id from its item id. */
+    fun movieId(itemId: String): String = itemId.removePrefix(PREFIX)
 
     /** A quote's id in the note, the same one the other Obsi apps use. */
     fun blockId(h: Highlight): String = HighlightContext.blockId(h)
 
-    /** The quote's words, marked, with its colour first. A quote with no colour is still marked, so Clips keeps it. */
-    private fun styled(h: Highlight): String {
-        val text = h.text.replace(Regex("""\s+"""), " ").trim().replace("==", "=")
-        return "==" + HighlightColors.getOrNull(h.color)?.emoji.orEmpty() + text + "=="
+    /** The note's type: a film, or an episode, so Reel never logs a series as a film. */
+    fun type(m: Movie): String = if (m.show) "obsitube-episode" else "obsitube-movie"
+
+    // ---------- one quote ----------
+
+    /**
+     * The layout a quote is written in: the app's highlight layout (Settings › Obsidian) when it has a time,
+     * else the timed one a fresh install has. A quote with no known time has its link after the words, as ObsiRead's do.
+     */
+    private fun layout(s: AppSettings, timed: Boolean): String =
+        if (!timed) NoteKit.defaultLayout(false)
+        else s.highlightFormat.takeIf { NoteKit.layoutProblem(it, timed = true) == null } ?: NoteKit.defaultLayout(true)
+
+    /** One quote as it goes into the note: a highlight, written by [NoteKit.entry] like every other. */
+    fun entry(m: Movie, h: Highlight, s: AppSettings): String {
+        val timed = h.startSec >= 0
+        return NoteKit.entry(
+            h, m.quotes, s.copy(highlightFormat = layout(s, timed)),
+            place = if (timed) movieTime(h.startSec) else "",
+            link = Links.movieLink(m.id, h.startSec),
+            timedNote = timed,
+        )
     }
 
-    /** The quote and its time line. A quote with no known time has its link after the words, as ObsiRead's do. */
-    private fun head(m: Movie, h: Highlight): String {
-        val link = app.obsi.core.link.Links.movieLink(m.id, h.startSec)
-        val base = if (h.startSec >= 0) "> ${styled(h)}\n> [${movieTime(h.startSec)}]($link)" else "> ${styled(h)} [↗]($link)"
-        // With no note the tags go on the time line, as in the other apps.
-        return if (h.note.isBlank()) base + NoteKit.tagText(h) else base
+    /** A movie in the shared note code. */
+    object Shape : NoteShape<Movie> {
+        override fun itemId(item: Movie) = MovieNote.itemId(item)
+        override fun highlightsOf(item: Movie) = item.quotes
+        override fun entry(item: Movie, h: Highlight, settings: AppSettings) = MovieNote.entry(item, h, settings)
+        override fun wordsOf(item: Movie): List<VocabWord> = emptyList()
     }
-
-    /** Your note from the app and its tags, under the quote. Empty when there is no note. */
-    private fun middle(h: Highlight): String = if (h.note.isBlank()) "" else h.note.trim() + NoteKit.tagText(h)
-
-    /** The context, when there is one; it ends with the id. Otherwise the id alone. */
-    private fun tail(h: Highlight, all: List<Highlight>, style: String): String =
-        HighlightContext.markdown(h, all, style).ifEmpty { "^" + blockId(h) }
-
-    private fun block(m: Movie, h: Highlight, style: String, mid: String = middle(h)): String =
-        listOf(head(m, h), mid, tail(h, m.quotes, style)).filter { it.isNotBlank() }.joinToString("\n\n")
 
     // ---------- the whole note ----------
 
-    private fun properties(m: Movie, watched: String, today: String): String = buildString {
-        fun q(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-        // An episode is its own kind of note, so Reel never logs a series as a film.
-        append(if (m.show) "type: obsitube-episode\n" else "type: obsitube-movie\n")
-        append("title: ").append(q(m.title)).append('\n')
-        if (m.show) {
-            if (m.season > 0) append("season: ").append(m.season).append('\n')
-            if (m.episode > 0) append("episode: ").append(m.episode).append('\n')
-            if (m.episodeName.isNotBlank()) append("episode_title: ").append(q(m.episodeName)).append('\n')
-        }
-        if (m.year > 0) append("year: ").append(m.year).append('\n')
-        // The movie's TMDB number: Reel and other trackers find this note by it.
-        if (m.tmdbId > 0) append(if (m.show) "tmdb_tv_id: " else "tmdb_id: ").append(m.tmdbId).append('\n')
-        // Reel finds the film by this when there is no TMDB number.
-        (m.film?.imdbId?.ifBlank { null } ?: m.imdbId).takeIf { it.isNotBlank() }?.let { append("imdb_id: ").append(it).append('\n') }
-        m.film?.let { f ->
-            if (f.cert.isNotBlank()) append("rated: ").append(q(f.cert)).append('\n')
-            if (f.runtime > 0) append("runtime: ").append(f.runtime).append('\n')
-        }
-        // Only a real viewing gives Reel a day to log. A few minutes in is no watch, and never a rewatch.
-        if (m.counted) append("watched: ").append(watched).append('\n')
-        if (m.rating > 0) append("rating: ").append(if (m.rating % 1.0 == 0.0) m.rating.toInt().toString() else m.rating.toString()).append('\n')
-        if (m.liked) append("liked: true\n") else if (m.unliked) append("liked: false\n")
-        if (m.playerName.isNotBlank()) append("where: ").append(q(m.playerName)).append('\n')
-        if (m.subs.isNotBlank()) append("subtitles: ").append(q(m.subs)).append('\n')
-        append("quotes: ").append(m.quotes.size).append('\n')
-        append("updated: ").append(today).append('\n')
-        append(if (m.show) "tags:\n  - series\n" else "tags:\n  - movie\n")
-    }
-
-    /** The note as the app writes it new. [contextStyle] is how a quote's context is written (Settings: box, text or off). */
-    fun markdown(m: Movie, watched: String, today: String = watched, contextStyle: String = "box"): String = buildString {
-        append("---\n").append(properties(m, watched, today)).append("---\n\n")
-        if (m.review.isNotBlank()) append("## Review\n\n").append(m.review.trim()).append("\n\n")
-        for (h in m.quotes.sortedBy { quoteOrder(it.startSec) }) append(block(m, h, contextStyle)).append("\n\n")
-    }.trimEnd() + "\n"
-
-    /** A merged note, and what to remember about it for the next write. */
-    class Merged(val text: String, val written: MovieNoteWritten)
-
-    private fun freshRecord(m: Movie, style: String) = MovieNoteWritten(
-        review = m.review.trim().ifBlank { null },
-        quotes = m.quotes.associate { h -> norm(block(m, h, style)).let { b -> blockId(h) to MovieNoteWritten.Part(middle(h), b, b) } },
-    )
+    private const val OWN = "movie:"
 
     /**
-     * [existing] (the note as it is in the vault, or null) brought up to date with [m]. [last] is what the app
-     * wrote the time before, when known. Nothing of yours is lost: a quote block you changed keeps your words,
-     * a quote deleted in the app leaves the note only when you never touched its block.
+     * The properties only a movie has, that Reel and other trackers read. The app's values win in the note, and one
+     * the movie no longer has is taken out of it (a rating taken off, a watch taken back).
      */
-    fun merge(existing: String?, m: Movie, watched: String, today: String = watched, last: MovieNoteWritten? = null, contextStyle: String = "box"): Merged {
-        val fresh = markdown(m, watched, today, contextStyle)
-        if (existing.isNullOrBlank()) return Merged(fresh, freshRecord(m, contextStyle))
-        val crlf = existing.contains("\r\n")
-        val lines = existing.replace("\r\n", "\n").split("\n")
-        val (oldProps, bodyAt) = splitProps(lines)
-        val props = mergeProps(oldProps, properties(m, watched, today).trimEnd('\n').split("\n"))
+    internal val OWN_KEYS = listOf(
+        "season", "episode", "episode_title", "year", "tmdb_id", "tmdb_tv_id", "imdb_id", "rated", "runtime",
+        "watched", "rating", "liked", "where", "subtitles", "quotes",
+    )
 
-        val quotes = m.quotes.sortedBy { quoteOrder(it.startSec) }
-        val keys = quotes.map { key(it.text) }.toSet()
-        val pieces = parseBody(lines.subList(bodyAt, lines.size), keys)
+    private fun own(name: String, value: String, type: String) = TemplateProperty(OWN + name, name, value, type)
 
-        // Each quote block to its quote: by id first, then by its words (notes from before ids, or an id you removed).
-        val byId = quotes.associateBy { blockId(it) }
-        val match = HashMap<Piece, Highlight>()
-        val used = HashSet<String>()
-        for (p in pieces) if (p.kind == QUOTE && p.id.isNotEmpty()) byId[p.id]?.takeIf { it.id !in used }?.let { match[p] = it; used += it.id }
-        for (p in pieces) if (p.kind == QUOTE && p !in match && p.id !in byId) {
-            quotes.firstOrNull { it.id !in used && key(it.text) == p.key }?.let { match[p] = it; used += it.id }
+    /** The movie's properties, in the order they are written; the ones every Obsi note has come after them. */
+    internal fun properties(m: Movie, watched: String): List<TemplateProperty> = buildList {
+        add(TemplateProperty(NoteKit.OBSI_TYPE, "type", type(m), "text"))
+        add(own("title", m.title, "text"))
+        if (m.show) {
+            if (m.season > 0) add(own("season", m.season.toString(), "number"))
+            if (m.episode > 0) add(own("episode", m.episode.toString(), "number"))
+            if (m.episodeName.isNotBlank()) add(own("episode_title", m.episodeName, "text"))
         }
-
-        val parts = HashMap<String, MovieNoteWritten.Part>()
-        val out = ArrayList<Out>()
-        var reviewDone = false
-        val freshReview = m.review.trim()
-        for (p in pieces) when (p.kind) {
-            REVIEW -> {
-                val body = p.lines.drop(1).joinToString("\n")
-                val merged = mergePart(body, last?.review ?: "", freshReview)
-                reviewDone = true
-                if (merged.isBlank() && norm(body).isNotEmpty()) continue
-                out += Out(if (merged.isBlank()) p.lines else listOf(p.lines[0], "") + merged.split("\n"), block = true)
-            }
-            QUOTE -> {
-                val q = match[p]
-                if (q == null) {
-                    // Deleted in the app: it goes only when the block is exactly as the app wrote it.
-                    val was = last?.quotes?.get(p.id)
-                    if (p.id.isNotEmpty() && was != null && was.block.isNotEmpty() && norm(p.lines.joinToString("\n")) == was.block) continue
-                    out += Out(p.lines, block = true)
-                    continue
-                }
-                val id = blockId(q)
-                val freshMid = middle(q)
-                val was = last?.quotes?.get(id)
-                val (mid, mine) = if (was != null) mergePart(p.middle, was.middle, freshMid) to emptyList() else firstMiddle(p.middle, q, freshMid)
-                val text = block(m, q, contextStyle, mid)
-                val own = norm(block(m, q, contextStyle))
-                parts[id] = MovieNoteWritten.Part(freshMid, if (norm(mid) == norm(freshMid)) norm(text) else "", own)
-                out += Out(text.split("\n"), block = true, order = quoteOrder(q.startSec))
-                // Your own paragraphs from under an old quote: after its block, as your text.
-                if (mine.isNotEmpty()) out += Out(mine.joinToString("\n\n").split("\n"))
-            }
-            else -> out += Out(p.lines)
+        if (m.year > 0) add(own("year", m.year.toString(), "number"))
+        // The movie's TMDB number: Reel and other trackers find this note by it.
+        if (m.tmdbId > 0) add(own(if (m.show) "tmdb_tv_id" else "tmdb_id", m.tmdbId.toString(), "number"))
+        // Reel finds the film by this when there is no TMDB number.
+        (m.film?.imdbId?.ifBlank { null } ?: m.imdbId).takeIf { it.isNotBlank() }?.let { add(own("imdb_id", it, "text")) }
+        m.film?.let { f ->
+            if (f.cert.isNotBlank()) add(own("rated", f.cert, "text"))
+            if (f.runtime > 0) add(own("runtime", f.runtime.toString(), "number"))
         }
-
-        // The review, when the note has none: unless you took it out and the app's review has not changed since.
-        if (!reviewDone && freshReview.isNotEmpty() && norm(last?.review ?: "") != norm(freshReview)) {
-            out.add(0, Out(listOf("## Review", "") + freshReview.split("\n"), block = true))
-        }
-
-        // Quotes new to the note go in movie order. One you deleted from the note stays out until the app changes it.
-        for (q in quotes) {
-            if (q.id in used) continue
-            val id = blockId(q)
-            val was = last?.quotes?.get(id)
-            val text = block(m, q, contextStyle)
-            if (was != null && was.app == norm(text)) { parts[id] = was; continue }
-            parts[id] = MovieNoteWritten.Part(middle(q), norm(text), norm(text))
-            val o = quoteOrder(q.startSec)
-            val piece = Out(text.split("\n"), block = true, order = o)
-            val before = out.indexOfFirst { it.order != null && it.order > o }
-            if (before >= 0) { out.add(before, piece); continue }
-            val after = out.indexOfLast { it.order != null }.takeIf { it >= 0 } ?: out.indexOfLast { it.block }
-            if (after >= 0) out.add(after + 1, piece) else out += piece
-        }
-
-        val body = join(out)
-        val text = "---\n" + props.joinToString("\n") + "\n---\n" + (if (body.isEmpty()) "" else "\n" + body + "\n")
-        val written = MovieNoteWritten(review = freshReview.ifBlank { null }, quotes = parts)
-        return Merged(if (crlf) text.replace("\n", "\r\n") else text, written)
+        // Only a real viewing gives Reel a day to log. A few minutes in is no watch, and never a rewatch.
+        if (m.counted) add(own("watched", watched, "date"))
+        if (m.rating > 0) add(own("rating", if (m.rating % 1.0 == 0.0) m.rating.toInt().toString() else m.rating.toString(), "number"))
+        if (m.liked) add(own("liked", "true", "checkbox")) else if (m.unliked) add(own("liked", "false", "checkbox"))
+        if (m.playerName.isNotBlank()) add(own("where", m.playerName, "text"))
+        if (m.subs.isNotBlank()) add(own("subtitles", m.subs, "text"))
+        add(own("quotes", m.quotes.size.toString(), "number"))
+        add(own("tags", if (m.show) "series" else "movie", "multitext"))
     }
 
-    // ---------- merging, piece by piece ----------
+    const val REVIEW = "## Review"
+
+    /** The note's text under its properties: the Review, the AI overview, then the quotes in movie order. */
+    fun body(m: Movie, s: AppSettings): String {
+        val marks = m.quotes.sortedBy { quoteOrder(it.startSec) }.joinToString("\n\n") { entry(m, it, s) }
+        val overview = HighlightContext.overviewMarkdown(itemId(m), m.quotes, s.contextInNote).takeIf { it.isNotBlank() && marks.isNotBlank() }
+        val review = m.review.trim().takeIf { it.isNotEmpty() }?.let { "$REVIEW\n\n$it" }
+        val all = listOfNotNull(review, overview, marks.ifBlank { null }).joinToString("\n\n")
+        return if (all.isEmpty()) "" else all + "\n"
+    }
+
+    /**
+     * The movie's note as every Obsi note is built: properties (the movie's, your always-on ones, then obsi_id,
+     * type, app, highlights and updated) and [body]. [watched] is the day it was watched, [today] the day now.
+     */
+    fun build(m: Movie, s: AppSettings, watched: String, today: String = watched, folder: String = "", name: String = fileName(m), vault: String = s.vault): BuiltNote {
+        val vars = mapOf("title" to m.title, "date" to today, "obsiId" to itemId(m), "obsiType" to type(m), "highlightCount" to m.quotes.size.toString())
+        val props = NoteKit.withObsi(NoteKit.withAutos(properties(m, watched), s.autoTags, s.autoProps), vars, itemId(m), ObsiApp.Tube).map { p ->
+            // An always-on property may hold {{date}} or {{title}}; the movie's own values are plain.
+            val rendered = if (p.id.startsWith(OWN) || p.id.startsWith("obsi:")) p.value else Template.render(p.value, vars)
+            val raw = if (p.name.equals("tags", ignoreCase = true)) NoteKit.splitList(rendered).map(NoteKit::tagSlug).filter { it.isNotEmpty() }.distinct().joinToString(",") else rendered
+            BuiltProperty(p, p.type.ifBlank { s.propertyTypes[p.name] ?: NoteKit.inferType(raw) }, raw)
+        }
+        val content = body(m, s)
+        val md = "---\n" + props.joinToString("") { NoteKit.yaml(it) } + "---\n\n" + content
+        return BuiltNote(vault, folder, name, "create", props, content, md)
+    }
+
+    /** The note as the app writes it new. */
+    fun markdown(m: Movie, watched: String, today: String = watched, settings: AppSettings = AppSettings()): String =
+        build(m, settings, watched, today).markdown
+
+    /**
+     * [existing] (the note as it is in the vault) brought up to date with [note] (from [build]). The shared merge
+     * does the work; before it, the three things only a movie note has (see the top of [MovieNote]).
+     * [lastReview] is the review the app last wrote into the note. Nothing of yours is lost.
+     */
+    fun merge(existing: String, m: Movie, s: AppSettings, note: BuiltNote, lastReview: String): NoteMerge.Merged {
+        val crlf = existing.contains("\r\n")
+        val plain = existing.replace("\r\n", "\n")
+        val pre = review(dropGone(migrate(plain, m, s), note), lastReview, m.review)
+        // The movie's own properties are the app's: a changed rating or watch day replaces the one in the note.
+        val replace = note.properties.map { it.property.id }.filter { it.startsWith(OWN) && it != OWN + "tags" }.toSet() + NoteKit.OBSI_TYPE
+        val merged = NoteMerge.merge(pre, note, m, s, Shape, replace)
+        val out = when {
+            merged.changed -> merged
+            pre != plain -> NoteMerge.Merged(pre, merged.addedHighlights, merged.addedProps + 1)
+            else -> return NoteMerge.Merged(existing, 0, 0)
+        }
+        return if (crlf) out.copy(text = out.text.replace("\r\n", "\n").replace("\n", "\r\n")) else out
+    }
+
+    // ---------- what only a movie note has ----------
 
     /** Lines with no trailing spaces, no blank lines at either end, \n between them. */
     private fun norm(s: String): String = s.replace("\r\n", "\n").split("\n").joinToString("\n") { it.trimEnd() }.trim()
@@ -483,231 +454,142 @@ object MovieNote {
         }
     }
 
-    /**
-     * The words under a quote the first time this note is merged, with nothing remembered: the app's note
-     * and tags go under the quote, and every paragraph that is not one of them is yours. Yours come back
-     * second, to stand after the quote's block, so Clips never reads them as the quote's note.
-     */
-    private fun firstMiddle(note: String, h: Highlight, fresh: String): Pair<String, List<String>> {
-        val n = norm(note)
-        if (n.isEmpty() || n == norm(fresh)) return norm(fresh) to emptyList()
-        val appParas = (h.note.trim().split(Regex("""\n\s*\n""")) + fresh.split(Regex("""\n\s*\n"""))).map(::norm).filter { it.isNotEmpty() }.toSet()
-        val tags = h.tags.map { it.lowercase() }.toSet()
-        fun onlyAppTags(p: String): Boolean {
-            val words = p.split(Regex("""\s+""")).filter { it.isNotEmpty() }
-            return words.isNotEmpty() && words.all { it.startsWith("#") && it.drop(1).lowercase() in tags }
-        }
-        val mine = n.split(Regex("""\n\s*\n""")).map(::norm).filter { it.isNotEmpty() && it !in appParas && !onlyAppTags(it) }
-        return norm(fresh) to mine
-    }
-
-    private val appKeys = setOf(
-        "type", "title", "season", "episode", "episode_title", "year", "tmdb_id", "tmdb_tv_id", "imdb_id", "rated", "runtime",
-        "watched", "rating", "liked", "where", "subtitles", "quotes", "updated", "tags",
-    )
     private val keyLine = Regex("""^([^\s:#\-"'][^:]*?):(?:\s|$)""")
+    private val heading = Regex("""^#{1,6}\s""")
 
-    private class Prop(val key: String?, val lines: MutableList<String>)
-
-    /** The properties' lines and where the body starts. Null properties when the note has none. */
-    private fun splitProps(lines: List<String>): Pair<List<String>?, Int> {
-        if (lines.firstOrNull()?.trim() != "---") return null to 0
-        val end = (1 until lines.size).firstOrNull { lines[it].trim() == "---" } ?: return null to 0
-        return lines.subList(1, end) to end + 1
+    /** Where the body starts: the line after the properties' closing ---, or 0 with none. */
+    private fun bodyAt(lines: List<String>): Int {
+        if (lines.firstOrNull()?.trim() != "---") return 0
+        val end = (1 until lines.size).firstOrNull { lines[it].trim() == "---" } ?: return 0
+        return end + 1
     }
 
-    private fun props(lines: List<String>): List<Prop> {
-        val out = ArrayList<Prop>()
-        for (l in lines) {
-            val k = keyLine.find(l)?.groupValues?.get(1)?.trim()
-            if (k != null) out += Prop(k, mutableListOf(l))
-            else if (out.isNotEmpty() && (l.startsWith(" ") || l.startsWith("\t") || l.startsWith("-") || l.isBlank())) out.last().lines += l
-            else out += Prop(null, mutableListOf(l))
+    /** The movie's own properties the note has and [note] has not, taken out. Yours stay. */
+    internal fun dropGone(text: String, note: BuiltNote): String {
+        val lines = text.split("\n")
+        val start = bodyAt(lines)
+        if (start == 0) return text
+        val have = note.properties.filter { it.value.isNotBlank() }.map { it.property.name.lowercase() }.toSet()
+        val gone = OWN_KEYS.filter { it !in have }.toSet()
+        val out = ArrayList<String>(lines.size)
+        var skipping = false
+        for ((i, l) in lines.withIndex()) {
+            if (i in 1 until start - 1) {
+                val key = keyLine.find(l)?.groupValues?.get(1)?.trim()?.lowercase()
+                skipping = if (key != null) key in gone else skipping && (l.startsWith(" ") || l.startsWith("\t") || l.trimStart().startsWith("-"))
+                if (skipping) continue
+            }
+            out += l
         }
-        return out
+        return if (out.size == lines.size) text else out.joinToString("\n")
     }
 
-    private fun tagValues(p: Prop): List<String> {
-        val first = p.lines[0].substringAfter(':').trim()
-        val inline = when {
-            first.startsWith("[") -> first.trim('[', ']').split(',')
-            first.isNotEmpty() -> first.split(',')
-            else -> emptyList()
-        }
-        val items = p.lines.drop(1).map { it.trim() }.filter { it.startsWith("-") }.map { it.removePrefix("-") }
-        return (inline + items).map { it.trim().trim('"', '\'').removePrefix("#") }.filter { it.isNotBlank() }
-    }
-
-    /** The app's properties replaced where they are, yours kept, the tags joined. */
-    private fun mergeProps(old: List<String>?, fresh: List<String>): List<String> {
-        if (old == null) return fresh
-        val f = props(fresh).filter { it.key != null }.associateBy { it.key!!.lowercase() }
-        val out = ArrayList<String>()
-        val done = HashSet<String>()
+    /**
+     * The Review brought up to date: the app's review where the note still has the one it wrote last, yours where
+     * you changed it. A Review you took out stays out until the app's review changes.
+     */
+    internal fun review(text: String, last: String, fresh: String): String {
+        val lines = text.split("\n").toMutableList()
+        val start = bodyAt(lines)
+        var fence = false
         var at = -1
-        for (p in props(old)) {
-            val k = p.key?.lowercase()
-            if (k == null || k !in appKeys) { out += p.lines; continue }
-            if (!done.add(k)) continue
-            val np = f[k]
-            if (k == "tags") {
-                val have = tagValues(p)
-                val all = (have + (np?.let(::tagValues) ?: emptyList())).distinctBy { it.lowercase() }
-                out += if (all.size == have.size) p.lines else listOf(p.key!! + ":") + all.map { "  - $it" }
-            } else if (np != null) out += np.lines
-            at = out.size
+        for (i in start until lines.size) {
+            val t = lines[i].trimStart()
+            if (t.startsWith("```") || t.startsWith("~~~")) fence = !fence
+            if (!fence && lines[i].trim().equals(REVIEW, ignoreCase = true)) { at = i; break }
         }
-        val missing = f.filterKeys { it !in done }.values.flatMap { it.lines }
-        out.addAll(if (at < 0) 0 else at, missing)
-        return out
+        if (at < 0) {
+            val f = norm(fresh)
+            if (f.isEmpty() || f == norm(last)) return text
+            // Under the properties, before everything else.
+            var b = start
+            while (b < lines.size && lines[b].isBlank()) b++
+            val add = listOf(REVIEW, "") + f.split("\n") + (if (b < lines.size) listOf("") else emptyList())
+            val head = lines.subList(0, start).toList() + (if (start > 0) listOf("") else emptyList())
+            return (head + add + lines.subList(b, lines.size)).joinToString("\n")
+        }
+        // The Review runs to the next heading or quote.
+        var j = at + 1
+        while (j < lines.size && !heading.containsMatchIn(lines[j]) && !lines[j].startsWith(">")) j++
+        while (j > at + 1 && lines[j - 1].isBlank()) j--
+        val body = lines.subList(at + 1, j).joinToString("\n")
+        val merged = mergePart(body, last, fresh)
+        if (merged == norm(body)) return text
+        if (merged.isEmpty()) {
+            // Only the app's words were in it, and the app has none now: the heading goes too.
+            var e = j
+            while (e < lines.size && lines[e].isBlank()) e++
+            for (k in e - 1 downTo at) lines.removeAt(k)
+            return lines.joinToString("\n")
+        }
+        for (k in j - 1 downTo at + 1) lines.removeAt(k)
+        lines.addAll(at + 1, listOf("") + merged.split("\n"))
+        return lines.joinToString("\n")
     }
-
-    private const val TEXT = 0
-    private const val REVIEW = 1
-    private const val QUOTE = 2
-
-    /** A run of the note's lines: your text, the Review, or one quote block (with its id, words and the part under it). */
-    private class Piece(val kind: Int, val lines: List<String>, val id: String = "", val key: String = "", val middle: String = "")
-
-    private class Out(val lines: List<String>, val block: Boolean = false, val order: Double? = null)
 
     private val emoji = Regex("(🟡|🔴|🟢|🔵|🟣|🟠|🟤|⚫|⚪|⭐)\uFE0F?")
     private val oldTime = Regex("""^>\s?—\s*\d{1,2}:\d{2}(?::\d{2})?\s*$""")
-    private val newTime = Regex("""^\[\d{1,2}:\d{2}(?::\d{2})?\]\([^)\s]*\)((?:\s+#[\p{L}\p{N}_/-]+)*)\s*$""")
-    private val arrow = Regex("""\s*\[(?:[^\]\n]*?\s+)?↗\]\([^)\s]*\)""")
-    private val contextStart = Regex("""^>\s?\[!(?:context|info\]\s*Context)\b""", RegexOption.IGNORE_CASE)
-    private val ownId = Regex("""^\^(hl-[a-z0-9]+)\s*$""")
-    private val endId = Regex("""\s\^(hl-[a-z0-9]+)\s*$""")
-    private val heading = Regex("""^#{1,6}\s""")
+    private val oldDot = Regex("^(🟡|🔴|🟢|🔵|🟣|🟠|🟤|⚫|⚪|⭐)\uFE0F?\\s")
 
-    /** A quote's words made comparable: no marks, colours, links, case or spacing. */
+    /** A quote's words made comparable: no marks, colours, case or spacing. */
     private fun key(text: String): String =
         text.replace("==", "").replace(emoji, "").lowercase().replace(Regex("""\s+"""), " ").trim()
 
-    private fun idIn(line: String): String? = ownId.find(line.trim())?.groupValues?.get(1) ?: endId.find(line)?.groupValues?.get(1)
-
-    /** The words of a quote block's first lines, without the time line, as [key] makes them. */
-    private fun headKey(head: List<String>): String {
-        val kept = head.filterNot { oldTime.matches(it.trim()) }.map { it.replaceFirst(Regex("""^>\s?"""), "") }
-            .map { endId.replace(it, "") }.filterNot { newTime.matches(it.trim()) }
-        val joined = kept.joinToString(" ")
-        val marked = Regex("==(.+?)==").find(joined)?.groupValues?.get(1)
-        return key(marked ?: arrow.replace(joined, ""))
+    /** True when [p] is only #tags, each one of [h]'s: the tags line older versions put under a quote. */
+    private fun onlyTags(p: String, h: Highlight): Boolean {
+        val tags = h.tags.map { NoteKit.tagSlug(it).lowercase() }.toSet() + h.tags.map { it.trim().lowercase() }
+        val words = p.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        return words.isNotEmpty() && words.all { it.startsWith("#") && it.drop(1).lowercase() in tags }
     }
 
-    private fun parseBody(lines: List<String>, keys: Set<String>): List<Piece> {
-        val out = ArrayList<Piece>()
-        val text = ArrayList<String>()
-        fun flush() { if (text.isNotEmpty()) { out += Piece(TEXT, text.toList()); text.clear() } }
-        var review = false
+    /**
+     * A note written by versions before quotes had ids (`> 🟡 words`, `> — 1:23:45`, the note and the #tags each
+     * a paragraph under it) with each quote the app still has put in the shared shape, in place. The note and the
+     * tags under it go into the quote's block when they are the app's; anything else under it stays, as yours.
+     * A note in today's shape is given back as it is.
+     */
+    internal fun migrate(text: String, m: Movie, s: AppSettings): String {
+        if (m.quotes.isEmpty()) return text
+        val lines = text.split("\n").toMutableList()
+        val used = HashSet<String>()
+        var changed = false
         var fence = false
-        var i = 0
+        var i = bodyAt(lines)
+        fun unquote(l: String) = l.replaceFirst(Regex("""^>\s?"""), "")
         while (i < lines.size) {
             val l = lines[i]
             if (l.trimStart().startsWith("```") || l.trimStart().startsWith("~~~")) fence = !fence
-            if (fence || l.trimStart().startsWith("```") || l.trimStart().startsWith("~~~")) { text += l; i++; continue }
-            if (!review && l.trim().equals("## Review", ignoreCase = true)) {
-                review = true
-                var j = i + 1
-                while (j < lines.size && !heading.containsMatchIn(lines[j]) && !lines[j].startsWith(">")) j++
-                while (j > i + 1 && lines[j - 1].isBlank()) j--
-                flush(); out += Piece(REVIEW, lines.subList(i, j).toList()); i = j; continue
+            if (fence || !l.startsWith(">") || unquote(l).startsWith("[!")) { i++; continue }
+            var h = i
+            while (h < lines.size && lines[h].startsWith(">")) h++
+            val head = lines.subList(i, h).toList()
+            val timeAt = head.indexOfLast { oldTime.matches(it.trim()) }
+            val first = unquote(head[0]).trimStart()
+            if (first.startsWith("==") || (timeAt < 0 && !oldDot.containsMatchIn(first))) { i = h; continue }
+            val words = key(head.filterIndexed { k, _ -> k != timeAt }.joinToString(" ") { unquote(it) })
+            val q = m.quotes.firstOrNull { it.id !in used && key(it.text) == words }
+            if (q == null) { i = h; continue }
+            used += q.id
+            // The next paragraph after line [after], when one blank line is between them and it is not a quote or heading.
+            fun next(after: Int): IntRange? {
+                if (after + 2 > lines.lastIndex || lines[after + 1].isNotBlank()) return null
+                val p = lines[after + 2]
+                if (p.isBlank() || p.startsWith(">") || heading.containsMatchIn(p)) return null
+                var e = after + 2
+                while (e + 1 < lines.size && lines[e + 1].isNotBlank()) e++
+                return (after + 2)..e
             }
-            if (l.startsWith(">") && !l.replaceFirst(Regex("""^>\s?"""), "").startsWith("[!")) {
-                var h = i
-                while (h < lines.size && lines[h].startsWith(">")) h++
-                val head = lines.subList(i, h)
-                val hk = headKey(head)
-                val first = head[0].replaceFirst(Regex("""^>\s?"""), "").trimStart()
-                var id = head.firstNotNullOfOrNull { idIn(it) }.orEmpty()
-                val ours = first.startsWith("==") || head.any { oldTime.matches(it.trim()) } || id.isNotEmpty() || hk in keys
-                if (!ours) { text += head; i = h; continue }
-                // The block runs to its ^hl- id; one with no id, to the next quote or heading.
-                var end = h - 1
-                var middleEnd = h
-                // An id at the end of a line of words (not a line of its own): those words are kept.
-                var idOnWords = false
-                if (id.isEmpty()) {
-                    var k = h
-                    var term = -1
-                    var inContext = false
-                    var firstContext = -1
-                    while (k < lines.size) {
-                        val x = lines[k]
-                        if (heading.containsMatchIn(x)) break
-                        if (x.startsWith(">")) {
-                            if (contextStart.containsMatchIn(x)) { inContext = true; if (firstContext < 0) firstContext = k }
-                            else if (!inContext) break
-                            k++; continue
-                        }
-                        inContext = false
-                        if (x.trimStart().startsWith("**Context:**") && firstContext < 0) firstContext = k
-                        val got = idIn(x)
-                        if (got != null) {
-                            term = k; id = got
-                            if (firstContext < 0) { if (ownId.matches(x.trim())) firstContext = k else idOnWords = true }
-                            break
-                        }
-                        k++
-                    }
-                    if (term >= 0) {
-                        end = term
-                        // A text-style context's "**Linked:**" line comes after its id.
-                        var n = end + 1
-                        while (true) {
-                            var b = n
-                            while (b < lines.size && lines[b].isBlank()) b++
-                            if (b < lines.size && lines[b].trimStart().startsWith("**Linked:**")) { end = b; n = b + 1 } else break
-                        }
-                        middleEnd = if (firstContext >= 0) firstContext else term + 1
-                    } else {
-                        // No id: the paragraphs under the quote, up to the next quote, heading or the end.
-                        var e = h
-                        while (e < lines.size && !lines[e].startsWith(">") && !heading.containsMatchIn(lines[e])) e++
-                        while (e > h && lines[e - 1].isBlank()) e--
-                        end = e - 1
-                        middleEnd = e
-                    }
-                }
-                val midLines = if (middleEnd > h) lines.subList(h, middleEnd).toMutableList() else mutableListOf()
-                if (idOnWords && midLines.isNotEmpty()) midLines[midLines.size - 1] = endId.replace(midLines.last(), "")
-                val mid = midLines.joinToString("\n")
-                flush()
-                out += Piece(QUOTE, lines.subList(i, end + 1).toList(), id, hk, norm(mid))
-                i = end + 1
-                continue
-            }
-            text += l
-            i++
+            var end = h - 1
+            val note = norm(q.note)
+            next(end)?.let { r -> if (note.isNotEmpty() && norm(lines.slice(r).joinToString("\n")) == note) end = r.last }
+            next(end)?.let { r -> if (onlyTags(lines.slice(r).joinToString(" "), q)) end = r.last }
+            val block = entry(m, q, s).split("\n")
+            for (k in end downTo i) lines.removeAt(k)
+            lines.addAll(i, block)
+            i += block.size
+            changed = true
         }
-        flush()
-        return out
-    }
-
-    /** The pieces back into lines: one blank line around each block, never two in a row outside code. */
-    private fun join(out: List<Out>): String {
-        val lines = ArrayList<String>()
-        var blankNext = false
-        for (o in out) {
-            if (o.block) {
-                if (lines.isNotEmpty() && lines.last().isNotBlank()) lines += ""
-                lines += o.lines
-                blankNext = true
-            } else {
-                if (blankNext && o.lines.firstOrNull()?.isNotBlank() == true) lines += ""
-                lines += o.lines
-                blankNext = false
-            }
-        }
-        val tidy = ArrayList<String>()
-        var fence = false
-        for (l in lines) {
-            if (l.trimStart().startsWith("```") || l.trimStart().startsWith("~~~")) fence = !fence
-            if (!fence && l.isBlank() && (tidy.isEmpty() || tidy.last().isBlank())) continue
-            tidy += (if (!fence && l.isBlank()) "" else l)
-        }
-        while (tidy.isNotEmpty() && tidy.last().isBlank()) tidy.removeAt(tidy.size - 1)
-        return tidy.joinToString("\n")
+        return if (changed) lines.joinToString("\n") else text
     }
 
     /** A quote made from subtitle lines [from]..[to] of a mark's card. */

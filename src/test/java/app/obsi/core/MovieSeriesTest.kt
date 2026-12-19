@@ -33,7 +33,7 @@ class MovieSeriesTest {
     @Test fun anEpisodeNoteIsNotAFilmNoteSoReelLeavesIt() {
         val m = Movie(id = "a", title = "Monk", startedAt = 0, tmdbId = 1695, show = true, season = 3, episode = 4, episodeName = "Mr. Monk Gets Cabin Fever")
         val note = MovieNote.markdown(m, "2026-12-18")
-        assertTrue(note.contains("type: obsitube-episode\n"))
+        assertTrue(note.contains("type: \"obsitube-episode\"\n"))
         assertTrue(note.contains("tmdb_tv_id: 1695\n"))
         assertFalse(note.contains("tmdb_id:"))
         assertTrue(note.contains("season: 3\n") && note.contains("episode: 4\n"))

@@ -270,8 +270,8 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
 
     // Quotes are kept by time, not by word, so they stay right when the subtitles change.
     fun keep(change: (List<Highlight>) -> List<Highlight>) {
+        // NoteKeeper sees the change and brings the note up to date, as for any highlight.
         st.edit(m.id) { x -> x.copy(quotes = change(x.quotes).map { if (it.w0 >= 0) it.copy(w0 = -1, w1 = -1) else it }) }
-        scope.launch(Dispatchers.IO) { MovieMarker.writeNote(ctx, m.id) }
     }
     fun editQuote(id: String, change: (Highlight) -> Highlight) = keep { list -> list.map { if (it.id == id) change(it) else it } }
     fun mark() { MovieMarker.mark(ctx)?.let(::say) }

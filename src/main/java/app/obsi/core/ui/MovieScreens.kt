@@ -198,7 +198,6 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
             say(if (ok) "Subtitles added." else "That file has no subtitle lines.")
         }
     }
-    fun saveNote() = scope.launch(Dispatchers.IO) { MovieMarker.writeNote(ctx, m.id) }
     val share = rememberQuoteShare()
 
     // While it plays and has words, the movie opens on its words, following along.
@@ -321,17 +320,15 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                 items(open, key = { it.id }) { k ->
                     MarkCard(m, k, cues, onSave = { h, foundEnd ->
                         st.edit(m.id) { x -> x.copy(quotes = x.quotes + h, marks = x.marks.map { if (it.id == k.id) it.copy(done = true) else it }) }
-                        saveNote()
                         if (foundEnd != null && MovieMarker.lineUp(ctx, m.id, k, foundEnd)) say("The clock moved to match the movie.")
                     }, onDrop = { st.editMark(m.id, k.id) { it.copy(done = true) } })
                 }
 
                 if (m.quotes.isNotEmpty()) item("quotes-label") { GroupLabel("Quotes", Modifier.padding(start = Space.gutter, end = Space.gutter, top = Space.m), trailing = "Hold one to share it") }
                 items(m.quotes.sortedBy { quoteOrder(it.startSec) }, key = { "q" + it.id }) { h ->
-                    QuoteRow(h, onNote = { note -> st.edit(m.id) { x -> x.copy(quotes = x.quotes.map { if (it.id == h.id) it.copy(note = note) else it }) }; saveNote() },
+                    QuoteRow(h, onNote = { note -> st.edit(m.id) { x -> x.copy(quotes = x.quotes.map { if (it.id == h.id) it.copy(note = note) else it }) } },
                         onShare = { share.card(QuoteShares.ofMovie(m, h)) }, onHold = { share.menu(QuoteShares.ofMovie(m, h), QuoteShares.movieActions(ctx, m.id, h)) }) {
                         st.edit(m.id) { x -> x.copy(quotes = x.quotes.filterNot { it.id == h.id }) }
-                        saveNote()
                     }
                 }
                 if (m.quotes.isNotEmpty()) item("note") {
@@ -349,7 +346,7 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                             })
                         } else PillButton("Copy note", tone = PillTone.Quiet, onClick = {
                             val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(m.startedAt))
-                            Sender.copy(ctx, MovieNote.markdown(m, day)); say("Copied the note.")
+                            Sender.copy(ctx, MovieNote.markdown(m, day, settings = s)); say("Copied the note.")
                         })
                     }
                 }
@@ -1038,7 +1035,7 @@ fun MovieSettingsPage(onBack: () -> Unit) {
     if (nameDialog) TextDialog(
         "Note name", s.noteName, onDone = { v -> st.setSettings { it.copy(noteName = v.trim()) } },
         onDismiss = { nameDialog = false },
-        help = "Use {title}, {year}, {season}, {episode} and {episode_title}. Leave it empty for \"Title (2024)\". A note gets the new name the next time it is saved.",
+        help = "Use {title}, {year}, {season}, {episode} and {episode_title}. Leave it empty for \"Title (2024)\". New notes get this name; a note made already keeps its own, and you can rename it in Obsidian.",
     )
     reelDialog?.let { (k, now) ->
         TextDialog(

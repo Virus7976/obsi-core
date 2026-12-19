@@ -55,6 +55,12 @@ data class Movie(
     val film: FilmInfo? = null,
     /** Where its note is in the vault, once written. */
     val notePath: String = "",
+    /** The vault its note is in, once written. Blank: the vault in Settings. */
+    val noteVault: String = "",
+    /** When its note was last written or found up to date, as every Obsi item keeps it. 0 when it has none yet. */
+    val clippedAt: Long = 0L,
+    /** The review as the app last wrote it into the note, so a Review you changed in Obsidian is kept. */
+    val noteReview: String = "",
     /** The IMDb number, like "tt0312172": the series' for an episode. Found without any key, so it is there when [tmdbId] is not. */
     val imdbId: String = "",
     /** How finding subtitles went: "" not tried or found, [Movies.SUBS_FINDING], [Movies.SUBS_NONE], [Movies.SUBS_NOKEY]. */

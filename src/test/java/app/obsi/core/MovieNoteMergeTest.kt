@@ -1,21 +1,30 @@
 package app.obsi.core
 
+import app.obsi.core.data.AppSettings
 import app.obsi.core.data.Highlight
 import app.obsi.core.movie.Movie
 import app.obsi.core.movie.MovieNote
-import app.obsi.core.movie.MovieNoteWritten
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Movie notes are merged, never written over, and come out in the shape Clips reads. */
+/**
+ * Movie notes are made and merged by the same code as every other Obsi note (NoteKit, NoteMerge), and come out in
+ * the shape Clips reads.
+ */
 class MovieNoteMergeTest {
     private val a = Highlight("a1", 80.0, 84.0, "You either die a hero, or you live long enough to see yourself become the villain.", color = 0)
     private val b = Highlight("b2", 1200.0, 1205.0, "The night is darkest just before the dawn.", note = "Hope", color = 2, tags = listOf("hope"))
     private val c = Highlight("c3", 3000.0, 3004.0, "Why so serious, my friend?", color = 1)
     private fun movie(vararg q: Highlight, review: String = "") =
         Movie(id = "tdk", title = "The Dark Knight", year = 2008, startedAt = 0L, review = review, quotes = q.toList())
+
+    private val s = AppSettings()
+    private fun fresh(m: Movie) = MovieNote.markdown(m, "2026-12-18")
+    /** The merge as the app runs it: the note built the shared way, then merged into [existing]. */
+    private fun merge(existing: String, m: Movie, today: String = "2026-12-18", lastReview: String = "") =
+        MovieNote.merge(existing, m, s, MovieNote.build(m, s, "2026-12-18", today), lastReview)
 
     /** A note as versions before 2.9x wrote it: "> 🟡 words", "> — 1:20", the note and tags as their own paragraphs. */
     private val oldNote = """---
@@ -50,10 +59,84 @@ A paragraph I wrote myself in Obsidian.
 
     private fun count(s: String, part: String) = s.split(part).size - 1
 
+    @Test fun aFilmNoteHasTheSharedShape() {
+        val m = Movie(
+            id = "tdk", title = "The Dark Knight", year = 2008, startedAt = 0L, tmdbId = 155, playerName = "Web Video Caster",
+            subs = "OpenSubtitles · TDK", rating = 4.5, liked = true, review = "Rain.", quotes = listOf(b, a),
+        )
+        val want = """---
+type: "obsitube-movie"
+title: "The Dark Knight"
+year: 2008
+tmdb_id: 155
+watched: 2026-12-18
+rating: 4.5
+liked: true
+where: "Web Video Caster"
+subtitles: "OpenSubtitles · TDK"
+quotes: 2
+tags:
+  - "movie"
+obsi_id: "obsitube:movie:tdk"
+app: "ObsiTube"
+highlights: 2
+updated: 2026-12-19
+---
+
+## Review
+
+Rain.
+
+> ==🟡You either die a hero, or you live long enough to see yourself become the villain.==
+> [1:20](obsitube://movie/tdk?t=80)
+
+^hl-a1
+
+> ==🟢The night is darkest just before the dawn.==
+> [20:00](obsitube://movie/tdk?t=1200)
+
+Hope #hope
+
+^hl-b2
+"""
+        assertEquals(want, MovieNote.markdown(m, "2026-12-18", "2026-12-19"))
+        // Each quote is exactly the block every Obsi app writes for a highlight.
+        val video = app.obsi.core.obsidian.NoteKit.entry(b, m.quotes, s.copy(highlightFormat = "> {text}\n> [{time}]({link})"), "20:00", "obsitube://movie/tdk?t=1200")
+        assertTrue(want.contains(video))
+    }
+
+    @Test fun anEpisodeNoteIsItsOwnKind() {
+        val m = Movie(id = "e1", title = "Monk", startedAt = 0L, tmdbId = 1695, show = true, season = 3, episode = 4, episodeName = "Mr. Monk Gets Cabin Fever")
+        val t = fresh(m)
+        assertTrue(t.contains("type: \"obsitube-episode\"\n"))
+        assertTrue(t.contains("obsi_id: \"obsitube:movie:e1\"\n"))
+        assertTrue(t.contains("tags:\n  - \"series\"\n"))
+    }
+
+    @Test fun theContextGoesInItsCalloutAfterYourNote() {
+        val withContext = b.copy(headline = "Harvey's hope", about = "Harvey Dent says it at dinner with Bruce and Rachel.")
+        val t = fresh(movie(a, withContext))
+        assertTrue(t.contains(
+            "> [20:00](obsitube://movie/tdk?t=1200)\n\nHope #hope\n\n> [!context] Harvey's hope\n> Harvey Dent says it at dinner with Bruce and Rachel.\n\n^hl-b2\n"
+        ))
+        // Clips reads your note, not the context, as the note.
+        val clip = clips(t).single { it.where == "20:00" }
+        assertEquals("Hope", clip.note)
+        assertEquals(listOf("hope"), clip.tags)
+
+        // Context made later lands in the quote's block, once, and your own paragraph stays.
+        val mine = fresh(movie(a, b)).replace("Hope #hope", "Hope #hope\n\nMy own line.")
+        val merged = merge(mine, movie(a, withContext)).text
+        assertEquals(1, count(merged, "[!context]"))
+        assertEquals(1, count(merged, "The night is darkest"))
+        assertTrue(merged.contains("Hope #hope\n\nMy own line.\n\n> [!context] Harvey's hope"))
+    }
+
     @Test fun anOldNoteConvertsOnceWithNoDuplicatesAndKeepsYourText() {
         val m = movie(a, b, review = "Loved it. My own words.")
-        val r = MovieNote.merge(oldNote, m, "2026-12-18", "2026-12-19")
+        val r = merge(oldNote, m, today = "2026-12-19")
         val t = r.text
+        assertTrue(r.changed)
         assertEquals(1, count(t, "You either die a hero"))
         assertEquals(1, count(t, "The night is darkest"))
         assertEquals(1, count(t, "\nHope"))
@@ -65,18 +148,32 @@ A paragraph I wrote myself in Obsidian.
         assertTrue(t.contains("## Review\n\nLoved it. My own words."))
         assertTrue(t.contains("\nmood: dark\n"))
         assertTrue(t.contains("  - batman\n"))
+        // It gets what every Obsi note has.
+        assertTrue(t.contains("\nobsi_id: \"obsitube:movie:tdk\"\n"))
+        assertTrue(t.contains("\napp: \"ObsiTube\"\n"))
+        assertTrue(t.contains("\nhighlights: 2\n"))
         assertTrue(t.contains("\nupdated: 2026-12-19\n"))
         assertEquals(1, count(t, "\n---\n"))
         // A second write changes nothing.
-        val again = MovieNote.merge(t, m, "2026-12-18", "2026-12-19", r.written)
+        val again = merge(t, m, today = "2026-12-19", lastReview = m.review)
+        assertFalse(again.changed)
         assertEquals(t, again.text)
         // The converted quotes read as Obsi quotes (the text before your closing paragraph, which Clips would add to the last note).
         assertClipsRead(t.substringBefore("A paragraph I wrote"), mapOf("hl-a1" to Triple("1:20", "", emptyList()), "hl-b2" to Triple("20:00", "Hope", listOf("hope"))))
     }
 
+    @Test fun anOldNoteWhoseNoteYouChangedKeepsYourParagraph() {
+        val m = movie(a, b.copy(note = "Hope, says Harvey."))
+        val t = merge(oldNote, m).text
+        assertEquals(1, count(t, "The night is darkest"))
+        // The app's note is in the block; the paragraph the old version wrote stays as yours, never lost.
+        assertTrue(t.contains("Hope, says Harvey. #hope"))
+        assertTrue(t.contains("\nHope\n"))
+    }
+
     @Test fun theNoteReadsWithClipsRules() {
         val m = movie(a, b, c.copy(color = -1, tags = listOf("joker")), Highlight("d4", -1.0, -1.0, "Typed by hand, no time known.", color = 4))
-        val t = MovieNote.markdown(m, "2026-12-18")
+        val t = fresh(m)
         assertClipsRead(t, mapOf(
             "hl-a1" to Triple("1:20", "", emptyList()),
             "hl-b2" to Triple("20:00", "Hope", listOf("hope")),
@@ -90,76 +187,93 @@ A paragraph I wrote myself in Obsidian.
     }
 
     @Test fun aNewQuoteGoesInMovieOrder() {
-        val first = MovieNote.merge(null, movie(a, c), "2026-12-18")
-        val r = MovieNote.merge(first.text, movie(a, b, c), "2026-12-18", last = first.written)
-        val t = r.text
+        val t = merge(fresh(movie(a, c)), movie(a, b, c)).text
         assertTrue(t.indexOf("You either die") < t.indexOf("The night is darkest"))
         assertTrue(t.indexOf("The night is darkest") < t.indexOf("Why so serious"))
         assertEquals(1, count(t, "^hl-b2"))
         assertTrue(t.contains("\nquotes: 3\n"))
+        assertTrue(t.contains("\nhighlights: 3\n"))
     }
 
     @Test fun aQuoteEditedInTheAppIsUpdatedInPlace() {
-        val first = MovieNote.merge(null, movie(a, b, c), "2026-12-18")
+        val first = fresh(movie(a, b, c))
         // You add a line of your own under the quote in Obsidian…
-        val mine = first.text.replace("Hope #hope", "Hope #hope\n\nThis is the line Harvey says.")
+        val mine = first.replace("Hope #hope", "Hope #hope\n\nThis is the line Harvey says.")
         // …and change the quote's colour and tags in the app.
         val edited = b.copy(color = 3, tags = listOf("hope", "harvey"))
-        val t = MovieNote.merge(mine, movie(a, edited, c), "2026-12-18", last = first.written).text
+        val t = merge(mine, movie(a, edited, c)).text
         assertTrue(t.contains("> ==🔵The night is darkest just before the dawn.==\n> [20:00](obsitube://movie/tdk?t=1200)\n\nHope #hope #harvey\n\nThis is the line Harvey says.\n\n^hl-b2"))
         assertEquals(1, count(t, "The night is darkest"))
         assertTrue(t.indexOf("You either die") < t.indexOf("The night is darkest") && t.indexOf("The night is darkest") < t.indexOf("Why so serious"))
     }
 
-    @Test fun yourEditToTheNoteWinsWhenTheAppDidNotChangeIt() {
-        val first = MovieNote.merge(null, movie(a, b), "2026-12-18")
-        val mine = first.text.replace("Hope #hope", "Hope, says Harvey. #hope")
-        val r = MovieNote.merge(mine, movie(a, b), "2026-12-18", last = first.written)
-        assertTrue(r.text.contains("Hope, says Harvey. #hope"))
-        assertFalse(r.text.contains("\nHope #hope"))
-    }
-
     @Test fun aQuoteDeletedInTheAppGoesOnlyWhenYouNeverTouchedIt() {
-        val first = MovieNote.merge(null, movie(a, b, c), "2026-12-18")
-        val gone = MovieNote.merge(first.text, movie(a, b), "2026-12-18", last = first.written).text
+        val first = fresh(movie(a, b, c))
+        val gone = merge(first, movie(a, b)).text
         assertFalse(gone.contains("Why so serious"))
         assertFalse(gone.contains("^hl-c3"))
         assertFalse(gone.contains("\n\n\n"))
 
-        val touched = first.text.replace("Why so serious, my friend?==\n> [50:00](obsitube://movie/tdk?t=3000)",
+        val touched = first.replace("Why so serious, my friend?==\n> [50:00](obsitube://movie/tdk?t=3000)",
             "Why so serious, my friend?==\n> [50:00](obsitube://movie/tdk?t=3000)\n\nThe Joker, of course.")
-        val kept = MovieNote.merge(touched, movie(a, b), "2026-12-18", last = first.written).text
+        val kept = merge(touched, movie(a, b)).text
         assertTrue(kept.contains("Why so serious"))
         assertTrue(kept.contains("The Joker, of course."))
     }
 
-    @Test fun aQuoteYouDeletedInObsidianStaysOut() {
-        val first = MovieNote.merge(null, movie(a, b), "2026-12-18")
-        val start = first.text.indexOf("> ==🟢")
-        val end = first.text.indexOf("^hl-b2") + "^hl-b2".length
-        val without = first.text.substring(0, start) + first.text.substring(end)
-        val t = MovieNote.merge(without, movie(a, b), "2026-12-18", last = first.written).text
-        assertFalse(t.contains("The night is darkest"))
+    @Test fun reviewYouEditedIsKeptAndTheAppsChangeLandsWhenYouDidNot() {
+        val first = fresh(movie(a, review = "Good."))
+        val app = merge(first, movie(a, review = "Great, on a second look."), lastReview = "Good.").text
+        assertTrue(app.contains("## Review\n\nGreat, on a second look.\n"))
+        assertEquals(1, count(app, "## Review"))
+        val mine = app.replace("Great, on a second look.", "Great. Heath Ledger!")
+        val t = merge(mine, movie(a, review = "Great, on a second look."), lastReview = "Great, on a second look.").text
+        assertTrue(t.contains("## Review\n\nGreat. Heath Ledger!\n"))
     }
 
-    @Test fun reviewYouEditedIsKeptAndTheAppsChangeLandsWhenYouDidNot() {
-        val first = MovieNote.merge(null, movie(a, review = "Good."), "2026-12-18")
-        val app = MovieNote.merge(first.text, movie(a, review = "Great, on a second look."), "2026-12-18", last = first.written)
-        assertTrue(app.text.contains("## Review\n\nGreat, on a second look.\n"))
-        val mine = app.text.replace("Great, on a second look.", "Great. Heath Ledger!")
-        val t = MovieNote.merge(mine, movie(a, review = "Great, on a second look."), "2026-12-18", last = app.written).text
-        assertTrue(t.contains("## Review\n\nGreat. Heath Ledger!\n"))
+    @Test fun aReviewWrittenLaterGoesOnTopAndOneYouTookOutStaysOut() {
+        val t = merge(fresh(movie(a)), movie(a, review = "Rain and neon.")).text
+        assertTrue(t.indexOf("## Review\n\nRain and neon.\n") in 0 until t.indexOf("You either die"))
+        val without = t.replace("## Review\n\nRain and neon.\n\n", "")
+        val again = merge(without, movie(a, review = "Rain and neon."), lastReview = "Rain and neon.")
+        assertFalse(again.text.contains("## Review"))
+    }
+
+    @Test fun aWatchTakenBackLeavesTheNote() {
+        val m = movie(a).copy(rating = 4.0)
+        val first = fresh(m)
+        assertTrue(first.contains("\nwatched: 2026-12-18\n") && first.contains("\nrating: 4\n"))
+        // Your own property stays; the movie's own ones it no longer has go, so Reel takes the watch out of its history.
+        val mine = first.replace("\nquotes: 1\n", "\nquotes: 1\nmood: dark\n")
+        val t = merge(mine, m.copy(counted = false, rating = 0.0)).text
+        assertFalse(t.contains("watched:"))
+        assertFalse(t.contains("rating:"))
+        assertTrue(t.contains("\nmood: dark\n"))
+    }
+
+    @Test fun aChangedRatingReplacesTheOldOne() {
+        val t = merge(fresh(movie(a).copy(rating = 3.0)), movie(a).copy(rating = 4.5)).text
+        assertTrue(t.contains("\nrating: 4.5\n"))
+        assertEquals(1, count(t, "rating:"))
+    }
+
+    @Test fun aNoteMergedWithNothingNewIsLeftAlone() {
+        val m = movie(a, b, review = "Good.")
+        val t = fresh(m)
+        val r = merge(t, m, lastReview = "Good.")
+        assertFalse(r.changed)
+        assertEquals(t, r.text)
     }
 
     @Test fun lineEndingsAreKept() {
         val crlf = oldNote.replace("\n", "\r\n")
-        val t = MovieNote.merge(crlf, movie(a, b, review = "Loved it. My own words."), "2026-12-18").text
+        val t = merge(crlf, movie(a, b, review = "Loved it. My own words.")).text
         assertFalse(t.replace("\r\n", "").contains("\n"))
         assertEquals(1, count(t, "\r\n---\r\n"))
     }
 
     @Test fun aQuoteWithNoColourIsStillMarked() {
-        val t = MovieNote.markdown(movie(a.copy(color = -1)), "2026-12-18")
+        val t = fresh(movie(a.copy(color = -1)))
         assertTrue(t.contains("> ==You either die a hero"))
         assertClipsRead(t, mapOf("hl-a1" to Triple("1:20", "", emptyList())))
     }

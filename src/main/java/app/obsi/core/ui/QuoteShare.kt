@@ -96,16 +96,13 @@ import app.obsi.core.ObsiHost
 import app.obsi.core.R as CoreR
 import app.obsi.core.data.Highlight
 import app.obsi.core.movie.Movie
-import app.obsi.core.movie.MovieMarker
 import app.obsi.core.movie.MovieShelf
 import app.obsi.core.movie.Movies
 import app.obsi.core.movie.Tmdb
 import app.obsi.core.movie.movieTime
 import app.obsi.core.obsidian.Sender
 import app.obsi.core.source.SourceFinder
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -171,8 +168,6 @@ fun rememberQuoteShare(): QuoteSharer {
 
 /** Ready-made quotes for the apps' own things. */
 object QuoteShares {
-    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
     private fun posterUrl(path: String): String = if (path.startsWith("/")) Tmdb.poster(path, "w500") else path
 
     /** Who said it, when Find the source is sure and it is not just the film or item itself. */
@@ -206,8 +201,8 @@ object QuoteShares {
         val c = context.applicationContext
         val st = Movies.store(c)
         fun change(f: (List<Highlight>) -> List<Highlight>) {
+            // NoteKeeper sees the change and brings the note up to date, as for any highlight.
             st.edit(movieId) { x -> x.copy(quotes = f(x.quotes)) }
-            io.launch { runCatching { MovieMarker.writeNote(c, movieId) } }
         }
         return QuoteActions(
             note = h.note, onNote = { t -> change { l -> l.map { if (it.id == h.id) it.copy(note = t) else it } } },

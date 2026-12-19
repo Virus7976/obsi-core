@@ -19,7 +19,6 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import androidx.documentfile.provider.DocumentFile
 import app.obsi.core.ObsiHost
 import app.obsi.core.R
 import app.obsi.core.data.Cue
@@ -40,8 +39,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.Json
-import java.io.File
 
 /**
  * Everything that happens when you tap Mark quote, wherever you tapped it: the notification, the
@@ -127,7 +124,7 @@ object MovieMarker {
                 val guide = ParentsGuide.fetch(imdb)
                 st.edit(id) { it.copy(film = f0.copy(guide = guide, guideAt = System.currentTimeMillis())) }
             }
-            if (st.get(id)?.notePath?.isNotBlank() == true) writeNote(context, id)
+            if (st.get(id)?.notePath?.isNotBlank() == true) writeNote(context, id, onlyExisting = true)
             return
         }
         var film = st.get(id)?.film?.takeIf { it.tmdbId == tmdb }
@@ -141,7 +138,7 @@ object MovieMarker {
             val guide = ParentsGuide.fetch(film.imdbId)
             st.edit(id) { x -> x.copy(film = x.film?.copy(guide = guide, guideAt = System.currentTimeMillis())) }
         }
-        if (st.get(id)?.notePath?.isNotBlank() == true) writeNote(context, id)
+        if (st.get(id)?.notePath?.isNotBlank() == true) writeNote(context, id, onlyExisting = true)
     }
 
     /**
@@ -161,7 +158,7 @@ object MovieMarker {
         cancel(context, NOTE_ID)
         refreshTile(context)
         val m = st.get(id)
-        if (m != null && m.notePath.isNotBlank()) { val app = context.applicationContext; scope.launch(Dispatchers.IO) { writeNote(app, id) } }
+        if (m != null && m.notePath.isNotBlank()) { val app = context.applicationContext; scope.launch(Dispatchers.IO) { writeNote(app, id, onlyExisting = true) } }
         if (askRating && m != null && m.counted && m.rating == 0.0) askRate(context, m)
         return m?.counted == true
     }
@@ -434,9 +431,8 @@ object MovieMarker {
         if (m.quotes.any { kotlin.math.abs(it.startSec - start) < 0.01 }) return "Already saved"
         val color = (context.applicationContext as? ObsiHost)?.settings?.value?.highlightColor ?: 0
         val q = Highlight(id = Movies.newId(), startSec = start, endSec = start + cues[i].dur, text = text, color = color, createdAt = now)
+        // NoteKeeper sees the new quote and writes the note, as for any highlight.
         Movies.store(context).edit(m.id) { it.copy(quotes = it.quotes + q) }
-        val appCtx = context.applicationContext
-        scope.launch(Dispatchers.IO) { writeNote(appCtx, m.id) }
         return "Saved: " + text.take(80)
     }
 
@@ -480,92 +476,17 @@ object MovieMarker {
 
     // ---------- the note ----------
 
-    private val noteLock = Any()
-    private val noteJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-
-    /** What the app last wrote into the movie's note, kept beside its subtitles. */
-    private fun writtenFile(context: Context, movieId: String) = File(Movies.store(context).subsFile(movieId).parentFile, "note-$movieId.json")
-
-    private fun readWritten(f: File): MovieNoteWritten? = runCatching {
-        if (f.isFile) noteJson.decodeFromString(MovieNoteWritten.serializer(), f.readText()) else null
-    }.getOrNull()
-
-    private fun keepWritten(f: File, w: MovieNoteWritten) {
-        runCatching {
-            val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(noteJson.encodeToString(MovieNoteWritten.serializer(), w))
-            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
-        }
-    }
-
-    private fun readText(context: Context, f: DocumentFile): String? =
-        runCatching { context.contentResolver.openInputStream(f.uri)?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
-
     /**
-     * Writes the movie's note into the vault. Says why when it cannot. The note is merged, never written over:
-     * what you wrote in Obsidian stays (see [MovieNote.merge]). The note is read again just before the write,
-     * so a change Obsidian or Sync made meanwhile is merged too. One write at a time.
+     * Writes the movie's note now, the way every Obsi note is written (see [MovieNotes]): found again by its obsi_id,
+     * merged, never written over, and kept on the waiting list when the vault cannot be reached. Null when it worked,
+     * else why not. [onlyExisting]: only bring the note it has up to date, never make one.
+     *
+     * Quotes need no call: NoteKeeper sees a quote saved, changed or deleted and writes the note a few seconds later,
+     * as it does for a video's highlights. This is for the rest: a rating, a review, a watch, what the film is.
      */
-    fun writeNote(context: Context, movieId: String): String? = synchronized(noteLock) { writeNoteNow(context, movieId) }
+    suspend fun writeNote(context: Context, movieId: String, onlyExisting: Boolean = false): String? =
+        MovieNotes.save(context.applicationContext, movieId, onlyExisting)
 
-    private fun writeNoteNow(context: Context, movieId: String): String? {
-        val host = context.applicationContext as? ObsiHost ?: return "No vault."
-        val s = host.settings.value
-        val st = Movies.store(context)
-        val m = st.get(movieId) ?: return "That movie is gone."
-        if (!VaultNotes.hasVault(s)) return "Pick your vault folder in Settings first."
-        val ms = st.settings.value
-        val folder = ObsiFolder.of(s, ms.noteFolder.trim().trim('/').ifBlank { "Movies" })
-        val dir = VaultNotes.folder(context, s, folder, true) ?: return "Could not open the vault folder."
-        val name = MovieNote.fileName(m, ms.noteName) + ".md"
-        val path = "$folder/$name"
-        // Named another way before (the name setting or the folder changed): the old note moves, so there is one note per movie.
-        val old = m.notePath.takeIf { it.isNotBlank() && it != path }
-        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
-        val watched = day.format(java.util.Date(m.startedAt))
-        val today = day.format(java.util.Date())
-        val record = writtenFile(context, movieId)
-        return runCatching {
-            var f = dir.findFile(name)?.takeIf { it.isFile }
-            var base: String? = null
-            var trashOld: Pair<String, String>? = null
-            if (old != null) {
-                val oldFolder = old.substringBeforeLast('/', "")
-                val oldName = old.substringAfterLast('/')
-                val oldFile = VaultNotes.folder(context, s, oldFolder, false)?.findFile(oldName)?.takeIf { it.isFile }
-                if (oldFile != null) {
-                    // Same folder: a rename keeps the file and everything in it.
-                    if (f == null && oldFolder == folder && oldFile.renameTo(name)) f = dir.findFile(name)?.takeIf { it.isFile }
-                    else {
-                        // Another folder, or the rename failed: its text goes into the new note, and the old one to Obsidian's trash.
-                        if (f == null) base = readText(context, oldFile) ?: error("unreadable")
-                        trashOld = oldFolder to oldName
-                    }
-                }
-            }
-            val last = readWritten(record)
-            var current = if (f != null) readText(context, f) ?: error("unreadable") else base
-            var merged = MovieNote.merge(current, m, watched, today, last, s.contextInNote)
-            val file = f ?: dir.createFile("application/octet-stream", name) ?: error("no file")
-            if (f != null) {
-                // Obsidian or Sync may have changed the note while this ran: read it again and merge again.
-                for (attempt in 0 until 3) {
-                    val again = readText(context, file) ?: error("unreadable")
-                    if (again == current) break
-                    current = again
-                    merged = MovieNote.merge(current, m, watched, today, last, s.contextInNote)
-                }
-            }
-            if (merged.text != current) {
-                context.contentResolver.openOutputStream(file.uri, "wt")!!.use { it.write(merged.text.toByteArray(Charsets.UTF_8)) }
-            }
-            keepWritten(record, merged.written)
-            if (m.notePath != path) st.edit(movieId) { it.copy(notePath = path) }
-            // Never deleted for good: Obsidian's trash keeps it, and you can put it back.
-            trashOld?.let { (fo, n) -> ObsiFolder.trash(context, s, fo, n) }
-            null
-        }.getOrElse { "Could not write the note." }
-    }
 
     /**
      * Asks Reel to change its folders. Reel's own settings file is not written here: Obsidian would write

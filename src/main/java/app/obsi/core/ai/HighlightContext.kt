@@ -425,6 +425,9 @@ object HighlightContext {
         "video" -> "video"
         "article" -> "article"
         "lesson" -> "lesson"
+        // A movie's quotes: its text is the subtitles.
+        "film" -> "film"
+        "show" -> "TV episode"
         else -> "book"
     }
 

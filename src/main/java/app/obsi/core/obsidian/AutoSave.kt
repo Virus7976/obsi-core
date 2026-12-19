@@ -34,6 +34,13 @@ object AutoSave {
         val title: String
         /** The item's id in the app, which an obsi_id property in its note names. Blank when unknown. */
         val itemId: String get() = ""
+        /**
+         * The item's own way of writing its note, for things whose note is not made from your templates (a movie, which
+         * Reel reads). Its note then has the name and folder [build] gives it. Null: your templates, as for a video.
+         */
+        val ownTemplate: ClipTemplate? get() = null
+        /** True when the note is worth writing with no highlights yet (a movie you rated or logged, for Reel). */
+        val noteWithoutHighlights: Boolean get() = false
         fun build(template: ClipTemplate, overrides: Map<String, String> = emptyMap(), name: String? = null, folder: String? = null, vault: String? = null): BuiltNote
         fun merge(old: String, note: BuiltNote): NoteMerge.Merged
         /** Its note is up to date now: set its clipped time. */
@@ -125,12 +132,15 @@ object AutoSave {
      */
     suspend fun run(context: Context, s: AppSettings, vaults: VaultStore, item: Item, onlyExisting: Boolean = false): String? = withContext(Dispatchers.IO) {
         // Nothing highlighted, nothing to lose.
-        if (item.highlights.isEmpty()) return@withContext null
-        val template = s.templates.firstOrNull { it.id == item.lastClip?.templateId }
+        if (item.highlights.isEmpty() && !item.noteWithoutHighlights) return@withContext null
+        val own = item.ownTemplate
+        val template = own
+            ?: s.templates.firstOrNull { it.id == item.lastClip?.templateId }
             ?: s.templates.firstOrNull { it.id == s.selectedTemplateId }
             ?: s.templates.firstOrNull()
             ?: return@withContext NOT_SAVED + "add a template in Settings."
-        val memo = item.lastClip?.takeIf { it.templateId == template.id }
+        // An item with its own way of writing keeps its own name and folder: nothing from a template's last clip.
+        val memo = if (own != null) null else item.lastClip?.takeIf { it.templateId == template.id }
         val base = item.build(template)
 
         // An update goes to the vault the note is in, even when the template changed since.
@@ -155,7 +165,7 @@ object AutoSave {
             ?: tagsProp?.let { NoteKit.splitList(it.value).map { t -> t.removePrefix("#").trim('"') } }.orEmpty()
         val overrides = (memo?.values.orEmpty()) + (tagsProp?.let { mapOf(it.property.id to tags.joinToString(",")) } ?: emptyMap())
         val folder = memo?.folder?.takeIf { it.isNotBlank() } ?: base.folder
-        val name = if (onlyExisting) memo?.name?.ifBlank { null } ?: base.name else if (s.nameSchema) {
+        val name = if (onlyExisting || own != null) memo?.name?.ifBlank { null } ?: base.name else if (s.nameSchema) {
             val today = java.time.LocalDate.now()
             val subject = s.nameSubject.ifBlank { "clipping" }
             val prefix = NoteName.prefix(today, subject, item.title)
