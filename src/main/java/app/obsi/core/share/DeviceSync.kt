@@ -52,6 +52,19 @@ object DeviceSync {
         val replace: (List<T>) -> Unit,
         val changes: Flow<Any?>,
         val edit: (((List<T>) -> List<T>) -> Unit)? = null,
+        /**
+         * When given, two copies of one item are joined instead of the newest one winning whole. It gets
+         * the newer copy first, then the older one, and returns the joined item: for example the union of
+         * the highlights in a video, while the play position comes from the newer copy. It must give the
+         * same answer whichever device runs it, so every device ends up with the same item.
+         */
+        val combine: ((newer: T, older: T) -> T)? = null,
+        /**
+         * When given, the item with the parts that change all the time taken out (like a play position).
+         * A change only in those parts rewrites this device's file in the vault at most once an hour, so a
+         * big file is not written again every minute while a video plays.
+         */
+        val quiet: ((T) -> T)? = null,
     )
 
     fun <T> add(c: Collection<T>) { collections += c }
@@ -116,7 +129,13 @@ object DeviceSync {
         val items = c.current()
         val local = LinkedHashMap<String, JsonElement>()
         items.forEach { local[c.idOf(it)] = storeJson.encodeToJsonElement(c.serializer, it) }
-        val result = SyncMerge.merge(state, local, remotes, System.currentTimeMillis())
+        val decode: (JsonElement) -> T = { storeJson.decodeFromJsonElement(c.serializer, it) }
+        val combine = c.combine?.let { join ->
+            { newer: JsonElement, older: JsonElement ->
+                runCatching { storeJson.encodeToJsonElement(c.serializer, join(decode(newer), decode(older))) }.getOrDefault(newer)
+            }
+        }
+        val result = SyncMerge.merge(state, local, remotes, System.currentTimeMillis(), combine)
 
         apply(c, local, result.changed, result.removed)
 
@@ -124,14 +143,20 @@ object DeviceSync {
         val own = SyncFile(device = me, name = android.os.Build.MODEL, at = System.currentTimeMillis(), items = result.ownItems, gone = result.state.gone)
         val text = storeJson.encodeToString(SyncFile.serializer(), own.copy(at = 0))
         val hash = text.hashCode()
-        if (hash != result.state.writtenHash) {
+        // The same file without the parts that change all the time: when only those changed, wait an hour.
+        val quietHash = c.quiet?.let { q -> SyncMerge.quietHash(result.ownItems, result.state.gone) { e -> runCatching { storeJson.encodeToJsonElement(c.serializer, q(decode(e))) }.getOrDefault(e) } } ?: hash
+        val now = System.currentTimeMillis()
+        val write = SyncMerge.shouldWrite(hash, quietHash, result.state, now)
+        var written = result.state
+        if (write) {
             val f = dir.findFile("$prefix$me.json") ?: dir.createFile("application/octet-stream", "$prefix$me.json")
             if (f != null) {
                 context.contentResolver.openOutputStream(f.uri, "wt")!!.use { it.write(storeJson.encodeToString(SyncFile.serializer(), own).toByteArray()) }
+                written = written.copy(writtenHash = hash, writtenQuiet = quietHash, writtenAt = now)
             }
         }
         stateFile.parentFile?.mkdirs()
-        stateFile.writeText(storeJson.encodeToString(SyncState.serializer(), result.state.copy(writtenHash = hash)))
+        stateFile.writeText(storeJson.encodeToString(SyncState.serializer(), written))
         return result.changed.size + result.removed.size
     }
 
@@ -172,6 +197,9 @@ data class SyncState(
     val known: Map<String, Known> = emptyMap(),
     val gone: Map<String, Long> = emptyMap(),
     val writtenHash: Int = 0,
+    /** The written file's hash without the parts that change all the time, and when it was written. */
+    val writtenQuiet: Int = 0,
+    val writtenAt: Long = 0L,
 ) {
     @Serializable
     data class Known(val hash: Int, val at: Long)
@@ -192,6 +220,26 @@ object SyncMerge {
     )
 
     fun fingerprint(e: JsonElement): Int = e.toString().hashCode()
+
+    private const val QUIET_MS = 60L * 60 * 1000
+
+    /** The hash of this device's items with [quiet] applied to each, and its removals. */
+    fun quietHash(items: Map<String, SyncEntry>, gone: Map<String, Long>, quiet: (JsonElement) -> JsonElement): Int {
+        val sb = StringBuilder()
+        items.forEach { (id, e) -> sb.append(id).append('=').append(quiet(e.data).toString()).append(';') }
+        gone.forEach { (id, at) -> sb.append('-').append(id).append('@').append(at).append(';') }
+        return sb.toString().hashCode()
+    }
+
+    /**
+     * Whether this device's file must be written again. Nothing changed: no. Something that matters
+     * changed (not only the quiet parts): yes. Only quiet parts changed: once an hour at most.
+     */
+    fun shouldWrite(hash: Int, quietHash: Int, state: SyncState, now: Long): Boolean = when {
+        hash == state.writtenHash -> false
+        quietHash != state.writtenQuiet -> true
+        else -> now - state.writtenAt >= QUIET_MS
+    }
 
     /**
      * The list [now] with sync's changes in it. [seen] is each item as it was when sync read the list.
@@ -228,7 +276,17 @@ object SyncMerge {
         return out
     }
 
-    fun merge(old: SyncState, local: Map<String, JsonElement>, remotes: List<SyncFile>, now: Long): Result {
+    /**
+     * [combine], when given, joins the copies of one item instead of the newest one winning whole: it
+     * gets the newer copy first and the older one second (see [DeviceSync.Collection.combine]).
+     */
+    fun merge(
+        old: SyncState,
+        local: Map<String, JsonElement>,
+        remotes: List<SyncFile>,
+        now: Long,
+        combine: ((newer: JsonElement, older: JsonElement) -> JsonElement)? = null,
+    ): Result {
         val known = HashMap(old.known)
         val gone = HashMap(old.gone)
         // 1. What changed here since the last sync gets the time of now.
@@ -255,6 +313,20 @@ object SyncMerge {
             for (r in remotes) {
                 val e = r.items[id] ?: continue
                 if (e.at > bestAt) { bestAt = e.at; best = e.data }
+            }
+            if (combine != null && best != null) {
+                // Join every copy, oldest first, so a highlight added on one phone is not lost because
+                // another phone played the video later. Copies that are all the same need no join.
+                val copies = ArrayList<Pair<Long, JsonElement>>()
+                local[id]?.let { copies += (known[id]?.at ?: -1L) to it }
+                remotes.forEach { r -> r.items[id]?.let { e -> copies += e.at to e.data } }
+                if (copies.map { fingerprint(it.second) }.distinct().size > 1) {
+                    // Ties keep a fixed order, by the text, so every device joins them the same way.
+                    val sorted = copies.sortedWith(compareBy<Pair<Long, JsonElement>> { it.first }.thenBy { it.second.toString() })
+                    var acc = sorted.first().second
+                    for (k in 1 until sorted.size) acc = combine(sorted[k].second, acc)
+                    best = acc
+                }
             }
             val goneAt = goneAll[id] ?: -1L
             if (best == null || goneAt >= bestAt) {

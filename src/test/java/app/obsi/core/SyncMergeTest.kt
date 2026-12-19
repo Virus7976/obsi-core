@@ -56,4 +56,29 @@ class SyncMergeTest {
         val s2 = SyncMerge.merge(s1.state, mapOf("a" to j("v")), emptyList(), 500)
         assertEquals(s1.ownItems, s2.ownItems)
     }
+
+    // Copies are sets of words like "x,y": joining is their union, as an app joins the highlights in a video.
+    private val union = { newer: kotlinx.serialization.json.JsonElement, older: kotlinx.serialization.json.JsonElement ->
+        j((newer.toString().trim('"').split(',') + older.toString().trim('"').split(',')).filter { it.isNotEmpty() }.toSortedSet().joinToString(","))
+    }
+
+    @Test fun combineKeepsWhatAnOlderCopyAdded() {
+        // This phone added "y" earlier; the other phone touched the item later (a play position) and has "x".
+        val s1 = SyncMerge.merge(SyncState(), mapOf("a" to j("x")), emptyList(), 100, union).state
+        val remote = SyncFile(device = "b", items = mapOf("a" to SyncEntry(300, j("x"))))
+        val r = SyncMerge.merge(s1, mapOf("a" to j("x,y")), listOf(remote), 200, union)
+        assertEquals(j("x,y"), r.ownItems["a"]!!.data)
+        // And the other way round: the newer remote copy has "z", this older one "y": both stay.
+        val remote2 = SyncFile(device = "b", items = mapOf("a" to SyncEntry(900, j("x,z"))))
+        val r2 = SyncMerge.merge(r.state, mapOf("a" to j("x,y")), listOf(remote2), 400, union)
+        assertEquals(j("x,y,z"), r2.changed["a"])
+    }
+
+    @Test fun onlyQuietChangesWaitAnHour() {
+        val s = SyncState(writtenHash = 1, writtenQuiet = 7, writtenAt = 1_000)
+        assertEquals(false, SyncMerge.shouldWrite(1, 7, s, 2_000))
+        assertEquals(true, SyncMerge.shouldWrite(2, 8, s, 2_000))
+        assertEquals(false, SyncMerge.shouldWrite(2, 7, s, 2_000))
+        assertEquals(true, SyncMerge.shouldWrite(2, 7, s, 1_000 + 60L * 60 * 1000))
+    }
 }
