@@ -53,7 +53,8 @@ object NoteKeeper {
             var before: Map<String, String> = emptyMap()
             var after: Map<String, String> = emptyMap()
             _ids.update { now -> before = now; f(now).also { after = it } }
-            if (after == before || file == null) return
+            val file = file ?: return
+            if (after == before) return
             synchronized(this) {
                 runCatching {
                     // A new file first, then put in place: a kill while writing never leaves half a file.
