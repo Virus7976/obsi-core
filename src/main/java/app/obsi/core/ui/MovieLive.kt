@@ -329,7 +329,7 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
                         if (p != null) tv.setActiveRange(p.firstWord, p.lastWord) else tv.setActiveRange(-1, -1)
                     },
                 )
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = LiveFollow.offerBackToNow(away, nowWord >= 0, !nowOutOfSight, busy),
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = Space.m),
                     enter = fadeIn() + scaleIn(initialScale = 0.85f, transformOrigin = TransformOrigin(0.5f, 1f)),
