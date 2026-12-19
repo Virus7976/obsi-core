@@ -473,7 +473,7 @@ fun SettingsScreen(
             if (show("weekly", "weekly note week periodic notes calendar journals templater template summary obsidian")) item { Group("Weekly note") { WeeklyPanel() } }
             if (show("export", "export save share file markdown csv spreadsheet json html opml highlights library feeds print")) item { ExportGroup() }
             if (show("sync", SettingsKeys.sync)) item { Group("Sync settings") { SyncPanel(s, ::set) } }
-            if (show("backup", SettingsKeys.backup)) item { Group("Backup") { BackupPanel() } }
+            if (show("backup", SettingsKeys.backup)) item { BackupPanel() }
             if (show("ai", SettingsKeys.ai)) item { AiPanel() }
             if (show("updates", SettingsKeys.updates)) item { UpdateGroup(s, ::set) }
 

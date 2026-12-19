@@ -27,8 +27,14 @@ object SharedBackup {
     private const val MAX_FILE = 40L * 1024 * 1024
     private const val MANIFEST = "obsi-backup.txt"
 
-    /** What a backup or a restore did, for people. */
-    class Result(val apps: List<ObsiApp>, val files: Int, val bytes: Long, val failed: List<ObsiApp> = emptyList(), val skipped: List<ObsiApp> = emptyList())
+    /**
+     * What a backup or a restore did, for people. [own] is this app's part of a restore, still waiting in a
+     * file: [loadOwnAndClose] puts it in, once the person has read what happened.
+     */
+    class Result(
+        val apps: List<ObsiApp>, val files: Int, val bytes: Long,
+        val failed: List<ObsiApp> = emptyList(), val skipped: List<ObsiApp> = emptyList(), val own: File? = null,
+    )
 
     // ---------- one app's own part ----------
 
@@ -61,30 +67,63 @@ object SharedBackup {
         return n
     }
 
-    /** Puts this app's part back. Files in the backup replace the ones here; others are kept. */
+    /**
+     * Puts this app's part back. Files in the backup replace the ones here; others are kept.
+     *
+     * Every file is unpacked next to its place first (the slow part), then all are swapped in at once, so
+     * the app's own saves have almost no moment to land in between. End the app right after ([closeNow]):
+     * what it still holds in memory is the old data, and its next save would write over the backup.
+     */
     fun importOwn(context: Context, input: InputStream): Int {
         val root = context.filesDir.canonicalFile
-        var n = 0
-        ZipInputStream(input).use { z ->
-            while (true) {
-                val e = z.nextEntry ?: break
-                if (e.isDirectory) continue
-                val target = File(root, e.name).canonicalFile
-                // Never write outside the app's own folder.
-                if (!target.path.startsWith(root.path + File.separator)) continue
-                target.parentFile?.mkdirs()
-                val tmp = File(target.path + ".restoring")
-                tmp.outputStream().use { z.copyTo(it) }
-                if (!tmp.renameTo(target)) { target.delete(); tmp.renameTo(target) }
-                n++
+        val ready = ArrayList<Pair<File, File>>()
+        try {
+            ZipInputStream(input).use { z ->
+                while (true) {
+                    val e = z.nextEntry ?: break
+                    if (e.isDirectory) continue
+                    val target = File(root, e.name).canonicalFile
+                    // Never write outside the app's own folder.
+                    if (!target.path.startsWith(root.path + File.separator)) continue
+                    target.parentFile?.mkdirs()
+                    val tmp = File(target.path + ".restoring")
+                    tmp.outputStream().use { z.copyTo(it) }
+                    ready += tmp to target
+                }
             }
+        } catch (e: Throwable) {
+            // A broken file: nothing is swapped in, and the half-unpacked copies go.
+            ready.forEach { it.first.delete() }
+            throw e
         }
-        return n
+        for ((tmp, target) in ready) if (!tmp.renameTo(target)) { target.delete(); tmp.renameTo(target) }
+        return ready.size
     }
 
     /** Ends this app, so it starts again with what was put back. */
     fun restartSoon() {
-        Thread { Thread.sleep(400); android.os.Process.killProcess(android.os.Process.myPid()) }.start()
+        Thread { Thread.sleep(400); closeNow() }.start()
+    }
+
+    /** Ends this app at once. */
+    fun closeNow() {
+        android.os.Process.killProcess(android.os.Process.myPid())
+    }
+
+    /**
+     * Puts this app's part of a restore in and ends the app straight after, so nothing it still holds in
+     * memory is saved over the backup. Stops the player first: it saves the place every few seconds.
+     * Call it on the main thread. [failed] runs if putting it in failed (the app then stays open).
+     */
+    fun loadOwnAndClose(context: Context, part: File, failed: (Throwable) -> Unit = {}) {
+        val app = context.applicationContext
+        runCatching { (app as? app.obsi.core.player.PlayerApp)?.player?.stop() }
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread {
+            val r = runCatching { part.inputStream().use { importOwn(app, it) } }
+            part.delete()
+            if (r.isSuccess) closeNow() else main.post { failed(r.exceptionOrNull()!!) }
+        }.apply { name = "obsi-restore" }.start()
     }
 
     // ---------- the share door ----------
@@ -104,7 +143,8 @@ object SharedBackup {
             what == "restore" && mode.contains("w") -> {
                 Thread {
                     val ok = runCatching { ParcelFileDescriptor.AutoCloseInputStream(read).use { importOwn(context, it) } }.isSuccess
-                    if (ok) restartSoon()
+                    // At once: this app's stores still hold the old data, and a save would undo the restore.
+                    if (ok) closeNow()
                 }.start()
                 write
             }
@@ -175,40 +215,50 @@ object SharedBackup {
 
     /**
      * Puts every app's part back. Other apps get theirs through the share door and restart. An app that is
-     * not on the phone is skipped. This app's part goes in last; then call [restartSoon].
+     * not on the phone is skipped. This app's own part is not put in yet: it waits in [Result.own], for
+     * [loadOwnAndClose]. Each part goes through a file in the cache, so a big backup never sits in memory.
      */
     suspend fun restoreAll(context: Context, from: Uri): Result = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "restore").apply { deleteRecursively(); mkdirs() }
         // Split the file into one zip per app first, so each app gets one stream.
-        val parts = LinkedHashMap<ObsiApp, java.io.ByteArrayOutputStream>()
+        val parts = LinkedHashMap<ObsiApp, File>()
         val zips = HashMap<ObsiApp, ZipOutputStream>()
         var files = 0
         var bytes = 0L
-        context.contentResolver.openInputStream(from)!!.use { raw ->
-            ZipInputStream(raw).use { z ->
-                while (true) {
-                    val e = z.nextEntry ?: break
-                    val app = ObsiApp.entries.firstOrNull { e.name.startsWith(it.name + "/") } ?: continue
-                    val out = zips.getOrPut(app) { ZipOutputStream(parts.getOrPut(app) { java.io.ByteArrayOutputStream() }) }
-                    out.putNextEntry(ZipEntry(e.name.removePrefix(app.name + "/")).apply { time = e.time })
-                    bytes += z.copyTo(out)
-                    out.closeEntry()
-                    files++
+        try {
+            context.contentResolver.openInputStream(from)!!.use { raw ->
+                ZipInputStream(raw).use { z ->
+                    while (true) {
+                        val e = z.nextEntry ?: break
+                        val app = ObsiApp.entries.firstOrNull { e.name.startsWith(it.name + "/") } ?: continue
+                        val out = zips.getOrPut(app) {
+                            val f = File(dir, app.name + ".zip").also { parts[app] = it }
+                            ZipOutputStream(java.io.BufferedOutputStream(f.outputStream()))
+                        }
+                        out.putNextEntry(ZipEntry(e.name.removePrefix(app.name + "/")).apply { time = e.time })
+                        bytes += z.copyTo(out)
+                        out.closeEntry()
+                        files++
+                    }
                 }
             }
+        } finally {
+            zips.values.forEach { runCatching { it.close() } }
         }
-        zips.values.forEach { it.close() }
         val done = ArrayList<ObsiApp>()
         val failed = ArrayList<ObsiApp>()
         val skipped = ArrayList<ObsiApp>()
-        parts.forEach { (app, bytesOut) ->
+        parts.forEach { (app, part) ->
             if (app == Brand.app) return@forEach
-            if (!app.installed(context)) { skipped += app; return@forEach }
+            if (!app.installed(context)) { skipped += app; part.delete(); return@forEach }
             val ok = runCatching {
-                context.contentResolver.openOutputStream(door(app, "restore"), "w")!!.use { it.write(bytesOut.toByteArray()) }
+                context.contentResolver.openOutputStream(door(app, "restore"), "w")!!.use { o -> part.inputStream().use { it.copyTo(o) } }
             }.isSuccess
+            part.delete()
             if (ok) done += app else failed += app
         }
-        parts[Brand.app]?.let { importOwn(context, it.toByteArray().inputStream()); done += Brand.app }
-        Result(done, files, bytes, failed, skipped)
+        val own = parts[Brand.app]
+        if (own != null) done += Brand.app
+        Result(done, files, bytes, failed, skipped, own)
     }
 }
