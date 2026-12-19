@@ -505,7 +505,7 @@ private fun BackgroundRow(style: CardStyle, art: CardArt?, theme: Int, onPick: (
             val label = when {
                 id == CardBackgrounds.BLUR -> "Blur"
                 CardBackgrounds.posterIndex(id) != null -> if (Brand.app == ObsiApp.Tube || Brand.app == ObsiApp.Learn) "Picture" else "Poster"
-                id == CardBackgrounds.THEME -> Brand.name.removePrefix("Obsi").ifBlank { "App" }
+                id == CardBackgrounds.THEME -> "App"
                 id == CardBackgrounds.LIGHT -> "Light"
                 id == CardBackgrounds.DARK -> "Dark"
                 else -> CardBackgrounds.presets.firstOrNull { it.id == id }?.label.orEmpty()
