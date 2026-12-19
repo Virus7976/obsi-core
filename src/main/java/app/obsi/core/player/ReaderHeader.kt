@@ -523,9 +523,8 @@ fun SlimSeekBar(
     val shown = dragging ?: frac
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val pulse by rememberInfiniteTransition(label = "wait").animateFloat(
-        0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "waitAlpha",
-    )
+    // The pulse runs only while it loads. A forever animation kept the screen at its fastest refresh rate.
+    val pulse = if (loading) waitPulse() else null
     val thick by animateDpAsState(if (dragging != null) 6.dp else 3.dp, spring(1f, 600f), label = "thick")
     val cuts = remember(chapters, durationSec) { chapterCuts(chapters, durationSec) }
     val track = if (onLight) Color.White.copy(alpha = 0.3f) else scheme.outlineVariant.copy(alpha = 0.6f)
@@ -553,7 +552,7 @@ fun SlimSeekBar(
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        Canvas(Modifier.fillMaxWidth().height(32.dp).graphicsLayer { alpha = if (loading) pulse else 1f }) {
+        Canvas(Modifier.fillMaxWidth().height(32.dp).graphicsLayer { alpha = pulse?.value ?: 1f }) {
             drawChapterTrack(cuts, shown, thick.toPx(), size.height / 2f, track, fill)
             if (dragging != null) drawCircle(fill, 7.dp.toPx(), Offset(shown * size.width, size.height / 2f))
         }
@@ -583,3 +582,9 @@ private class SeekCardPosition(private val frac: Float) : PopupPositionProvider 
         return IntOffset(clamped, (anchorBounds.top - popupContentSize.height - 12).coerceAtLeast(0))
     }
 }
+
+/** The fade of a seek bar that waits for the video. Called only while it waits, so it stops with it. */
+@Composable
+private fun waitPulse(): androidx.compose.runtime.State<Float> = rememberInfiniteTransition(label = "wait").animateFloat(
+    0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "waitAlpha",
+)

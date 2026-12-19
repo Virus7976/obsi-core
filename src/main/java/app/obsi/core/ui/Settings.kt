@@ -867,7 +867,7 @@ fun SettingsScreen(
             if (isTube && show("playback", SettingsKeys.playback)) item { Group("Playback and captions") {
                 SwitchRow("Start playing when I open a video", null, s.autoPlay) { v -> set { it.copy(autoPlay = v) } }
                 SwitchRow("Keep playing in the background","Audio continues with the screen off, with a notification.", s.backgroundPlay) { v -> set { it.copy(backgroundPlay = v) } }
-                SwitchRow("Keep the screen on", "Only while a video is playing.", s.keepScreenOn) { v -> set { it.copy(keepScreenOn = v) } }
+                SwitchRow("Keep the screen on", "Only while a ${Brand.noun} is playing.", s.keepScreenOn) { v -> set { it.copy(keepScreenOn = v) } }
                 SwitchRow("Pause while I type a note", "Playback waits while you write a note on a highlight, then carries on.", s.pauseWhileNoting) { v -> set { it.copy(pauseWhileNoting = v) } }
                 SwitchRow("Pause when muted", "Turn the volume to zero and it pauses. Turn it up and it plays again.", s.pauseOnMute) { v -> set { it.copy(pauseOnMute = v) } }
                 OutlinedTextField(

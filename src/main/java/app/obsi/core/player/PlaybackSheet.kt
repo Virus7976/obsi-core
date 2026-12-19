@@ -1,5 +1,6 @@
 package app.obsi.core.player
 
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -55,7 +56,14 @@ fun PlaybackSheet(host: PlayerHost, onDismiss: () -> Unit, noun: String = "video
     val part by host.abLoop.collectAsState()
     val partStart by host.loopStart.collectAsState()
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(sleepAt) { while (sleepAt > 0) { now = System.currentTimeMillis(); delay(1000) } }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    // Ticks only while a timer is set and the screen is in front.
+    LaunchedEffect(sleepAt, owner) {
+        if (sleepAt <= 0) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) { now = System.currentTimeMillis(); delay(1000) }
+        }
+    }
     val scheme = MaterialTheme.colorScheme
     SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         Column(

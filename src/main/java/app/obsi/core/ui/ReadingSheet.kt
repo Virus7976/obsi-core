@@ -293,7 +293,7 @@ private fun BehaviorTab(s: AppSettings, set: ((AppSettings) -> AppSettings) -> U
     Card {
         Toggle("Open links in the app", "Off opens your browser.", s.linksInApp) { v -> set { it.copy(linksInApp = v) } }
         CardDivider()
-        Toggle("Keep the screen on", null, s.keepScreenOn) { v -> set { it.copy(keepScreenOn = v) } }
+        Toggle("Keep the screen on", "While you read. It may turn off 5 minutes after you last move the page.", s.keepScreenOn) { v -> set { it.copy(keepScreenOn = v) } }
         CardDivider()
         Toggle("Highlighter", "Hold a word, then drag.", s.highlighterEnabled) { v -> set { it.copy(highlighterEnabled = v) } }
     }

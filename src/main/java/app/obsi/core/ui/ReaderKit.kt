@@ -1,5 +1,6 @@
 package app.obsi.core.ui
 
+import androidx.lifecycle.repeatOnLifecycle
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -819,17 +820,22 @@ fun ReadTimer(lastMoveAt: () -> Long, onAdd: (Long) -> Unit) {
     val move by rememberUpdatedState(lastMoveAt)
     val add by rememberUpdatedState(onAdd)
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    LaunchedEffect(Unit) {
-        var last = System.currentTimeMillis()
-        while (true) {
-            delay(15_000)
-            val now = System.currentTimeMillis()
-            val resumed = owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-            if (resumed && now - move() < 180_000) add((now - last).coerceAtMost(30_000))
-            last = now
+    // Ticks only while the screen is in front: nothing wakes up for a reader left behind another app.
+    LaunchedEffect(owner) {
+        owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            var last = System.currentTimeMillis()
+            while (true) {
+                delay(15_000)
+                val now = System.currentTimeMillis()
+                if (now - move() < 180_000) add((now - last).coerceAtMost(30_000))
+                last = now
+            }
         }
     }
 }
+
+/** How long after the last move of the page a reader lets the screen turn off. */
+const val SCREEN_IDLE_MS = 5 * 60_000L
 
 /** "1 h 5 min", "12 min", "under a minute". */
 fun readTimeLabel(ms: Long): String {

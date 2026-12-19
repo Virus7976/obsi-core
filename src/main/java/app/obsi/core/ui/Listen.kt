@@ -1,5 +1,6 @@
 package app.obsi.core.ui
 
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -176,8 +177,13 @@ fun ListenBar(engine: ReadAloud, onOpen: () -> Unit, modifier: Modifier = Modifi
 private fun backOnlineText(u: app.obsi.core.speech.ListenUi): String? {
     val w = u.waitingFor ?: return null
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(u.retryAt) {
-        while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    // Ticks only while there is a time to count down to and the screen is in front.
+    LaunchedEffect(u.retryAt, owner) {
+        if (u.retryAt <= 0L) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (now < u.retryAt) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) }
+        }
     }
     if (u.retryAt <= 0L) return "Trying ${w.name} now"
     val s = ((u.retryAt - now + 999) / 1000).coerceAtLeast(0)
