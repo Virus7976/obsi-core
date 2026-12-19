@@ -209,7 +209,14 @@ object QuoteFinder {
 
 /** The movie's note in the vault: one note per movie, its quotes in movie order. */
 object MovieNote {
-    fun fileName(m: Movie): String = m.label.replace(Regex("""[\\/:*?"<>|#^\[\]]"""), "").trim().ifBlank { "Movie" }
+    fun fileName(m: Movie, pattern: String = ""): String {
+        val raw = if (pattern.isBlank()) m.label else pattern
+            .replace("{title}", m.title).replace("{year}", if (m.year > 0) m.year.toString() else "")
+            .replace("{season}", m.season.takeIf { it > 0 }?.toString().orEmpty()).replace("{episode}", m.episode.takeIf { it > 0 }?.toString().orEmpty())
+            .replace("{episode_title}", m.episodeName)
+            .replace("()", "").replace(Regex("""\s+"""), " ")
+        return raw.replace(Regex("""[\\/:*?"<>|#^\[\]]"""), "").trim().ifBlank { m.label.ifBlank { "Movie" } }
+    }
 
     fun markdown(m: Movie, watched: String, today: String = watched): String = buildString {
         fun q(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
@@ -225,14 +232,15 @@ object MovieNote {
         if (m.year > 0) append("year: ").append(m.year).append('\n')
         // The movie's TMDB number: Reel and other trackers find this note by it.
         if (m.tmdbId > 0) append(if (m.show) "tmdb_tv_id: " else "tmdb_id: ").append(m.tmdbId).append('\n')
+        // Reel finds the film by this when there is no TMDB number.
+        (m.film?.imdbId?.ifBlank { null } ?: m.imdbId).takeIf { it.isNotBlank() }?.let { append("imdb_id: ").append(it).append('\n') }
         m.film?.let { f ->
-            if (f.imdbId.isNotBlank()) append("imdb_id: ").append(f.imdbId).append('\n')
             if (f.cert.isNotBlank()) append("rated: ").append(q(f.cert)).append('\n')
             if (f.runtime > 0) append("runtime: ").append(f.runtime).append('\n')
         }
         append("watched: ").append(watched).append('\n')
         if (m.rating > 0) append("rating: ").append(if (m.rating % 1.0 == 0.0) m.rating.toInt().toString() else m.rating.toString()).append('\n')
-        if (m.liked) append("liked: true\n")
+        if (m.liked) append("liked: true\n") else if (m.unliked) append("liked: false\n")
         if (m.playerName.isNotBlank()) append("where: ").append(q(m.playerName)).append('\n')
         if (m.subs.isNotBlank()) append("subtitles: ").append(q(m.subs)).append('\n')
         append("quotes: ").append(m.quotes.size).append('\n')
@@ -281,4 +289,53 @@ object WatchlistNote {
             if (dropped.isNotEmpty()) append("\nTaken off the watchlist on the phone: ").append(dropped.size).append('\n')
         }
     }
+}
+
+/** Folder changes for Reel, asked from the phone. Reel applies them when it opens. */
+object ReelSettingsNote {
+    const val NAME = "Reel settings.md"
+
+    fun markdown(films: String?, series: String?, posters: String?, stamp: String): String = buildString {
+        fun q(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        append("---\n")
+        append("type: obsitube-settings\n")
+        films?.let { append("filmFolder: ").append(q(it.trim().trim('/'))).append('\n') }
+        series?.let { append("seriesFolder: ").append(q(it.trim().trim('/'))).append('\n') }
+        posters?.let { append("posterFolder: ").append(q(it.trim().trim('/'))).append('\n') }
+        append("updated: ").append(stamp).append('\n')
+        append("---\n\n")
+        append("ObsiTube asks Reel to use these folders. Reel changes them when it opens. You can delete this note.\n")
+    }
+}
+
+/** Lining the words up with the movie, by a line you see on screen now or by a nudge. */
+object MovieLineUp {
+    /** About how long it takes to see a line and tap it. */
+    const val REACTION = 1.0
+
+    /**
+     * The line at [cueStart] (subtitle time) is on screen now, at movie time [nowSec]. A clock you can move
+     * goes to that line; another app's player cannot be moved, so the words move instead.
+     */
+    fun seen(m: Movie, cueStart: Double, nowSec: Double): Movie =
+        if (m.mode == Movies.PHONE) m.copy(shiftSec = round(nowSec - REACTION - cueStart))
+        else MovieClock.set(m, cueStart + m.shiftSec + REACTION)
+
+    /** Words come [by] seconds later (plus) or earlier (minus). */
+    fun nudge(m: Movie, by: Double): Movie = m.copy(shiftSec = round(m.shiftSec + by))
+
+    /** The lines with [query] in them, best first, at most [max]. Each is its index in [cues]. */
+    fun find(cues: List<app.obsi.core.data.Cue>, query: String, max: Int = 40): List<Int> {
+        val q = norm(query)
+        if (q.length < 2) return emptyList()
+        val words = q.split(' ').filter { it.isNotBlank() }
+        return cues.indices.asSequence()
+            .map { it to norm(cues[it].text) }
+            .filter { (_, t) -> words.all { w -> t.contains(w) } }
+            .sortedBy { (_, t) -> if (t.contains(q)) 0 else 1 }
+            .map { it.first }.take(max).toList()
+    }
+
+    private fun norm(s: String) = s.lowercase().replace(Regex("<[^>]+>"), " ").replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
+    private fun round(v: Double) = Math.round(v * 10) / 10.0
 }

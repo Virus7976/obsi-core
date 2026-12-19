@@ -58,7 +58,7 @@ object MovieMarker {
     /** Starts a movie and makes it the one you are watching. [atSec] is the movie time now, when you know it. */
     fun start(
         context: Context, title: String, year: Int, mode: String, player: MediaNow.Playing? = null, atSec: Double? = null, tmdbId: Int = 0, film: FilmInfo? = null,
-        show: Boolean = false, season: Int = 0, episode: Int = 0, episodeName: String = "",
+        show: Boolean = false, season: Int = 0, episode: Int = 0, episodeName: String = "", imdbId: String = "",
     ): Movie {
         val st = Movies.store(context)
         val now = System.currentTimeMillis()
@@ -72,7 +72,7 @@ object MovieMarker {
         if (again != null) st.movies.value.filter { it.active && it.id != again.id }.forEach { o -> st.edit(o.id) { it.copy(endedAt = now) } }
         val base = again ?: Movie(
             id = Movies.newId(), title = title.trim().ifBlank { "Movie" }, year = year, startedAt = now, mode = mode, lang = st.settings.value.lang,
-            show = show, season = season, episode = episode, episodeName = episodeName,
+            show = show, season = season, episode = episode, episodeName = episodeName, imdbId = imdbId,
         )
         // On a TV, the phone may still play it (cast, or a site): its pause and play are followed.
         val link = player ?: if (mode != Movies.PHONE) MediaNow.anyPlayer(context) else null
@@ -107,7 +107,17 @@ object MovieMarker {
         val st = Movies.store(context)
         val m0 = st.get(id) ?: return
         val tmdb = if (m0.tmdbId > 0) m0.tmdbId else SubtitleSources.tmdbId(context, m0)
-        if (tmdb <= 0) return
+        if (tmdb <= 0) {
+            // Found without TMDB: the parents guide still comes from IMDb.
+            val imdb = m0.imdbId.ifBlank { return }
+            val f0 = m0.film ?: FilmInfo(tmdbId = 0, imdbId = imdb, title = m0.title, year = m0.year, tv = m0.show)
+            if (f0.guide.isEmpty() && f0.guideAt < System.currentTimeMillis() - 24 * 3600_000L) {
+                val guide = ParentsGuide.fetch(imdb)
+                st.edit(id) { it.copy(film = f0.copy(guide = guide, guideAt = System.currentTimeMillis())) }
+            }
+            if (st.get(id)?.notePath?.isNotBlank() == true) writeNote(context, id)
+            return
+        }
         var film = st.get(id)?.film?.takeIf { it.tmdbId == tmdb }
         if (film == null) {
             val key = SubtitleSources.keys(context).tmdb.ifBlank { return }
@@ -197,13 +207,19 @@ object MovieMarker {
      * With a subtitle key, gets the movie's subtitles by itself, so its marks have words without a trip
      * to Find subtitles. It tries each source in turn. Quietly does nothing when none has them.
      */
-    private fun fetchSubs(context: Context, movieId: String) {
+    fun fetchSubs(context: Context, movieId: String) {
         val appCtx = context.applicationContext
         val st = Movies.store(appCtx)
         scope.launch {
-            if (SubtitleSources.any(appCtx)) runCatching {
-                val m = st.get(movieId) ?: return@runCatching
-                SubtitleSources.fetch(appCtx, m) { text, label -> st.get(movieId)?.subs.isNullOrBlank() && setSubs(appCtx, movieId, text, label) }
+            // The movie page says how it went: still looking, none found, or a key is needed.
+            if (!SubtitleSources.any(appCtx)) st.edit(movieId) { it.copy(subsNote = Movies.SUBS_NOKEY) }
+            else {
+                st.edit(movieId) { it.copy(subsNote = Movies.SUBS_FINDING) }
+                val got = runCatching {
+                    val m = st.get(movieId) ?: return@runCatching false
+                    SubtitleSources.fetch(appCtx, m) { text, label -> st.get(movieId)?.subs.isNullOrBlank() && setSubs(appCtx, movieId, text, label) }
+                }.getOrDefault(false)
+                st.edit(movieId) { it.copy(subsNote = if (got || it.subs.isNotBlank()) "" else Movies.SUBS_NONE) }
             }
             // The subtitle search may have found the TMDB number: fill in the film and its guide.
             runCatching { learnNow(appCtx, movieId) }
@@ -227,6 +243,13 @@ object MovieMarker {
     }
 
     /** Sets where the movie is now, for the clock. */
+    /** No subtitles came: the movie listens for lines instead, and finds them from what it hears. */
+    fun listenInstead(context: Context, id: String) {
+        Movies.store(context).edit(id) { it.copy(mode = Movies.LISTEN, clockKnown = false, clockSince = System.currentTimeMillis(), clockBase = 0.0) }
+        MovieListenService.start(context)
+        show(context)
+    }
+
     fun setClock(context: Context, id: String, sec: Double) { Movies.store(context).edit(id) { MovieClock.set(it, sec) }; show(context) }
 
     /** Follows what plays on the phone now, as the movie: the one already on, or a new one. Null when nothing plays. */
@@ -396,7 +419,7 @@ object MovieMarker {
         val st = Movies.store(context)
         st.subsFile(movieId).writeText(text)
         cueCache = null
-        st.edit(movieId) { it.copy(subs = label, shiftSec = 0.0) }
+        st.edit(movieId) { it.copy(subs = label, shiftSec = 0.0, subsNote = "") }
         placeHeard(context, movieId)
         return true
     }
@@ -413,17 +436,45 @@ object MovieMarker {
         val s = host.settings.value
         val m = Movies.store(context).get(movieId) ?: return "That movie is gone."
         if (!VaultNotes.hasVault(s)) return "Pick your vault folder in Settings first."
-        val folder = ObsiFolder.of(s, "Movies")
+        val ms = Movies.store(context).settings.value
+        val folder = ObsiFolder.of(s, ms.noteFolder.trim().trim('/').ifBlank { "Movies" })
         val dir = VaultNotes.folder(context, s, folder, true) ?: return "Could not open the vault folder."
-        val name = MovieNote.fileName(m) + ".md"
+        val name = MovieNote.fileName(m, ms.noteName) + ".md"
+        // Named another way before (the name setting changed): the old note goes, so there is one note per movie.
+        val old = m.notePath.takeIf { it.isNotBlank() && it != "$folder/$name" }
         val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
         val text = MovieNote.markdown(m, day.format(java.util.Date(m.startedAt)), day.format(java.util.Date()))
         return runCatching {
             val f = dir.findFile(name) ?: dir.createFile("application/octet-stream", name) ?: error("no file")
             context.contentResolver.openOutputStream(f.uri, "wt")!!.bufferedWriter().use { it.write(text) }
             Movies.store(context).edit(movieId) { it.copy(notePath = "$folder/$name") }
+            if (old != null) runCatching {
+                VaultNotes.folder(context, s, old.substringBeforeLast('/', ""), false)?.findFile(old.substringAfterLast('/'))?.delete()
+            }
             null
         }.getOrElse { "Could not write the note." }
+    }
+
+    /**
+     * Asks Reel to change its folders. Reel's own settings file is not written here: Obsidian would write
+     * over it. Reel reads this note when it opens and makes the change itself.
+     */
+    fun writeReelSettings(context: Context, changes: Map<String, String>): String? {
+        val host = context.applicationContext as? ObsiHost ?: return "No vault."
+        val s = host.settings.value
+        if (!VaultNotes.hasVault(s)) return "Pick your vault folder in Settings first."
+        val dir = VaultNotes.folder(context, s, ObsiFolder.of(s), true) ?: return "Could not open the vault folder."
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        // Every ask Reel has not made yet goes in the note, so a second change does not drop the first.
+        val st = Movies.store(context)
+        val all = st.settings.value.reelAsk + changes.mapValues { it.value.trim().trim('/') }
+        val text = ReelSettingsNote.markdown(all["filmFolder"], all["seriesFolder"], all["posterFolder"], stamp)
+        return runCatching {
+            val f = dir.findFile(ReelSettingsNote.NAME) ?: dir.createFile("application/octet-stream", ReelSettingsNote.NAME) ?: error("no file")
+            context.contentResolver.openOutputStream(f.uri, "wt")!!.bufferedWriter().use { it.write(text) }
+            st.setSettings { it.copy(reelAsk = all) }
+            null
+        }.getOrElse { "Could not write the note for Reel." }
     }
 
     // ---------- what other apps play ----------

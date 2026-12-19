@@ -30,4 +30,10 @@ interface ObsiHost {
 
     /** Shows the lock screen player now. An app without one does nothing. */
     fun previewLockScreen(context: Context) {}
+
+    /**
+     * Plays a YouTube video inside the app, like a film's trailer, without saving it to the library.
+     * False when the app has no player of its own: then the caller opens the link elsewhere.
+     */
+    fun playVideo(context: Context, videoId: String): Boolean = false
 }

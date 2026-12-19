@@ -207,7 +207,13 @@ object ReelLibrary {
         fun get(k: String, d: String): String = runCatching {
             ((Movies.json.parseToJsonElement(json) as JsonObject)[k] as? JsonPrimitive)?.contentOrNull
         }.getOrNull()?.trim('/', ' ')?.ifBlank { null } ?: d
-        return Folders(get("filmFolder", "Movies"), get("seriesFolder", "Series"), get("posterFolder", "Movies/_posters"))
+        // A folder asked from the phone counts at once; once Reel has it too, the ask is done.
+        val st = Movies.store(context)
+        val ask = st.settings.value.reelAsk
+        val done = ask.filter { (k, v) -> get(k, "") == v }.keys
+        if (done.isNotEmpty()) st.setSettings { it.copy(reelAsk = it.reelAsk - done) }
+        fun pick(k: String, d: String) = ask[k]?.takeIf { k !in done } ?: get(k, d)
+        return Folders(pick("filmFolder", "Movies"), pick("seriesFolder", "Series"), pick("posterFolder", "Movies/_posters"))
     }
 
     /** The frontmatter of a note, without reading the whole file. */

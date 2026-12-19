@@ -19,8 +19,25 @@ object SubtitleSources {
     internal class Keys(val tmdb: String, val wyzie: String, val open: String, val user: String, val pass: String)
     internal fun keys(context: Context): Keys {
         val s = Movies.store(context).settings.value
-        return Keys(Secrets.open(s.tmdbKey), Secrets.open(s.wyzieKey), Secrets.open(s.apiKey), s.osUser, Secrets.open(s.osPass))
+        return Keys(
+            Secrets.open(s.tmdbKey).ifBlank { builtIn(context, "obsi_tmdb_key") },
+            Secrets.open(s.wyzieKey).ifBlank { builtIn(context, "obsi_wyzie_key") },
+            Secrets.open(s.apiKey).ifBlank { builtIn(context, "obsi_os_key") },
+            s.osUser, Secrets.open(s.osPass),
+        )
     }
+
+    /** A key the app was built with (see res/values/obsi_movie_keys.xml), or "". A key you type always wins. */
+    fun builtIn(context: Context, name: String): String = runCatching {
+        val id = context.resources.getIdentifier(name, "string", context.packageName)
+        if (id == 0) "" else context.getString(id).trim()
+    }.getOrDefault("")
+
+    /** The TMDB key to use: yours, else the built-in one. "" when there is none. */
+    fun tmdbKey(context: Context): String = keys(context).tmdb
+
+    /** True when the app came with its own key for [name], so you need not make one. */
+    fun hasBuiltIn(context: Context, name: String): Boolean = builtIn(context, name).isNotBlank()
 
     /** True when at least one subtitle source can be asked. */
     fun any(context: Context): Boolean = keys(context).let { it.wyzie.isNotBlank() || it.open.isNotBlank() }
@@ -61,9 +78,12 @@ object SubtitleSources {
         val id = if (title == m.title && year == m.year) tmdbId(context, m) else 0
         val out = ArrayList<Hit>()
         var problem: Exception? = null
-        if (k.wyzie.isNotBlank() && id > 0) runCatching { Wyzie(k.wyzie).search(id, lang, m.season, m.episode) }
+        // With no TMDB number, the IMDb number finds the exact movie too.
+        val imdb = if (title == m.title && year == m.year) m.imdbId.ifBlank { m.film?.imdbId.orEmpty() } else ""
+        val ref = if (id > 0) id.toString() else imdb
+        if (k.wyzie.isNotBlank() && ref.isNotBlank()) runCatching { Wyzie(k.wyzie).search(ref, lang, m.season, m.episode) }
             .onSuccess { l -> l.take(15).mapTo(out) { Hit(WYZIE, it.url, title, year, it.release, it.downloads) } }.onFailure { problem = it as? Exception }
-        if (k.open.isNotBlank()) runCatching { open(k).search(title, year, lang, id, m.season, m.episode) }
+        if (k.open.isNotBlank()) runCatching { open(k).search(title, year, lang, id, m.season, m.episode, imdb) }
             .onSuccess { l -> l.mapTo(out) { Hit(OPEN, it.fileId.toString(), it.title, it.year, it.release, it.downloads) } }.onFailure { problem = problem ?: it as? Exception }
         if (out.isEmpty()) problem?.let { throw it }
         return out

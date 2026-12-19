@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Built-in keys for the movie services, so most people never type one. Empty here: an app fills them
+  from its build (a GitHub secret) with resValue. A key the person types in Settings always wins.
+-->
+<resources>
+    <string name="obsi_tmdb_key" translatable="false"></string>
+    <string name="obsi_os_key" translatable="false"></string>
+    <string name="obsi_wyzie_key" translatable="false"></string>
+</resources>

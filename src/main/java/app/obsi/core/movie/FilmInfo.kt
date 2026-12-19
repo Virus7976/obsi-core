@@ -37,7 +37,17 @@ data class FilmInfo(
     val guide: List<GuideTopic> = emptyList(),
     /** When the guide was last asked for, so a failed read is tried again later and not on every open. */
     val guideAt: Long = 0L,
+    /** The first billed actors, with their photos. */
+    val cast: List<CastMember> = emptyList(),
+    /** The trailer on YouTube: its video id, or "". */
+    val trailer: String = "",
+    /** True for a series: [tmdbId] is then a TV number. */
+    val tv: Boolean = false,
 )
+
+/** One actor: their name, who they play, and a TMDB photo path (may be ""). */
+@Serializable
+data class CastMember(val name: String, val character: String = "", val photo: String = "")
 
 /** One topic of a parents guide, like "Violence & Gore", with how strong it is and what viewers wrote. */
 @Serializable
@@ -159,5 +169,18 @@ object ParentsGuide {
         "NC-17" -> "Adults only."
         "NR", "UNRATED" -> "Not rated."
         else -> ""
+    }
+}
+
+/** A trailer's YouTube video id, from an id, a watch link, a youtu.be link or an embed link. Null when there is none. */
+object Trailer {
+    private val bare = Regex("^[A-Za-z0-9_-]{11}$")
+    private val inLink = Regex("(?:[?&]v=|youtu\\.be/|/embed/|/shorts/)([A-Za-z0-9_-]{11})")
+
+    fun id(s: String): String? {
+        val t = s.trim()
+        if (t.isEmpty()) return null
+        if (bare.matches(t)) return t
+        return inLink.find(t)?.groupValues?.get(1)
     }
 }

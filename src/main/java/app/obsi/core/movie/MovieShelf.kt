@@ -173,7 +173,7 @@ object MovieShelf {
 
     /** A TMDB film that is not on the shelf, for Discover and search. */
     fun found(f: FilmInfo): Item = Item(
-        key = "f${f.tmdbId}", title = f.title, year = f.year, poster = f.poster, isTv = false, status = "", rating = 0.0,
+        key = (if (f.tv) "fs" else "f") + f.tmdbId, title = f.title, year = f.year, poster = f.poster, isTv = f.tv, status = "", rating = 0.0,
         liked = false, last = "", watchCount = 0, quotes = 0, reel = null, movies = emptyList(), found = f,
     )
 

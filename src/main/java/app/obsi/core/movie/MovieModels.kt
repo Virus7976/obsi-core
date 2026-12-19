@@ -47,12 +47,18 @@ data class Movie(
     /** Your stars, 0.5 to 5 in halves, like Reel. 0 = not rated. */
     val rating: Double = 0.0,
     val liked: Boolean = false,
+    /** True once you took Liked off here: the note then says liked: false, so Reel takes it off too. */
+    val unliked: Boolean = false,
     /** What you thought, in your words. */
     val review: String = "",
     /** What the movie is, with its parents guide, once its TMDB number is known. */
     val film: FilmInfo? = null,
     /** Where its note is in the vault, once written. */
     val notePath: String = "",
+    /** The IMDb number, like "tt0312172": the series' for an episode. Found without any key, so it is there when [tmdbId] is not. */
+    val imdbId: String = "",
+    /** How finding subtitles went: "" not tried or found, [Movies.SUBS_FINDING], [Movies.SUBS_NONE], [Movies.SUBS_NOKEY]. */
+    val subsNote: String = "",
     /** True for an episode of a series: [tmdbId] is then the series' TV number at TMDB. */
     val show: Boolean = false,
     val season: Int = 0,
@@ -116,6 +122,12 @@ data class MovieSettings(
     val players: List<String>? = null,
     /** Also any other app, while it plays something longer than 40 minutes that is not music. */
     val anyLong: Boolean = true,
+    /** The folder for quote notes, inside this app's own folder (Obsi/ObsiTube). */
+    val noteFolder: String = "Movies",
+    /** How a note is named: {title}, {year}, {season}, {episode}, {episode_title}. Blank: "Title (2024)", or "Show · S3 E4". */
+    val noteName: String = "",
+    /** Folders asked of Reel from here ("filmFolder" → "Film notes"), used until Reel has made the change. */
+    val reelAsk: Map<String, String> = emptyMap(),
 )
 
 /** A film you want to watch, added here. It waits until Reel has it, then Reel's note is the one that counts. */
@@ -216,6 +228,10 @@ object Movies {
     const val PHONE = "phone"
     const val LISTEN = "listen"
     const val CLOCK = "clock"
+
+    const val SUBS_FINDING = "finding"
+    const val SUBS_NONE = "none"
+    const val SUBS_NOKEY = "nokey"
 
     internal val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
 

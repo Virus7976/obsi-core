@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
  * lets the subtitle sources find the exact movie, not one with a similar name.
  */
 class Tmdb(private val key: String, private val http: OkHttpClient = client) {
-    data class Film(val id: Int, val title: String, val year: Int, val original: String = "", val poster: String = "", val tv: Boolean = false)
+    data class Film(val id: Int, val title: String, val year: Int, val original: String = "", val poster: String = "", val tv: Boolean = false, val imdb: String = "")
 
     /** One season of a series: its number, name and how many episodes it has. */
     data class Season(val n: Int, val name: String, val episodes: Int)
@@ -44,14 +44,14 @@ class Tmdb(private val key: String, private val http: OkHttpClient = client) {
     /** One series in full, as a film page shows it. The rating is the US one, then any other. */
     suspend fun tvDetails(id: Int): FilmInfo = withContext(Dispatchers.IO) {
         if (key.isBlank()) throw OpenSubtitles.Problem("Add your TMDB key first.")
-        val text = get("$BASE/tv/$id".toHttpUrl().newBuilder().addQueryParameter("append_to_response", "content_ratings,external_ids"))
+        val text = get("$BASE/tv/$id".toHttpUrl().newBuilder().addQueryParameter("append_to_response", "content_ratings,external_ids,credits,videos"))
         parseTvDetails(text) ?: throw OpenSubtitles.Problem("TMDB gave no details for that series.")
     }
 
     /** One movie in full: what the film page shows. */
     suspend fun details(id: Int): FilmInfo = withContext(Dispatchers.IO) {
         if (key.isBlank()) throw OpenSubtitles.Problem("Add your TMDB key first.")
-        val text = get("$BASE/movie/$id".toHttpUrl().newBuilder().addQueryParameter("append_to_response", "release_dates,external_ids"))
+        val text = get("$BASE/movie/$id".toHttpUrl().newBuilder().addQueryParameter("append_to_response", "release_dates,external_ids,credits,videos"))
         parseDetails(text) ?: throw OpenSubtitles.Problem("TMDB gave no details for that movie.")
     }
 
@@ -116,7 +116,27 @@ class Tmdb(private val key: String, private val http: OkHttpClient = client) {
                 tmdbId = id, imdbId = imdb, title = s("title"), year = s("release_date").take(4).toIntOrNull() ?: 0,
                 runtime = (o["runtime"] as? JsonPrimitive)?.intOrNull ?: 0, overview = s("overview"),
                 poster = s("poster_path"), backdrop = s("backdrop_path"), cert = cert, genres = genres,
+                cast = parseCast(o), trailer = parseTrailer(o),
             )
+        }
+
+        /** The first 15 billed actors from an answer with "credits". */
+        fun parseCast(o: JsonObject): List<CastMember> =
+            ((o["credits"] as? JsonObject)?.get("cast") as? JsonArray).orEmpty().mapNotNull { e ->
+                val c = e as? JsonObject ?: return@mapNotNull null
+                fun s(k: String) = (c[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                s("name").takeIf { it.isNotBlank() }?.let { CastMember(it, s("character"), s("profile_path")) }
+            }.take(15)
+
+        /** The best YouTube trailer from an answer with "videos": an official trailer first, then any trailer, then a teaser. */
+        fun parseTrailer(o: JsonObject): String {
+            val vids = ((o["videos"] as? JsonObject)?.get("results") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+                .filter { (it["site"] as? JsonPrimitive)?.contentOrNull == "YouTube" }
+            fun s(v: JsonObject, k: String) = (v[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val best = vids.sortedByDescending { v ->
+                (if (s(v, "type") == "Trailer") 4 else if (s(v, "type") == "Teaser") 1 else 0) + (if (s(v, "official") == "true") 2 else 0)
+            }.firstOrNull { s(it, "type") in setOf("Trailer", "Teaser") }
+            return best?.let { s(it, "key") }.orEmpty()
         }
 
         /** Movies, and series from a mixed search. A series has a "name" and a first air date. */
@@ -129,7 +149,8 @@ class Tmdb(private val key: String, private val http: OkHttpClient = client) {
                 val id = (o["id"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
                 val kind = s("media_type")
                 if (kind != null && kind != "movie" && kind != "tv") return@mapNotNull null
-                val tv = kind == "tv"
+                // A list from a "tv/…" path has no media_type: a series is known by its "name".
+                val tv = kind == "tv" || (kind == null && o["title"] == null && o["name"] != null)
                 val title = (if (tv) s("name") else s("title"))?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val day = if (tv) s("first_air_date") else s("release_date")
                 Film(id, title, day?.take(4)?.toIntOrNull() ?: 0, (if (tv) s("original_name") else s("original_title")).orEmpty(), s("poster_path").orEmpty(), tv)
@@ -169,6 +190,7 @@ class Tmdb(private val key: String, private val http: OkHttpClient = client) {
             return FilmInfo(
                 tmdbId = id, imdbId = imdb, title = s("name"), year = s("first_air_date").take(4).toIntOrNull() ?: 0,
                 runtime = run, overview = s("overview"), poster = s("poster_path"), backdrop = s("backdrop_path"), cert = cert, genres = genres,
+                cast = parseCast(o), trailer = parseTrailer(o), tv = true,
             )
         }
 

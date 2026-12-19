@@ -21,9 +21,12 @@ class Wyzie(private val key: String, private val http: OkHttpClient = client) {
     data class Hit(val url: String, val release: String, val lang: String, val downloads: Int)
 
     /** With a [season] and [episode], [tmdbId] is a series and this finds that one episode. */
-    suspend fun search(tmdbId: Int, lang: String, season: Int = 0, episode: Int = 0): List<Hit> = withContext(Dispatchers.IO) {
+    suspend fun search(tmdbId: Int, lang: String, season: Int = 0, episode: Int = 0): List<Hit> = search(tmdbId.toString(), lang, season, episode)
+
+    /** [id] is a TMDB number or an IMDb number like "tt0312172". */
+    suspend fun search(id: String, lang: String, season: Int = 0, episode: Int = 0): List<Hit> = withContext(Dispatchers.IO) {
         val url = "$BASE/search".toHttpUrl().newBuilder()
-            .addQueryParameter("id", tmdbId.toString())
+            .addQueryParameter("id", id)
             .apply { if (season > 0 && episode > 0) { addQueryParameter("season", season.toString()); addQueryParameter("episode", episode.toString()) } }
             .addQueryParameter("language", lang.ifBlank { "en" })
             .addQueryParameter("format", "srt")

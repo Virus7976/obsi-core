@@ -41,6 +41,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Hearing
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -170,6 +178,8 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
     LaunchedEffect(m.id) { if (m.film == null || m.film.guide.isEmpty()) MovieMarker.learn(ctx, m.id) }
 
     var finding by remember { mutableStateOf(false) }
+    var lining by remember { mutableStateOf(false) }
+    var keyFor by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var setTime by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf(false) }
@@ -188,6 +198,7 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
         }
     }
     fun saveNote() = scope.launch(Dispatchers.IO) { MovieMarker.writeNote(ctx, m.id) }
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
     // While it plays and has words, the movie opens on its words, following along.
     var live by androidx.compose.runtime.saveable.rememberSaveable(m.id) { mutableStateOf(m.active && cues.isNotEmpty()) }
@@ -245,7 +256,7 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                         VerdictRows(
                             m.rating, m.liked, m.review,
                             onRate = { r -> MovieMarker.rate(ctx, m.id) { it.copy(rating = r) } },
-                            onLike = { MovieMarker.rate(ctx, m.id) { it.copy(liked = !it.liked) } },
+                            onLike = { MovieMarker.rate(ctx, m.id) { it.copy(liked = !it.liked, unliked = it.liked) } },
                             onReview = { writing = true },
                         )
                     }
@@ -254,17 +265,25 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                 item("subs") {
                     Section("Subtitles", footer = if (m.subs.isBlank()) "The words of each mark come from the subtitles." else null) {
                         if (m.subs.isBlank()) {
-                            ListRow(Icons.Rounded.Search, "Find subtitles") { finding = true }
+                            when (m.subsNote) {
+                                Movies.SUBS_FINDING -> ListRow("Finding subtitles…", "This takes a few seconds.", trailing = {
+                                    androidx.compose.material3.CircularProgressIndicator(Modifier.padding(end = Space.s).size(20.dp), strokeWidth = 2.dp)
+                                })
+                                Movies.SUBS_NONE -> ListRow("No subtitles found", "Try another name, pick a file, or let it listen.", Icons.Rounded.Subtitles)
+                                Movies.SUBS_NOKEY -> ListRow("Subtitles need one free key", "It takes a minute.", Icons.Rounded.Key,
+                                    onClick = { keyFor = true }, trailing = { RowAction("Set up", { keyFor = true }) })
+                                else -> {}
+                            }
+                            ListRow(Icons.Rounded.Search, if (m.subsNote == Movies.SUBS_NONE) "Search another name" else "Find subtitles") { finding = true }
                             ListRow(Icons.Rounded.FolderOpen, "Pick a file") { pick.launch(arrayOf("*/*")) }
+                            if (m.active && m.mode != Movies.LISTEN && m.subsNote == Movies.SUBS_NONE && app.obsi.core.movie.Hearing.ready(ctx)) {
+                                ListRow(Icons.Rounded.Hearing, "Listen instead") { MovieMarker.listenInstead(ctx, m.id) }
+                            }
                         } else {
                             ListRow(m.subs, "${cues.size} lines", Icons.Rounded.Description, onClick = { finding = true })
                             ListRow(
-                                "Line up", if (m.shiftSec == 0.0) "Words match the movie" else "Words move ${"%+.1f".format(m.shiftSec)} s",
-                                Icons.Rounded.Timer,
-                                trailing = {
-                                    TextButton(onClick = { st.edit(m.id) { it.copy(shiftSec = it.shiftSec - 1) } }) { Text("−1 s") }
-                                    TextButton(onClick = { st.edit(m.id) { it.copy(shiftSec = it.shiftSec + 1) } }) { Text("+1 s") }
-                                },
+                                "Line up the words", if (m.shiftSec == 0.0) "Find a line you see, or nudge them" else "Words move ${"%+.1f".format(m.shiftSec)} s",
+                                Icons.Rounded.Timer, onClick = { lining = true },
                             )
                             ListRow(Icons.Rounded.FolderOpen, "Pick another file") { pick.launch(arrayOf("*/*")) }
                         }
@@ -272,7 +291,7 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                 }
 
                 val open = m.marks.filter { !it.done }.sortedBy { if (it.placed) it.posSec else Double.MAX_VALUE }
-                if (open.isNotEmpty()) item("marks-label") { SectionLabel("Marks", Modifier.padding(start = 28.dp, top = 12.dp, bottom = 4.dp)) }
+                if (open.isNotEmpty()) item("marks-label") { GroupLabel("Marks", Modifier.padding(start = Space.gutter, end = Space.gutter, top = Space.m)) }
                 items(open, key = { it.id }) { k ->
                     MarkCard(m, k, cues, onSave = { h, foundEnd ->
                         st.edit(m.id) { x -> x.copy(quotes = x.quotes + h, marks = x.marks.map { if (it.id == k.id) it.copy(done = true) else it }) }
@@ -281,18 +300,19 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                     }, onDrop = { st.editMark(m.id, k.id) { it.copy(done = true) } })
                 }
 
-                if (m.quotes.isNotEmpty()) item("quotes-label") { SectionLabel("Quotes", Modifier.padding(start = 28.dp, top = 12.dp, bottom = 4.dp)) }
+                if (m.quotes.isNotEmpty()) item("quotes-label") { GroupLabel("Quotes", Modifier.padding(start = Space.gutter, end = Space.gutter, top = Space.m), trailing = "Hold one to share it") }
                 items(m.quotes.sortedBy { quoteOrder(it.startSec) }, key = { "q" + it.id }) { h ->
-                    QuoteRow(h, onNote = { note -> st.edit(m.id) { x -> x.copy(quotes = x.quotes.map { if (it.id == h.id) it.copy(note = note) else it }) }; saveNote() }) {
+                    QuoteRow(h, onNote = { note -> st.edit(m.id) { x -> x.copy(quotes = x.quotes.map { if (it.id == h.id) it.copy(note = note) else it }) }; saveNote() },
+                        onShare = { scope.launch { shareMovieQuote(ctx, h.text, m, dark) } }) {
                         st.edit(m.id) { x -> x.copy(quotes = x.quotes.filterNot { it.id == h.id }) }
                         saveNote()
                     }
                 }
                 if (m.quotes.isNotEmpty()) item("note") {
                     val s = (ctx.applicationContext as app.obsi.core.ObsiHost).settings.value
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = Space.m)) {
                         if (VaultNotes.hasVault(s)) {
-                            FilledTonalButton(onClick = {
+                            PillButton("Open note in Obsidian", tone = PillTone.Quiet, onClick = {
                                 scope.launch {
                                     val err = withContext(Dispatchers.IO) { MovieMarker.writeNote(ctx, m.id) }
                                     if (err != null) say(err) else {
@@ -300,15 +320,15 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                                         if (!Sender.openNote(ctx, VaultNotes.vaultName(s), path)) say("Obsidian is not installed.")
                                     }
                                 }
-                            }) { Text("Open note in Obsidian") }
-                        } else FilledTonalButton(onClick = {
+                            })
+                        } else PillButton("Copy note", tone = PillTone.Quiet, onClick = {
                             val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(m.startedAt))
                             Sender.copy(ctx, MovieNote.markdown(m, day)); say("Copied the note.")
-                        }) { Text("Copy note") }
+                        })
                     }
                 }
                 if (!m.active && m.marks.isEmpty() && m.quotes.isEmpty()) item("empty") {
-                    Text("No marks in this movie.", Modifier.padding(28.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    EmptyState(Icons.Rounded.FormatQuote, "No quotes in this movie", "Marks you make while it plays show up here.")
                 }
             }
         }
@@ -325,19 +345,23 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
         onDismiss = { writing = false }, help = "What did you think?", lines = 5,
     )
     if (finding) SubtitleSheet(m, onDismiss = { finding = false }, onDone = { say(it); finding = false })
+    if (lining) LineUpSheet(m.id, cues, onDismiss = { lining = false })
+    if (keyFor) KeySheet(MovieKey.WYZIE, onDismiss = {
+        keyFor = false
+        if (app.obsi.core.movie.SubtitleSources.any(ctx)) MovieMarker.fetchSubs(ctx, m.id)
+    })
     if (setTime) TimeSheet(
         "Where is the movie now?", MovieClock.now(m),
         onDismiss = { setTime = false }, onSave = { MovieMarker.setClock(ctx, m.id, it) },
         caption = "Look at the player's time, then turn the wheels to match.",
     )
     if (rename) TextDialog("Name", m.title, onDone = { t -> if (t.isNotBlank()) st.edit(m.id) { it.copy(title = t.trim()) } }, onDismiss = { rename = false })
-    if (confirmRemove) AlertDialog(
-        onDismissRequest = { confirmRemove = false },
-        title = { Text("Remove this movie?") },
-        text = { Text("Its marks and quotes leave the app. Its note in your vault stays.") },
-        confirmButton = { TextButton(onClick = { confirmRemove = false; if (m.active) MovieMarker.end(ctx, m.id, askRating = false); st.remove(m.id) }) { Text("Remove") } },
-        dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Keep it") } },
-    )
+    if (confirmRemove) SmoothSheet(onDismissRequest = { confirmRemove = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        ConfirmStep(
+            "Remove this movie?", "Its marks and quotes leave the app. Its note in your vault stays.", "Remove",
+            onBack = { confirmRemove = false },
+        ) { confirmRemove = false; if (m.active) MovieMarker.end(ctx, m.id, askRating = false); st.remove(m.id) }
+    }
 }
 
 /**
@@ -365,7 +389,7 @@ private fun MarkCard(m: Movie, k: MovieMark, cues: List<app.obsi.core.data.Cue>,
     val nothingNear = cues.isNotEmpty() && centre != null && lines.isEmpty() && k.state != MovieMark.HEARING
     LaunchedEffect(nothingNear) { if (nothingNear && !writing) searching = true }
     val scheme = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(22.dp), color = scheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)) {
+    Surface(shape = RoundedCornerShape(Radius.group), color = scheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = Space.xs)) {
         Column(Modifier.padding(vertical = 12.dp).animateContentSize()) {
             Row(Modifier.padding(start = 18.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -377,20 +401,17 @@ private fun MarkCard(m: Movie, k: MovieMark, cues: List<app.obsi.core.data.Cue>,
                     Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = scheme.primary,
                 )
                 if (cues.isNotEmpty() && k.state != MovieMark.HEARING && !searching) {
-                    TextButton(onClick = { searching = true }) { Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Find words") }
+                    RowAction("Find words", { searching = true })
                 }
                 IconButton(onClick = onDrop) { Icon(Icons.Rounded.Close, "Put away") }
             }
             if (searching) {
                 if (nothingNear) Text("No line near this time. Type a few words you remember.", Modifier.padding(horizontal = 18.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 else if (!k.placed) Text("Type a few words you remember.", Modifier.padding(horizontal = 18.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                OutlinedTextField(
-                    query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    singleLine = true, shape = RoundedCornerShape(16.dp),
-                    placeholder = { Text("A few words you remember") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                    trailingIcon = { IconButton(onClick = { searching = false }) { Icon(Icons.Rounded.Close, "Close search") } },
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SearchField(query, { query = it }, "A few words you remember", Modifier.weight(1f))
+                    IconButton(onClick = { searching = false }) { Icon(Icons.Rounded.Close, "Close search") }
+                }
                 if (query.isNotBlank() && hits.isEmpty()) Text("No line has those words.", Modifier.padding(horizontal = 18.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 hits.forEach { c ->
                     val t = c.start + m.shiftSec
@@ -409,7 +430,7 @@ private fun MarkCard(m: Movie, k: MovieMark, cues: List<app.obsi.core.data.Cue>,
                 lines.isNotEmpty() && !writing -> {
                     Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Tap the first and last line of the quote.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                        TextButton(onClick = { more = (more.first + 30) to more.second }) { Text("Show earlier") }
+                        RowAction("Show earlier", { more = (more.first + 30) to more.second })
                     }
                     lines.forEachIndexed { i, (t, text) ->
                         val on = sel?.let { i in it.first..it.second } == true
@@ -430,37 +451,34 @@ private fun MarkCard(m: Movie, k: MovieMark, cues: List<app.obsi.core.data.Cue>,
                             Text(text, style = MaterialTheme.typography.bodyLarge, fontWeight = if (on) FontWeight.Medium else FontWeight.Normal)
                         }
                     }
-                    TextButton(onClick = { more = more.first to (more.second + 30) }, modifier = Modifier.padding(start = 8.dp)) { Text("Show later") }
+                    RowAction("Show later", { more = more.first to (more.second + 30) }, Modifier.padding(start = 8.dp, top = Space.xs))
                     AnimatedVisibility(sel != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             ColorDots(color, Modifier.weight(1f)) { color = it }
-                            Button(onClick = {
+                            PillButton("Save quote", onClick = {
                                 sel?.let { (a, b) ->
                                     val endAt = lines[b].first + (cues.firstOrNull { it.start + m.shiftSec == lines[b].first }?.dur ?: 0.0)
                                     onSave(MovieNote.quote(lines, a, b, color).let { q -> q.copy(endSec = maxOf(q.endSec, endAt)) }, if (found) endAt else null)
                                 }
-                            }) { Text("Save quote") }
+                            }, Modifier.width(160.dp))
                         }
                     }
                 }
                 cues.isNotEmpty() && !writing -> {
-                    TextButton(onClick = { writing = true; searching = false }, modifier = Modifier.padding(start = 8.dp)) { Text("Write it instead") }
+                    RowAction("Write it instead", { writing = true; searching = false }, Modifier.padding(start = 8.dp, top = Space.xs))
                 }
                 else -> {
                     Text(
                         if (k.heard.isNotBlank()) "Heard near this mark. Fix the words, then save." else if (cues.isEmpty()) "Add subtitles to see the words here, or write the quote." else "Write the quote.",
                         Modifier.padding(horizontal = 18.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                     )
-                    OutlinedTextField(
-                        typed, { typed = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                        minLines = 2, shape = RoundedCornerShape(16.dp), placeholder = { Text("The quote") },
-                    )
+                    ObsiField(typed, { typed = it }, "The quote", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), lines = 2)
                     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         ColorDots(color, Modifier.weight(1f)) { color = it }
-                        Button(enabled = typed.isNotBlank(), onClick = {
+                        PillButton("Save quote", onClick = {
                             val at = centre ?: -1.0 // -1: no known time
                             onSave(Highlight(id = Movies.newId(), startSec = at, endSec = at, text = typed.trim(), color = color, createdAt = System.currentTimeMillis()), null)
-                        }) { Text("Save quote") }
+                        }, Modifier.width(160.dp), enabled = typed.isNotBlank())
                     }
                 }
             }
@@ -469,10 +487,10 @@ private fun MarkCard(m: Movie, k: MovieMark, cues: List<app.obsi.core.data.Cue>,
 }
 
 @Composable
-private fun QuoteRow(h: Highlight, onNote: (String) -> Unit, onRemove: () -> Unit) {
+private fun QuoteRow(h: Highlight, onNote: (String) -> Unit, onShare: () -> Unit, onRemove: () -> Unit) {
     var editing by remember { mutableStateOf(false) }
-    Surface(onClick = { editing = true }, shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)) {
+    Surface(shape = RoundedCornerShape(Radius.group), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = Space.xs)) {
+        Row(Modifier.holdable(onShare) { editing = true }.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)) {
             Box(Modifier.padding(top = 6.dp).size(10.dp).clip(RoundedCornerShape(5.dp)).background(Color(HighlightColors.getOrElse(h.color) { HighlightColors[0] }.ui)))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -480,6 +498,7 @@ private fun QuoteRow(h: Highlight, onNote: (String) -> Unit, onRemove: () -> Uni
                 if (h.startSec >= 0) Text(movieTime(h.startSec), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (h.note.isNotBlank()) Text(h.note, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            IconButton(onClick = onShare) { Icon(Icons.Rounded.IosShare, "Share as a picture") }
             IconButton(onClick = onRemove) { Icon(Icons.Rounded.Close, "Remove quote") }
         }
     }
@@ -520,15 +539,13 @@ private fun SubtitleSheet(m: Movie, onDismiss: () -> Unit, onDone: (String) -> U
         Column(Modifier.imePadding().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SheetHeader("Find subtitles", if (have) "From " + SubtitleSources.names(ctx) else "Add a free key to search")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Name") })
-                OutlinedTextField(year, { year = it.filter(Char::isDigit).take(4) }, Modifier.width(96.dp), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Year") })
+                ObsiField(query, { query = it }, "Name", Modifier.weight(1f))
+                ObsiField(year, { year = it.filter(Char::isDigit).take(4) }, "Year", Modifier.width(96.dp))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = ::search, enabled = !busy && query.isNotBlank()) { Text("Search") }
-                if (!have) TextButton(onClick = { keyDialog = true }) { Text("Add your key") }
-            }
+            if (have) PillButton("Search", onClick = ::search, enabled = !busy && query.isNotBlank())
+            else PillButton("Set up subtitles", onClick = { keyDialog = true })
             if (busy) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { LoadingIndicator() }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            error?.let { Caption(it) }
             hits?.takeIf { it.isNotEmpty() }?.let { list ->
                 LazyColumn(Modifier.fillMaxWidth().height(360.dp)) {
                     items(list, key = { it.source + it.ref }) { h ->
@@ -582,8 +599,7 @@ private fun PlayersSheet(onDismiss: () -> Unit) {
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(Modifier.imePadding().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SheetHeader("Apps it watches", "When one of these plays, Mark quote shows up.")
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
-                placeholder = { Text("Find an app") }, leadingIcon = { Icon(Icons.Rounded.Search, null) })
+            SearchField(query, { query = it }, "Find an app")
             ListRow("Any app with a long video", "Longer than 40 minutes, and not music", Icons.Rounded.Timer,
                 onClick = { st.setSettings { it.copy(anyLong = !it.anyLong) } },
                 trailing = { Switch(s.anyLong, { v -> st.setSettings { it.copy(anyLong = v) } }) })
@@ -603,50 +619,16 @@ internal enum class MovieKey(val title: String, val help: String, val page: Stri
     OPEN("OpenSubtitles key", "Make a free key at opensubtitles.com › API consumers, then paste it here.", OpenSubtitles.KEY_PAGE),
 }
 
+/** Sets one key. Kept as a name for the places that ask for a key; it opens the setup sheet. */
 @Composable
-internal fun KeyDialog(which: MovieKey = MovieKey.OPEN, onDismiss: () -> Unit) {
-    val ctx = LocalContext.current
-    val st = Movies.store(ctx)
-    val s = st.settings.value
-    TextDialog(
-        which.title, Secrets.open(when (which) { MovieKey.TMDB -> s.tmdbKey; MovieKey.WYZIE -> s.wyzieKey; MovieKey.OPEN -> s.apiKey }),
-        onDone = { k ->
-            val v = Secrets.seal(k.trim())
-            st.setSettings { when (which) { MovieKey.TMDB -> it.copy(tmdbKey = v); MovieKey.WYZIE -> it.copy(wyzieKey = v); MovieKey.OPEN -> it.copy(apiKey = v) } }
-        },
-        onDismiss = onDismiss, mono = true, help = which.help,
-    )
-}
-
-/** Your OpenSubtitles name and password. The password is locked on the phone. */
-@Composable
-private fun AccountDialog(onDismiss: () -> Unit) {
-    val ctx = LocalContext.current
-    val st = Movies.store(ctx)
-    var user by remember { mutableStateOf(st.settings.value.osUser) }
-    var pass by remember { mutableStateOf(Secrets.open(st.settings.value.osPass)) }
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("OpenSubtitles account") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(user, { user = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("User name") })
-                OutlinedTextField(
-                    pass, { pass = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Password") },
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
-                )
-                Text("Signed in, you get 20 downloads a day instead of 5. Leave both empty to stop.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
-        confirmButton = { TextButton(onClick = { st.setSettings { it.copy(osUser = user.trim(), osPass = Secrets.seal(pass)) }; onDismiss() }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
+internal fun KeyDialog(which: MovieKey = MovieKey.OPEN, onDismiss: () -> Unit) = KeySheet(which, onDismiss)
 
 /** Starts a movie: its name, and where it plays, which says how marks find their place. */
 @Composable
-fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: app.obsi.core.movie.FilmInfo? = null, presetTv: Boolean = false) {
+fun MovieStartSheet(
+    onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: app.obsi.core.movie.FilmInfo? = null, presetTv: Boolean = false,
+    presetSeason: Int = 0, presetEpisode: Int = 0,
+) {
     val ctx = LocalContext.current
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val resumed = rememberResumeCount()
@@ -660,7 +642,7 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
     var title by remember(guess) { mutableStateOf(preset?.title ?: guess?.first.orEmpty()) }
     var year by remember(guess) { mutableStateOf((preset?.year ?: guess?.second)?.takeIf { it > 0 }?.toString().orEmpty()) }
     val settings by Movies.store(ctx).settings.collectAsState()
-    val tmdbKey = remember(settings.tmdbKey) { Secrets.open(settings.tmdbKey) }
+    val tmdbKey = remember(settings.tmdbKey) { app.obsi.core.movie.SubtitleSources.tmdbKey(ctx) }
     var film by remember { mutableStateOf<Tmdb.Film?>(preset?.takeIf { it.tmdbId > 0 }?.let { Tmdb.Film(it.tmdbId, it.title, it.year, poster = it.poster, tv = presetTv) }) }
     var films by remember { mutableStateOf<List<Tmdb.Film>>(emptyList()) }
     var tmdbProblem by remember { mutableStateOf<String?>(null) }
@@ -669,9 +651,17 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
     // The picked film in full, with its parents guide: shown before you start, kept on the movie after.
     var info by remember { mutableStateOf<app.obsi.core.movie.FilmInfo?>(null) }
     var guideOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(film?.id) {
+    LaunchedEffect(film) {
         info = null
         val f = film ?: return@LaunchedEffect
+        // Found without TMDB: what IMDb gave, and its parents guide.
+        if (f.id <= 0 && f.imdb.isNotBlank()) {
+            val base = app.obsi.core.movie.FilmInfo(tmdbId = 0, imdbId = f.imdb, title = f.title, year = f.year, poster = f.poster, tv = f.tv)
+            info = base
+            val guide = app.obsi.core.movie.ParentsGuide.fetch(f.imdb)
+            if (film == f) info = base.copy(guide = guide, guideAt = System.currentTimeMillis())
+            return@LaunchedEffect
+        }
         val got = (if (preset?.tmdbId == f.id) preset else null)?.also { info = it }
             ?: runCatching { if (f.tv) Tmdb(tmdbKey).tvDetails(f.id) else Tmdb(tmdbKey).details(f.id) }.getOrNull() ?: return@LaunchedEffect
         if (got.guide.isNotEmpty()) { info = got; return@LaunchedEffect }
@@ -684,12 +674,20 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
     var season by remember { mutableIntStateOf(1) }
     var episodes by remember { mutableStateOf<List<Tmdb.Episode>>(emptyList()) }
     var episode by remember { mutableIntStateOf(1) }
-    LaunchedEffect(film?.id, film?.tv) {
-        seasons = emptyList(); episodes = emptyList()
+    // A series found without TMDB: its episodes from TVmaze, by season.
+    var openEps by remember { mutableStateOf<Map<Int, List<Tmdb.Episode>>>(emptyMap()) }
+    LaunchedEffect(film) {
+        seasons = emptyList(); episodes = emptyList(); openEps = emptyMap()
         val f = film?.takeIf { it.tv } ?: return@LaunchedEffect
-        val got = runCatching { Tmdb(tmdbKey).seasons(f.id) }.getOrNull().orEmpty()
-        val last = Movies.store(ctx).movies.value.filter { it.show && it.tmdbId == f.id && it.season > 0 }.maxByOrNull { it.startedAt }
+        val got = if (f.id > 0 && tmdbKey.isNotBlank()) runCatching { Tmdb(tmdbKey).seasons(f.id) }.getOrNull().orEmpty() else {
+            val show = f.imdb.takeIf { it.isNotBlank() }?.let { runCatching { app.obsi.core.movie.OpenCatalog.show(it) }.getOrNull() }
+            val eps = show?.let { runCatching { app.obsi.core.movie.OpenCatalog.episodes(it.tvmazeId) }.getOrDefault(emptyList()) }.orEmpty()
+            openEps = eps.groupBy { it.season }.mapValues { (_, l) -> l.sortedBy { it.number }.map { Tmdb.Episode(it.number, it.name) } }
+            openEps.keys.sorted().map { Tmdb.Season(it, "Season $it", openEps[it]!!.size) }
+        }
+        val last = Movies.store(ctx).movies.value.filter { it.show && (if (f.id > 0) it.tmdbId == f.id else it.imdbId == f.imdb) && it.season > 0 }.maxByOrNull { it.startedAt }
         val (s0, e0) = when {
+            presetSeason > 0 -> presetSeason to presetEpisode.coerceAtLeast(1)
             last == null -> (got.firstOrNull { it.n > 0 }?.n ?: 1) to 1
             (got.firstOrNull { it.n == last.season }?.episodes ?: 0) > last.episode -> last.season to last.episode + 1
             got.any { it.n == last.season + 1 } -> last.season + 1 to 1
@@ -697,10 +695,10 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
         }
         seasons = got; season = s0; episode = e0
     }
-    LaunchedEffect(film?.id, season, seasons) {
+    LaunchedEffect(film, season, seasons) {
         val f = film?.takeIf { it.tv } ?: return@LaunchedEffect
         if (seasons.isEmpty()) return@LaunchedEffect
-        episodes = runCatching { Tmdb(tmdbKey).episodes(f.id, season) }.getOrNull().orEmpty()
+        episodes = openEps[season] ?: runCatching { Tmdb(tmdbKey).episodes(f.id, season) }.getOrNull().orEmpty()
         val n = episodes.size.takeIf { it > 0 } ?: seasons.firstOrNull { it.n == season }?.episodes ?: 1
         if (episode > n) episode = n
     }
@@ -708,8 +706,17 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
     LaunchedEffect(Unit) { if (tmdbKey.isBlank()) withContext(Dispatchers.IO) { ReelLink.adoptKey(ctx) } }
     // Looks the name up as you type, after a short pause.
     LaunchedEffect(title, year, tmdbKey, film) {
-        if (tmdbKey.isBlank() || film != null || title.trim().length < 2) { films = emptyList(); return@LaunchedEffect }
+        if (film != null || title.trim().length < 2) { films = emptyList(); return@LaunchedEffect }
         kotlinx.coroutines.delay(350)
+        // No TMDB key: IMDb's own search finds films and shows, free and without a key.
+        if (tmdbKey.isBlank()) {
+            val y = year.toIntOrNull() ?: 0
+            films = runCatching { app.obsi.core.movie.OpenCatalog.search(title) }.getOrDefault(emptyList())
+                .filter { y == 0 || it.year == 0 || it.year == y }
+                .map { Tmdb.Film(0, it.title, it.year, poster = it.poster, tv = it.tv, imdb = it.imdbId) }.take(6)
+            tmdbProblem = null
+            return@LaunchedEffect
+        }
         try {
             val y = year.toIntOrNull() ?: 0
             // Movies and series together: Corner Gas and Monk are found the same way as a film.
@@ -734,7 +741,7 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
         val tv = f?.tv == true
         val at = atSec ?: if (chosen == Movies.CLOCK) 0.0 else null
         val m = MovieMarker.start(
-            ctx, t, y, chosen, if (chosen == Movies.PHONE) playing else null, at, f?.id ?: 0, info,
+            ctx, t, y, chosen, if (chosen == Movies.PHONE) playing else null, at, f?.id ?: 0, info, imdbId = f?.imdb.orEmpty(),
             show = tv, season = if (tv) season else 0, episode = if (tv) episode else 0,
             episodeName = if (tv) episodes.firstOrNull { it.n == episode }?.name.orEmpty() else "",
         )
@@ -759,6 +766,7 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(Modifier.imePadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = Space.gutter).padding(bottom = Space.l)) {
             SheetHeader("Mark quotes")
+            SubtitlesSetupCard(Modifier.padding(bottom = Space.s))
             CapsLabel("What are you watching")
             val picked = film
             if (picked != null) {
@@ -818,11 +826,7 @@ fun MovieStartSheet(onDismiss: () -> Unit, onStarted: (String) -> Unit, preset: 
                 }
                 when {
                     tmdbProblem != null -> Caption(tmdbProblem!!)
-                    tmdbKey.isBlank() -> {
-                        Spacer(Modifier.height(Space.s))
-                        PillButton("Add a free TMDB key", onClick = { keyDialog = true }, tone = PillTone.Quiet)
-                        Caption("It finds the exact movie or episode, and its subtitles.")
-                    }
+                    tmdbKey.isBlank() && title.trim().length >= 2 && films.isEmpty() -> Caption("Nothing found yet. Keep typing, or start with this name.")
                 }
             }
             CapsLabel("Where is it playing")
@@ -879,7 +883,7 @@ private fun ModeRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title
     )
 }
 
-/** Settings › Movie quotes. */
+/** Settings › Movie quotes: the Mark quote button, where notes go (yours and Reel's), and where films and subtitles come from. */
 @Composable
 fun MovieSettingsPage(onBack: () -> Unit) {
     val ctx = LocalContext.current
@@ -887,14 +891,29 @@ fun MovieSettingsPage(onBack: () -> Unit) {
     val s by st.settings.collectAsState()
     val resumed = rememberResumeCount()
     val access = remember(resumed) { MediaNow.accessGranted(ctx) }
-    var keyDialog by remember { mutableStateOf<MovieKey?>(null) }
+    var keySheet by remember { mutableStateOf<MovieKey?>(null) }
     var account by remember { mutableStateOf(false) }
     var players by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { if (s.tmdbKey.isBlank()) withContext(Dispatchers.IO) { ReelLink.adoptKey(ctx) } }
     var langDialog by remember { mutableStateOf(false) }
+    var folderDialog by remember { mutableStateOf(false) }
+    var nameDialog by remember { mutableStateOf(false) }
+    var reelDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var said by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { if (s.tmdbKey.isBlank()) withContext(Dispatchers.IO) { ReelLink.adoptKey(ctx) } }
+    val host = ctx.applicationContext as app.obsi.core.ObsiHost
+    val vault = host.settings.value
+    val reel by produceState<app.obsi.core.movie.ReelLibrary.Folders?>(null, resumed, s.reelAsk) {
+        value = withContext(Dispatchers.IO) { runCatching { app.obsi.core.movie.ReelLibrary.folders(ctx) }.getOrNull() }
+    }
+    val keys = remember(s, resumed) { SubtitleSources.keys(ctx) }
+    fun keyState(mine: String, builtIn: String) = when {
+        mine.isNotBlank() -> "Your key"
+        SubtitleSources.hasBuiltIn(ctx, builtIn) -> "Built in"
+        else -> "Not set"
+    }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         BackRow("Movie quotes", onBack)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = Space.xxl)) {
             item {
                 Section("Mark quote button", footer = "With access, Mark quote shows up by itself while another app plays a movie, and goes away when it stops.") {
                     ListRow(
@@ -922,28 +941,70 @@ fun MovieSettingsPage(onBack: () -> Unit) {
                 }
             }
             item {
-                Section("Find the movie", footer = "With a TMDB key, you pick the movie from a list as you type its name. Then the subtitles are for that exact movie.") {
-                    ListRow("TMDB key", if (s.tmdbKey.isBlank()) "Not set" else "Set", Icons.Rounded.Key, onClick = { keyDialog = MovieKey.TMDB })
-                    ListRow("Get a free TMDB key", "themoviedb.org › Settings › API", Icons.Rounded.Search, onClick = { openPage(ctx, Tmdb.KEY_PAGE) })
+                val root = app.obsi.core.obsidian.ObsiFolder.of(vault)
+                val sample = remember(s.noteName) {
+                    app.obsi.core.movie.MovieNote.fileName(Movie(id = "", title = "The Fall Guy", year = 2024, startedAt = 0), s.noteName)
+                }
+                Section("Notes", footer = "Quote notes go in your Obsi folder. Reel's folders change in Reel too, the next time Obsidian opens.") {
+                    ListRow("Quote notes folder", "$root/${s.noteFolder.ifBlank { "Movies" }}", Icons.Rounded.Folder, onClick = { folderDialog = true })
+                    ListRow("Note name", "$sample.md", Icons.Rounded.Title, onClick = { nameDialog = true })
+                    val r = reel
+                    if (r != null) {
+                        ListRow("Reel films folder", r.films, Icons.Rounded.Movie, onClick = { reelDialog = "filmFolder" to r.films })
+                        ListRow("Reel series folder", r.series, Icons.Rounded.Tv, onClick = { reelDialog = "seriesFolder" to r.series })
+                        ListRow("Reel posters folder", r.posters, Icons.Rounded.Image, onClick = { reelDialog = "posterFolder" to r.posters })
+                    }
+                    if (s.reelAsk.isNotEmpty()) ListRow("Waiting for Reel", "Open Obsidian to finish the change.", Icons.Rounded.Sync)
                 }
             }
             item {
-                Section("Subtitles", footer = "Wyzie Subs is tried first, then OpenSubtitles. When one is used up for the day, the next one is used. Wyzie Subs needs a TMDB key to find the movie.") {
-                    ListRow("Wyzie Subs key", if (s.wyzieKey.isBlank()) "Not set · 1,000 a day" else "Set · 1,000 a day", Icons.Rounded.Key, onClick = { keyDialog = MovieKey.WYZIE })
-                    ListRow("Get a free Wyzie Subs key", "sub.wyzie.io/redeem", Icons.Rounded.Search, onClick = { openPage(ctx, Wyzie.KEY_PAGE) })
-                    ListRow("OpenSubtitles key", if (s.apiKey.isBlank()) "Not set · 5 a day" else "Set", Icons.Rounded.Key, onClick = { keyDialog = MovieKey.OPEN })
-                    ListRow("OpenSubtitles account", if (s.osUser.isBlank()) "Not signed in · sign in for 20 a day" else "${s.osUser} · 20 a day", Icons.Rounded.Key, onClick = { account = true })
-                    ListRow("Get a free OpenSubtitles key", "opensubtitles.com › API consumers", Icons.Rounded.Search, onClick = { openPage(ctx, OpenSubtitles.KEY_PAGE) })
-                    ListRow("Language", s.lang, Icons.Rounded.Language, onClick = { langDialog = true })
+                Section(
+                    "Films and subtitles",
+                    footer = "Films are found without a key. Subtitles need one free key: Wyzie Subs is tried first, then OpenSubtitles. Without subtitles, the app listens instead.",
+                ) {
+                    ListRow("TMDB", "Posters, cast and search · " + keyState(Secrets.open(s.tmdbKey), "obsi_tmdb_key"), Icons.Rounded.Key, onClick = { keySheet = MovieKey.TMDB })
+                    ListRow("Wyzie Subs", "1,000 a day · " + keyState(Secrets.open(s.wyzieKey), "obsi_wyzie_key"), Icons.Rounded.Key, onClick = { keySheet = MovieKey.WYZIE })
+                    ListRow("OpenSubtitles", "5 a day, 20 signed in · " + keyState(Secrets.open(s.apiKey), "obsi_os_key"), Icons.Rounded.Key, onClick = { keySheet = MovieKey.OPEN })
+                    if (keys.open.isNotBlank()) ListRow("OpenSubtitles account", if (s.osUser.isBlank()) "Not signed in" else s.osUser, Icons.Rounded.Person, onClick = { account = true })
+                    ListRow("Subtitle language", s.lang, Icons.Rounded.Language, onClick = { langDialog = true })
                 }
+            }
+            item {
+                Caption(
+                    "Film facts and pictures come from TMDB. This app uses the TMDB API but is not endorsed or certified by TMDB. Episode lists without a key come from TVmaze.",
+                    Modifier.padding(horizontal = Space.gutter + Space.xs, vertical = Space.l),
+                )
             }
         }
     }
-    keyDialog?.let { KeyDialog(it, onDismiss = { keyDialog = null }) }
-    if (account) AccountDialog(onDismiss = { account = false })
+    keySheet?.let { KeySheet(it, onDismiss = { keySheet = null }) }
+    if (account) AccountSheet(onDismiss = { account = false })
     if (players) PlayersSheet(onDismiss = { players = false })
     if (langDialog) TextDialog(
         "Subtitle language", s.lang, onDone = { v -> v.trim().lowercase().takeIf { it.length in 2..7 }?.let { l -> st.setSettings { it.copy(lang = l) } } },
         onDismiss = { langDialog = false }, help = "A language code, like en, es or pt-br.",
     )
+    if (folderDialog) TextDialog(
+        "Quote notes folder", s.noteFolder, onDone = { v ->
+            val clean = v.trim().trim('/').filter { it !in "\\:*?\"<>|" }.ifBlank { "Movies" }
+            st.setSettings { it.copy(noteFolder = clean) }
+        },
+        onDismiss = { folderDialog = false }, help = "A folder inside ${app.obsi.core.obsidian.ObsiFolder.of(vault)}. New notes go there.",
+    )
+    if (nameDialog) TextDialog(
+        "Note name", s.noteName, onDone = { v -> st.setSettings { it.copy(noteName = v.trim()) } },
+        onDismiss = { nameDialog = false },
+        help = "Use {title}, {year}, {season}, {episode} and {episode_title}. Leave it empty for \"Title (2024)\". A note gets the new name the next time it is saved.",
+    )
+    reelDialog?.let { (k, now) ->
+        TextDialog(
+            when (k) { "filmFolder" -> "Reel films folder"; "seriesFolder" -> "Reel series folder"; else -> "Reel posters folder" }, now,
+            onDone = { v ->
+                val clean = v.trim().trim('/')
+                if (clean.isNotBlank() && clean != now) said = MovieMarker.writeReelSettings(ctx, mapOf(k to clean)) ?: "Reel changes it the next time Obsidian opens."
+            },
+            onDismiss = { reelDialog = null }, help = "A folder in your vault. Reel uses it from the next time Obsidian opens.",
+        )
+    }
+    said?.let { msg -> LaunchedEffect(msg) { android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show(); said = null } }
 }

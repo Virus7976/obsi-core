@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
@@ -122,6 +123,8 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit, onMark:
         scope.launch(Dispatchers.IO) { MovieMarker.writeNote(ctx, m.id) }
     }
 
+    var lining by remember { mutableStateOf(false) }
+    if (lining) LineUpSheet(m.id, cues, onDismiss = { lining = false })
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         SheetHeader(
             m.label,
@@ -131,7 +134,12 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit, onMark:
                 else -> listOfNotNull(m.playerName.ifBlank { null }, if (m.clockSince > 0) movieTime(pos) else "Paused at " + movieTime(pos)).joinToString(" · ")
             },
             onBack = onList,
-            trailing = { RowAction(if (m.quotes.isEmpty()) "Marks" else "Quotes ${m.quotes.size}", onList) },
+            trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { lining = true }) { Icon(Icons.Rounded.Tune, "Line up the words") }
+                    RowAction(if (m.quotes.isEmpty()) "Marks" else "Quotes ${m.quotes.size}", onList)
+                }
+            },
         )
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
             val d = doc

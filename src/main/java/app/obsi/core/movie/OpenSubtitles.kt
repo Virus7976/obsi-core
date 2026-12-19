@@ -26,16 +26,23 @@ class OpenSubtitles(private val key: String, private val token: String = "", pri
     class Problem(message: String) : Exception(message)
 
     /** With a [tmdbId], finds that exact movie; else by its name and year. */
-    suspend fun search(title: String, year: Int, lang: String, tmdbId: Int = 0, season: Int = 0, episode: Int = 0): List<Hit> = withContext(Dispatchers.IO) {
+    suspend fun search(title: String, year: Int, lang: String, tmdbId: Int = 0, season: Int = 0, episode: Int = 0, imdbId: String = ""): List<Hit> = withContext(Dispatchers.IO) {
         val ep = season > 0 && episode > 0
+        // OpenSubtitles takes the IMDb number without its "tt".
+        val imdb = imdbId.removePrefix("tt").trimStart('0').takeIf { it.isNotBlank() && it.all(Char::isDigit) }
         val url = (BASE + "/subtitles").toHttpUrl().newBuilder()
             .apply {
                 // An episode: the series' number, then which season and episode.
                 if (ep) {
-                    if (tmdbId > 0) addQueryParameter("parent_tmdb_id", tmdbId.toString()) else addQueryParameter("query", title.lowercase().trim())
+                    when {
+                        tmdbId > 0 -> addQueryParameter("parent_tmdb_id", tmdbId.toString())
+                        imdb != null -> addQueryParameter("parent_imdb_id", imdb)
+                        else -> addQueryParameter("query", title.lowercase().trim())
+                    }
                     addQueryParameter("season_number", season.toString())
                     addQueryParameter("episode_number", episode.toString())
                 } else if (tmdbId > 0) addQueryParameter("tmdb_id", tmdbId.toString())
+                else if (imdb != null) addQueryParameter("imdb_id", imdb)
                 else {
                     addQueryParameter("query", title.lowercase().trim())
                     if (year > 0) addQueryParameter("year", year.toString())
