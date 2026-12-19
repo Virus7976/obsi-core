@@ -23,7 +23,7 @@ object PrivateMovies {
 
     fun idOf(i: MovieShelf.Item): String = if (i.tmdbId > 0) idOf(i.tmdbId, i.isTv) else i.key
     fun idOf(tmdbId: Int, tv: Boolean): String = (if (tv) "t" else "m") + tmdbId
-    fun idOf(f: Tmdb.Film): String = idOf(f.id, f.tv)
+    fun idOf(f: Tmdb.Film): String = if (f.id > 0) idOf(f.id, f.tv) else (if (f.tv) "t" else "m") + f.imdb
 
     /** True when the film this quote session belongs to is private. */
     fun isPrivate(m: app.obsi.core.movie.Movie): Boolean = m.tmdbId > 0 && PrivateMarks.isPrivate(KIND, idOf(m.tmdbId, m.show))

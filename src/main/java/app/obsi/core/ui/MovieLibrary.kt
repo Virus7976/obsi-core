@@ -130,7 +130,10 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
     // across a trip to the quotes screen and back, so you land on the film you left.
     var stack by rememberSaveable(stateSaver = FilmStackSaver) { mutableStateOf<List<FilmInfo>>(emptyList()) }
     var holding by remember { mutableStateOf<MovieShelf.Item?>(null) }
-    fun itemOf(f: FilmInfo) = allShelf.firstOrNull { it.tmdbId == f.tmdbId && f.tmdbId > 0 && it.isTv == f.tv } ?: MovieShelf.found(f)
+    fun itemOf(f: FilmInfo) = allShelf.firstOrNull {
+        it.isTv == f.tv && ((f.tmdbId > 0 && it.tmdbId == f.tmdbId) ||
+            (f.tmdbId <= 0 && f.imdbId.isNotBlank() && (it.reel?.imdbId == f.imdbId || it.film()?.imdbId == f.imdbId)))
+    } ?: MovieShelf.found(f)
 
     val open = stack.lastOrNull()?.let(::itemOf) ?: openKey?.let { k -> allShelf.firstOrNull { it.key == k } }
     // A film tapped in Settings › Private.
@@ -155,14 +158,21 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
         if (q.isNotEmpty()) shelf.mapNotNull { i -> Omni.fuzzy(i.title, q)?.let { i to it.score } }.sortedByDescending { it.second }.map { it.first }
         else MovieShelf.sort(shelf.filter { it.on(tab) }, MovieShelf.Sort.of(sort), down)
     }
-    // Films not on your shelf yet, from TMDB, as you type.
+    // Films not on your shelf yet, as you type: from TMDB with a key, from IMDb without one.
     var onlineAll by remember { mutableStateOf<List<app.obsi.core.movie.Tmdb.Film>>(emptyList()) }
     val online = remember(onlineAll, hiddenMarks) { PrivateMovies.shownFilms(onlineAll, hiddenMarks) }
     LaunchedEffect(q, hasKey) {
-        if (q.length < 2 || !hasKey) { onlineAll = emptyList(); return@LaunchedEffect }
+        if (q.length < 2) { onlineAll = emptyList(); return@LaunchedEffect }
         kotlinx.coroutines.delay(400)
-        val have = allShelf.map { it.tmdbId }.toSet()
-        onlineAll = runCatching { app.obsi.core.movie.Tmdb(tmdbKey).search(q) }.getOrDefault(emptyList()).filter { it.id !in have }.take(12)
+        if (hasKey) {
+            val have = allShelf.map { it.tmdbId }.toSet()
+            onlineAll = runCatching { app.obsi.core.movie.Tmdb(tmdbKey).searchAll(q) }.getOrDefault(emptyList()).filter { it.id !in have }.take(12)
+        } else {
+            val have = allShelf.mapNotNull { (it.reel?.imdbId ?: it.film()?.imdbId)?.ifBlank { null } }.toSet()
+            onlineAll = runCatching { app.obsi.core.movie.OpenCatalog.search(q) }.getOrDefault(emptyList())
+                .filter { it.imdbId !in have }.take(12)
+                .map { app.obsi.core.movie.Tmdb.Film(0, it.title, it.year, poster = app.obsi.core.movie.ImdbLists.smaller(it.poster), tv = it.tv, imdb = it.imdbId) }
+        }
     }
     val watching = movies.firstOrNull { it.active }
     val posters = layout == "posters"
@@ -181,7 +191,7 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
                 "Movies", glanceCount(films)?.let { "$it watched" }, onBack = onBack, modifier = Modifier.padding(end = Space.xs),
                 trailing = {
                     Row {
-                        if (discover && q.isEmpty() && hasKey) IconButton(onClick = { app.obsi.core.movie.MovieDiscover.refresh(ctx, allShelf) }) {
+                        if (discover && q.isEmpty()) IconButton(onClick = { app.obsi.core.movie.MovieDiscover.refresh(ctx, allShelf) }) {
                             Icon(Icons.Rounded.Refresh, "New picks")
                         }
                         IconButton(onClick = onStart) { Icon(Icons.Rounded.FormatQuote, "Mark quotes in a movie") }
@@ -234,7 +244,7 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
             }
             @Composable fun Empty() {
                 when {
-                    q.isNotEmpty() && online.isEmpty() -> EmptyState(Icons.Rounded.Search, "Nothing called that", if (hasKey) "Try another name." else "Add a free TMDB key to search every film.")
+                    q.isNotEmpty() && online.isEmpty() -> EmptyState(Icons.Rounded.Search, "Nothing called that", "Try another name.")
                     q.isEmpty() && busy -> EmptyState(Icons.Rounded.Movie, "Reading your Reel library", "This takes a few seconds the first time.")
                     q.isEmpty() && tab == MovieShelf.Tab.WATCHLIST -> EmptyState(Icons.Rounded.BookmarkBorder, "Nothing to watch yet", "Add films from Discover or search.")
                     q.isEmpty() -> EmptyState(Icons.Rounded.Movie, "No films yet", "Mark quotes in a movie, or add films with Reel in Obsidian.", action = "Mark quotes in a movie", onAction = onStart)
@@ -270,7 +280,7 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
                         items(shown.size, key = { shown[it].key }) { n -> PosterCell(shown[n], onHold = { holding = shown[n] }) { openKey = shown[n].key } }
                         if (q.isNotEmpty() && online.isNotEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }) { GroupLabel("On TMDB", Modifier.padding(top = Space.s)) }
-                            items(online.size, key = { "o" + online[it].id + online[it].tv }) { n -> PosterCell(itemOf(filmOf(online[n])), onHold = { holding = itemOf(filmOf(online[n])) }) { stack = listOf(filmOf(online[n])) } }
+                            items(online.size, key = { "o" + app.obsi.core.movie.MovieDiscover.keyOf(online[it]) }) { n -> PosterCell(itemOf(filmOf(online[n])), onHold = { holding = itemOf(filmOf(online[n])) }) { stack = listOf(filmOf(online[n])) } }
                         }
                     }
                     else -> LazyColumn(
@@ -282,7 +292,7 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
                         items(shown, key = { it.key }) { i -> FilmRow(i, onHold = { holding = i }) { openKey = i.key } }
                         if (q.isNotEmpty() && online.isNotEmpty()) {
                             item("online") { GroupLabel("On TMDB", Modifier.padding(top = Space.s)) }
-                            items(online, key = { "o" + it.id + it.tv }) { f -> FilmRow(itemOf(filmOf(f)), onHold = { holding = itemOf(filmOf(f)) }) { stack = listOf(filmOf(f)) } }
+                            items(online, key = { "o" + app.obsi.core.movie.MovieDiscover.keyOf(it) }) { f -> FilmRow(itemOf(filmOf(f)), onHold = { holding = itemOf(filmOf(f)) }) { stack = listOf(filmOf(f)) } }
                         }
                     }
                 }
@@ -357,7 +367,7 @@ private fun DiscoverFeed(
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = Space.xs, bottom = Space.xxl)) {
         item("top") { top() }
         when {
-            !hasKey || feed.problem == "key" -> item("key") {
+            feed.problem == "key" -> item("key") {
                 EmptyState(Icons.Rounded.Search, "Films for you", "Discover comes from TMDB. It needs a free key.", action = "Add a TMDB key", onAction = onKey)
             }
             feed.rows.isEmpty() && feed.problem == "offline" -> item("offline") {
@@ -399,7 +409,7 @@ private fun DiscoverRowView(
             state = state, contentPadding = PaddingValues(horizontal = Space.gutter),
             horizontalArrangement = Arrangement.spacedBy(Space.m),
         ) {
-            items(films, key = { (if (it.tv) "t" else "m") + it.id }) { f ->
+            items(films, key = { app.obsi.core.movie.MovieDiscover.keyOf(it) }) { f ->
                 val info = filmOf(f)
                 Box(Modifier.width(112.dp)) { PosterCell(itemOf(info), onHold = { onHold(itemOf(info)) }) { onOpen(info) } }
             }
@@ -432,7 +442,7 @@ private fun PosterWaiting() {
     }
 }
 
-private fun filmOf(f: app.obsi.core.movie.Tmdb.Film) = FilmInfo(tmdbId = f.id, title = f.title, year = f.year, poster = f.poster, tv = f.tv)
+private fun filmOf(f: app.obsi.core.movie.Tmdb.Film) = FilmInfo(tmdbId = f.id, imdbId = f.imdb, title = f.title, year = f.year, poster = f.poster, tv = f.tv)
 
 @Composable
 internal fun PosterCell(i: MovieShelf.Item, onHold: (() -> Unit)? = null, onClick: () -> Unit) {

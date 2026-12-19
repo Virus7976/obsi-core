@@ -295,18 +295,24 @@ internal fun MoreLikeThis(i: MovieShelf.Item, shelf: List<MovieShelf.Item>, onPi
     val ctx = LocalContext.current
     var films by remember(i.key) { mutableStateOf<List<Tmdb.Film>>(emptyList()) }
     LaunchedEffect(i.key) {
-        if (i.tmdbId <= 0) return@LaunchedEffect
-        val key = SubtitleSources.tmdbKey(ctx).ifBlank { return@LaunchedEffect }
-        val path = (if (i.isTv) "tv/" else "movie/") + i.tmdbId + "/recommendations"
-        films = runCatching { Tmdb(key).list(path) }.getOrDefault(emptyList()).filter { it.id != i.tmdbId }.take(12)
+        val key = SubtitleSources.tmdbKey(ctx)
+        if (key.isNotBlank() && i.tmdbId > 0) {
+            val path = (if (i.isTv) "tv/" else "movie/") + i.tmdbId + "/recommendations"
+            films = runCatching { Tmdb(key).list(path) }.getOrDefault(emptyList()).filter { it.id != i.tmdbId }.take(12)
+            return@LaunchedEffect
+        }
+        // No key: IMDb's own "more like this".
+        val imdb = i.reel?.imdbId?.ifBlank { null } ?: i.film()?.imdbId.orEmpty()
+        if (imdb.startsWith("tt")) films = runCatching { app.obsi.core.movie.ImdbLists.page(app.obsi.core.movie.ImdbLists.Query(like = imdb)).films }
+            .getOrDefault(emptyList()).filter { it.imdb != imdb }.take(12)
     }
     if (films.isEmpty()) return
     Column(Modifier.padding(vertical = Space.s)) {
         GroupLabel("More like this", Modifier.padding(horizontal = Space.gutter))
         LazyRow(contentPadding = PaddingValues(horizontal = Space.gutter), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-            items(films, key = { it.id }) { f ->
-                val info = FilmInfo(tmdbId = f.id, title = f.title, year = f.year, poster = f.poster, tv = f.tv || i.isTv)
-                val item = shelf.firstOrNull { it.tmdbId == f.id && it.isTv == info.tv } ?: MovieShelf.found(info)
+            items(films, key = { app.obsi.core.movie.MovieDiscover.keyOf(it) }) { f ->
+                val info = FilmInfo(tmdbId = f.id, imdbId = f.imdb, title = f.title, year = f.year, poster = f.poster, tv = if (f.id > 0) f.tv || i.isTv else f.tv)
+                val item = shelf.firstOrNull { f.id > 0 && it.tmdbId == f.id && it.isTv == info.tv } ?: MovieShelf.found(info)
                 Box(Modifier.width(96.dp)) { PosterCell(item) { onPick(info) } }
             }
         }
