@@ -18,6 +18,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import app.obsi.core.WhenOpened
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -118,13 +123,26 @@ object HighlightContext {
         val app = context.applicationContext
         MeaningIndex.start(context.applicationContext)
         appContext = app
-        webs.value = runCatching { Json.decodeFromString(websSerializer, webFile(app).readText()) }.getOrDefault(emptyMap())
-        val p = prefs(app)
-        if (p.getLong("since", 0L) == 0L) p.edit().putLong("since", System.currentTimeMillis()).apply()
-        scope.launch { changes.debounce(10_000).collect { sweeping.withLock { runCatching { sweep(app) } } } }
-        // A finished item comes due an hour later with nothing changing, so look again each hour while the app runs.
-        scope.launch { while (true) { kotlinx.coroutines.delay(FINISHED_WAIT); sweeping.withLock { runCatching { sweep(app) } } } }
+        scope.launch {
+            // Read off the main thread: with many highlights this is a big file. One made meanwhile stays.
+            val read = runCatching { Json.decodeFromString(websSerializer, webFile(app).readText()) }.getOrDefault(emptyMap())
+            webs.update { read + it }
+            val p = prefs(app)
+            if (p.getLong("since", 0L) == 0L) p.edit().putLong("since", System.currentTimeMillis()).apply()
+            // Only a change to the highlights counts. The playing place, saved every 45 seconds, changes the
+            // library too, and each one used to start a look through every highlight.
+            changes.map { changeSig() }.distinctUntilChanged().drop(1).debounce(10_000).collect { sweeping.withLock { runCatching { sweep(app) } } }
+        }
+        // Items come due with time too (finished an hour ago, or left for two weeks). That is looked at when the
+        // app is opened, every few hours at most, not by a loop that woke the phone each hour in the background.
+        WhenOpened.every(app, "highlight-context", SWEEP_GAP) { sweeping.withLock { runCatching { sweep(app) } } }
     }
+
+    /** The least time between two looks that come from time passing, not from a change. */
+    private const val SWEEP_GAP = 6 * 3_600_000L
+
+    /** What a look depends on: each item's highlights, notes and done. The same while only the place moves. */
+    private fun changeSig(): Int = host?.items()?.map { (it.id.hashCode() * 31 + sig(it)) * 2 + if (it.done) 1 else 0 }?.hashCode() ?: 0
 
     /** True when AI may run: this feature is on, and a service (not the phone's small model) answers. */
     fun allowed(context: Context): Boolean {

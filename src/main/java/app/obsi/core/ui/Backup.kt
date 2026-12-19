@@ -79,7 +79,7 @@ fun BackupPanel(modifier: Modifier = Modifier) {
         busy = "Saving…"
         scope.launch {
             message = runCatching { SharedBackup.backupAll(context, uri) }.fold(
-                { r -> "Saved ${names(r.apps)}. ${r.files} files, ${size(r.bytes)}." },
+                { r -> listOfNotNull("Saved ${names(r.apps)}. ${r.files} files, ${size(r.bytes)}.", SharedBackup.skippedText(r.tooBig)).joinToString(" ") },
                 { "Could not save the backup. ${it.message.orEmpty()}".trim() },
             )
             busy = null

@@ -22,6 +22,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import app.obsi.core.WhenOpened
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -102,12 +106,22 @@ object SourceFinder {
         if (started) return
         started = true
         val app = context.applicationContext
-        val p = prefs(app)
-        if (p.getLong("since", 0L) == 0L) p.edit().putLong("since", System.currentTimeMillis()).apply()
-        scope.launch { changes.debounce(15_000).collect { sweeping.withLock { runCatching { sweep(app) } } } }
-        // Quotes whose look-up waited for the network get their turn later.
-        scope.launch { while (true) { delay(3_600_000L); sweeping.withLock { runCatching { sweep(app) } } } }
+        scope.launch {
+            val p = prefs(app)
+            if (p.getLong("since", 0L) == 0L) p.edit().putLong("since", System.currentTimeMillis()).apply()
+            // Only a change to the highlights counts, not the playing place saved every 45 seconds.
+            changes.map { changeSig() }.distinctUntilChanged().drop(1).debounce(15_000).collect { sweeping.withLock { runCatching { sweep(app) } } }
+        }
+        // Quotes whose look-up waited for the network get their turn when the app is next opened, every few
+        // hours at most. It used to be a loop that woke the phone and the network each hour in the background.
+        WhenOpened.every(app, "source-finder", SWEEP_GAP) { sweeping.withLock { runCatching { sweep(app) } } }
     }
+
+    /** The least time between two looks that come from time passing, not from a change. */
+    private const val SWEEP_GAP = 6 * 3_600_000L
+
+    /** What a look depends on: the items and their highlights. The same while only the place moves. */
+    private fun changeSig(): Int = host?.items()?.map { it.id.hashCode() * 31 + it.highlights.hashCode() }?.hashCode() ?: 0
 
     private fun online(c: Context): Boolean = runCatching {
         c.getSystemService(android.net.ConnectivityManager::class.java)?.activeNetwork != null

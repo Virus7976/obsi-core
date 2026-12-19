@@ -45,6 +45,32 @@ object ObsiStart {
                 main.post { android.widget.Toast.makeText(app, "Could not save. Your phone may be full.", android.widget.Toast.LENGTH_LONG).show() }
             }
         }
+        // A file that could not be read says so once the app is on screen, every time it starts, until it is fixed.
+        StoreFiles.onBroken = { name -> main.post { brokenSoon(app, name) } }
+        // Stores opened before this line (private marks, folders) told no one yet.
+        StoreFiles.unreadable.value.forEach { name -> main.post { brokenSoon(app, name) } }
+    }
+
+    /** Shows "Your library could not be read" when the app comes to the front (now, if it is already there). */
+    private fun brokenSoon(app: Application, name: String) {
+        val life = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle
+        val show = { android.widget.Toast.makeText(app, unreadableText(name), android.widget.Toast.LENGTH_LONG).show() }
+        if (life.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) { show(); return }
+        life.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onStart(owner: androidx.lifecycle.LifecycleOwner) { life.removeObserver(this); show() }
+        })
+    }
+
+    /** The message for a store file that could not be read. Pure, for the tests. */
+    fun unreadableText(name: String): String {
+        val what = when (name.substringBefore('.')) {
+            "library" -> "Your library"
+            "settings" -> "Your settings"
+            "playlists" -> "Your playlists"
+            "review" -> "Your review cards"
+            else -> "Some of your data ($name)"
+        }
+        return "$what could not be read. Nothing was changed, and a copy was kept. To get it back, use Put one back in Settings › Backup."
     }
 }
 
@@ -140,6 +166,8 @@ object AutoBackup {
     fun due(context: Context): Boolean {
         val s = settings(context) ?: return false
         if (!s.autoBackup) return false
+        // A store that could not be read started empty. A backup now would push out the good ones before it.
+        if (StoreFiles.unreadable.value.isNotEmpty()) return false
         return System.currentTimeMillis() - lastAt(context) >= EVERY_MS
     }
 

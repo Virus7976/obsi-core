@@ -38,7 +38,21 @@ abstract class JsonFileStore<T>(private val file: File) {
      * mid-save can leave an empty file, and reading that as "nothing saved" would wipe the library on
      * the next save.
      */
-    protected fun readOrNull(): T? = StoreFiles.read(file, backup, ::decode)
+    protected fun readOrNull(): T? {
+        val found = StoreFiles.readChecked(file, backup, ::decode)
+        // The file has data this version cannot read. A copy of it is kept, whatever else happens.
+        if (found.fileBroken) StoreFiles.keepBroken(file)
+        // Nothing could be read, yet there was data: the store starts empty but never saves over it.
+        if (found.broken) { unreadable = true; StoreFiles.broken(file) }
+        return found.value
+    }
+
+    /**
+     * True when the file holds data that could not be read, so the store started empty. Nothing is saved
+     * then: an empty list written over a library this version could not read would wipe it for good.
+     */
+    @Volatile var unreadable = false
+        private set
 
     /** The newest value not yet written, or [NOTHING]. */
     private var pending: Any? = NOTHING
@@ -57,6 +71,7 @@ abstract class JsonFileStore<T>(private val file: File) {
             // A restore is swapping files in: a save now would put the old data back over it. The value
             // stays waiting, so it is written by the next save if the restore does not go ahead.
             if (!StoreFiles.beginWrite()) return@withLock
+            if (unreadable) { StoreFiles.endWrite(); return@withLock }
             try {
                 val next = synchronized(this@JsonFileStore) { pending.also { pending = NOTHING } }
                 @Suppress("UNCHECKED_CAST")
@@ -109,10 +124,54 @@ abstract class JsonFileStore<T>(private val file: File) {
 
 /** Saving that survives the phone dying halfway: the new text reaches the disk before it replaces the old. */
 object StoreFiles {
-    fun <T> read(file: File, backup: File, decode: (String) -> T): T? {
-        fun from(f: File) = runCatching { f.readText().takeIf { it.isNotBlank() }?.let(decode) }.getOrNull()
-        return from(file) ?: from(backup) ?: from(day(file))
+    fun <T> read(file: File, backup: File, decode: (String) -> T): T? = readChecked(file, backup, decode).value
+
+    /**
+     * What a read found. [value] is null when nothing could be read. [broken] is true when that is not
+     * because nothing was saved: some copy had data, and none of it could be read. [fileBroken] is true
+     * when the file itself had data that could not be read, even if an older copy could.
+     */
+    class Found<T>(val value: T?, val broken: Boolean, val fileBroken: Boolean)
+
+    fun <T> readChecked(file: File, backup: File, decode: (String) -> T): Found<T> {
+        var hadData = false
+        fun from(f: File): T? {
+            // A file with bytes counts as data even when reading it fails, so a read error is never "empty".
+            if (f.length() > 0) hadData = true
+            return runCatching { f.readText().takeIf { it.isNotBlank() }?.let(decode) }.getOrNull()
+        }
+        from(file)?.let { return Found(it, broken = false, fileBroken = false) }
+        val fileBroken = hadData
+        val older = from(backup) ?: from(day(file))
+        return Found(older, broken = older == null && hadData, fileBroken = fileBroken)
     }
+
+    /** Files that held data no copy of which could be read. Their stores save nothing; the app says so. */
+    val unreadable = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+
+    /** Told when a store could not read its file and started empty. The app shows a message. */
+    @Volatile var onBroken: ((String) -> Unit)? = null
+
+    internal fun broken(file: File) {
+        android.util.Log.e("Obsi", "Could not read ${file.name}; saving it is blocked")
+        unreadable.update { it + file.name }
+        runCatching { onBroken?.invoke(file.name) }
+    }
+
+    /**
+     * Keeps a copy of a file that could not be read, next to it, as name.broken-time, so a later version
+     * (or a person) can still get the data out. One copy per size: the same broken file is not copied twice.
+     */
+    fun keepBroken(file: File): File? = runCatching {
+        val len = file.length()
+        if (len <= 0) return null
+        val dir = file.parentFile ?: return null
+        val same = dir.listFiles()?.firstOrNull { it.name.startsWith(file.name + ".broken-") && it.length() == len }
+        same ?: File(dir, file.name + ".broken-" + System.currentTimeMillis()).also { file.copyTo(it) }
+    }.getOrNull()
+
+    /** The copy of the save before is made at most this often, so many quick saves do not each copy the file. */
+    const val BACKUP_GAP = 3 * 60_000L
 
     /** A second copy, at most a day old. If a bad save also spoiled the last copy, this one is older. */
     fun day(file: File) = File(file.path + ".day")
@@ -152,6 +211,21 @@ object StoreFiles {
         runCatching { onFail?.invoke(file.name) }
     }
 
+    /**
+     * Writes [text] so the phone dying halfway leaves the old file, never half a file. No backup copy: for
+     * files that can be fetched again, like transcripts.
+     */
+    fun writeAtomic(file: File, text: String) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.path + ".tmp")
+        java.io.FileOutputStream(tmp).use { out ->
+            out.write(text.toByteArray())
+            out.flush()
+            out.fd.sync()
+        }
+        if (!tmp.renameTo(file)) { tmp.copyTo(file, overwrite = true); tmp.delete() }
+    }
+
     fun write(file: File, backup: File, text: String) {
         file.parentFile?.mkdirs()
         val tmp = File(file.path + ".tmp")
@@ -162,7 +236,7 @@ object StoreFiles {
         }
         // Keep the last good copy. A file that is empty now is not good, so it never replaces the copy.
         if (file.length() > 0) {
-            file.copyTo(backup, overwrite = true)
+            if (!backup.exists() || backup.length() == 0L || System.currentTimeMillis() - backup.lastModified() > BACKUP_GAP) file.copyTo(backup, overwrite = true)
             val day = day(file)
             if (!day.exists() || System.currentTimeMillis() - day.lastModified() > 24 * 60 * 60 * 1000L) file.copyTo(day, overwrite = true)
         }
@@ -171,11 +245,13 @@ object StoreFiles {
 }
 
 class SettingsStore(context: Context) : JsonFileStore<AppSettings>(File(context.filesDir, "settings.json")) {
-    private val _state = MutableStateFlow(migrate(readOrNull() ?: AppSettings(), File(context.filesDir, "settings.json").lastModified()))
+    /** The file, read once: it was read twice on the main thread before. */
+    private val saved = readOrNull()
+    private val _state = MutableStateFlow(migrate(saved ?: AppSettings(), File(context.filesDir, "settings.json").lastModified()))
     val state: StateFlow<AppSettings> = _state.asStateFlow()
     val value: AppSettings get() = _state.value
 
-    val isFirstRun: Boolean = readOrNull() == null
+    val isFirstRun: Boolean = saved == null && !unreadable
 
     private fun migrate(s0: AppSettings, savedAt: Long): AppSettings {
         var s = s0

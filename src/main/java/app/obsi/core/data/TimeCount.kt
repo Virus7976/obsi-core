@@ -50,7 +50,11 @@ class TimeCounter(private val add: (sec: Int, item: String) -> Unit) {
  * and read aloud both use it, so read aloud counts with the screen off, and not twice with the reader open.
  */
 object TimeCount {
-    private const val EVERY_MS = 15_000L
+    /**
+     * How often the time so far is written while something stays busy. Each write is the whole stats file, so
+     * not often: a stop writes at once anyway, and a phone that ends the app loses at most this much.
+     */
+    private const val EVERY_MS = 5 * 60_000L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     @Volatile private var counter: TimeCounter? = null
     private var ticker: Job? = null

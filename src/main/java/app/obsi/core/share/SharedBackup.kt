@@ -26,7 +26,25 @@ object SharedBackup {
     /** Folders that only hold downloads or things built again by themselves. */
     private val skipDirs = setOf("offline", "offline-files", "speech", "bibles", "audio", "online", "text-index", "cache", "pdf-pictures", "listen")
     private const val MAX_FILE = 40L * 1024 * 1024
+    /** Your own books (EPUB, PDF) may be bigger: they are yours, and often the reason for a backup. */
+    private const val MAX_BOOK = 200L * 1024 * 1024
     private const val MANIFEST = "obsi-backup.txt"
+    /** In one app's part: the names of files left out for their size, one per line. Never unpacked. */
+    private const val SKIPPED = "obsi-skipped.txt"
+    /** Settings files (SharedPreferences) that hold your own data, not only bookkeeping. They go in too. */
+    internal val PREFS = setOf("obsi-private-films", "obsi_pdf_places", "obsi-movie-shelf", "obsi_song_words", "obsi_quote_sources1", "obsi_highlight_web1")
+    private const val PREFS_DIR = "shared_prefs/"
+
+    /** The biggest file of [name] (its path in the backup) that goes in. */
+    internal fun maxFor(name: String): Long = if (name.startsWith("docs/")) MAX_BOOK else MAX_FILE
+
+    /** "2 files over 40 MB were left out: a.pdf, b.epub." or null when none were. */
+    fun skippedText(names: List<String>): String? {
+        if (names.isEmpty()) return null
+        val shown = names.map { it.substringAfterLast('/') }
+        val list = shown.take(3).joinToString(", ") + if (shown.size > 3) " and ${shown.size - 3} more" else ""
+        return (if (names.size == 1) "1 file was too big and was left out: " else "${names.size} files were too big and were left out: ") + list + "."
+    }
 
     /**
      * What a backup or a restore did, for people. [own] is this app's part of a restore, still waiting in a
@@ -35,34 +53,63 @@ object SharedBackup {
     class Result(
         val apps: List<ObsiApp>, val files: Int, val bytes: Long,
         val failed: List<ObsiApp> = emptyList(), val skipped: List<ObsiApp> = emptyList(), val own: File? = null,
+        /** Files left out of a backup for their size, by name. */
+        val tooBig: List<String> = emptyList(),
     )
 
     // ---------- one app's own part ----------
 
     /** This app's files that go in a backup, by their name in the zip. */
-    internal fun files(context: Context): List<Pair<String, File>> {
+    internal fun files(context: Context, tooBig: MutableList<String>? = null): List<Pair<String, File>> {
         val root = context.filesDir
         val out = ArrayList<Pair<String, File>>()
         fun walk(dir: File, rel: String) {
             dir.listFiles()?.forEach { f ->
                 val name = rel + f.name
                 if (f.isDirectory) { if (f.name !in skipDirs) walk(f, "$name/") }
-                else if (f.length() <= MAX_FILE) out += name to f
+                else if (f.length() <= maxFor(name)) out += name to f
+                // Left out, but said: a backup that quietly misses a book is worse than one that says so.
+                else tooBig?.add(name)
             }
         }
         walk(root, "")
+        prefsDir(context)?.listFiles()?.forEach { f ->
+            if (f.isFile && f.name.removeSuffix(".xml") in PREFS) out += (PREFS_DIR + f.name) to f
+        }
         return out
+    }
+
+    private fun prefsDir(context: Context): File? = context.applicationInfo?.dataDir?.let { File(it, "shared_prefs") }
+
+    /** Where [name] from a backup goes: the app's files, or one of [PREFS]. Null when it may not go anywhere. */
+    private fun targetOf(context: Context, name: String): File? {
+        if (name == SKIPPED) return null
+        if (name.startsWith(PREFS_DIR)) {
+            val file = name.removePrefix(PREFS_DIR)
+            if (file.contains('/') || file.removeSuffix(".xml") !in PREFS) return null
+            return prefsDir(context)?.let { File(it, file) }
+        }
+        val root = context.filesDir.canonicalFile
+        val target = File(root, name).canonicalFile
+        // Never write outside the app's own folder.
+        return target.takeIf { it.path.startsWith(root.path + File.separator) }
     }
 
     /** Writes this app's part as a zip. */
     fun exportOwn(context: Context, out: OutputStream): Int {
         var n = 0
+        val tooBig = ArrayList<String>()
         ZipOutputStream(out).use { z ->
-            files(context).forEach { (name, f) ->
+            files(context, tooBig).forEach { (name, f) ->
                 z.putNextEntry(ZipEntry(name).apply { time = f.lastModified() })
                 f.inputStream().use { it.copyTo(z) }
                 z.closeEntry()
                 n++
+            }
+            if (tooBig.isNotEmpty()) {
+                z.putNextEntry(ZipEntry(SKIPPED))
+                z.write(tooBig.joinToString("\n").toByteArray())
+                z.closeEntry()
             }
         }
         return n
@@ -76,16 +123,13 @@ object SharedBackup {
      * what it still holds in memory is the old data, and its next save would write over the backup.
      */
     fun importOwn(context: Context, input: InputStream): Int {
-        val root = context.filesDir.canonicalFile
         val ready = ArrayList<Pair<File, File>>()
         try {
             ZipInputStream(input).use { z ->
                 while (true) {
                     val e = z.nextEntry ?: break
                     if (e.isDirectory) continue
-                    val target = File(root, e.name).canonicalFile
-                    // Never write outside the app's own folder.
-                    if (!target.path.startsWith(root.path + File.separator)) continue
+                    val target = targetOf(context, e.name) ?: continue
                     target.parentFile?.mkdirs()
                     val tmp = File(target.path + ".restoring")
                     tmp.outputStream().use { z.copyTo(it) }
@@ -168,6 +212,7 @@ object SharedBackup {
     /** Writes one file with every Obsi app's part, each in a folder named after the app. */
     suspend fun backupAll(context: Context, to: Uri): Result = withContext(Dispatchers.IO) {
         val apps = ArrayList<ObsiApp>()
+        val tooBig = ArrayList<String>()
         var files = 0
         var bytes = 0L
         context.contentResolver.openOutputStream(to, "wt")!!.use { raw ->
@@ -177,6 +222,7 @@ object SharedBackup {
                     ZipInputStream(input).use { inner ->
                         while (true) {
                             val e = inner.nextEntry ?: break
+                            if (e.name == SKIPPED) { tooBig += inner.readBytes().decodeToString().lines().filter { it.isNotBlank() }; continue }
                             z.putNextEntry(ZipEntry(app.name + "/" + e.name).apply { time = e.time })
                             bytes += inner.copyTo(z)
                             z.closeEntry()
@@ -186,7 +232,7 @@ object SharedBackup {
                     if (any) apps += app
                 }
                 // This app's part goes straight in, file by file, so a big library never sits in memory.
-                this@SharedBackup.files(context).forEach { (name, f) ->
+                this@SharedBackup.files(context, tooBig).forEach { (name, f) ->
                     z.putNextEntry(ZipEntry(Brand.app.name + "/" + name).apply { time = f.lastModified() })
                     bytes += f.inputStream().use { it.copyTo(z) }
                     z.closeEntry()
@@ -201,7 +247,7 @@ object SharedBackup {
                 z.closeEntry()
             }
         }
-        Result(apps, files, bytes)
+        Result(apps, files, bytes, tooBig = tooBig)
     }
 
     /** The apps a backup file holds. Empty when it is not an Obsi backup. */
