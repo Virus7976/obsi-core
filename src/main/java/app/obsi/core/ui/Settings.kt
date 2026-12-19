@@ -133,6 +133,14 @@ fun SettingsScreen(
     val snackbar = remember { SnackbarHostState() }
     fun set(block: (app.obsi.core.data.AppSettings) -> app.obsi.core.data.AppSettings) = app.settings.update(block)
     fun say(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
+    // Counts each return to the screen, so what the phone may have changed meanwhile (folder access) is read again.
+    var resumed by remember { mutableStateOf(0) }
+    val settingsOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(settingsOwner) {
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumed++ }
+        settingsOwner.lifecycle.addObserver(o)
+        onDispose { settingsOwner.lifecycle.removeObserver(o) }
+    }
 
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -568,7 +576,17 @@ fun SettingsScreen(
                     onApply = { setup, folder -> set { SharedSetup.apply(it, setup, folder) }; app.vaults.refresh(setup.vault, force = true) },
                     modifier = Modifier.padding(bottom = 12.dp),
                 )
+                // The phone can take the app's right to a folder away (a restore, cleared data, a moved folder).
+                // Checked again each time the page shows and after a folder is picked.
+                val lostVaults = remember(s.vaultFolders, resumed) { s.vaultFolders.filterValues { VaultNotes.lost(ctx, it) }.keys }
                 Section("Vaults", footer = "${Brand.name} reads your notes, folders and tags so you can pick them when you save. It writes only when you save a clip.") {
+                    s.linkedVault(s.vault)?.takeIf { it in lostVaults }?.let { lostName ->
+                        ListRow(
+                            "Vault access lost", "Pick the folder again",
+                            icon = Icons.Rounded.Folder, titleColor = scheme.error,
+                            onClick = { pickFor = lostName; folderPicker.launch(null) },
+                        )
+                    }
                     s.vaults.forEach { v ->
                         val linked = s.vaultFolders.containsKey(v)
                         // a name with no folder of its own uses the only folder there is
@@ -581,6 +599,7 @@ fun SettingsScreen(
                             v,
                             when {
                                 reading != null -> "Reading your notes… $reading so far"
+                                key != null && key in lostVaults -> "Access lost. Choose its folder again."
                                 problem != null -> problem
                                 idx != null -> "${idx.notes.size} notes, ${idx.tags.size} tags, ${idx.folders.size} folders"
                                 key != null -> "Not read yet"
@@ -588,7 +607,7 @@ fun SettingsScreen(
                             },
                             icon = if (chosen) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
                             titleColor = if (chosen) scheme.primary else Color.Unspecified,
-                            subtitleColor = if (problem != null && reading == null) scheme.error else Color.Unspecified,
+                            subtitleColor = if ((problem != null || key in lostVaults) && reading == null) scheme.error else Color.Unspecified,
                             onClick = { set { it.copy(vault = v) } },
                         ) {
                             Box {
@@ -598,8 +617,8 @@ fun SettingsScreen(
                                         text = { Text(if (reading != null) "Start again" else "Reindex") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
                                         onClick = { vaultMenu = null; app.vaults.refresh(key, force = true) },
                                     )
-                                    if (!linked) MenuItem(
-                                        text = { Text("Choose its folder") }, leadingIcon = { Icon(Icons.Rounded.Folder, null) },
+                                    MenuItem(
+                                        text = { Text(if (linked) "Choose its folder again" else "Choose its folder") }, leadingIcon = { Icon(Icons.Rounded.Folder, null) },
                                         onClick = { vaultMenu = null; pickFor = v; folderPicker.launch(null) },
                                     )
                                     MenuItem(

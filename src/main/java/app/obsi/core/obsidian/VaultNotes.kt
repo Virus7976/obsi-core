@@ -38,8 +38,30 @@ object VaultNotes {
         DocumentFile.fromSingleUri(context, Uri.parse(uri))?.delete() == true
     }.getOrDefault(false)
 
-    /** Is there a vault folder to write to? */
+    /** Is there a vault folder to write to? Only looks at the settings: see [access] for whether the phone still lets the app in. */
     fun hasVault(s: AppSettings): Boolean = s.linkedVault(s.vault)?.let { s.vaultFolders[it] } != null
+
+    /** Whether the app may still write to the vault folder. */
+    enum class Access { None, Ok, Lost }
+
+    /**
+     * None when no vault folder is picked. Lost when the phone took the app's right to the folder away
+     * (a restore to a new phone, the app's data cleared, the folder moved or deleted). The folder must then
+     * be picked again: nothing the app writes there gets through.
+     */
+    fun access(context: Context, s: AppSettings): Access {
+        val tree = s.linkedVault(s.vault)?.let { s.vaultFolders[it] } ?: return Access.None
+        return if (lost(context, tree)) Access.Lost else Access.Ok
+    }
+
+    /** True when the app can no longer write to this picked folder ([tree] is its saved address). */
+    fun lost(context: Context, tree: String): Boolean {
+        val uri = runCatching { Uri.parse(tree) }.getOrNull() ?: return true
+        val held = runCatching { context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission } }.getOrDefault(false)
+        if (!held) return true
+        val dir = runCatching { DocumentFile.fromTreeUri(context, uri) }.getOrNull()
+        return !(dir != null && runCatching { dir.exists() && dir.isDirectory }.getOrDefault(false))
+    }
 
     /** The vault name, for opening notes in Obsidian. */
     fun vaultName(s: AppSettings): String = s.linkedVault(s.vault).orEmpty()
