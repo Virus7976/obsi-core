@@ -47,10 +47,8 @@ fun MenuChip(choices: List<MenuChoice>, picked: String, onPick: (String) -> Unit
                 MenuItem(
                     text = { Text(c.label) },
                     onClick = { onPick(c.id); open = false },
-                    trailingIcon = {
-                        if (c.id == now.id) Icon(Icons.Rounded.Check, "Picked")
-                        else c.count?.let { Text("$it", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    },
+                    selected = c.id == now.id,
+                    trailingIcon = if (c.id == now.id || c.count == null) null else ({ Text("${c.count}", color = MaterialTheme.colorScheme.onSurfaceVariant) }),
                 )
             }
         }
@@ -82,7 +80,8 @@ fun SortChip(choices: List<SortChoice>, sort: String, down: Boolean, onChange: (
                 MenuItem(
                     text = { Text(c.label) },
                     onClick = { if (here) onChange(c.id, !down) else onChange(c.id, c.firstDown); open = false },
-                    trailingIcon = { if (here) Icon(arrow, "Tap to turn round") },
+                    selected = here,
+                    trailingIcon = if (here) ({ Icon(arrow, "Tap to turn round", tint = MaterialTheme.colorScheme.primary) }) else null,
                 )
             }
         }

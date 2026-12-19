@@ -164,6 +164,67 @@ Every app's Home uses it.
 `SmoothSheet`, a `SheetHeader` at the top, `GroupCard`s of `ListRow`s inside, steps that slide in
 the same sheet (`SheetPages`) instead of a dialog on a sheet.
 
+How a sheet reads, top to bottom:
+
+1. **Header** (`SheetHeader`): the title in the middle, 20sp SemiBold. Back on the left when this is
+   a deeper step; the sheet's one extra button on the right. Both sides keep 56dp, so the title
+   stays centred.
+2. **What it is about**: one row with an icon and the item's name in grey, when the sheet acts on one
+   thing.
+3. **The question**: a `CapsLabel` ("WHO CAN SEE IT"): 13sp, upper case, 0.8sp tracking, grey.
+4. **The answers**: `ChoiceCards`, 60dp tall, 16dp corners, 8dp apart.
+5. **One warning at most**: `NoticeCard`, a soft red (or accent) tinted card with a filled round mark.
+6. **The one action**: `PillButton`, full width, 52dp, fully round. Main = inverse colours.
+7. **A caption**: `Caption`, one centred grey line on what happens next.
+
+### Menus
+
+A menu (`DrawerMenu`) is a floating card that unrolls from its button:
+
+- 28dp corners (`MenuRadius`), `surfaceContainerHigh`, a 1dp `outlineVariant` hairline, almost no
+  shadow (2dp). 232 to 296dp wide. 8dp padding at the top and bottom.
+- Rows (`MenuItem`) are 48dp, inset 8dp from the card's sides, so a press and a pick are pills.
+  Icon 22dp in grey, name 16sp, a value or a check at the end.
+- The top row may be a lone action (like "Scheduled tasks"), then a `MenuDivider`.
+- `MenuDivider`: 1dp, inset 24dp from both sides, 8dp above and below.
+- `MenuLabel`: a quiet grey name over a group ("Sort by", "Group by"). Never bold, never a button.
+
+### Picked and on
+
+One look for "this is the one picked", everywhere:
+
+- A tint of the accent colour at 14% behind it (`SelectedTint`, `selectedFill()`), with its icon
+  and name in the accent colour.
+- In a menu: a pill row with a check at the end (`MenuItem(selected = true)`).
+- In a sheet: a `ChoiceCard` with a filled radio at the end.
+- In settings: a tinted pill chip, no outline.
+- Never a thick outline, never bold text, never a second colour for "picked".
+
+### Buttons
+
+- **One main action per sheet or screen**: `PillButton` (Main): inverse colours, full width.
+- **A second answer**: `PillButton` (Quiet): `surfaceContainerHighest`, same size.
+- **Cannot be undone**: `PillButton` (Danger), and it says what goes ("Delete 3 videos").
+- **Top of a screen**: `RoundIconButton`, 48dp circles in `surfaceContainerHigh`, no text.
+  A number with a ring goes in a `RingButton` of the same size (like cards left today).
+- **In a row**: `RowAction`, a small quiet pill. Never a filled accent button inside a list.
+
+### Labels
+
+| Label | Where | Look |
+| --- | --- | --- |
+| `GroupLabel` | over a part of a list | bodyMedium, grey, sentence case |
+| `MenuLabel` | over a group in a menu | bodyMedium, grey, 24dp in |
+| `CapsLabel` | over a question in a sheet | 13sp, upper case, 0.8sp tracking, grey |
+| `Caption` | under a sheet's button | bodyMedium, grey, centred |
+
+### Where these numbers come from
+
+From the Claude Android app's menus and share sheet (screenshots, December 2026), checked against
+public third-party summaries of Claude's design (a 4dp spacing step, few surface steps, almost no
+shadows, quiet upper-case labels). We match the feel: the sizes, the calm and how a pick looks. We
+never use Claude's or Anthropic's colours, fonts, logo or wording. Our accent stays our own.
+
 ### Empty states
 
 `EmptyState(icon, title, text, action)`: a soft 64 dp circle with the icon, a short title, one
@@ -185,6 +246,8 @@ line that says what fills this place, and at most one action. Never a bare "No i
 ## Checklist for a new or changed screen
 
 - [ ] It has one job. Lists are plain rows; settings are grouped cards.
+- [ ] A pick looks like a pick: accent tint, accent name, a check or a filled radio.
+- [ ] A sheet has one `PillButton` at most as its main action.
 - [ ] Built from `GroupCard`/`Section`/`ListRow`, not a hand-made card.
 - [ ] Every row that has a state shows it at the right.
 - [ ] Counts use `glanceCount`, rings or badges; no "0 x".

@@ -12,6 +12,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -123,15 +126,16 @@ fun DrawerMenu(
             enter = expandVertically(LocalSpring.current.spec(), expandFrom = from) + fadeIn(),
             exit = shrinkVertically(shrinkTowards = from) + fadeOut(),
         ) {
-            // One calm look for every menu: one width, a soft shadow and a hairline edge, like a system menu.
+            // One calm look for every menu: a floating card with big round corners, one step lighter than the
+            // page, a hairline edge and almost no shadow. Rows sit inside it with a small margin (see MenuItem).
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(MenuRadius),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shadowElevation = 8.dp,
-                border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                modifier = modifier.widthIn(min = 248.dp, max = 296.dp),
+                shadowElevation = 2.dp,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = modifier.widthIn(min = 232.dp, max = 296.dp),
             ) {
-                Column(Modifier.heightIn(max = maxH).verticalScroll(rememberScrollState()).padding(vertical = 6.dp), content = content)
+                Column(Modifier.heightIn(max = maxH).verticalScroll(rememberScrollState()).padding(vertical = Space.s), content = content)
             }
         }
     }
@@ -150,24 +154,35 @@ fun MenuItem(
     trailingIcon: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(start = 16.dp, end = 16.dp),
+    /** The current pick of a pick-one menu (a sort, a mode): a tinted pill, accent text and a check at the end. */
+    selected: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
-    // A system menu row: 44dp tall, a small quiet icon, the name in plain tight type, a value or check at the end.
+    val tone = if (selected) scheme.primary else scheme.onSurface
+    // A menu row: 48dp tall, inset from the card's edge so the press and the pick are pills, a quiet icon,
+    // the name in plain type, a value or check at the end.
     Row(
-        modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled = enabled, onClick = onClick)
+        modifier.fillMaxWidth().padding(horizontal = Space.s).heightIn(min = 48.dp)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .then(if (selected) Modifier.background(scheme.primary.copy(alpha = SelectedTint)) else Modifier)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(contentPadding).padding(vertical = 6.dp).alpha(if (enabled) 1f else 0.38f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leadingIcon != null) {
-            CompositionLocalProvider(LocalContentColor provides scheme.onSurfaceVariant) {
-                androidx.compose.foundation.layout.Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { leadingIcon() }
+            CompositionLocalProvider(LocalContentColor provides if (selected) scheme.primary else scheme.onSurfaceVariant) {
+                androidx.compose.foundation.layout.Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) { leadingIcon() }
             }
             Spacer(Modifier.width(14.dp))
         }
         Column(Modifier.weight(1f)) {
-            CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
-                ProvideTextStyle(MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp, letterSpacing = 0.sp, lineHeight = 20.sp)) { text() }
+            CompositionLocalProvider(LocalContentColor provides tone) {
+                ProvideTextStyle(MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, letterSpacing = 0.sp, lineHeight = 20.sp)) { text() }
             }
+        }
+        if (selected && trailingIcon == null) {
+            Spacer(Modifier.width(12.dp))
+            Icon(androidx.compose.material.icons.Icons.Rounded.Check, "Chosen", Modifier.size(20.dp), tint = scheme.primary)
         }
         if (trailingIcon != null) {
             Spacer(Modifier.width(12.dp))
@@ -180,12 +195,21 @@ fun MenuItem(
     }
 }
 
-/** The line between groups in a menu: a hairline, the same in every Obsi menu. */
+/** The line between groups in a menu: a hairline inset from both edges, the same in every Obsi menu. */
 @Composable
 fun MenuDivider() {
     androidx.compose.material3.HorizontalDivider(
-        Modifier.padding(vertical = 5.dp), thickness = 0.5.dp,
+        Modifier.padding(horizontal = Space.xl, vertical = Space.s), thickness = 1.dp,
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+    )
+}
+
+/** A quiet name over a group of rows in a menu, like "Sort by" or "Show". Grey, not a button. */
+@Composable
+fun MenuLabel(text: String) {
+    Text(
+        text, Modifier.fillMaxWidth().padding(start = Space.xl, end = Space.xl, top = Space.s, bottom = Space.xs),
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
@@ -201,17 +225,26 @@ fun SheetHeader(
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = if (onBack != null) Space.s else 0.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    // The title sits in the middle; back (or nothing) on the left, the sheet's one button on the right.
+    // Both sides keep the same room, so the title stays centred whatever is beside it.
+    androidx.compose.foundation.layout.Box(
+        modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Space.xs),
+        contentAlignment = Alignment.Center,
     ) {
-        // Back is the same round button as at the top of every screen.
-        if (onBack != null) RoundIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack)
-        Column(Modifier.weight(1f).padding(start = if (onBack != null) Space.m else 0.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (onBack != null) androidx.compose.foundation.layout.Box(Modifier.align(Alignment.CenterStart)) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
         }
-        trailing?.invoke()
+        Column(Modifier.fillMaxWidth().padding(horizontal = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 20.sp),
+                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            if (!subtitle.isNullOrBlank()) Text(
+                subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+        if (trailing != null) androidx.compose.foundation.layout.Box(Modifier.align(Alignment.CenterEnd)) { trailing() }
     }
 }
 
@@ -258,7 +291,7 @@ fun TextStep(
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (ok) onSave(v) }),
         )
-        androidx.compose.material3.FilledTonalButton(enabled = ok, onClick = { onSave(v) }, modifier = Modifier.fillMaxWidth().padding(start = 12.dp)) { Text(saveLabel) }
+        PillButton(saveLabel, { onSave(v) }, Modifier.padding(start = 12.dp), enabled = ok)
     }
 }
 
@@ -271,13 +304,8 @@ fun ConfirmStep(title: String, text: String, yesLabel: String, noLabel: String =
     ) {
         SheetHeader(title, onBack = onBack)
         Text(text, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(Modifier.padding(start = 12.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-            androidx.compose.material3.OutlinedButton(onClick = onBack, modifier = Modifier.weight(1f)) { Text(noLabel) }
-            androidx.compose.material3.Button(
-                onClick = yes, modifier = Modifier.weight(1f),
-                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
-            ) { Text(yesLabel) }
-        }
+        PillButton(yesLabel, yes, Modifier.padding(start = 12.dp), tone = PillTone.Danger)
+        PillButton(noLabel, onBack, Modifier.padding(start = 12.dp), tone = PillTone.Quiet)
     }
 }
 
@@ -291,8 +319,7 @@ fun ChoiceStep(title: String, text: String, onBack: () -> Unit, vararg choices: 
         SheetHeader(title, onBack = onBack)
         Text(text, Modifier.padding(start = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         choices.forEachIndexed { i, (label, run) ->
-            if (i == 0) androidx.compose.material3.Button(onClick = run, modifier = Modifier.fillMaxWidth().padding(start = 12.dp)) { Text(label) }
-            else androidx.compose.material3.OutlinedButton(onClick = run, modifier = Modifier.fillMaxWidth().padding(start = 12.dp)) { Text(label) }
+            PillButton(label, run, Modifier.padding(start = 12.dp), tone = if (i == 0) PillTone.Main else PillTone.Quiet)
         }
     }
 }

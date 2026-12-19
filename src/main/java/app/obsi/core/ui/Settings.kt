@@ -655,7 +655,7 @@ fun SettingsScreen(
                             clipChoices.forEach { (k, label) ->
                                 MenuItem(
                                     text = { Text(label) },
-                                    trailingIcon = { if (s.saveBehavior == k) Icon(Icons.Rounded.Check, "Chosen", tint = scheme.primary) },
+                                    selected = s.saveBehavior == k,
                                     onClick = { clipMenu = false; set { it.copy(saveBehavior = k) } },
                                 )
                             }
@@ -680,7 +680,7 @@ fun SettingsScreen(
                             ctxChoices.forEach { (k, label) ->
                                 MenuItem(
                                     text = { Text(label) },
-                                    trailingIcon = { if (s.contextInNote == k) Icon(Icons.Rounded.Check, "Chosen", tint = scheme.primary) },
+                                    selected = s.contextInNote == k,
                                     onClick = { ctxMenu = false; set { it.copy(contextInNote = k) } },
                                 )
                             }
@@ -1259,7 +1259,16 @@ private fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRan
 private fun Choices(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { (key, label) ->
-            FilterChip(selected = key == selected, onClick = { onSelect(key) }, label = { Text(label) })
+            // A pick is a tinted pill in the accent colour, never an outline (docs/design-system.md).
+            val scheme = MaterialTheme.colorScheme
+            FilterChip(
+                selected = key == selected, onClick = { onSelect(key) }, label = { Text(label) },
+                shape = CircleShape, border = null,
+                colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                    containerColor = scheme.surfaceContainerHighest, labelColor = scheme.onSurface,
+                    selectedContainerColor = scheme.primary.copy(alpha = SelectedTint), selectedLabelColor = scheme.primary,
+                ),
+            )
         }
     }
 }

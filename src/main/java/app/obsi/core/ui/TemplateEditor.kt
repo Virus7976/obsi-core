@@ -185,7 +185,7 @@ fun TemplateEditorScreen(id: String, onBack: () -> Unit) {
                         behaviors.forEach { (k, label) ->
                             MenuItem(
                                 text = { Text(label) },
-                                trailingIcon = { if (t.behavior == k) Icon(Icons.Rounded.Check, "Chosen", tint = scheme.primary) },
+                                selected = t.behavior == k,
                                 onClick = { behaviorMenu = false; edit { it.copy(behavior = k) } },
                             )
                         }
