@@ -311,7 +311,7 @@ private fun OpenLockScreen(host: LockScreenHost, onUnlock: () -> Unit, touches: 
                                 factory = { c ->
                                     android.widget.TextClock(c).apply {
                                         format12Hour = "h:mm"; format24Hour = "H:mm"; textSize = 64f
-                                        typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+                                        setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL))
                                     }
                                 },
                                 update = { it.setTextColor(argb(textColor)) },
@@ -333,7 +333,7 @@ private fun OpenLockScreen(host: LockScreenHost, onUnlock: () -> Unit, touches: 
                                 factory = { c ->
                                     android.widget.TextClock(c).apply {
                                         format12Hour = "h:mm"; format24Hour = "H:mm"
-                                        typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+                                        setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL))
                                     }
                                 },
                                 update = { it.textSize = if (big) 64f else 26f; it.setTextColor(argb(textColor)) },
