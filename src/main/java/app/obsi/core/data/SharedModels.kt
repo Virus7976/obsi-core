@@ -244,8 +244,10 @@ data class AppSettings(
     val highlightSyntax: String = "obsidian", // obsidian | plain
     val highlightFormat: String = if (app.obsi.core.Brand.app.timed) "> {text}\n> [{time}]({link})" else "> {text} [↗]({link})",
     val autoPlay: Boolean = true,
-    /** Save a video's highlights to Obsidian by itself when it ends. */
+    /** Save a video's highlights to Obsidian by itself when it ends. Turned on when a vault is first linked, unless set by hand. */
     val autoClip: Boolean = false,
+    /** True once "Save by itself" was switched by hand: linking a vault then leaves it as it is. */
+    val autoClipTouched: Boolean = false,
     /** A clipped book or article puts new highlights and notes into its note by itself, a few seconds later. */
     val keepNotesUpdated: Boolean = true,
     /** How a highlight's AI context goes into the note: "box" (an info callout), "text" (a plain line) or "off". */

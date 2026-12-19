@@ -5,6 +5,7 @@ import app.obsi.core.Brand
 import app.obsi.core.ObsiHost
 import app.obsi.core.data.VocabWord
 import app.obsi.core.data.Vocabulary
+import app.obsi.core.obsidian.ObsiFolder
 import app.obsi.core.obsidian.VaultNotes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -177,6 +178,10 @@ object WordNotes {
         pluginData?.let { Regex("\"wordFolder\"\\s*:\\s*\"([^\"]*)\"").find(it)?.groupValues?.get(1) }
             ?.trim()?.trim('/')?.takeIf { it.isNotEmpty() && !it.contains("..") } ?: "Words"
 
+    /** Where word notes go: the plugin's folder when its data.json is there, else Obsi/Words. */
+    internal fun wordFolder(s: app.obsi.core.data.AppSettings, pluginData: String?): String =
+        if (pluginData != null) folderFrom(pluginData) else ObsiFolder.shared(s, "Words")
+
     // ---------- making them ----------
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -216,7 +221,9 @@ object WordNotes {
         val root = VaultNotes.folder(context, s, "", false) ?: return false
         val pluginData = root.findFile(".obsidian")?.findFile("plugins")?.findFile("spaced-writing")?.findFile("data.json")
             ?.let { f -> runCatching { context.contentResolver.openInputStream(f.uri)?.bufferedReader()?.use { it.readText() } }.getOrNull() }
-        val folder = folderFrom(pluginData)
+        // The Spaced Writing plugin's word folder when the plugin is in this vault; else the shared Obsi folder,
+        // never a new "Words" folder at the top of the vault.
+        val folder = wordFolder(s, pluginData)
         val name = fileName(w.word) + ".md"
         if (VaultNotes.folder(context, s, folder, false)?.findFile(name) != null) return true
         // The dictionary first: it is the source the meanings point to.

@@ -1,6 +1,7 @@
 package app.obsi.core.source
 
 import app.obsi.core.data.Highlight
+import app.obsi.core.data.NoteName
 import app.obsi.core.data.QuoteSource
 import app.obsi.core.link.Sources
 
@@ -19,7 +20,9 @@ object SourceNotes {
 
     /** A source's file name, without .md: no character a file name or a link cannot hold. */
     fun fileName(name: String): String =
-        name.trim().replace(Regex("""[\\/:*?"<>|#^\[\]]"""), "").replace(Regex("""\s+"""), " ").trim().trim('.').take(80).ifEmpty { "Source" }
+        // Taken out, not made spaces, so a source note keeps the name older versions gave it ("AC/DC" is "ACDC").
+        // The shared cut keeps an emoji or a Chinese name whole and under the storage limit.
+        NoteName.safe(name.replace(Regex("""[\\/:*?"<>|#^\[\]]"""), ""), maxBytes = 200, maxChars = 80).ifEmpty { "Source" }
 
     private fun alias(s: String) = s.replace("|", "/").replace("[", "(").replace("]", ")").replace(Regex("""\s+"""), " ").trim()
 

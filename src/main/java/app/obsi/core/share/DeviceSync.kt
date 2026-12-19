@@ -69,6 +69,24 @@ object DeviceSync {
 
     fun <T> add(c: Collection<T>) { collections += c }
 
+    /** Item ids that sync just changed here, with when: their highlights were made on another device. */
+    private val arrivals = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * True when the latest change to item [id] came from another device through sync, within the last ten seconds (the list shows the change at once).
+     * It answers once per arrival. Notes are written only by the device a highlight was made on, so two phones
+     * never both write the same note after sync joins their highlights.
+     */
+    fun cameFromSync(id: String, now: Long = System.currentTimeMillis()): Boolean {
+        val at = arrivals.remove(id) ?: return false
+        return now - at < 10_000
+    }
+
+    /** Marks [ids] as changed by sync. Before the change is applied, so whoever watches the list sees the mark first. */
+    internal fun arrived(ids: kotlin.collections.Collection<String>, now: Long = System.currentTimeMillis()) {
+        ids.forEach { arrivals[it] = now }
+    }
+
     /** Starts syncing: when the app comes to the front, and a minute after each change. */
     @OptIn(FlowPreview::class)
     fun start(context: Context) {
@@ -173,6 +191,7 @@ object DeviceSync {
             runCatching { storeJson.decodeFromJsonElement(c.serializer, data) }.getOrNull()?.let { decoded[id] = it }
         }
         val step: (List<T>) -> List<T> = { now -> SyncMerge.applyTo(now, c.idOf, { storeJson.encodeToJsonElement(c.serializer, it) }, seen, decoded, removed) }
+        arrived(changed.keys + removed)
         val edit = c.edit
         if (edit != null) edit(step) else c.replace(step(c.current()))
     }

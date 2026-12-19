@@ -268,7 +268,8 @@ fun SavePanel(
                 if (old == null) { onDone("Could not read ${target.name}. Add the vault folder in Settings again.", false); return@launch }
                 val merged = withContext(Dispatchers.Default) { item.merge(old, note, settings, mineIds) }
                 if (!merged.changed) { onDone("${target.name} already has all of this.", true); return@launch }
-                val ok = withContext(Dispatchers.IO) { Sender.writeText(ctx, target.uri, merged.text) }
+                // Under the note's lock, and merged again if the note changed since it was read (see Sender.update).
+                val ok = withContext(Dispatchers.IO) { Sender.update(ctx, target.path, target.uri, old, merged.text) { now -> item.merge(now, note, settings, mineIds).text } }
                 if (ok) {
                     app.vaults.refresh(key ?: vault, force = true)
                     val fresh = (merged.addedHighlights - merged.notes - merged.fixes).coerceAtLeast(0)
@@ -304,13 +305,14 @@ fun SavePanel(
             }
             val name = vault.ifBlank { android.net.Uri.decode(uri.toString()).substringAfterLast(':').substringAfterLast('/').ifBlank { "Vault" } }
             app.settings.update {
-                it.copy(
+                NoteKeeper.firstLink(it, it.copy(
                     vaults = (it.vaults + name).distinct(),
                     vault = it.vault.ifBlank { name },
                     vaultFolders = it.vaultFolders + (name to uri.toString()),
                     vaultFolderUri = uri.toString(),
-                )
+                ))
             }
+            NoteKeeper.vaultPicked()
             vault = name
             sendAfterLink = true
         }

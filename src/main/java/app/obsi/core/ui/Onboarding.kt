@@ -52,6 +52,7 @@ import androidx.core.graphics.drawable.toBitmap
 import app.obsi.core.Brand
 import app.obsi.core.ObsiHost
 import app.obsi.core.data.AppSettings
+import app.obsi.core.data.NoteKeeper
 import app.obsi.core.share.ObsiSetup
 import app.obsi.core.share.SharedSetup
 
@@ -179,23 +180,24 @@ private fun VaultStep(settings: AppSettings, others: List<ObsiSetup>, locked: Li
         from = null
         if (uri == null) return@rememberLauncherForActivityResult
         runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
-        if (setup != null) host.settings.update { SharedSetup.apply(it, setup, uri.toString()) }
+        if (setup != null) host.settings.update { NoteKeeper.firstLink(it, SharedSetup.apply(it, setup, uri.toString())) }
         else {
             val name = android.net.Uri.decode(uri.toString()).substringAfterLast(':').substringAfterLast('/').ifBlank { "Vault" }
             // The folder you picked is the vault now, even if a template named another one first. Picking again
             // replaces the folder you linked before, so the old one is not left selected under its own name.
             host.settings.update {
                 val old = Onboarding.linkedVault(it).takeIf { o -> o.isNotBlank() && o != name }
-                it.copy(
+                NoteKeeper.firstLink(it, it.copy(
                     vaults = (it.vaults - listOfNotNull(old).toSet() + name).distinct(),
                     vault = name,
                     vaultFolders = it.vaultFolders - listOfNotNull(old).toSet() + (name to uri.toString()),
                     vaultFolderUri = uri.toString(),
-                )
+                ))
             }
         }
         val name = host.settings.value.vault
         if (name.isNotBlank()) host.vaults.refresh(name, force = true)
+        NoteKeeper.vaultPicked()
     }
     Text("Your vault", style = MaterialTheme.typography.headlineMedium)
     Text("${Brand.name} saves notes into your Obsidian vault folder. Pick it once.", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)

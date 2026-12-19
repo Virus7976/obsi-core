@@ -253,13 +253,16 @@ fun SettingsScreen(
                 ?: cur.vaults.firstOrNull { !cur.vaultFolders.containsKey(it) }
                 ?: android.net.Uri.decode(uri.toString()).substringAfterLast(':').substringAfterLast('/').ifBlank { "Vault" }
             pickFor = null
-            set { it.copy(
+            // The first vault turns on "Save by itself", unless it was set by hand before (NoteKeeper.firstLink).
+            set { NoteKeeper.firstLink(it, it.copy(
                 vaults = (it.vaults + name).distinct(),
                 vault = it.vault.ifBlank { name },
                 vaultFolders = it.vaultFolders + (name to uri.toString()),
                 vaultFolderUri = uri.toString(),
-            ) }
+            )) }
             app.vaults.refresh(name, force = true)
+            // Notes that waited for the vault go now; items with highlights but no note are offered.
+            NoteKeeper.vaultPicked()
             say("Added $name. Reading your notes now.")
         }
     }
@@ -582,13 +585,41 @@ fun SettingsScreen(
                 var nameOnly by remember { mutableStateOf(false) }
                 SameSetupCard(
                     needed = s.vaultFolders.isEmpty(),
-                    onApply = { setup, folder -> set { SharedSetup.apply(it, setup, folder) }; app.vaults.refresh(setup.vault, force = true) },
+                    onApply = { setup, folder ->
+                        set { st -> NoteKeeper.firstLink(st, SharedSetup.apply(st, setup, folder)) }
+                        app.vaults.refresh(setup.vault, force = true)
+                        NoteKeeper.vaultPicked()
+                    },
                     modifier = Modifier.padding(bottom = 12.dp),
                 )
                 // The phone can take the app's right to a folder away (a restore, cleared data, a moved folder).
                 // Checked again each time the page shows and after a folder is picked.
                 val lostVaults = remember(s.vaultFolders, resumed) { s.vaultFolders.filterValues { VaultNotes.lost(ctx, it) }.keys }
+                val waitingNotes by NoteKeeper.waiting.collectAsState()
+                val missingNotes by NoteKeeper.missing.collectAsState()
+                val unclipped by NoteKeeper.offer.collectAsState()
                 Section("Vaults", footer = "${Brand.name} reads your notes, folders and tags so you can pick them when you save. It writes only when you save a clip.") {
+                    // Notes not written yet, in one quiet line: "3 notes waiting: vault access lost".
+                    NoteKeeper.summary(waitingNotes)?.let { line ->
+                        val pick = NoteKeeper.needsVault(waitingNotes)
+                        ListRow(line, icon = Icons.Rounded.Sync, subtitleColor = scheme.onSurfaceVariant) {
+                            if (pick) TextButton(onClick = { pickFor = s.linkedVault(s.vault); folderPicker.launch(null) }) { Text("Pick again") }
+                            TextButton(onClick = { NoteKeeper.retryNow() }) { Text("Try again") }
+                        }
+                    }
+                    if (missingNotes.isNotEmpty()) {
+                        val n = missingNotes.size
+                        ListRow(if (n == 1) "Note not found. Save again?" else "$n notes not found. Save again?", icon = Icons.Rounded.Description) {
+                            TextButton(onClick = { NoteKeeper.dismissMissing() }) { Text("Not now") }
+                            TextButton(onClick = { NoteKeeper.saveMissingAgain() }) { Text("Save") }
+                        }
+                    }
+                    if (unclipped > 0 && s.vaultFolders.isNotEmpty()) {
+                        ListRow("Save $unclipped item${if (unclipped == 1) "" else "s"} with highlights but no note", icon = Icons.Rounded.Add) {
+                            TextButton(onClick = { NoteKeeper.dismissOffer() }) { Text("Not now") }
+                            TextButton(onClick = { NoteKeeper.saveUnclipped() }) { Text("Save") }
+                        }
+                    }
                     s.linkedVault(s.vault)?.takeIf { it in lostVaults }?.let { lostName ->
                         ListRow(
                             "Vault access lost", "Pick the folder again",
@@ -695,8 +726,8 @@ fun SettingsScreen(
                     ) { Switch(checked = s.keepNotesUpdated, onCheckedChange = { v -> set { it.copy(keepNotesUpdated = v) } }) }
     ListRow(
                         "Save by itself", "Your first highlight makes the note. New highlights go into it after.",
-                        onClick = { set { it.copy(autoClip = !it.autoClip) } },
-                    ) { Switch(checked = s.autoClip, onCheckedChange = { v -> set { it.copy(autoClip = v) } }) }
+                        onClick = { set { it.copy(autoClip = !it.autoClip, autoClipTouched = true) } },
+                    ) { Switch(checked = s.autoClip, onCheckedChange = { v -> set { it.copy(autoClip = v, autoClipTouched = true) } }) }
                     var ctxMenu by remember { mutableStateOf(false) }
                     val ctxChoices = listOf("box" to "In a box", "text" to "As a line", "off" to "Leave it out")
                     Box {

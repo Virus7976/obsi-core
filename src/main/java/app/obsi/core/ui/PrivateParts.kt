@@ -122,7 +122,7 @@ import kotlin.math.roundToInt
  */
 
 /** The one line that says what Private does not do. Shown once, where the lock is set up. */
-private const val VAULT_NOTE = "Notes you already saved to your Obsidian vault stay there. Private does not hide them."
+private const val VAULT_NOTE = "Notes already in your vault stay there: Private does not hide them. New highlights in something private are not written to Obsidian."
 
 private tailrec fun Context.activity(): Activity? = when (this) {
     is Activity -> this

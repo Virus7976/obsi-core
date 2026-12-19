@@ -175,8 +175,8 @@ object Template {
         }
     }
 
-    fun safeName(s: String): String =
-        s.replace(Regex("""[\\/:*?"<>|]"""), " ").replace(Regex("\\s+"), " ").trim().trim('.').take(120)
+    /** A note's file name: see [app.obsi.core.data.NoteName.safe]. At most 120 characters, as before, and 200 bytes. */
+    fun safeName(s: String): String = app.obsi.core.data.NoteName.safe(s, maxBytes = 200, maxChars = 120)
 
     // ---------- dates ----------
 

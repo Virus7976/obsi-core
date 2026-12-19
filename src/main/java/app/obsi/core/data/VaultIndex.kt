@@ -116,12 +116,24 @@ object ObsidianText {
     private val codeFence = Regex("```.*?```", RegexOption.DOT_MATCHES_ALL)
     private val inlineCode = Regex("`[^`\n]*`")
 
+    /**
+     * The properties block and the body. A note written on Windows (line ends "\r\n") is read the same as any
+     * other: both parts come back with plain "\n" line ends, and a writer puts the file's own line ends back
+     * (see [lineEnds]). Before, a "\r\n" note had no properties at all, so a second block was written on top.
+     */
     fun splitFrontmatter(text: String): Pair<String, String> {
-        val t = text.removePrefix("﻿")
+        val t = text.removePrefix("﻿").let { if (it.indexOf('\r') >= 0) it.replace("\r\n", "\n") else it }
         if (!t.startsWith("---")) return "" to t
         val end = Regex("\n---[ \t]*(\n|$)").find(t, 3) ?: return "" to t
         return t.substring(4.coerceAtMost(t.length), end.range.first + 1) to t.substring(end.range.last + 1).trimStart('\n')
     }
+
+    /** True when [text] uses Windows line ends, so a write-back keeps them. */
+    fun crlf(text: String): Boolean = text.contains("\r\n")
+
+    /** [text] with the line ends of [like]: "\r\n" when [like] has them, else as it is. */
+    fun lineEnds(text: String, like: String): String =
+        if (crlf(like)) text.replace("\r\n", "\n").replace("\n", "\r\n") else text
 
     fun parse(text: String): Parsed {
         val (fm, body) = splitFrontmatter(text)
@@ -256,6 +268,15 @@ object VaultScanner {
         true
     }.getOrDefault(false)
 
+    /** The index entry for a note whose text is known, as just written: no second read of the file. */
+    fun refOf(path: String, uri: String, mtime: Long, text: String): NoteRef {
+        val p = ObsidianText.parse(text.take(READ_BYTES))
+        return NoteRef(
+            path, uri, mtime, p.tags, p.source, p.headings, ObsidianText.plain(p.body, TEXT_CHARS),
+            app.obsi.core.obsidian.VaultTemplate.values(p.frontmatter), NoteRef.FORMAT,
+        )
+    }
+
     private fun readNote(context: Context, uri: Uri, path: String, mtime: Long): NoteRef {
         val text = runCatching {
             context.contentResolver.openInputStream(uri)?.use { s ->
@@ -331,6 +352,29 @@ class VaultStore(private val context: Context, private val vaultFolders: () -> M
             } finally {
                 _busy.update { it - vault }
             }
+        }
+    }
+
+    private var saveJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Puts one note that was just written into the index, in memory, in place of a whole new scan of the
+     * vault. The file on disk follows a few seconds later, once for a burst of saves.
+     */
+    fun patch(vault: String, ref: NoteRef) {
+        var changed: VaultIndex? = null
+        _indexes.update { all ->
+            val idx = all[vault] ?: return@update all
+            val notes = idx.notes.filterNot { it.path.equals(ref.path, ignoreCase = true) } + ref
+            val folders = if (ref.folder.isBlank() || ref.folder in idx.folders) idx.folders else (idx.folders + ref.folder).sorted()
+            idx.copy(notes = notes, folders = folders).also { changed = it }.let { all + (vault to it) }
+        }
+        if (changed == null) return
+        saveJob?.cancel()
+        saveJob = scope.launch {
+            kotlinx.coroutines.delay(5_000)
+            val idx = _indexes.value[vault] ?: return@launch
+            runCatching { file(vault).writeText(json.encodeToString(VaultIndex.serializer(), idx)) }
         }
     }
 

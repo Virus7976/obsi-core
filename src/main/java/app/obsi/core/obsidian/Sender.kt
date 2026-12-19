@@ -7,8 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import kotlinx.coroutines.sync.withLock
 
-data class SendResult(val ok: Boolean, val message: String, val path: String = "")
+data class SendResult(val ok: Boolean, val message: String, val path: String = "", val uri: String = "")
 
 /** The four ways the web clipper can finish a clip. */
 object Sender {
@@ -64,10 +65,56 @@ object Sender {
         context.contentResolver.openInputStream(Uri.parse(uri))?.bufferedReader()?.use { it.readText() }
     }.getOrNull()
 
-    fun writeText(context: Context, uri: String, text: String): Boolean = runCatching {
-        context.contentResolver.openOutputStream(Uri.parse(uri), "wt")!!.bufferedWriter().use { it.write(text) }
-        true
-    }.getOrDefault(false)
+    /**
+     * Writes [text] over the file, in one go, and reads it back to check. A copy waits in the app's own storage
+     * while it writes: when the write is cut short (the app killed, a provider error) or reads back wrong, the
+     * old text goes back in. The note is never renamed or removed while it is written, so a sync app watching
+     * the vault never sees it gone. False when the file could not be written as asked.
+     */
+    fun writeText(context: Context, uri: String, text: String): Boolean {
+        val u = Uri.parse(uri)
+        val resolver = context.contentResolver
+        val old = runCatching { resolver.openInputStream(u)?.use { it.readBytes() } }.getOrNull()
+        val spare = old?.let { b ->
+            runCatching {
+                val dir = java.io.File(context.filesDir, "note-spare").apply { mkdirs() }
+                java.io.File(dir, uri.hashCode().toUInt().toString() + ".md").apply { writeBytes(b) }
+            }.getOrNull()
+        }
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        fun put(b: ByteArray): Boolean = runCatching {
+            resolver.openOutputStream(u, "wt")!!.use { it.write(b); it.flush() }
+            resolver.openInputStream(u)?.use { it.readBytes() }?.contentEquals(b) == true
+        }.getOrDefault(false)
+        val ok = put(bytes) || put(bytes)
+        if (!ok && old != null) put(old)
+        if (ok || old == null) spare?.delete()
+        return ok
+    }
+
+    private val locks = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
+
+    /**
+     * One lock per note, held by everything that reads a note, merges into it and writes it back: a save from
+     * the Save sheet and a save by itself never write the same note at once. [path] is the note's place in
+     * the vault, with or without ".md"; case does not count, as on the phone's storage.
+     */
+    fun lockFor(path: String): kotlinx.coroutines.sync.Mutex =
+        locks.getOrPut(path.trim('/').removeSuffix(".md").lowercase()) { kotlinx.coroutines.sync.Mutex() }
+
+    /**
+     * Writes a merged note, unless it changed since it was read. [read] is the text the merge started from and
+     * [text] the merged text. Holding the note's lock, it reads the file again: when someone changed it
+     * meanwhile (Obsidian, sync, another save), [again] merges into the new text instead, so their change is
+     * kept. Nothing is written when the merge adds nothing. False only when the write failed.
+     */
+    suspend fun update(context: Context, path: String, uri: String, read: String, text: String, again: (String) -> String): Boolean =
+        lockFor(path).withLock {
+            val now = readText(context, uri) ?: return@withLock false
+            // A Windows note keeps its "\r\n" line ends.
+            val out = app.obsi.core.data.ObsidianText.lineEnds(if (now == read) text else again(now), now)
+            out == now || writeText(context, uri, out)
+        }
 
     /** Pictures bigger than this stay out of the vault, which is often kept in git. */
     private const val MAX_PICTURE = 5L * 1024 * 1024
@@ -135,10 +182,14 @@ object Sender {
         if (!root.canWrite()) return SendResult(false, "No write access to the vault folder. Pick it again.")
         var dir: DocumentFile = root
         for (part in note.folder.split("/").filter { it.isNotBlank() }) {
-            dir = dir.findFile(part)?.takeIf { it.isDirectory } ?: dir.createDirectory(part)
+            // The phone's storage does not tell "obsi" from "Obsi": never make a second folder that only differs in case.
+            dir = dir.listFiles().firstOrNull { it.isDirectory && it.name.equals(part, ignoreCase = true) } ?: dir.createDirectory(part)
                 ?: return SendResult(false, "Could not create the folder \"$part\".")
         }
-        val existing = dir.findFile("${note.name}.md")
+        // The folder is listed once: each findFile lists it again, which is slow in a big folder.
+        val files = dir.listFiles().filter { it.isFile }
+        val taken = files.mapNotNull { it.name?.lowercase() }.toHashSet()
+        val existing = files.firstOrNull { it.name.equals("${note.name}.md", ignoreCase = true) }
         val text: String
         val target: DocumentFile
         when {
@@ -150,7 +201,7 @@ object Sender {
             }
             existing != null -> {
                 var n = 1
-                while (dir.findFile("${note.name} $n.md") != null) n++
+                while ("${note.name} $n.md".lowercase() in taken) n++
                 target = dir.createFile("application/octet-stream", "${note.name} $n.md") ?: return SendResult(false, "Could not create the file.")
                 text = note.markdown
             }
@@ -161,9 +212,9 @@ object Sender {
         }
         return runCatching {
             val withPictures = withVaultPictures(context, treeUri, note.folder, text)
-            context.contentResolver.openOutputStream(target.uri, "wt")!!.bufferedWriter().use { it.write(withPictures) }
+            if (!writeText(context, target.uri.toString(), withPictures)) return SendResult(false, "Could not write the file.")
             val where = note.folder.split("/").filter { it.isNotBlank() } + target.name.orEmpty().removeSuffix(".md")
-            SendResult(true, "Saved ${target.name}.", where.joinToString("/"))
+            SendResult(true, "Saved ${target.name}.", where.joinToString("/"), target.uri.toString())
         }.getOrElse { SendResult(false, "Could not write the file.") }
     }
 }
