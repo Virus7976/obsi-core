@@ -2,6 +2,7 @@
 
 package app.obsi.core.ui
 
+import app.obsi.core.lock.PrivateMarks
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -114,7 +115,10 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
     val hasKey = tmdbKey.isNotBlank()
     val busy by ReelLibrary.busy.collectAsState()
     LaunchedEffect(Unit) { ReelLibrary.load(ctx); ReelLibrary.refresh(ctx) }  // load reads the kept list; refresh reads changed notes
-    val shelf = remember(reel, movies, wants, dropped) { MovieShelf.build(reel, movies, wants, dropped) }
+    val allShelf = remember(reel, movies, wants, dropped) { MovieShelf.build(reel, movies, wants, dropped) }
+    // Private films show only in Settings › Private. Lookups use the whole shelf, so one opened from there still opens.
+    val hiddenMarks by PrivateMarks.hidden.collectAsState()
+    val shelf = remember(allShelf, hiddenMarks) { PrivateMovies.shown(allShelf, hiddenMarks) }
     var view by rememberSaveable { mutableStateOf(prefs.view) }
     var sort by rememberSaveable { mutableStateOf(prefs.sort) }
     var down by rememberSaveable { mutableStateOf(prefs.down) }
@@ -126,9 +130,22 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
     // across a trip to the quotes screen and back, so you land on the film you left.
     var stack by rememberSaveable(stateSaver = FilmStackSaver) { mutableStateOf<List<FilmInfo>>(emptyList()) }
     var holding by remember { mutableStateOf<MovieShelf.Item?>(null) }
-    fun itemOf(f: FilmInfo) = shelf.firstOrNull { it.tmdbId == f.tmdbId && f.tmdbId > 0 && it.isTv == f.tv } ?: MovieShelf.found(f)
+    fun itemOf(f: FilmInfo) = allShelf.firstOrNull { it.tmdbId == f.tmdbId && f.tmdbId > 0 && it.isTv == f.tv } ?: MovieShelf.found(f)
 
-    val open = stack.lastOrNull()?.let(::itemOf) ?: openKey?.let { k -> shelf.firstOrNull { it.key == k } }
+    val open = stack.lastOrNull()?.let(::itemOf) ?: openKey?.let { k -> allShelf.firstOrNull { it.key == k } }
+    // A film tapped in Settings › Private.
+    val privateAsk by PrivateMovies.openFilm.collectAsState()
+    LaunchedEffect(privateAsk, allShelf) {
+        val id = privateAsk ?: return@LaunchedEffect
+        val mine = allShelf.firstOrNull { PrivateMovies.idOf(it) == id }
+        val tmdb = id.drop(1).toIntOrNull()
+        when {
+            mine != null -> { stack = emptyList(); openKey = mine.key }
+            tmdb != null && (id.startsWith("m") || id.startsWith("t")) -> stack = listOf(FilmInfo(tmdbId = tmdb, tv = id.startsWith("t")))
+            allShelf.isEmpty() -> return@LaunchedEffect  // the shelf is still loading
+        }
+        PrivateMovies.openFilm.value = null
+    }
     val tab = MovieShelf.Tab.entries.firstOrNull { it.name.lowercase() == view } ?: MovieShelf.Tab.WATCHED
     val discover = tab == MovieShelf.Tab.DISCOVER
     val diary = view == "diary"
@@ -139,12 +156,13 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
         else MovieShelf.sort(shelf.filter { it.on(tab) }, MovieShelf.Sort.of(sort), down)
     }
     // Films not on your shelf yet, from TMDB, as you type.
-    var online by remember { mutableStateOf<List<app.obsi.core.movie.Tmdb.Film>>(emptyList()) }
+    var onlineAll by remember { mutableStateOf<List<app.obsi.core.movie.Tmdb.Film>>(emptyList()) }
+    val online = remember(onlineAll, hiddenMarks) { PrivateMovies.shownFilms(onlineAll, hiddenMarks) }
     LaunchedEffect(q, hasKey) {
-        if (q.length < 2 || !hasKey) { online = emptyList(); return@LaunchedEffect }
+        if (q.length < 2 || !hasKey) { onlineAll = emptyList(); return@LaunchedEffect }
         kotlinx.coroutines.delay(400)
-        val have = shelf.map { it.tmdbId }.toSet()
-        online = runCatching { app.obsi.core.movie.Tmdb(tmdbKey).search(q) }.getOrDefault(emptyList()).filter { it.id !in have }.take(12)
+        val have = allShelf.map { it.tmdbId }.toSet()
+        onlineAll = runCatching { app.obsi.core.movie.Tmdb(tmdbKey).search(q) }.getOrDefault(emptyList()).filter { it.id !in have }.take(12)
     }
     val watching = movies.firstOrNull { it.active }
     val posters = layout == "posters"
@@ -163,7 +181,7 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
                 "Movies", glanceCount(films)?.let { "$it watched" }, onBack = onBack, modifier = Modifier.padding(end = Space.xs),
                 trailing = {
                     Row {
-                        if (discover && q.isEmpty() && hasKey) IconButton(onClick = { app.obsi.core.movie.MovieDiscover.refresh(ctx, shelf) }) {
+                        if (discover && q.isEmpty() && hasKey) IconButton(onClick = { app.obsi.core.movie.MovieDiscover.refresh(ctx, allShelf) }) {
                             Icon(Icons.Rounded.Refresh, "New picks")
                         }
                         IconButton(onClick = onStart) { Icon(Icons.Rounded.FormatQuote, "Mark quotes in a movie") }
@@ -227,7 +245,7 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
             places.SaveableStateProvider(place) {
                 when {
                     q.isEmpty() && discover -> DiscoverFeed(
-                        shelf, hasKey, ::itemOf,
+                        allShelf, hasKey, ::itemOf,
                         onOpen = { stack = listOf(it) }, onHold = { holding = it }, onKey = { keyDialog = true },
                         top = { Column(Modifier.padding(horizontal = Space.gutter)) { Top() } },
                     )
@@ -289,7 +307,7 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
         ) { film ->
             if (film != null) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 FilmPage(
-                    film, shelf,
+                    film, allShelf,
                     onBack = { if (stack.isNotEmpty()) stack = stack.dropLast(1) else openKey = null },
                     onOpenMovie = onOpen, onOpenFilm = { stack = stack + it },
                 )
@@ -369,6 +387,8 @@ private fun DiscoverRowView(
         androidx.compose.runtime.derivedStateOf { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= row.films.size - 6 }
     }
     LaunchedEffect(nearEnd, row.films.size) { if (nearEnd && !row.done) app.obsi.core.movie.MovieDiscover.next(ctx, row.id) }
+    val hiddenMarks by PrivateMarks.hidden.collectAsState()
+    val films = remember(row.films, hiddenMarks) { PrivateMovies.shownFilms(row.films, hiddenMarks) }
     Column(Modifier.padding(bottom = Space.l)) {
         GroupLabel(row.title, Modifier.padding(horizontal = Space.gutter))
         if (row.source.reason.isNotBlank()) Text(
@@ -379,7 +399,7 @@ private fun DiscoverRowView(
             state = state, contentPadding = PaddingValues(horizontal = Space.gutter),
             horizontalArrangement = Arrangement.spacedBy(Space.m),
         ) {
-            items(row.films, key = { (if (it.tv) "t" else "m") + it.id }) { f ->
+            items(films, key = { (if (it.tv) "t" else "m") + it.id }) { f ->
                 val info = filmOf(f)
                 Box(Modifier.width(112.dp)) { PosterCell(itemOf(info), onHold = { onHold(itemOf(info)) }) { onOpen(info) } }
             }

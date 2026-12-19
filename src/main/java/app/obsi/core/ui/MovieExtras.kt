@@ -2,6 +2,9 @@
 
 package app.obsi.core.ui
 
+import app.obsi.core.lock.PrivateMarks
+import app.obsi.core.lock.PrivateMark
+import androidx.compose.material.icons.rounded.Lock
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -47,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -225,6 +229,13 @@ internal fun FilmActionsSheet(
                 val r = i.reel
                 if (r != null && VaultNotes.hasVault(vault)) ListRow("Open note", null, Icons.AutoMirrored.Rounded.OpenInNew, onClick = {
                     onDismiss(); Sender.openNote(ctx, VaultNotes.vaultName(vault), r.path)
+                })
+            }
+            // Private: the film leaves every list, Discover and search, and opens only in Settings › Private.
+            val hiddenMarks by PrivateMarks.hidden.collectAsState()
+            if (PrivateMark.keyOf(PrivateMovies.KIND, PrivateMovies.idOf(i)) !in hiddenMarks) GroupCard(Modifier.padding(top = Space.m)) {
+                ListRow("Make private", "Hide it here. Open it in Settings › Private.", Icons.Rounded.Lock, onClick = {
+                    PrivateMovies.makePrivate(ctx, i) { onDismiss() }
                 })
             }
         }

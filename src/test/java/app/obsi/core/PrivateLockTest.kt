@@ -6,6 +6,10 @@ import app.obsi.core.lock.LockSetup
 import app.obsi.core.lock.PrivateMark
 import app.obsi.core.lock.PrivateRules
 import app.obsi.core.data.storeJson
+import app.obsi.core.movie.FilmInfo
+import app.obsi.core.movie.MovieShelf
+import app.obsi.core.movie.Tmdb
+import app.obsi.core.ui.PrivateMovies
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -198,5 +202,24 @@ class PrivateLockTest {
     @Test fun noPrivatePlaylistsKeepsTheSameList() {
         val all = listOf(Playlist("p1", "One"))
         assertSame(all, PrivateRules.playlists(all, setOf("video:p1")))
+    }
+
+    // ---------- films ----------
+
+    @Test fun aFilmHasOneIdWhereverItShows() {
+        // The same film from Discover (a TMDB film) and as a shelf item: one id, so making it private hides both.
+        val found = MovieShelf.found(FilmInfo(tmdbId = 603, title = "The Matrix", year = 1999))
+        assertEquals("m603", PrivateMovies.idOf(found))
+        assertEquals("m603", PrivateMovies.idOf(Tmdb.Film(603, "The Matrix", 1999)))
+        // A series with the same number is another thing.
+        assertEquals("t603", PrivateMovies.idOf(Tmdb.Film(603, "Some show", 2001, tv = true)))
+    }
+
+    @Test fun privateFilmLeavesDiscoverAndShelf() {
+        val hidden = setOf("movie:m603")
+        val films = listOf(Tmdb.Film(603, "The Matrix", 1999), Tmdb.Film(604, "Reloaded", 2003), Tmdb.Film(603, "Show", 2001, tv = true))
+        assertEquals(listOf(604, 603), PrivateMovies.shownFilms(films, hidden).map { it.id })
+        val shelf = listOf(MovieShelf.found(FilmInfo(tmdbId = 603)), MovieShelf.found(FilmInfo(tmdbId = 1)))
+        assertEquals(listOf(1), PrivateMovies.shown(shelf, hidden).map { it.tmdbId })
     }
 }
