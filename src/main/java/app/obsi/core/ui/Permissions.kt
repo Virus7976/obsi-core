@@ -58,7 +58,8 @@ object AppPermissions {
         val d = declared(ctx)
         val list = mutableListOf<Need>()
         if (Build.VERSION.SDK_INT >= 33 && "android.permission.POST_NOTIFICATIONS" in d) list += Need(
-            "notifications", "Notifications", "Shows the play controls, downloads and updates.",
+            "notifications", "Notifications",
+            if (app.obsi.core.Brand.app == app.obsi.core.ObsiApp.Time) "Shows the timer with Stop and Switch, and asks how it went." else "Shows the play controls, downloads and updates.",
             granted = { androidx.core.app.NotificationManagerCompat.from(it).areNotificationsEnabled() },
             page = { Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, it.packageName) },
             runtime = "android.permission.POST_NOTIFICATIONS",
