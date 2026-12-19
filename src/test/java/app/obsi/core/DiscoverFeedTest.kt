@@ -113,4 +113,16 @@ class DiscoverFeedTest {
         assertEquals("tt9", ImdbRatings.pick(found, "the fall guy", 0, tv = true))
         assertEquals("", ImdbRatings.pick(found, "Fall Guys", 2024, tv = false))
     }
+
+    @Test fun imdbDetailsParse() {
+        val json = """{"data":{"title":{"id":"tt1","titleText":{"text":"Zoo"},"titleType":{"id":"movie"},"releaseYear":{"year":2025},
+            "primaryImage":{"url":"https://x/a._V1_.jpg"},"runtime":{"seconds":6480},"plot":{"plotText":{"plainText":"A case."}},
+            "genres":{"genres":[{"text":"Comedy"}]},"certificate":{"rating":"PG"},"ratingsSummary":{"aggregateRating":7.3,"voteCount":162000},
+            "directors":{"edges":[{"node":{"name":{"nameText":{"text":"Jared Bush"}}}}]},
+            "cast":{"edges":[{"node":{"name":{"nameText":{"text":"Ginnifer Goodwin"},"primaryImage":{"url":"https://x/b._V1_.jpg"}},"characters":[{"name":"Judy"}]}}]}}}}"""
+        val f = app.obsi.core.movie.ImdbLists.parseDetails(json)!!
+        assertEquals("tt1", f.imdbId); assertEquals(108, f.runtime); assertEquals("PG", f.cert)
+        assertEquals(listOf("Jared Bush"), f.directors); assertEquals("Judy", f.cast.first().character)
+        assertEquals(listOf("Comedy"), f.genres); assertEquals(false, f.tv)
+    }
 }

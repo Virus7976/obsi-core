@@ -577,7 +577,7 @@ private fun FilmPage(
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = Space.xxl)) {
             item("film") {
                 val f = film
-                val people = r?.director.orEmpty().take(2).joinToString(", ").let { if (it.isBlank()) "" else (if (i.isTv) "Created by " else "Directed by ") + it }
+                val people = r?.director.orEmpty().ifEmpty { f?.directors.orEmpty() }.take(2).joinToString(", ").let { if (it.isBlank()) "" else (if (i.isTv) "Created by " else "Directed by ") + it }
                 val imdb = imdbFor(f?.imdbId?.ifBlank { null } ?: r?.imdbId.orEmpty(), i.tmdbId, i.isTv, r?.imdbRating ?: 0.0, i.title, i.year)
                 FilmHeader(
                     i.year, r?.runtime ?: f?.runtime ?: 0, r?.cert?.ifBlank { null } ?: f?.cert.orEmpty(),
@@ -712,7 +712,7 @@ private fun FilmPage(
                 }
                 if (rows.isNotEmpty()) Section("Details") { rows.forEach { (k, v) -> ListRow(k, v) } }
             }
-            if (i.tmdbId > 0) item("like") { MoreLikeThis(i, shelf, onOpenFilm) }
+            if (i.tmdbId > 0 || film?.imdbId?.startsWith("tt") == true || i.reel?.imdbId?.startsWith("tt") == true) item("like") { MoreLikeThis(i.copy(found = i.found ?: film), shelf, onOpenFilm) }
             if (!owned && i.tmdbId > 0 && !i.isTv) item("add") {
                 Column(Modifier.padding(horizontal = Space.gutter, vertical = Space.l)) {
                     PillButton("Add to watchlist", onClick = { toggleWant(ctx, i, film) })

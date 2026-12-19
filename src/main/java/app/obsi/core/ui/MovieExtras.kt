@@ -119,10 +119,20 @@ internal object FullFilms {
         kept[i.key]?.let { return it }
         val f = i.film() ?: return null
         val thin = f.cast.isEmpty() || f.trailer.isBlank() || f.imdbId.isBlank()
-        if (!thin || f.tmdbId <= 0 || !asked.add(i.key)) return f
-        val key = SubtitleSources.tmdbKey(ctx).ifBlank { return f }
-        val d = runCatching { Tmdb(key).let { t -> if (i.isTv) t.tvDetails(f.tmdbId) else t.details(f.tmdbId) } }.getOrNull() ?: return f
-        val full = d.copy(poster = d.poster.ifBlank { f.poster }, guide = f.guide.ifEmpty { d.guide }, guideAt = maxOf(f.guideAt, d.guideAt))
+        if (!thin || !asked.add(i.key)) return f
+        val key = SubtitleSources.tmdbKey(ctx)
+        val d = if (key.isNotBlank() && f.tmdbId > 0) runCatching { Tmdb(key).let { t -> if (i.isTv) t.tvDetails(f.tmdbId) else t.details(f.tmdbId) } }.getOrNull()
+        // No key, or no TMDB number: IMDb has the story, length, genres and cast too.
+        else f.imdbId.ifBlank { i.reel?.imdbId.orEmpty() }.takeIf { it.startsWith("tt") }?.let { app.obsi.core.movie.ImdbLists.details(it) }
+            ?.let { m -> m.copy(tmdbId = f.tmdbId, title = f.title.ifBlank { m.title }, tv = f.tv || m.tv) }
+        d ?: return f
+        // No trailer from TMDB: ask YouTube for one, when this app can search it.
+        val trailer = d.trailer.ifBlank {
+            (ctx.applicationContext as? app.obsi.core.ObsiHost)?.let { h ->
+                runCatching { h.findVideo(listOf(d.title.ifBlank { i.title }, if (d.year > 0) d.year.toString() else "", "official trailer").filter { it.isNotBlank() }.joinToString(" ")) }.getOrNull()
+            }.orEmpty()
+        }
+        val full = d.copy(poster = d.poster.ifBlank { f.poster }, guide = f.guide.ifEmpty { d.guide }, guideAt = maxOf(f.guideAt, d.guideAt), trailer = trailer)
         kept[i.key] = full
         // Keep it on this app's movies of the film, so the next run has it without asking.
         i.movies.forEach { m -> Movies.store(ctx).edit(m.id) { it.copy(film = full.copy(guide = it.film?.guide?.ifEmpty { null } ?: full.guide)) } }

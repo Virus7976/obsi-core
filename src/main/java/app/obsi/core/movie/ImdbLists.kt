@@ -115,4 +115,49 @@ object ImdbLists {
     /** IMDb's posters are huge; this asks for one about 300 pixels wide. */
     fun smaller(url: String): String =
         if (url.contains("._V1_")) url.substringBefore("._V1_") + "._V1_QL75_UX300_.jpg" else url
+
+    /** A film's page on IMDb, for phones with no TMDB key: story, length, genres, rating, director and cast. */
+    fun detailsQuery(imdbId: String) =
+        "{title(id:\"$imdbId\"){id titleText{text} titleType{id} releaseYear{year} primaryImage{url} runtime{seconds} " +
+            "plot{plotText{plainText}} genres{genres{text}} certificate{rating} ratingsSummary{aggregateRating voteCount} " +
+            "directors: credits(first:2,filter:{categories:[\"director\"]}){edges{node{name{nameText{text}}}}} " +
+            "cast: credits(first:10,filter:{categories:[\"actor\",\"actress\"]}){edges{node{name{nameText{text} primaryImage{url}} ... on Cast{characters{name}}}}}}}"
+
+    suspend fun details(imdbId: String, http: OkHttpClient = client): FilmInfo? = withContext(Dispatchers.IO) {
+        if (!imdbId.startsWith("tt")) return@withContext null
+        val body = buildJsonObject { put("query", detailsQuery(imdbId)) }.toString().toRequestBody("application/json".toMediaType())
+        val req = Request.Builder().url("https://api.graphql.imdb.com/").post(body)
+            .header("Accept", "application/json").header("x-imdb-client-name", "imdb-web-next-localized").build()
+        runCatching { http.newCall(req).execute().use { r -> if (r.isSuccessful) parseDetails(r.body?.string().orEmpty()) else null } }.getOrNull()
+    }
+
+    fun parseDetails(json: String): FilmInfo? {
+        val root = runCatching { Movies.json.parseToJsonElement(json) }.getOrNull() as? JsonObject
+        val t = (root?.get("data") as? JsonObject)?.get("title") as? JsonObject ?: return null
+        fun s(o: JsonObject?, k: String) = (o?.get(k) as? JsonPrimitive)?.contentOrNull
+        val id = s(t, "id") ?: return null
+        val kind = s(t["titleType"] as? JsonObject, "id").orEmpty()
+        fun names(k: String) = ((t[k] as? JsonObject)?.get("edges") as? JsonArray).orEmpty().mapNotNull { e ->
+            (((e as? JsonObject)?.get("node") as? JsonObject))
+        }
+        val cast = names("cast").mapNotNull { n ->
+            val nm = n["name"] as? JsonObject
+            val name = s(nm?.get("nameText") as? JsonObject, "text")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val role = ((n["characters"] as? JsonArray)?.firstOrNull() as? JsonObject)?.let { s(it, "name") }.orEmpty()
+            CastMember(name, role, smaller(s(nm?.get("primaryImage") as? JsonObject, "url").orEmpty()).replace("UX300", "UX185"))
+        }
+        val directors = names("directors").mapNotNull { n -> s((n["name"] as? JsonObject)?.get("nameText") as? JsonObject, "text") }
+        val rs = t["ratingsSummary"] as? JsonObject
+        (rs?.get("aggregateRating") as? JsonPrimitive)?.doubleOrNull?.let { ImdbRatings.seed(id, it, (rs["voteCount"] as? JsonPrimitive)?.intOrNull ?: 0, fresh = true) }
+        return FilmInfo(
+            tmdbId = 0, imdbId = id, title = s(t["titleText"] as? JsonObject, "text").orEmpty(),
+            year = ((t["releaseYear"] as? JsonObject)?.get("year") as? JsonPrimitive)?.intOrNull ?: 0,
+            runtime = ((((t["runtime"] as? JsonObject)?.get("seconds") as? JsonPrimitive)?.intOrNull ?: 0) / 60),
+            overview = s((t["plot"] as? JsonObject)?.get("plotText") as? JsonObject, "plainText").orEmpty(),
+            poster = smaller(s(t["primaryImage"] as? JsonObject, "url").orEmpty()),
+            cert = s(t["certificate"] as? JsonObject, "rating").orEmpty(),
+            genres = (((t["genres"] as? JsonObject)?.get("genres")) as? JsonArray).orEmpty().mapNotNull { s(it as? JsonObject, "text") },
+            cast = cast, directors = directors, tv = kind == "tvSeries" || kind == "tvMiniSeries",
+        )
+    }
 }

@@ -37,6 +37,9 @@ interface ObsiHost {
      */
     fun playVideo(context: Context, videoId: String): Boolean = false
 
+    /** The first YouTube video for a search, like a film's trailer, as its id. Null when the app cannot search. */
+    suspend fun findVideo(query: String): String? = null
+
     /**
      * Everything marked private in this app, for the Private place in Settings: one [app.obsi.core.lock.PrivateItem]
      * per marked item that still exists. Called off the main thread. Tapping one sets

@@ -43,6 +43,8 @@ data class FilmInfo(
     val trailer: String = "",
     /** True for a series: [tmdbId] is then a TV number. */
     val tv: Boolean = false,
+    /** Who directed it (or created it, for a series). Filled from IMDb when there is no TMDB key. */
+    val directors: List<String> = emptyList(),
 )
 
 /** One actor: their name, who they play, and a TMDB photo path (may be ""). */
