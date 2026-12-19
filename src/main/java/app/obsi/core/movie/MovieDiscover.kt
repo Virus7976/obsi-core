@@ -37,6 +37,8 @@ object MovieDiscover {
         /** One short line on why it is here, or "". */
         val reason: String = "",
         val firstPage: Int = 1,
+        /** Set when the row comes from IMDb (no TMDB key): then [path] and [params] are not used. */
+        val imdb: ImdbLists.Query? = null,
     )
 
     data class Row(
@@ -47,6 +49,8 @@ object MovieDiscover {
         val loading: Boolean = false,
         /** Pages in a row that brought nothing new. Three ends the row. */
         val misses: Int = 0,
+        /** IMDb rows page by cursor, not by number. */
+        val cursor: String = "",
     ) {
         val id: String get() = source.id
         val title: String get() = source.title
@@ -73,8 +77,14 @@ object MovieDiscover {
     private val seen = HashSet<String>()
     @Volatile private var have: Set<String> = emptySet()
 
-    private fun keyOf(f: Tmdb.Film) = (if (f.tv) "t" else "m") + f.id
-    private fun keyOf(i: MovieShelf.Item) = (if (i.isTv) "t" else "m") + i.tmdbId
+    /** One key per film across both sources: the TMDB number, or the IMDb id for a film from IMDb. */
+    fun keyOf(f: Tmdb.Film) = (if (f.tv) "t" else "m") + (if (f.id > 0) f.id.toString() else f.imdb)
+    private fun keysOf(i: MovieShelf.Item): List<String> {
+        val k = if (i.isTv) "t" else "m"
+        val imdb = i.reel?.imdbId?.ifBlank { null } ?: i.film()?.imdbId.orEmpty()
+        return listOfNotNull(if (i.tmdbId > 0) k + i.tmdbId else null, if (imdb.startsWith("tt")) k + imdb else null)
+    }
+    @Volatile private var keyless = false
 
     /** Seeds: your best-rated or liked films, newest first. */
     fun seeds(shelf: List<MovieShelf.Item>): List<MovieShelf.Item> =
@@ -155,6 +165,56 @@ object MovieDiscover {
         return out
     }
 
+    /** IMDb's genre names, from the names Reel writes. */
+    private fun imdbGenre(name: String): String = when (name.trim().lowercase()) {
+        "science fiction", "sci-fi" -> "Sci-Fi"
+        else -> name.trim().split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+    }
+
+    /** The same feed from IMDb, for phones with no TMDB key: no key, no account, and it never ends. */
+    fun imdbPlan(shelf: List<MovieShelf.Item>, thisYear: Int = Calendar.getInstance().get(Calendar.YEAR)): List<Source> {
+        val personal = ArrayList<Source>()
+        for (s in shelf.filter { !it.isTv && (it.rating >= 4.0 || it.liked) }.sortedByDescending { it.last }) {
+            val imdb = s.reel?.imdbId?.ifBlank { null } ?: s.film()?.imdbId.orEmpty()
+            if (imdb.startsWith("tt")) personal += Source("like-$imdb", "Because you liked ${s.title}", "", imdb = ImdbLists.Query(like = imdb))
+            if (personal.size >= 8) break
+        }
+        val taste = tasteGenres(shelf).take(8)
+        taste.forEachIndexed { n, (g, _) ->
+            personal += Source("igenre-$g", "Highly rated ${g.lowercase()}", "", reason = if (n == 0) "Your most-watched genre" else "",
+                imdb = ImdbLists.Query(genre = imdbGenre(g), minRating = 7.0, minVotes = 20_000))
+        }
+        val broad = listOf(
+            Source("ipopular", "Popular right now", "", imdb = ImdbLists.Query(minVotes = 1_000)),
+            Source("inew", "New this year", "", imdb = ImdbLists.Query(from = "$thisYear-01-01", minVotes = 500)),
+            Source("itop", "Acclaimed films you have missed", "", imdb = ImdbLists.Query(sort = "USER_RATING", minVotes = 150_000)),
+            Source("itv", "Series everyone is watching", "", imdb = ImdbLists.Query(series = true, minVotes = 1_000)),
+            Source("igems", "Loved, but not famous", "", imdb = ImdbLists.Query(sort = "USER_RATING", minRating = 7.3, minVotes = 5_000, maxVotes = 40_000)),
+            Source("itvtop", "Acclaimed series", "", imdb = ImdbLists.Query(series = true, sort = "USER_RATING", minVotes = 60_000)),
+        )
+        val out = ArrayList<Source>()
+        val p = personal.iterator()
+        val b = broad.iterator()
+        while (p.hasNext() || b.hasNext()) {
+            repeat(2) { if (p.hasNext()) out += p.next() }
+            if (b.hasNext()) out += b.next()
+        }
+        for (d in listOf(2020, 2010, 2000, 1990, 1980, 1970)) for ((g, _) in taste.take(5)) {
+            out += Source("igenre-$g-$d", "$g from the ${d.toString().takeLast(2)}s", "",
+                imdb = ImdbLists.Query(genre = imdbGenre(g), from = "$d-01-01", to = "${d + 9}-12-31", minVotes = 5_000))
+        }
+        return out
+    }
+
+    /** IMDb's endless tail: the best of each year going back, films then series. */
+    fun imdbTail(n: Int, thisYear: Int = Calendar.getInstance().get(Calendar.YEAR)): Source {
+        val span = thisYear - 1930
+        val series = (n / span) % 2 == 1
+        val year = thisYear - 1 - (n % span)
+        return Source(if (series) "iyear-tv-$year-$n" else "iyear-$year-$n", if (series) "Series from $year" else "Best of $year", "",
+            imdb = ImdbLists.Query(series = series, from = "$year-01-01", to = "$year-12-31", sort = "USER_RATING_COUNT"))
+    }
+
     /**
      * Row [n] past the end of the plan, for ever: the best of each year going back, mixed with deeper
      * pages of what is popular. So the feed never ends, even on a phone with nothing rated yet.
@@ -170,7 +230,16 @@ object MovieDiscover {
         }
     }
 
-    private fun sourceAt(i: Int): Source = if (i < plan.size) plan[i] else tail(i - plan.size, salt)
+    private fun sourceAt(i: Int): Source = if (i < plan.size) plan[i] else if (keyless) imdbTail(i - plan.size) else tail(i - plan.size, salt)
+
+    /** One page of a row, from TMDB or IMDb. */
+    private suspend fun fetch(api: Tmdb?, s: Source, page: Int, cursor: String): Fetched? = runCatching {
+        if (s.imdb != null) ImdbLists.page(s.imdb, cursor).let { Fetched(it.films, it.next, it.next.isBlank()) }
+        else if (api != null) api.page(s.path, page, s.params).let { Fetched(it.films, "", page >= it.pages) }
+        else null
+    }.getOrNull()
+
+    private data class Fetched(val films: List<Tmdb.Film>, val cursor: String, val last: Boolean)
 
     private fun dismissed(context: Context): Set<String> =
         context.getSharedPreferences("obsi-movie-discover", Context.MODE_PRIVATE).getStringSet("hidden", emptySet()).orEmpty()
@@ -188,9 +257,10 @@ object MovieDiscover {
      */
     fun start(context: Context, shelf: List<MovieShelf.Item>) {
         val ctx = context.applicationContext
-        have = shelf.filter { it.tmdbId > 0 }.map(::keyOf).toSet()
+        have = shelf.flatMap(::keysOf).toSet()
         val f = _feed.value
-        if (f.started && (f.rows.isNotEmpty() || f.loading) && System.currentTimeMillis() - builtAt < 30 * 60_000L) {
+        val nowKeyless = SubtitleSources.tmdbKey(ctx).isBlank()
+        if (f.started && nowKeyless == keyless && (f.rows.isNotEmpty() || f.loading) && System.currentTimeMillis() - builtAt < 30 * 60_000L) {
             val now = have
             _feed.update { s -> s.copy(rows = s.rows.map { r -> r.copy(films = r.films.filter { keyOf(it) !in now }) }) }
             return
@@ -201,14 +271,15 @@ object MovieDiscover {
     /** New picks: every row moves on to titles you have not seen here. */
     fun refresh(context: Context, shelf: List<MovieShelf.Item>) {
         salt += 1
-        build(context.applicationContext, shelf)
+        build(context.applicationContext, shelf, keepSeen = keyless)
     }
 
-    private fun build(ctx: Context, shelf: List<MovieShelf.Item>) {
-        if (SubtitleSources.tmdbKey(ctx).isBlank()) { _feed.value = Feed(started = true, problem = "key"); return }
-        plan = plan(shelf, salt)
+    private fun build(ctx: Context, shelf: List<MovieShelf.Item>, keepSeen: Boolean = false) {
+        keyless = SubtitleSources.tmdbKey(ctx).isBlank()
+        plan = if (keyless) imdbPlan(shelf) else plan(shelf, salt)
         planned = 0
-        synchronized(seen) { seen.clear() }
+        // IMDb cannot start a list further on, so New picks keeps what you saw and skips past it instead.
+        if (!keepSeen) synchronized(seen) { seen.clear() }
         builtAt = System.currentTimeMillis()
         _feed.value = Feed(started = true, loading = true)
         load(ctx, 4)
@@ -225,8 +296,7 @@ object MovieDiscover {
         scope.launch {
             mutex.withLock {
                 val key = SubtitleSources.tmdbKey(ctx)
-                if (key.isBlank()) { _feed.update { it.copy(loading = false, problem = "key") }; return@withLock }
-                val api = Tmdb(key)
+                val api = if (key.isBlank()) null else Tmdb(key)
                 var added = 0
                 var tries = 0
                 var failed = 0
@@ -235,15 +305,11 @@ object MovieDiscover {
                     val batch = (0 until (count - added)).map { sourceAt(planned + it) }
                     planned += batch.size
                     tries += batch.size
-                    val pages = batch.map { s ->
-                        async { s to runCatching { api.page(s.path, s.firstPage, s.params) }.getOrNull() }
-                    }.awaitAll()
+                    val pages = batch.map { s -> async { s to first(ctx, api, s) } }.awaitAll()
                     var failedNow = 0
-                    val rows = pages.mapNotNull { (s, page) ->
-                        if (page == null) { failedNow++; return@mapNotNull null }
-                        val films = fresh(ctx, page.films)
-                        if (films.isEmpty()) null
-                        else Row(s, films, next = s.firstPage + 1, done = s.firstPage >= page.pages)
+                    val rows = pages.mapNotNull { (s, row) ->
+                        if (row == null) failedNow++
+                        row?.takeIf { it.films.isNotEmpty() }
                     }
                     failed += failedNow
                     added += rows.size
@@ -258,6 +324,23 @@ object MovieDiscover {
         }
     }
 
+    /**
+     * A row's first films. When every film on its first page is already yours or already shown, it looks
+     * up to two pages further, so a row is not dropped just because it starts with films you know.
+     */
+    private suspend fun first(ctx: Context, api: Tmdb?, s: Source): Row? {
+        var page = s.firstPage
+        var cursor = ""
+        repeat(3) {
+            val got = fetch(api, s, page, cursor) ?: return if (it == 0) null else Row(s, done = true)
+            val films = fresh(ctx, got.films)
+            if (films.isNotEmpty() || got.last) return Row(s, films, next = page + 1, done = got.last, cursor = got.cursor)
+            page += 1
+            cursor = got.cursor
+        }
+        return Row(s, done = true)
+    }
+
     /** Fetches the next page of one row. Called as you scroll near its end. */
     fun next(context: Context, rowId: String) {
         val ctx = context.applicationContext
@@ -266,12 +349,12 @@ object MovieDiscover {
         setRow(rowId) { it.copy(loading = true) }
         scope.launch {
             val key = SubtitleSources.tmdbKey(ctx)
-            val page = if (key.isBlank()) null else runCatching { Tmdb(key).page(row.source.path, row.next, row.source.params) }.getOrNull()
-            if (page == null) { setRow(rowId) { it.copy(loading = false) }; return@launch }
-            val films = fresh(ctx, page.films)
+            val got = fetch(if (key.isBlank()) null else Tmdb(key), row.source, row.next, row.cursor)
+            if (got == null) { setRow(rowId) { it.copy(loading = false) }; return@launch }
+            val films = fresh(ctx, got.films)
             setRow(rowId) { r ->
                 val misses = if (films.isEmpty()) r.misses + 1 else 0
-                r.copy(films = r.films + films, next = r.next + 1, loading = false, misses = misses, done = r.next >= page.pages || misses >= 3)
+                r.copy(films = r.films + films, next = r.next + 1, cursor = got.cursor, loading = false, misses = misses, done = got.last || misses >= 3)
             }
         }
     }
@@ -281,7 +364,7 @@ object MovieDiscover {
 
     /** "Not interested": the film leaves the feed and does not come back. */
     fun dismiss(context: Context, film: FilmInfo) {
-        val k = (if (film.tv) "t" else "m") + film.tmdbId
+        val k = (if (film.tv) "t" else "m") + (if (film.tmdbId > 0) film.tmdbId.toString() else film.imdbId)
         val p = context.getSharedPreferences("obsi-movie-discover", Context.MODE_PRIVATE)
         val next = (p.getStringSet("hidden", emptySet()).orEmpty() + k).toList().takeLast(1000).toSet()
         p.edit().putStringSet("hidden", next).apply()

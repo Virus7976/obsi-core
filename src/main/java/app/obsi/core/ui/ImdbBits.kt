@@ -31,19 +31,19 @@ internal val ImdbGold = Color(0xFFE2B33C)
  * has none. Reel's own copy of the rating shows at once while the fresh one is fetched.
  */
 @Composable
-internal fun imdbFor(imdbId: String, tmdbId: Int, tv: Boolean, fallback: Double = 0.0): ImdbRatings.Rating? {
+internal fun imdbFor(imdbId: String, tmdbId: Int, tv: Boolean, fallback: Double = 0.0, title: String = "", year: Int = 0): ImdbRatings.Rating? {
     val ctx = LocalContext.current
     val ratings by ImdbRatings.ratings.collectAsState()
     val ids by ImdbRatings.ids.collectAsState()
-    LaunchedEffect(imdbId, tmdbId, tv) { ImdbRatings.want(ctx, imdbId, tmdbId, tv) }
-    val id = imdbId.ifBlank { ids[ImdbRatings.tmdbKey(tmdbId, tv)].orEmpty() }
+    LaunchedEffect(imdbId, tmdbId, tv, title) { ImdbRatings.want(ctx, imdbId, tmdbId, tv, title, year) }
+    val id = imdbId.ifBlank { ids[ImdbRatings.tmdbKey(tmdbId, tv)]?.ifBlank { null } ?: if (title.isNotBlank()) ids[ImdbRatings.titleKey(title, year, tv)].orEmpty() else "" }
     return (if (id.isBlank()) null else ratings[id]) ?: fallback.takeIf { it > 0.0 }?.let { ImdbRatings.Rating(it, 0) }
 }
 
 @Composable
 internal fun imdbFor(i: MovieShelf.Item): ImdbRatings.Rating? {
     val imdb = i.reel?.imdbId?.ifBlank { null } ?: i.movies.firstNotNullOfOrNull { it.film?.imdbId?.ifBlank { null } } ?: i.found?.imdbId.orEmpty()
-    return imdbFor(imdb, i.tmdbId, i.isTv, i.reel?.imdbRating ?: 0.0)
+    return imdbFor(imdb, i.tmdbId, i.isTv, i.reel?.imdbRating ?: 0.0, i.title, i.year)
 }
 
 /** "★ 7.8" in IMDb's gold, small enough for a poster card. */

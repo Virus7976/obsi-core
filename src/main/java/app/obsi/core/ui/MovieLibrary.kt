@@ -568,7 +568,7 @@ private fun FilmPage(
             item("film") {
                 val f = film
                 val people = r?.director.orEmpty().take(2).joinToString(", ").let { if (it.isBlank()) "" else (if (i.isTv) "Created by " else "Directed by ") + it }
-                val imdb = imdbFor(f?.imdbId?.ifBlank { null } ?: r?.imdbId.orEmpty(), i.tmdbId, i.isTv, r?.imdbRating ?: 0.0)
+                val imdb = imdbFor(f?.imdbId?.ifBlank { null } ?: r?.imdbId.orEmpty(), i.tmdbId, i.isTv, r?.imdbRating ?: 0.0, i.title, i.year)
                 FilmHeader(
                     i.year, r?.runtime ?: f?.runtime ?: 0, r?.cert?.ifBlank { null } ?: f?.cert.orEmpty(),
                     i.poster.ifBlank { f?.poster.orEmpty() }, r?.overview?.ifBlank { null } ?: f?.overview.orEmpty(),

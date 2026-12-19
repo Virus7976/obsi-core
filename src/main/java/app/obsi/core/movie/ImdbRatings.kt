@@ -70,12 +70,17 @@ object ImdbRatings {
     private val lock = Any()
     private val wantTmdb = LinkedHashMap<String, Pair<Int, Boolean>>()
     private val wantImdb = LinkedHashSet<String>()
+    private val wantTitle = LinkedHashMap<String, Triple<String, Int, Boolean>>()
     private val asked = HashSet<String>()
     private var worker: Job? = null
     private var saver: Job? = null
     @Volatile private var loaded = false
 
     fun tmdbKey(tmdbId: Int, tv: Boolean) = (if (tv) "t" else "m") + tmdbId
+
+    /** The key for a film known only by its name, for phones with no TMDB key. */
+    fun titleKey(title: String, year: Int, tv: Boolean) =
+        "n:" + title.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim() + ":" + year + ":" + (if (tv) "t" else "m")
 
     /** The rating for a film, by its IMDb id or else its TMDB number. Null until known. */
     fun of(imdbId: String, tmdbId: Int = 0, tv: Boolean = false): Rating? {
@@ -84,11 +89,23 @@ object ImdbRatings {
     }
 
     /** Asks for a rating soon. Cheap to call on every card: a film is asked for once per run. */
-    fun want(context: Context, imdbId: String, tmdbId: Int = 0, tv: Boolean = false) {
+    fun want(context: Context, imdbId: String, tmdbId: Int = 0, tv: Boolean = false, title: String = "", year: Int = 0) {
         load(context)
         val now = System.currentTimeMillis()
+        // No IMDb id, and no TMDB number or no TMDB key to turn it into one: find the film by its name.
+        val byName = !imdbId.startsWith("tt") && title.isNotBlank() && (tmdbId <= 0 || SubtitleSources.tmdbKey(context).isBlank())
         synchronized(lock) {
-            if (imdbId.startsWith("tt")) {
+            if (byName) {
+                val k = titleKey(title, year, tv)
+                val known = _ids.value[k]
+                when {
+                    known == null -> if (asked.add(k)) wantTitle[k] = Triple(title, year, tv)
+                    known.isNotBlank() -> {
+                        val have = _ratings.value[known]
+                        if ((have == null || now - have.at > WEEK) && asked.add(known)) wantImdb += known
+                    }
+                }
+            } else if (imdbId.startsWith("tt")) {
                 val have = _ratings.value[imdbId]
                 if ((have == null || now - have.at > WEEK) && asked.add(imdbId)) wantImdb += imdbId
             } else if (tmdbId > 0) {
@@ -109,15 +126,26 @@ object ImdbRatings {
     private suspend fun drain(context: Context) {
         while (true) {
             delay(150)  // gather the cards that come on screen together
-            val (tmdb, imdb) = synchronized(lock) {
+            val (tmdb, imdb, titles) = synchronized(lock) {
                 val t = wantTmdb.entries.take(40).map { it.key to it.value }
                 t.forEach { wantTmdb.remove(it.first) }
                 val i = wantImdb.take(50).toList()
                 wantImdb.removeAll(i.toSet())
-                if (t.isEmpty() && i.isEmpty()) { worker = null; return }
-                t to i
+                val n = wantTitle.entries.take(12).map { it.key to it.value }
+                n.forEach { wantTitle.remove(it.first) }
+                if (t.isEmpty() && i.isEmpty() && n.isEmpty()) { worker = null; return }
+                Triple(t, i, n)
             }
             val ids = HashSet(imdb)
+            if (titles.isNotEmpty()) {
+                val gate = Semaphore(3)
+                val found = coroutineScopeAll(titles.map { (k, v) ->
+                    suspend { gate.withPermit { k to runCatching { pick(OpenCatalog.search(v.first), v.first, v.second, v.third) }.getOrNull() } }
+                })
+                val learned = found.mapNotNull { (k, id) -> id?.let { k to it } }.toMap()
+                if (learned.isNotEmpty()) _ids.update { it + learned }
+                learned.values.filter { it.isNotBlank() }.forEach { ids += it }
+            }
             if (tmdb.isNotEmpty()) {
                 val key = SubtitleSources.tmdbKey(context)
                 if (key.isNotBlank()) {
@@ -139,6 +167,14 @@ object ImdbRatings {
             }
             saveSoon(context)
         }
+    }
+
+    /** The IMDb search result that is this film: same name, same kind, and the same year give or take one. "" when none is. */
+    fun pick(found: List<OpenCatalog.Title>, title: String, year: Int, tv: Boolean): String {
+        fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        val want = norm(title)
+        return found.firstOrNull { it.tv == tv && norm(it.title) == want && (year == 0 || it.year == 0 || kotlin.math.abs(it.year - year) <= 1) }
+            ?.imdbId.orEmpty()
     }
 
     private suspend fun <T> coroutineScopeAll(jobs: List<suspend () -> T>): List<T> =
@@ -186,9 +222,10 @@ object ImdbRatings {
     }
 
     /** Seeds a rating Reel already wrote in the note, so it shows before IMDb is asked. */
-    fun seed(imdbId: String, score: Double, votes: Int) {
+    fun seed(imdbId: String, score: Double, votes: Int, fresh: Boolean = false) {
         if (!imdbId.startsWith("tt") || score <= 0.0) return
-        _ratings.update { if (imdbId in it) it else it + (imdbId to Rating(score, votes, 0L)) }
+        if (fresh) _ratings.update { it + (imdbId to Rating(score, votes, System.currentTimeMillis())) }
+        else _ratings.update { if (imdbId in it) it else it + (imdbId to Rating(score, votes, 0L)) }
     }
 
     private fun saveSoon(context: Context) {

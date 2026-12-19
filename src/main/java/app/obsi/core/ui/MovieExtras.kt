@@ -196,7 +196,7 @@ internal fun FilmActionsSheet(
                     Text(i.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val line = listOfNotNull(i.year.takeIf { it > 0 }?.toString(), if (i.isTv) "Series" else null, shelfLine(i).ifBlank { null }).joinToString(" · ")
                     if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    imdbFor(film?.imdbId?.ifBlank { null } ?: i.reel?.imdbId.orEmpty(), i.tmdbId, i.isTv, i.reel?.imdbRating ?: 0.0)?.let { ImdbLine(it, Modifier.padding(top = Space.xs)) }
+                    imdbFor(film?.imdbId?.ifBlank { null } ?: i.reel?.imdbId.orEmpty(), i.tmdbId, i.isTv, i.reel?.imdbRating ?: 0.0, i.title, i.year)?.let { ImdbLine(it, Modifier.padding(top = Space.xs)) }
                 }
             }
             GroupCard {
