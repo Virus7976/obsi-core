@@ -134,6 +134,22 @@ fun BackupPanel(modifier: Modifier = Modifier) {
                             }
                         },
                     )
+                    var copyName by remember { mutableStateOf(app.obsi.core.AutoBackup.copyFolderName(context)) }
+                    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+                        if (tree == null) return@rememberLauncherForActivityResult
+                        app.obsi.core.AutoBackup.setCopyFolder(context, tree)
+                        copyName = app.obsi.core.AutoBackup.copyFolderName(context)
+                        message = "Once a week a backup is also copied to ${copyName ?: "that folder"}. The first goes with the next backup."
+                    }
+                    ListRow(
+                        "Also copy to a folder", "Once a week, to an SD card or a cloud folder, so a lost phone does not take the backups with it.",
+                        icon = Icons.Rounded.Backup, value = copyName ?: "Off",
+                        onClick = { runCatching { folderPicker.launch(null) } },
+                    )
+                    if (copyName != null) ListRow("Stop copying to ${copyName}", icon = Icons.Rounded.Backup, onClick = {
+                        app.obsi.core.AutoBackup.setCopyFolder(context, null)
+                        copyName = null
+                    })
                     ListRow("Put the newest back", icon = Icons.Rounded.History, onClick = {
                         if (busy != null) return@ListRow
                         scope.launch {

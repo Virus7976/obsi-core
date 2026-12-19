@@ -225,7 +225,49 @@ object AutoBackup {
         prefs(context).edit().putLong("autoBackupAt", System.currentTimeMillis()).apply()
         // The newest KEEP stay.
         list(context).drop(KEEP).forEach { remove(context, it) }
+        // Once a week a copy also goes to the folder you picked (an SD card, a cloud folder), off this phone.
+        runCatching { if (copyDue(context)) copyOut(context, name, uri) }.onFailure { android.util.Log.w("ObsiBackup", "copy to your folder failed", it) }
         return name
+    }
+
+    /** How often a backup is also copied to your own folder. */
+    private const val COPY_EVERY_MS = 7L * 24 * 60 * 60 * 1000
+
+    /** The folder backups are also copied to, picked with the phone's folder picker, or null. */
+    fun copyFolder(context: Context): android.net.Uri? = prefs(context).getString("copyTo", null)?.let(android.net.Uri::parse)
+
+    /** Its name, for the settings row. */
+    fun copyFolderName(context: Context): String? = copyFolder(context)?.let { u ->
+        runCatching { androidx.documentfile.provider.DocumentFile.fromTreeUri(context, u)?.name }.getOrNull() ?: u.lastPathSegment?.substringAfterLast(':')
+    }
+
+    /** Sets (or with null, stops) the folder backups are also copied to. Keeps the right to write there across restarts. */
+    fun setCopyFolder(context: Context, tree: android.net.Uri?) {
+        val cr = context.contentResolver
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        copyFolder(context)?.let { old -> if (old != tree) runCatching { cr.releasePersistableUriPermission(old, flags) } }
+        if (tree == null) { prefs(context).edit().remove("copyTo").remove("copiedAt").apply(); return }
+        runCatching { cr.takePersistableUriPermission(tree, flags) }
+        // A new folder gets a copy with the next backup.
+        prefs(context).edit().putString("copyTo", tree.toString()).remove("copiedAt").apply()
+    }
+
+    /** True when a folder is set and its last copy is a week old. Pure part in [copyDueAt], for the tests. */
+    private fun copyDue(context: Context): Boolean =
+        copyFolder(context) != null && copyDueAt(prefs(context).getLong("copiedAt", 0L), System.currentTimeMillis())
+
+    fun copyDueAt(last: Long, now: Long): Boolean = last <= 0L || now < last || now - last >= COPY_EVERY_MS
+
+    /** Copies the backup [from] into your folder as [name], and keeps only the newest [KEEP] there too. */
+    private fun copyOut(context: Context, name: String, from: android.net.Uri) {
+        val tree = copyFolder(context) ?: return
+        val dir = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, tree) ?: return
+        if (!dir.canWrite()) error("cannot write to the backup folder")
+        val target = dir.findFile(name) ?: dir.createFile("application/zip", name) ?: error("cannot make the copy")
+        context.contentResolver.openInputStream(from)!!.use { input -> context.contentResolver.openOutputStream(target.uri, "wt")!!.use { input.copyTo(it) } }
+        prefs(context).edit().putLong("copiedAt", System.currentTimeMillis()).apply()
+        dir.listFiles().filter { it.isFile && it.name.orEmpty().startsWith(prefix()) && it.name.orEmpty().endsWith(".zip") }
+            .sortedByDescending { it.name }.drop(KEEP).forEach { runCatching { it.delete() } }
     }
 
     /** The newest automatic backup of this app, or null. */
