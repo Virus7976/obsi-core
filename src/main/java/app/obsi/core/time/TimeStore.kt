@@ -474,7 +474,7 @@ class TimeStore(private val env: StoreEnv) {
     // ------------------------------------------------------------ Totals in front matter
 
     /** True when this device writes the front matter totals. */
-    fun isTotalsWriter(): Boolean = shared.totals && TimeDoc.cleanDevice(shared.totalsWriter) == device
+    fun isTotalsWriter(): Boolean = shared.totals && TimeShared.totalsWriterOf(shared).ifEmpty { device } == device
 
     /** Writes totals for these dates now (when this device is the totals writer). */
     fun updateTotals(dates: List<String>) = serial { totalsFor(dates) }

@@ -131,6 +131,17 @@ object TimeShared {
 
     private val OVER = Regex("^over-(\\d+)-min$")
 
+    /**
+     * Which device writes the day's totals (shared.ts totalsWriterOf): the named writer once it has been seen in
+     * `devices`, else the first seen device by name, else "" (no device seen yet: whoever runs writes). So a desktop
+     * with no phone gets totals with no setup, and there is still only one writer.
+     */
+    fun totalsWriterOf(s: TimeSettings): String {
+        val named = TimeDoc.cleanDevice(s.totalsWriter)
+        val seen = s.devices.keys.map { TimeDoc.cleanDevice(it) }.sorted()
+        return if (named in seen) named else seen.firstOrNull() ?: ""
+    }
+
     /** Minutes from "over-10-min" (0 = every stop, MAX_VALUE = never ask at stop). */
     fun askAfter(ask: String): Int {
         if (ask == "every-stop") return 0

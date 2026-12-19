@@ -130,4 +130,14 @@ tags: [hours-settings]
         assertEquals(Int.MAX_VALUE, askAfter("end-of-day"))
         assertEquals(Int.MAX_VALUE, askAfter("never"))
     }
+
+    @Test fun totalsWriterOfNamedOnceSeenElseFirstSeenElseAnyone() {
+        val d = TimeSettings()
+        assertEquals("nothing seen: whoever runs writes", "", TimeShared.totalsWriterOf(d.copy(totalsWriter = "phone", devices = emptyMap())))
+        assertEquals("desk", TimeShared.totalsWriterOf(d.copy(totalsWriter = "phone", devices = mapOf("desk" to "UTC"))))
+        assertEquals("phone", TimeShared.totalsWriterOf(d.copy(totalsWriter = "phone", devices = mapOf("desk" to "UTC", "phone" to "UTC"))))
+        assertEquals("a renamed phone: by name", "desk", TimeShared.totalsWriterOf(d.copy(totalsWriter = "phone", devices = mapOf("pixel" to "UTC", "desk" to "UTC"))))
+        assertEquals("my-laptop", TimeShared.totalsWriterOf(d.copy(totalsWriter = "My Laptop", devices = mapOf("my-laptop" to "UTC", "desk" to "UTC"))))
+        assertEquals("phone", TimeShared.totalsWriterOf(readShared(DESIGN_SETTINGS)))
+    }
 }
