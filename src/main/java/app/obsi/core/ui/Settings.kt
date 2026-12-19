@@ -48,6 +48,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import app.obsi.core.data.QueueAt
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Add
@@ -210,6 +212,7 @@ fun SettingsScreen(
         SettingsEntry("weekly", "Weekly note", "Your week, written into your own weekly note", Icons.Rounded.DateRange),
         SettingsEntry("review", "Review", "Memorize the quotes you pick", androidx.compose.material.icons.Icons.Rounded.Notifications),
         SettingsEntry("playback", "Playback and captions", "Autoplay, background, muting", Icons.Rounded.PlayCircle),
+        SettingsEntry("queue", QueueWords.title, "Where new things go: ${QueueWords.next.lowercase()} or the end", Icons.AutoMirrored.Rounded.QueueMusic),
         SettingsEntry("lock", "Lock screen", "The player when the screen is off", Icons.Rounded.Lock),
         SettingsEntry("sync", "Sync settings", "The same settings in every Obsi app", Icons.Rounded.Sync),
         SettingsEntry("backup", "Backup", "Save every Obsi app to one file", androidx.compose.material.icons.Icons.Rounded.Backup),
@@ -289,7 +292,7 @@ fun SettingsScreen(
                 if (page == null) SearchField(query, { query = it }, "Search settings")
                 if (query.isNotBlank() && !listOf(
                         SettingsKeys.look, SettingsKeys.reading, SettingsKeys.highlights, SettingsKeys.updates,
-                        SettingsKeys.obsidian, SettingsKeys.review, SettingsKeys.vocabulary, PRIVATE_WORDS, SettingsKeys.sync, SettingsKeys.backup, SettingsKeys.ai, *(if (isTube) arrayOf(SettingsKeys.lock, SettingsKeys.playback, *(if (isYouTube) arrayOf(SettingsKeys.advanced) else emptyArray())) else emptyArray()),
+                        SettingsKeys.obsidian, SettingsKeys.review, SettingsKeys.vocabulary, PRIVATE_WORDS, SettingsKeys.sync, SettingsKeys.backup, SettingsKeys.ai, SettingsKeys.queue, *(if (isTube) arrayOf(SettingsKeys.lock, SettingsKeys.playback, *(if (isYouTube) arrayOf(SettingsKeys.advanced) else emptyArray())) else emptyArray()),
                     ).any { hit(it) }
                 ) {
                     Text("Nothing matches \"$query\"", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -845,6 +848,19 @@ fun SettingsScreen(
                 )
             } }
 
+            // ---------- queue ----------
+            if (show("queue", SettingsKeys.queue)) item { Group(QueueWords.title) {
+                Label("When you add to ${QueueWords.name}")
+                Choices(
+                    listOf("end" to QueueWords.label(QueueAt.END), "next" to QueueWords.next),
+                    if (QueueAt.of(s.queueAddAt) == QueueAt.NEXT) "next" else "end",
+                ) { v -> set { it.copy(queueAddAt = v) } }
+                Text(
+                    "After each add, a bar offers the other choice and Undo. Hold ${QueueWords.title} for Add after your picks.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } }
+
             // ---------- permissions ----------
             if (show("permissions", "permissions permission notifications background battery install updates overlay lock screen allow remind reminder ask")) item { Section("Permissions", footer = "Only what a feature you use needs is asked for, at most once a week.") {
                 PermissionList()
@@ -954,6 +970,7 @@ private object SettingsKeys {
     const val ai = "ai service key model openrouter openai anthropic claude gemini groq mistral deepseek ollama grok transcript meaning find tags which colour color highlight helper coach learn fill fields big idea topics write automatic auto word notes vocab highlight context quote explain"
     const val review = "review round cards limit how many reminder daily notification highlight again remember spaced old quote remind morning evening time"
     const val playback = "playback pause type typing note captions start playing open a video background audio screen off notification keep screen on"
+    const val queue = "queue up next play listen next add to end after picks order where new"
     const val advanced = "advanced client version android ios vr youtube innertube"
 }
 

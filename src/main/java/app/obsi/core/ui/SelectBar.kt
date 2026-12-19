@@ -31,8 +31,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 
-/** One thing a [SelectBar] can do with what is picked. [main] ones show as icons; the rest sit in the ⋮ menu. */
-data class SelectAction(val icon: ImageVector, val label: String, val main: Boolean = false, val onClick: () -> Unit)
+/**
+ * One thing a [SelectBar] can do with what is picked. [main] ones show as icons; the rest sit in the ⋮ menu.
+ * Give an add-to-queue action [queueAt]: holding its icon then asks where, Play next or Add to end.
+ */
+data class SelectAction(
+    val icon: ImageVector,
+    val label: String,
+    val main: Boolean = false,
+    val queueAt: ((app.obsi.core.data.QueueAt) -> Unit)? = null,
+    val onClick: () -> Unit,
+)
 
 /**
  * The bar at the top while you pick several items: how many are picked, a few icons for what you do most,
@@ -49,6 +58,8 @@ fun SelectBar(
     // Keep the last count while the bar slides away, so it does not read "0 picked" on the way out.
     val shown = remember { intArrayOf(0) }
     if (picking) shown[0] = count
+    var choosing by remember { mutableStateOf<SelectAction?>(null) }
+    choosing?.let { a -> a.queueAt?.let { pick -> QueueChoiceSheet(onPick = pick, onDismiss = { choosing = null }, picks = false) } }
     AnimatedVisibility(
         picking, modifier,
         enter = slideInVertically { -it } + fadeIn(),
@@ -65,7 +76,7 @@ fun SelectBar(
                 Text(if (shown[0] == 0) "Tap to pick" else "${shown[0]} picked", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 val any = shown[0] > 0
                 actions.filter { it.main }.forEach { a ->
-                    IconButton(onClick = a.onClick, enabled = any) { Icon(a.icon, a.label) }
+                    HoldButton(a.onClick, if (a.queueAt != null) ({ choosing = a }) else null, any, round = true) { Icon(a.icon, a.label) }
                 }
                 val more = actions.filter { !it.main }
                 if (more.isNotEmpty()) Box {

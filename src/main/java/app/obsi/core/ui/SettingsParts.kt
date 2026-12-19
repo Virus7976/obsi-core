@@ -1,6 +1,7 @@
 package app.obsi.core.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -86,12 +87,17 @@ fun ListRow(
     mono: Boolean = false,
     onClick: (() -> Unit)? = null,
     value: String? = null,
+    /** Holding the row, for a second choice. Needs [onClick]. */
+    onLongClick: (() -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().groupGap().heightIn(min = 56.dp)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null && onLongClick != null) Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick)
+                else if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+            )
             .padding(start = Space.l, end = if (trailing != null) Space.s else Space.l, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -139,8 +145,8 @@ fun GroupCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.()
 
 /** A [ListRow] that does one thing: its icon, then its name. [tint] colours both, for a row like Remove. */
 @Composable
-fun ListRow(icon: ImageVector, label: String, tint: Color = Color.Unspecified, subtitle: String? = null, onClick: () -> Unit) =
-    ListRow(label, subtitle, icon, titleColor = tint, onClick = onClick)
+fun ListRow(icon: ImageVector, label: String, tint: Color = Color.Unspecified, subtitle: String? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) =
+    ListRow(label, subtitle, icon, titleColor = tint, onClick = onClick, onLongClick = onLongClick)
 
 /** The last row of a card that adds to it. */
 @Composable

@@ -401,30 +401,95 @@ class Playlists(context: Context) : JsonFileStore<List<Playlist>>(File(context.f
     }
 }
 
-/** The play queue. It is kept in the settings file so it survives a restart. */
+/** The play queue. It is kept in the settings file so it survives a restart. What plays now is not in it. */
 class PlayQueue(private val settings: SettingsStore) {
     val ids: StateFlow<List<String>> get() = queueFlow
     private val queueFlow = MutableStateFlow(settings.value.queue)
+    /** Ids put in with Play next or "after your picks" since the current item started. See [QueueOrder]. */
+    private var picks: Set<String> = emptySet()
+    private var current: String? = null
+
+    /** What the last add did, for the bar that offers the other place and Undo. One screen takes it. */
+    val added = MutableStateFlow<QueueAdded?>(null)
+
+    /** Where a plain add goes: Settings › Queue. */
+    val defaultAt: QueueAt get() = QueueAt.of(settings.value.queueAddAt)
+
+    private fun order() = QueueOrder(queueFlow.value, picks)
 
     private fun set(next: List<String>) {
+        picks = picks.filterTo(LinkedHashSet()) { it in next }
         queueFlow.value = next
         settings.update { it.copy(queue = next) }
     }
 
-    fun add(vararg id: String) = set(queueFlow.value + id.filter { it !in queueFlow.value })
-    fun playNext(id: String) = set(listOf(id) + queueFlow.value.filter { it != id })
+    private fun set(next: QueueOrder) {
+        picks = next.picks
+        set(next.ids)
+    }
+
+    /**
+     * Puts [ids], in this order, at [at]. Something already queued moves there instead of showing twice.
+     * With [tell], the screen shows "Added to the queue" with the other place and Undo.
+     */
+    fun put(ids: List<String>, at: QueueAt = defaultAt, tell: Boolean = true) {
+        val adding = ids.distinct()
+        if (adding.isEmpty()) return
+        val before = order()
+        val after = before.put(adding, at)
+        set(after)
+        if (tell) added.value = QueueAdded(adding, at, before, after, System.currentTimeMillis())
+    }
+
+    /** Adds at the place picked in Settings › Queue (the end, unless changed), and tells the screen. */
+    fun add(vararg id: String) = put(id.toList())
+    /** Right after what plays now. */
+    fun playNext(id: String) = put(listOf(id), QueueAt.NEXT, tell = false)
+    /** Right after what plays now, in this order. */
+    fun playNext(ids: List<String>, tell: Boolean = false) = put(ids, QueueAt.NEXT, tell)
+    /** After what plays now and after what you added with Play next since it started, in this order. */
+    fun addAfterAdded(ids: List<String>, tell: Boolean = false) = put(ids, QueueAt.AFTER_PICKS, tell)
+    /** At the end of the queue. */
+    fun addToEnd(ids: List<String>, tell: Boolean = false) = put(ids, QueueAt.END, tell)
+
+    /** Takes back [a]. Changes made since then stay; only what [a] put in, or moved, goes back. */
+    fun undo(a: QueueAdded) {
+        if (queueFlow.value == a.after.ids) { set(a.before); return }
+        val was = a.before.ids.toSet()
+        set(queueFlow.value.filter { it !in a.ids || it in was })
+    }
+
+    /** Takes back [a] and puts the same ids at the other place instead. Gives back that place. */
+    fun switch(a: QueueAdded): QueueAt {
+        val other = a.other
+        undo(a)
+        put(a.ids, other, tell = false)
+        return other
+    }
+
+    /** [id] is on now. When that is a new one, "after your picks" starts again right after it. */
+    fun nowPlaying(id: String?) {
+        if (id != current) { current = id; picks = emptySet() }
+    }
+
+    /** [id] started playing: it leaves the queue, and "after your picks" starts again right after it. */
+    fun started(id: String?) {
+        nowPlaying(id)
+        if (id != null) remove(id)
+    }
+
     /** Puts [ids], in this order, at the front of the queue. What was queued before comes after them. */
     fun putFirst(ids: List<String>) = set(ids.distinct() + queueFlow.value.filter { it !in ids })
-    fun remove(id: String) = set(queueFlow.value - id)
-    fun clear() = set(emptyList())
+    fun remove(id: String) = set(order().without(id))
+    fun clear() { picks = emptySet(); set(emptyList()) }
     /** Puts back a whole queue, for example to undo Clear. */
     fun replace(ids: List<String>) = set(ids.distinct())
     /** Moves [id] to [index] (0 is the front). Out of range goes to the nearest end. */
     fun move(id: String, index: Int) = set(moved(queueFlow.value, id, index))
     /** Moves [id] one place towards the front. */
     fun moveUp(id: String) = queueFlow.value.indexOf(id).let { if (it > 0) move(id, it - 1) }
-    /** Moves [id] to the end. */
-    fun moveToEnd(id: String) = move(id, Int.MAX_VALUE)
+    /** Moves [id] to the end. It is no longer one of your picks. */
+    fun moveToEnd(id: String) { picks = picks - id; move(id, Int.MAX_VALUE) }
 
     companion object {
         /** [list] with [id] moved to [index]; the same list when [id] is not in it. */
@@ -436,10 +501,18 @@ class PlayQueue(private val settings: SettingsStore) {
         }
     }
 
-    /** Takes the first id off the queue. */
+    /** Takes the first id off the queue. It plays next, so "after your picks" starts again after it. */
     fun pop(): String? {
         val first = queueFlow.value.firstOrNull() ?: return null
+        current = first
+        picks = emptySet()
         set(queueFlow.value.drop(1))
         return first
     }
+}
+
+/** One add to the queue: what went in, where, and the queue before and after, for Undo. */
+data class QueueAdded(val ids: List<String>, val at: QueueAt, val before: QueueOrder, val after: QueueOrder, val time: Long) {
+    /** The place the bar offers instead: the end after Play next, Play next after anything else. */
+    val other: QueueAt get() = if (at == QueueAt.END) QueueAt.NEXT else QueueAt.END
 }
