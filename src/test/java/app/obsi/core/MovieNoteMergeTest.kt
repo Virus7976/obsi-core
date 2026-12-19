@@ -278,6 +278,74 @@ Hope #hope
         assertClipsRead(t, mapOf("hl-a1" to Triple("1:20", "", emptyList())))
     }
 
+    // ---------- one note per film ----------
+
+    private val days = mapOf(1L to "2026-12-01", 2L to "2026-12-18")
+    private val w1 = Movie(id = "w1", title = "The Dark Knight", year = 2008, tmdbId = 155, startedAt = 1L, quotes = listOf(a))
+    // A rewatch weeks later, before its TMDB number was found. It saved the same first line again, with a note, and a new one.
+    private val w2 = Movie(id = "w2", title = "The Dark Knight", year = 2008, startedAt = 2L,
+        quotes = listOf(a.copy(id = "a9", startSec = 81.5, note = "Second look"), c))
+
+    /** The film's note as the app writes it from [watches], merged into [existing] when there is one. */
+    private fun filmNote(watches: List<Movie>, existing: String? = null): String {
+        val film = MovieNote.combine(watches)
+        val note = MovieNote.build(film, s, days.getValue(film.startedAt), "2026-12-19", watches = MovieNote.watchDays(watches) { days.getValue(it) })
+        return if (existing == null) note.markdown else MovieNote.merge(existing, film, s, note, "").text
+    }
+
+    @Test fun aRewatchWritesIntoTheFirstNote() {
+        assertEquals(1, MovieNote.films(listOf(w2, w1)).size)
+        assertEquals(listOf("w1", "w2"), MovieNote.watchesOf(listOf(w2, w1), "w2").map { it.id })
+        val first = filmNote(listOf(w1))
+        val t = filmNote(listOf(w1, w2), first)
+        // The same note, named by the first watch.
+        assertEquals(1, count(t, "obsi_id:"))
+        assertTrue(t.contains("\nobsi_id: \"obsitube:movie:w1\"\n"))
+        assertTrue(t.contains("\ntmdb_id: 155\n"))
+        // The rewatch's note finds the first watch's note, and an older note of the film with no obsi_id.
+        val film = MovieNote.combine(listOf(w1, w2))
+        assertTrue(MovieNote.owns(first, film, listOf("w1", "w2")))
+        assertTrue(MovieNote.owns(oldNote, film, listOf("w1", "w2")))
+        assertFalse(MovieNote.owns(first.replace("movie:w1", "movie:zz"), film, listOf("w1", "w2")))
+        assertFalse(MovieNote.owns(oldNote.replace("The Dark Knight", "Heat"), film, listOf("w1", "w2")))
+    }
+
+    @Test fun quotesFromTwoWatchesMergeAndTheSameLineIsOneBlock() {
+        val t = filmNote(listOf(w1, w2), filmNote(listOf(w1)))
+        assertEquals(1, count(t, "You either die a hero"))
+        assertFalse(t.contains("hl-a9"))
+        // The first watch's block keeps its id and gets the note the rewatch added.
+        assertTrue(t.contains("> [1:20](obsitube://movie/w1?t=80)\n\nSecond look\n\n^hl-a1\n"))
+        assertTrue(t.indexOf("You either die") < t.indexOf("Why so serious"))
+        assertTrue(t.contains("\nquotes: 2\n"))
+        assertEquals(2, MovieNote.quotesOf(listOf(w1, w2)).size)
+    }
+
+    @Test fun reelSeesEveryWatchDay() {
+        // Reel logs the day in `watched` (one day, as it reads it), remembering each one it logged: the first
+        // watch's day first, the rewatch's day after it. `watches` lists them all.
+        val first = filmNote(listOf(w1))
+        assertTrue(first.contains("\nwatched: 2026-12-01\n"))
+        val t = filmNote(listOf(w1, w2), first)
+        assertTrue(t.contains("\nwatched: 2026-12-18\n"))
+        assertEquals(1, count(t, "watched:"))
+        assertTrue(t.contains("watches:\n  - \"2026-12-01\"\n  - \"2026-12-18\"\n"))
+        assertEquals(1, count(t, "watches:"))
+        // A rewatch that did not count (a few minutes in) logs no new day.
+        val peek = filmNote(listOf(w1, w2.copy(counted = false)), first)
+        assertTrue(peek.contains("\nwatched: 2026-12-01\n"))
+        assertFalse(peek.contains("2026-12-18"))
+    }
+
+    @Test fun otherEpisodesAndFilmsAreOtherNotes() {
+        val ep = Movie(id = "e1", title = "Monk", startedAt = 1L, tmdbId = 1695, show = true, season = 3, episode = 4)
+        assertFalse(MovieNote.sameFilm(ep, ep.copy(id = "e2", episode = 5)))
+        assertTrue(MovieNote.sameFilm(ep, ep.copy(id = "e3", startedAt = 2L)))
+        assertFalse(MovieNote.sameFilm(w1, w1.copy(id = "x", tmdbId = 268)))
+        assertFalse(MovieNote.sameFilm(w2, w2.copy(id = "y", year = 1989)))
+        assertEquals(3, MovieNote.films(listOf(w1, w2, ep, ep.copy(id = "e2", episode = 5))).size)
+    }
+
     @Test fun fileNamesAreSafeEverywhere() {
         val long = "東京物語".repeat(40)
         val n = MovieNote.fileName(movie().copy(title = long), "{title}")

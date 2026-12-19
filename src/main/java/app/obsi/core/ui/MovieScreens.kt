@@ -339,14 +339,17 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                                 scope.launch {
                                     val err = withContext(Dispatchers.IO) { MovieMarker.writeNote(ctx, m.id) }
                                     if (err != null) say(err) else {
-                                        val path = st.get(m.id)?.notePath.orEmpty()
+                                        // The film's one note, made on this watch or an earlier one.
+                                        val path = app.obsi.core.movie.MovieNotes.notePath(ctx, m.id)
                                         if (!Sender.openNote(ctx, VaultNotes.vaultName(s), path)) say("Obsidian is not installed.")
                                     }
                                 }
                             })
                         } else PillButton("Copy note", tone = PillTone.Quiet, onClick = {
-                            val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(m.startedAt))
-                            Sender.copy(ctx, MovieNote.markdown(m, day, settings = s)); say("Copied the note.")
+                            // The film's one note: every watch of it, as it goes into the vault.
+                            val film = MovieNote.combine(MovieNote.watchesOf(st.movies.value, m.id).ifEmpty { listOf(m) })
+                            val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(film.startedAt))
+                            Sender.copy(ctx, MovieNote.markdown(film, day, settings = s)); say("Copied the note.")
                         })
                     }
                 }

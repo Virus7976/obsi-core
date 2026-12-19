@@ -310,6 +310,113 @@ object MovieNote {
     /** The note's type: a film, or an episode, so Reel never logs a series as a film. */
     fun type(m: Movie): String = if (m.show) "obsitube-episode" else "obsitube-movie"
 
+    // ---------- one note per film ----------
+
+    private fun titleKey(t: String) = t.lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
+    private fun imdbOf(m: Movie) = (m.film?.imdbId?.ifBlank { null } ?: m.imdbId).trim().lowercase()
+
+    /**
+     * True when [a] and [b] are watches of the same film (the same episode, for a series): the same TMDB number, else
+     * the same IMDb id, else the same title and year. Every watch of a film writes into one note.
+     */
+    fun sameFilm(a: Movie, b: Movie): Boolean {
+        if (a.id == b.id) return true
+        if (a.show != b.show) return false
+        if (a.show && (a.season != b.season || a.episode != b.episode)) return false
+        if (a.tmdbId > 0 && b.tmdbId > 0) return a.tmdbId == b.tmdbId
+        val ai = imdbOf(a); val bi = imdbOf(b)
+        if (ai.isNotEmpty() && bi.isNotEmpty()) return ai == bi
+        return titleKey(a.title).isNotEmpty() && titleKey(a.title) == titleKey(b.title) && (a.year == 0 || b.year == 0 || a.year == b.year)
+    }
+
+    /** [movies] as films: each one's watches, oldest first. The first watch names the film's note (its obsi_id). */
+    fun films(movies: List<Movie>): List<List<Movie>> {
+        val out = ArrayList<MutableList<Movie>>()
+        for (m in movies.sortedBy { it.startedAt }) {
+            val film = out.firstOrNull { f -> f.any { sameFilm(it, m) } }
+            if (film != null) film += m else out += mutableListOf(m)
+        }
+        return out
+    }
+
+    /** The watches of the film [movieId] is a watch of, oldest first. Empty when there is no such movie. */
+    fun watchesOf(movies: List<Movie>, movieId: String): List<Movie> = films(movies).firstOrNull { f -> f.any { it.id == movieId } }.orEmpty()
+
+    /** The same line saved in two watches: the same words at about the same movie time. */
+    private fun sameLine(a: Highlight, b: Highlight): Boolean =
+        key(a.text) == key(b.text) && (if (a.startSec < 0 || b.startSec < 0) a.startSec < 0 && b.startSec < 0 else kotlin.math.abs(a.startSec - b.startSec) <= 3.0)
+
+    /**
+     * The quotes of every watch, in movie order, the same line once. The first watch's quote keeps its id (so its block
+     * in the note stays put); a note, tags or context only a later copy has are added to it.
+     */
+    fun quotesOf(watches: List<Movie>): List<Highlight> {
+        val out = ArrayList<Highlight>()
+        for (h in watches.sortedBy { it.startedAt }.flatMap { it.quotes }) {
+            val i = out.indexOfFirst { sameLine(it, h) }
+            if (i < 0) { out += h; continue }
+            val k = out[i]
+            out[i] = k.copy(
+                note = k.note.ifBlank { h.note },
+                tags = (k.tags + h.tags).distinct(),
+                about = k.about.ifBlank { h.about },
+                headline = if (k.about.isBlank()) h.headline else k.headline,
+                links = k.links.ifEmpty { h.links },
+            )
+        }
+        return out.sortedBy { quoteOrder(it.startSec) }
+    }
+
+    /**
+     * The film as its one note shows it: named by its first watch (id), with the latest real viewing's facts
+     * (watched day, stars, where), the latest Liked or un-Liked, the latest review, and the quotes of every watch.
+     */
+    fun combine(watches: List<Movie>): Movie {
+        val w = watches.sortedBy { it.startedAt }
+        val first = w.first()
+        val base = w.lastOrNull { it.counted } ?: w.last()
+        val verdict = w.lastOrNull { it.liked || it.unliked }
+        return base.copy(
+            id = first.id,
+            year = base.year.takeIf { it > 0 } ?: w.firstNotNullOfOrNull { it.year.takeIf { y -> y > 0 } } ?: 0,
+            tmdbId = base.tmdbId.takeIf { it > 0 } ?: w.firstNotNullOfOrNull { it.tmdbId.takeIf { n -> n > 0 } } ?: 0,
+            imdbId = base.imdbId.ifBlank { w.firstOrNull { it.imdbId.isNotBlank() }?.imdbId.orEmpty() },
+            film = base.film ?: w.lastOrNull { it.film != null }?.film,
+            counted = w.any { it.counted },
+            liked = verdict?.liked ?: false,
+            unliked = verdict?.unliked ?: false,
+            review = base.review.ifBlank { w.lastOrNull { it.review.isNotBlank() }?.review.orEmpty() },
+            quotes = quotesOf(w),
+            notePath = first.notePath.ifBlank { w.firstOrNull { it.notePath.isNotBlank() }?.notePath.orEmpty() },
+            noteVault = first.noteVault.ifBlank { w.firstOrNull { it.noteVault.isNotBlank() }?.noteVault.orEmpty() },
+            clippedAt = w.maxOf { it.clippedAt },
+            noteReview = w.maxByOrNull { it.clippedAt }?.noteReview.orEmpty(),
+        )
+    }
+
+    /**
+     * True when [text], a note in the vault, is the movie note of [film] although it may not name it by obsi_id: a
+     * note an older version wrote for the same film (same TMDB number, IMDb id, or title and year). A note naming
+     * another item's obsi_id is not. [ids]: the ids of the film's watches.
+     */
+    fun owns(text: String, film: Movie, ids: Collection<String>): Boolean {
+        val v = NoteMerge.readValues(text)
+        if (v["type"].orEmpty().trim() != type(film)) return false
+        val oid = v["obsi_id"].orEmpty().trim()
+        if (oid.isNotEmpty() && ids.none { oid == NoteKit.obsiId(itemId(it), ObsiApp.Tube) }) return false
+        if (film.show && ((v["season"]?.trim()?.toIntOrNull() ?: 0) != film.season || (v["episode"]?.trim()?.toIntOrNull() ?: 0) != film.episode)) return false
+        val tmdb = v[if (film.show) "tmdb_tv_id" else "tmdb_id"]?.trim()?.toIntOrNull() ?: 0
+        if (tmdb > 0 && film.tmdbId > 0) return tmdb == film.tmdbId
+        val imdb = v["imdb_id"].orEmpty().trim().lowercase()
+        if (imdb.isNotEmpty() && imdbOf(film).isNotEmpty()) return imdb == imdbOf(film)
+        val year = v["year"]?.trim()?.toIntOrNull() ?: 0
+        return titleKey(v["title"].orEmpty()).isNotEmpty() && titleKey(v["title"].orEmpty()) == titleKey(film.title) && (year == 0 || film.year == 0 || year == film.year)
+    }
+
+    /** The days of the film's real viewings, oldest first, as [day] writes a day. */
+    fun watchDays(watches: List<Movie>, day: (Long) -> String): List<String> =
+        watches.filter { it.counted }.sortedBy { it.startedAt }.map { day(it.startedAt) }.distinct()
+
     // ---------- one quote ----------
 
     /**
@@ -349,13 +456,13 @@ object MovieNote {
      */
     internal val OWN_KEYS = listOf(
         "season", "episode", "episode_title", "year", "tmdb_id", "tmdb_tv_id", "imdb_id", "rated", "runtime",
-        "watched", "rating", "liked", "where", "subtitles", "quotes",
+        "watched", "watches", "rating", "liked", "where", "subtitles", "quotes",
     )
 
     private fun own(name: String, value: String, type: String) = TemplateProperty(OWN + name, name, value, type)
 
     /** The movie's properties, in the order they are written; the ones every Obsi note has come after them. */
-    internal fun properties(m: Movie, watched: String): List<TemplateProperty> = buildList {
+    internal fun properties(m: Movie, watched: String, watches: List<String> = emptyList()): List<TemplateProperty> = buildList {
         add(TemplateProperty(NoteKit.OBSI_TYPE, "type", type(m), "text"))
         add(own("title", m.title, "text"))
         if (m.show) {
@@ -374,6 +481,8 @@ object MovieNote {
         }
         // Only a real viewing gives Reel a day to log. A few minutes in is no watch, and never a rewatch.
         if (m.counted) add(own("watched", watched, "date"))
+        // Every day you watched it, oldest first: a rewatch writes into the same note, and `watched` is the latest.
+        if (m.counted && watches.isNotEmpty()) add(own("watches", watches.joinToString(","), "multitext"))
         if (m.rating > 0) add(own("rating", if (m.rating % 1.0 == 0.0) m.rating.toInt().toString() else m.rating.toString(), "number"))
         if (m.liked) add(own("liked", "true", "checkbox")) else if (m.unliked) add(own("liked", "false", "checkbox"))
         if (m.playerName.isNotBlank()) add(own("where", m.playerName, "text"))
@@ -397,9 +506,12 @@ object MovieNote {
      * The movie's note as every Obsi note is built: properties (the movie's, your always-on ones, then obsi_id,
      * type, app, highlights and updated) and [body]. [watched] is the day it was watched, [today] the day now.
      */
-    fun build(m: Movie, s: AppSettings, watched: String, today: String = watched, folder: String = "", name: String = fileName(m), vault: String = s.vault): BuiltNote {
+    fun build(
+        m: Movie, s: AppSettings, watched: String, today: String = watched, folder: String = "", name: String = fileName(m), vault: String = s.vault,
+        watches: List<String> = emptyList(),
+    ): BuiltNote {
         val vars = mapOf("title" to m.title, "date" to today, "obsiId" to itemId(m), "obsiType" to type(m), "highlightCount" to m.quotes.size.toString())
-        val props = NoteKit.withObsi(NoteKit.withAutos(properties(m, watched), s.autoTags, s.autoProps), vars, itemId(m), ObsiApp.Tube).map { p ->
+        val props = NoteKit.withObsi(NoteKit.withAutos(properties(m, watched, watches), s.autoTags, s.autoProps), vars, itemId(m), ObsiApp.Tube).map { p ->
             // An always-on property may hold {{date}} or {{title}}; the movie's own values are plain.
             val rendered = if (p.id.startsWith(OWN) || p.id.startsWith("obsi:")) p.value else Template.render(p.value, vars)
             val raw = if (p.name.equals("tags", ignoreCase = true)) NoteKit.splitList(rendered).map(NoteKit::tagSlug).filter { it.isNotEmpty() }.distinct().joinToString(",") else rendered
@@ -464,13 +576,24 @@ object MovieNote {
         return end + 1
     }
 
-    /** The movie's own properties the note has and [note] has not, taken out. Yours stay. */
+    /**
+     * The movie's own properties the note has and [note] has not, taken out. Yours stay. The list of watch days is
+     * taken out too when it is not the app's list now, so the shared merge writes it again whole (it only adds to lists).
+     */
     internal fun dropGone(text: String, note: BuiltNote): String {
         val lines = text.split("\n")
         val start = bodyAt(lines)
         if (start == 0) return text
         val have = note.properties.filter { it.value.isNotBlank() }.map { it.property.name.lowercase() }.toSet()
-        val gone = OWN_KEYS.filter { it !in have }.toSet()
+        val days = Regex("""\d{4}-\d{2}-\d{2}""")
+        val freshDays = note.properties.firstOrNull { it.property.name == "watches" }?.value?.let { v -> days.findAll(v).map { it.value }.toList() }.orEmpty()
+        val oldDays = run {
+            val at = (1 until start - 1).firstOrNull { keyLine.find(lines[it])?.groupValues?.get(1)?.trim()?.lowercase() == "watches" } ?: return@run null
+            var e = at + 1
+            while (e < start - 1 && (lines[e].startsWith(" ") || lines[e].startsWith("\t") || lines[e].trimStart().startsWith("-"))) e++
+            days.findAll(lines.subList(at, e).joinToString("\n")).map { it.value }.toList()
+        }
+        val gone = OWN_KEYS.filter { it !in have }.toSet() + (if (oldDays != null && oldDays != freshDays) setOf("watches") else emptySet())
         val out = ArrayList<String>(lines.size)
         var skipping = false
         for ((i, l) in lines.withIndex()) {

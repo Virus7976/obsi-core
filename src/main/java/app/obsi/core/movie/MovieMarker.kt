@@ -124,7 +124,7 @@ object MovieMarker {
                 val guide = ParentsGuide.fetch(imdb)
                 st.edit(id) { it.copy(film = f0.copy(guide = guide, guideAt = System.currentTimeMillis())) }
             }
-            if (st.get(id)?.notePath?.isNotBlank() == true) writeNote(context, id, onlyExisting = true)
+            if (MovieNotes.hasNote(context, id)) writeNote(context, id, onlyExisting = true)
             return
         }
         var film = st.get(id)?.film?.takeIf { it.tmdbId == tmdb }
@@ -138,7 +138,7 @@ object MovieMarker {
             val guide = ParentsGuide.fetch(film.imdbId)
             st.edit(id) { x -> x.copy(film = x.film?.copy(guide = guide, guideAt = System.currentTimeMillis())) }
         }
-        if (st.get(id)?.notePath?.isNotBlank() == true) writeNote(context, id, onlyExisting = true)
+        if (MovieNotes.hasNote(context, id)) writeNote(context, id, onlyExisting = true)
     }
 
     /**
@@ -158,7 +158,8 @@ object MovieMarker {
         cancel(context, NOTE_ID)
         refreshTile(context)
         val m = st.get(id)
-        if (m != null && m.notePath.isNotBlank()) { val app = context.applicationContext; scope.launch(Dispatchers.IO) { writeNote(app, id, onlyExisting = true) } }
+        // A rewatch writes into the film's note, made on an earlier watch.
+        if (m != null && MovieNotes.hasNote(context, id)) { val app = context.applicationContext; scope.launch(Dispatchers.IO) { writeNote(app, id, onlyExisting = true) } }
         if (askRating && m != null && m.counted && m.rating == 0.0) askRate(context, m)
         return m?.counted == true
     }

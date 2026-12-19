@@ -41,6 +41,11 @@ object AutoSave {
         val ownTemplate: ClipTemplate? get() = null
         /** True when the note is worth writing with no highlights yet (a movie you rated or logged, for Reel). */
         val noteWithoutHighlights: Boolean get() = false
+        /**
+         * True when [text], a note already at this item's name, is this item's although it names no obsi_id or source
+         * of it: a movie note an older version wrote for the same film. Then it is added to, never copied to "Title 1".
+         */
+        fun owns(text: String): Boolean = false
         fun build(template: ClipTemplate, overrides: Map<String, String> = emptyMap(), name: String? = null, folder: String? = null, vault: String? = null): BuiltNote
         fun merge(old: String, note: BuiltNote): NoteMerge.Merged
         /** Its note is up to date now: set its clipped time. */
@@ -178,7 +183,7 @@ object AutoSave {
         // Before making a note, look at the storage itself: a note of this item already at that name (made
         // a moment ago, or brought by sync after the index was read) is added to, never copied to "Title 1".
         if (existing == null && !onlyExisting) fileAt(context, folderUri, note.path)?.let { (ref, text) ->
-            if (sameItem(text, item.url, item.itemId)) existing = ref
+            if (sameItem(text, item.url, item.itemId) || item.owns(text)) existing = ref
         }
         if (onlyExisting && existing == null) return@withContext NOT_FOUND
 
