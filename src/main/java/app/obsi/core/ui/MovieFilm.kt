@@ -244,7 +244,7 @@ fun ColumnScope.VerdictRows(rating: Double, liked: Boolean, review: String, onRa
 }
 
 /** What [WatchSheet] gives back. [day] is the time of day picked, in ms. */
-data class WatchLog(val day: Long, val rating: Double, val liked: Boolean, val review: String)
+data class WatchLog(val day: Long, val rating: Double, val liked: Boolean, val review: String, val rewatch: Boolean = false)
 
 /**
  * One sheet for "Log a watch" and "How was it?": the day (only when [pickDay]), your stars, Liked, and
@@ -259,6 +259,10 @@ fun WatchSheet(
     onDismiss: () -> Unit,
     onSave: (WatchLog) -> Unit,
     saveLabel: String = "Save",
+    /** Shows a Rewatch switch, starting at [WatchLog.rewatch]. Off for a new log. */
+    showRewatch: Boolean = false,
+    /** Shows Delete at the bottom, for a viewing that is already logged. */
+    onDelete: (() -> Unit)? = null,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scheme = MaterialTheme.colorScheme
@@ -268,6 +272,7 @@ fun WatchSheet(
     var rating by remember { mutableStateOf(start.rating) }
     var liked by remember { mutableStateOf(start.liked) }
     var review by remember { mutableStateOf(start.review) }
+    var rewatch by remember { mutableStateOf(start.rewatch) }
     var picking by remember { mutableStateOf(false) }
     fun same(a: Long, b: Long) = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).let { it.format(java.util.Date(a)) == it.format(java.util.Date(b)) }
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
@@ -301,8 +306,22 @@ fun WatchSheet(
                     Box { if (review.isEmpty()) Text("What did you think?", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant); inner() }
                 },
             )
+            if (showRewatch) {
+                Spacer(Modifier.height(Space.m))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.tile)).clickable { rewatch = !rewatch }.padding(vertical = Space.s),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Rewatch", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    androidx.compose.material3.Switch(rewatch, { rewatch = it })
+                }
+            }
             Spacer(Modifier.height(Space.xl))
-            PillButton(saveLabel, onClick = { onSave(WatchLog(day, rating, liked, review.trim())) })
+            PillButton(saveLabel, onClick = { onSave(WatchLog(day, rating, liked, review.trim(), rewatch)) })
+            if (onDelete != null) {
+                Spacer(Modifier.height(Space.s))
+                PillButton("Delete this watch", onClick = onDelete, tone = PillTone.Danger)
+            }
             Caption("Goes to Reel too.")
         }
     }

@@ -72,24 +72,71 @@ object MovieClock {
     /** The clock's time at [atMs]. Right only when the clock ran without a stop since then, as a listening clock does. */
     fun at(m: Movie, atMs: Long): Double = if (m.clockSince > 0) m.clockBase + (atMs - m.clockSince) / 1000.0 else m.clockBase
 
+    /**
+     * [m] with the play time since the clock last started added to [Movie.playedMs], and its furthest place
+     * noted. Called at every stop and restart of the clock, so only time it really ran counts.
+     */
+    fun bank(m: Movie, nowMs: Long = System.currentTimeMillis()): Movie {
+        if (m.clockSince <= 0) return m.copy(reachedSec = maxOf(m.reachedSec, if (m.clockKnown) m.clockBase else 0.0))
+        val ran = (nowMs - m.clockSince).coerceIn(0L, 12 * 3600_000L)
+        return m.copy(playedMs = m.playedMs + ran, reachedSec = maxOf(m.reachedSec, if (m.clockKnown) now(m, nowMs) else 0.0))
+    }
+
     fun set(m: Movie, sec: Double, nowMs: Long = System.currentTimeMillis()): Movie =
-        m.copy(clockBase = sec.coerceAtLeast(0.0), clockSince = if (m.clockSince > 0) nowMs else 0L, clockKnown = true)
+        bank(m, nowMs).copy(clockBase = sec.coerceAtLeast(0.0), clockSince = if (m.clockSince > 0) nowMs else 0L, clockKnown = true)
 
     /** [m] after its player changed: a player with a place sets the clock; one without only pauses and starts it. */
     fun follow(m: Movie, givesPlace: Boolean, playing: Boolean, posSec: Double, nowMs: Long = System.currentTimeMillis()): Movie = when {
-        givesPlace -> m.copy(clockBase = posSec, clockSince = if (playing) nowMs else 0L, clockKnown = true)
+        givesPlace -> bank(m, nowMs).copy(clockBase = posSec, clockSince = if (playing) nowMs else 0L, clockKnown = true)
         playing && m.clockSince == 0L -> resume(m, nowMs)
         !playing && m.clockSince > 0L -> pause(m, nowMs)
         else -> m
     }
 
     fun pause(m: Movie, nowMs: Long = System.currentTimeMillis()): Movie =
-        if (m.clockSince == 0L) m else m.copy(clockBase = now(m, nowMs), clockSince = 0L)
+        if (m.clockSince == 0L) m else bank(m, nowMs).copy(clockBase = now(m, nowMs), clockSince = 0L)
 
     fun resume(m: Movie, nowMs: Long = System.currentTimeMillis()): Movie =
         if (m.clockSince > 0) m else m.copy(clockSince = nowMs)
 
     val Movie.running: Boolean get() = clockSince > 0
+}
+
+/**
+ * When a movie followed here counts as watched. A few minutes in is not a viewing, and never a rewatch:
+ * it counts once most of it played, or you reached the end and saw a good part of it.
+ */
+object WatchRule {
+    /** Played this share of the runtime: watched. */
+    const val MOST = 0.8
+    /** Reached the last minutes (the credits)… */
+    const val END_MIN = 10
+    /** …and played at least this share of it on the way. */
+    const val SOME = 0.25
+    /** With no runtime known: this many minutes of a film, or of an episode, count. */
+    const val FILM_MIN = 70
+    const val EPISODE_MIN = 18
+
+    fun finished(playedSec: Double, reachedSec: Double, runtimeMin: Int, episode: Boolean): Boolean {
+        if (runtimeMin <= 0) return playedSec >= (if (episode) EPISODE_MIN else FILM_MIN) * 60.0
+        val run = runtimeMin * 60.0
+        if (playedSec >= run * MOST) return true
+        return reachedSec >= run - END_MIN * 60.0 && playedSec >= run * SOME
+    }
+
+    /** [m] counts as watched now, by how long it played and how far it got. */
+    fun finished(m: Movie, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val b = MovieClock.bank(m, nowMs)
+        return finished(b.playedMs / 1000.0, b.reachedSec, m.film?.runtime ?: 0, m.show)
+    }
+
+    /** "5 min of 2 h 7 min", or "5 min" when the runtime is not known. */
+    fun progress(m: Movie): String {
+        fun span(min: Int) = if (min >= 60) "${min / 60} h" + (if (min % 60 > 0) " ${min % 60} min" else "") else "$min min"
+        val played = (m.playedMs / 60_000L).toInt()
+        val run = m.film?.runtime ?: 0
+        return if (run > 0) "${span(played)} of ${span(run)}" else span(played)
+    }
 }
 
 /** Finding a mark's words in the subtitles. */
@@ -238,7 +285,8 @@ object MovieNote {
             if (f.cert.isNotBlank()) append("rated: ").append(q(f.cert)).append('\n')
             if (f.runtime > 0) append("runtime: ").append(f.runtime).append('\n')
         }
-        append("watched: ").append(watched).append('\n')
+        // Only a real viewing gives Reel a day to log. A few minutes in is no watch, and never a rewatch.
+        if (m.counted) append("watched: ").append(watched).append('\n')
         if (m.rating > 0) append("rating: ").append(if (m.rating % 1.0 == 0.0) m.rating.toInt().toString() else m.rating.toString()).append('\n')
         if (m.liked) append("liked: true\n") else if (m.unliked) append("liked: false\n")
         if (m.playerName.isNotBlank()) append("where: ").append(q(m.playerName)).append('\n')

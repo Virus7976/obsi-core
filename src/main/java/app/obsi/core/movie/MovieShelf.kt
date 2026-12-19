@@ -32,6 +32,10 @@ object MovieShelf {
         val found: FilmInfo? = null,
         /** Every viewing, newest first: Reel's, with the days seen here that Reel has not taken yet. */
         val viewings: List<Viewing> = emptyList(),
+        /** The newest movie followed here but not finished: shown as "Watched 5 min of 2 h", never as a viewing. */
+        val partial: Movie? = null,
+        /** The key its viewing changes are kept by (see [filmKey]). */
+        val filmKey: String = "",
     ) {
         val runtime: Int get() = reel?.runtime ?: movies.firstNotNullOfOrNull { it.film }?.runtime ?: found?.runtime ?: 0
         val cert: String get() = reel?.cert?.ifBlank { null } ?: movies.firstNotNullOfOrNull { it.film }?.cert.orEmpty()
@@ -58,7 +62,17 @@ object MovieShelf {
 
     private fun norm(s: String) = s.lowercase().replace("&", "and").replace(Regex("^(the|a|an)\\s+"), "").replace(Regex("[^a-z0-9]"), "")
 
-    fun build(reel: List<ReelTitle>, movies: List<Movie>, wants: List<Want> = emptyList(), dropped: List<Int> = emptyList()): List<Item> {
+    /** The key a film's viewing changes are kept by: its TMDB number, else its name and year. */
+    fun filmKey(tmdbId: Int, title: String, year: Int, tv: Boolean): String =
+        if (tmdbId > 0) (if (tv) "s" else "t") + tmdbId else "n" + norm(title) + year + (if (tv) "s" else "")
+
+    /** The key in [MovieSettings.viewingEdits] for viewing [date] of film [filmKey]. */
+    fun editKey(filmKey: String, date: String) = "$filmKey|$date"
+
+    fun build(
+        reel: List<ReelTitle>, movies: List<Movie>, wants: List<Want> = emptyList(), dropped: List<Int> = emptyList(),
+        edits: Map<String, ViewingEdit> = emptyMap(),
+    ): List<Item> {
         val left = movies.toMutableList()
         val out = ArrayList<Item>()
         val wantIds = wants.map { it.tmdbId }.toSet()
@@ -76,10 +90,10 @@ object MovieShelf {
                 else norm(m.title) == norm(r.title) && (m.year == 0 || r.year == 0 || m.year == r.year)
             }
             left.removeAll(mine.toSet())
-            out += merge(r, mine)
+            out += merge(r, mine, edits = edits)
         }
         // Movies marked here that Reel does not have (yet): one item per film.
-        left.groupBy { if (it.tmdbId > 0) (if (it.show) "s" else "t") + it.tmdbId else "n" + norm(it.title) + it.year + it.show }.forEach { (k, ms) -> out += merge(null, ms, k) }
+        left.groupBy { if (it.tmdbId > 0) (if (it.show) "s" else "t") + it.tmdbId else "n" + norm(it.title) + it.year + it.show }.forEach { (k, ms) -> out += merge(null, ms, k, edits) }
         // Wants Reel does not have yet, and no movie here either.
         val have = out.map { it.tmdbId }.filter { it > 0 }.toSet()
         for (w in wants) if (w.tmdbId !in have) out += Item(
@@ -89,9 +103,14 @@ object MovieShelf {
         return out
     }
 
-    private fun merge(r: ReelTitle?, mine: List<Movie>, key: String = ""): Item {
+    private fun merge(r: ReelTitle?, mine: List<Movie>, key: String = "", edits: Map<String, ViewingEdit> = emptyMap()): Item {
         val sorted = mine.sortedByDescending { it.startedAt }
-        val ended = sorted.filter { !it.active || it.quotes.isNotEmpty() }
+        // Only real viewings: a movie still on, or one ended a few minutes in, is not a watch.
+        val ended = sorted.filter { !it.active && it.counted }
+        val fk = filmKey(
+            r?.tmdbId ?: sorted.firstOrNull { it.tmdbId > 0 }?.tmdbId ?: 0, r?.title ?: sorted.first().title,
+            r?.year ?: sorted.first().year, r?.isTv ?: sorted.any { it.show },
+        )
         val hereLast = ended.firstOrNull()?.let { day(it.startedAt) }.orEmpty()
         val reelLast = r?.lastWatched.orEmpty()
         // The newest verdict wins: here when this app saw it last, else Reel.
@@ -112,7 +131,8 @@ object MovieShelf {
             status = when {
                 ended.isNotEmpty() && (r == null || r.status == "watchlist") -> "watched"
                 r != null -> r.status
-                else -> "watched"
+                ended.isNotEmpty() -> "watched"
+                else -> "watching"
             },
             rating = rating,
             liked = (r?.liked ?: false) || sorted.any { it.liked },
@@ -122,8 +142,22 @@ object MovieShelf {
             quotes = sorted.sumOf { it.quotes.size },
             reel = r,
             movies = sorted,
-            viewings = viewings(r, ended),
+            viewings = edited(viewings(r, ended), fk, edits),
+            partial = sorted.firstOrNull { !it.active && !it.counted && it.playedMs > 0 }?.takeIf { p -> ended.none { it.startedAt >= p.startedAt } },
+            filmKey = fk,
         )
+    }
+
+    /** [list] with the changes made here: moved days, Rewatch set, and viewings taken out. Newest first. */
+    fun edited(list: List<Viewing>, filmKey: String, edits: Map<String, ViewingEdit>): List<Viewing> {
+        if (edits.isEmpty()) return list
+        val out = list.mapNotNull { v ->
+            val e = edits[editKey(filmKey, v.date)] ?: return@mapNotNull v to false
+            if (e.removed) null else v.copy(date = e.date.ifBlank { v.date }, rewatch = e.rewatch) to (e.date.isNotBlank() && e.date != v.date)
+        }
+        // A day moved onto a day already listed shows once: the one already there wins, it has the newer stars.
+        return out.groupBy { it.first.date }.values.map { same -> (same.firstOrNull { !it.second } ?: same.first()).first }
+            .sortedByDescending { it.date }
     }
 
     /** Reel's viewings, plus each day seen here that Reel does not list yet, with that day's stars. */

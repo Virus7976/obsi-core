@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.EventAvailable
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MoreVert
@@ -115,7 +117,7 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
     val hasKey = tmdbKey.isNotBlank()
     val busy by ReelLibrary.busy.collectAsState()
     LaunchedEffect(Unit) { ReelLibrary.load(ctx); ReelLibrary.refresh(ctx) }  // load reads the kept list; refresh reads changed notes
-    val allShelf = remember(reel, movies, wants, dropped) { MovieShelf.build(reel, movies, wants, dropped) }
+    val allShelf = remember(reel, movies, wants, dropped, settings.viewingEdits) { MovieShelf.build(reel, movies, wants, dropped, settings.viewingEdits) }
     // Private films show only in Settings › Private. Lookups use the whole shelf, so one opened from there still opens.
     val hiddenMarks by PrivateMarks.hidden.collectAsState()
     val shelf = remember(allShelf, hiddenMarks) { PrivateMovies.shown(allShelf, hiddenMarks) }
@@ -491,7 +493,8 @@ internal fun FilmRow(i: MovieShelf.Item, onHold: (() -> Unit)? = null, onClick: 
  * it, so Reel puts the stars on that viewing and adds no new one; never watched, it is today.
  */
 internal fun verdictMovie(ctx: Context, i: MovieShelf.Item, f: FilmInfo?): Movie {
-    val ended = i.movies.filter { !it.active }
+    // Only a real viewing holds the verdict: a movie left a few minutes in gives Reel no day.
+    val ended = i.movies.filter { !it.active && it.counted }
     ended.firstOrNull { i.last.isBlank() || isoDay(it.startedAt) == i.last }?.let { return it }
     val at = i.last.takeIf { it.isNotBlank() }?.let {
         runCatching { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(it)!!.time + 12 * 3600_000L }.getOrNull()
@@ -502,6 +505,59 @@ internal fun verdictMovie(ctx: Context, i: MovieShelf.Item, f: FilmInfo?): Movie
     )
     Movies.store(ctx).add(m)
     return m
+}
+
+/** Noon on day [iso] (YYYY-MM-DD), so a time zone never moves it to the day before. Now when it is not a day. */
+internal fun dayMs(iso: String): Long =
+    runCatching { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(iso)!!.time + 12 * 3600_000L }.getOrDefault(System.currentTimeMillis())
+
+/**
+ * Saves a viewing changed in the history. Stars, Liked and review go to Reel the way a new log does: through
+ * the note of a movie dated that day (the one watched here, or one made for it). The day and Rewatch are
+ * kept here as an edit of that viewing, so it changes in place and is never shown twice.
+ */
+internal fun saveViewing(ctx: Context, i: MovieShelf.Item, film: FilmInfo?, v: app.obsi.core.movie.Viewing, w: WatchLog, oldReview: String) {
+    val st = Movies.store(ctx)
+    val newDate = isoDay(w.day)
+    val here = i.movies.firstOrNull { !it.active && it.counted && isoDay(it.startedAt) == v.date }
+    val verdictChanged = w.rating != v.rating || w.liked != i.liked || w.review != oldReview
+    if (here != null) {
+        MovieMarker.rate(ctx, here.id) {
+            it.copy(
+                startedAt = if (newDate != v.date) w.day else it.startedAt, endedAt = if (newDate != v.date) w.day + 1 else it.endedAt,
+                rating = w.rating, liked = w.liked, unliked = !w.liked && i.liked, review = w.review,
+            )
+        }
+    } else if (verdictChanged) {
+        val m = Movie(
+            id = Movies.newId(), title = i.title, year = i.year, startedAt = dayMs(newDate), endedAt = dayMs(newDate) + 1, mode = Movies.CLOCK,
+            tmdbId = i.tmdbId, film = film, rating = w.rating, liked = w.liked, unliked = !w.liked && i.liked, review = w.review,
+        )
+        st.add(m)
+        MovieMarker.rate(ctx, m.id) { it }
+    }
+    st.setSettings { s ->
+        var e = s.viewingEdits
+        // The viewing as Reel or this app lists it moves to the new day, with its Rewatch.
+        e = e + (MovieShelf.editKey(i.filmKey, v.date) to app.obsi.core.movie.ViewingEdit(newDate, w.rewatch, removed = false))
+        // Watched here and moved: the new day is its place now; keep its Rewatch there too.
+        if (newDate != v.date) e = e + (MovieShelf.editKey(i.filmKey, newDate) to app.obsi.core.movie.ViewingEdit(newDate, w.rewatch, removed = false))
+        s.copy(viewingEdits = e)
+    }
+}
+
+/** Takes a viewing out of the history: a movie watched here stops counting (its quotes stay). Returns the undo. */
+internal fun deleteViewing(ctx: Context, i: MovieShelf.Item, v: app.obsi.core.movie.Viewing): () -> Unit {
+    val st = Movies.store(ctx)
+    val key = MovieShelf.editKey(i.filmKey, v.date)
+    val before = st.settings.value.viewingEdits[key]
+    val here = i.movies.filter { !it.active && it.counted && isoDay(it.startedAt) == v.date }
+    here.forEach { MovieMarker.setCounted(ctx, it.id, false) }
+    st.setSettings { s -> s.copy(viewingEdits = s.viewingEdits + (key to app.obsi.core.movie.ViewingEdit(v.date, v.rewatch, removed = true))) }
+    return {
+        here.forEach { MovieMarker.setCounted(ctx, it.id, true) }
+        st.setSettings { s -> s.copy(viewingEdits = if (before == null) s.viewingEdits - key else s.viewingEdits + (key to before)) }
+    }
 }
 
 internal fun openLink(ctx: Context, url: String) {
@@ -540,12 +596,17 @@ private fun FilmPage(
     // A series: the episode the start sheet opens on. 0 lets it pick the next one.
     var startAt by remember { mutableStateOf(0 to 0) }
     var reading by remember { mutableStateOf<ReelReview?>(null) }
-    val verdict = i.movies.firstOrNull { !it.active && (i.last.isBlank() || isoDay(it.startedAt) == i.last) }
+    val verdict = i.movies.firstOrNull { !it.active && it.counted && (i.last.isBlank() || isoDay(it.startedAt) == i.last) }
+    // A viewing in the history being changed, and what a partly watched movie can do.
+    var editingViewing by remember { mutableStateOf<app.obsi.core.movie.Viewing?>(null) }
+    var partialMenu by remember { mutableStateOf(false) }
+    val snack = remember { androidx.compose.material3.SnackbarHostState() }
     fun change(c: (Movie) -> Movie) { val m = verdictMovie(ctx, i, film); MovieMarker.rate(ctx, m.id, c) }
     val owned = i.found == null && (i.reel != null || i.movies.isNotEmpty() || i.want != null)
     val watched = i.last.isNotBlank() || i.viewings.isNotEmpty()
     val vault = (ctx.applicationContext as app.obsi.core.ObsiHost).settings.value
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         SheetHeader(
             i.title, if (i.isTv) "Series" else null, onBack = onBack, modifier = Modifier.padding(end = Space.xs),
@@ -605,9 +666,19 @@ private fun FilmPage(
                         onLike = { val l = !i.liked; change { it.copy(liked = l, unliked = !l) } },
                         onReview = { writing = true },
                     )
+                    // Watched a bit, not to the end: it says so, and Continue picks it up. Never a viewing.
+                    i.partial?.takeIf { !i.active && !i.isTv }?.let { p ->
+                        Box(Modifier.holdable({ partialMenu = true }) { starting = true }) {
+                            ListRow(
+                                "Watched ${app.obsi.core.movie.WatchRule.progress(p)}", "Not finished · " + prettyDay(isoDay(p.startedAt)),
+                                Icons.Rounded.PlayCircleOutline, trailing = { RowAction("Continue", { starting = true }) },
+                            )
+                        }
+                    }
+                    // The last day goes under the name, so the name is never cut short.
                     if (!i.isTv) ListRow(
-                        if (watched) "Log another watch" else "Log a watch", null, Icons.Rounded.EventAvailable,
-                        onClick = { logging = true }, value = i.last.takeIf { it.isNotBlank() }?.let { "Last " + prettyDay(it) },
+                        "Log a watch", i.last.takeIf { it.isNotBlank() }?.let { "Last " + prettyDay(it) }, Icons.Rounded.EventAvailable,
+                        onClick = { logging = true },
                     )
                     if (!i.isTv && !watched && i.tmdbId > 0) ListRow(
                         "Watchlist", null, Icons.Rounded.BookmarkBorder, onClick = { toggleWant(ctx, i, film) },
@@ -649,12 +720,14 @@ private fun FilmPage(
                 Section("History") {
                     i.viewings.forEach { v ->
                         val rv = byDay[v.date]?.firstOrNull { it.episode.isBlank() }
-                        ListRow(
-                            prettyDay(v.date),
-                            listOfNotNull(if (v.rewatch) "Rewatch" else null, rv?.text?.ifBlank { null }).joinToString(" · ").ifBlank { null },
-                            value = starText(v.rating).ifBlank { null },
-                            onClick = if (rv != null && rv.text.isNotBlank()) ({ reading = rv }) else null,
-                        )
+                        // Tap or hold a viewing to change its day, Rewatch, stars, Liked or review, or to delete it.
+                        Box(Modifier.holdable({ editingViewing = v }) { editingViewing = v }) {
+                            ListRow(
+                                prettyDay(v.date),
+                                listOfNotNull(if (v.rewatch) "Rewatch" else null, rv?.text?.ifBlank { null }).joinToString(" · ").ifBlank { null },
+                                value = starText(v.rating).ifBlank { null },
+                            )
+                        }
                     }
                 }
             }
@@ -717,6 +790,44 @@ private fun FilmPage(
                 Column(Modifier.padding(horizontal = Space.gutter, vertical = Space.l)) {
                     PillButton("Add to watchlist", onClick = { toggleWant(ctx, i, film) })
                     Caption("Reel adds it the next time it opens.")
+                }
+            }
+        }
+    }
+    androidx.compose.material3.SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+    }
+    editingViewing?.let { v ->
+        val here = i.movies.firstOrNull { !it.active && it.counted && isoDay(it.startedAt) == v.date }
+        val review = here?.review?.ifBlank { null } ?: reviews.firstOrNull { it.date == v.date && it.episode.isBlank() }?.text.orEmpty()
+        WatchSheet(
+            "Edit this watch", prettyDay(v.date), pickDay = true,
+            start = WatchLog(dayMs(v.date), v.rating, i.liked, review, v.rewatch),
+            onDismiss = { editingViewing = null },
+            onSave = { w -> editingViewing = null; saveViewing(ctx, i, film, v, w, review) },
+            showRewatch = true,
+            onDelete = {
+                editingViewing = null
+                val undo = deleteViewing(ctx, i, v)
+                scope.launch {
+                    snack.currentSnackbarData?.dismiss()
+                    val res = snack.showSnackbar("Watch deleted", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Short)
+                    if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) undo()
+                }
+            },
+        )
+    }
+    if (partialMenu) i.partial?.let { p ->
+        SmoothSheet(onDismissRequest = { partialMenu = false }, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.navigationBarsPadding().padding(horizontal = Space.gutter).padding(bottom = Space.l)) {
+                SheetHeader("Watched ${app.obsi.core.movie.WatchRule.progress(p)}", "Not finished · " + prettyDay(isoDay(p.startedAt)))
+                GroupCard {
+                    ListRow(Icons.Rounded.PlayCircleOutline, "Continue watching") { partialMenu = false; starting = true }
+                    ListRow(Icons.Rounded.EventAvailable, "Log as watched", subtitle = "Adds it to the history and Reel") {
+                        partialMenu = false; MovieMarker.setCounted(ctx, p.id, true)
+                    }
+                    ListRow(Icons.Rounded.Close, "Forget it", subtitle = "Its quotes stay") {
+                        partialMenu = false; Movies.store(ctx).edit(p.id) { it.copy(playedMs = 0L) }
+                    }
                 }
             }
         }

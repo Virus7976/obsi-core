@@ -807,6 +807,11 @@ class TranscriptView(context: Context) : ScrollView(context) {
             for (r in newDoc.hidden) {
                 base.setSpan(HiddenSpan(), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
+            // Song lyrics in a film: quieter and slanted, so they never read as someone speaking.
+            for (r in newDoc.music) {
+                base.setSpan(StyleSpan(Typeface.ITALIC), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                base.setSpan(ForegroundColorSpan(s.mutedColor), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
             val sp = SpannableStringBuilder(base)
             // Line height goes above each line, so the selection handles and magnifier sit on the text.
             // The font is set first and the line height is put on the text before it is shown. Added after,
@@ -1264,6 +1269,12 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** Follows the voice again from where it is now, with no glide. Used when listening starts on this page. */
     fun followAgain() = setPaused(false)
 
+    /** How long ago a finger last touched the text, in milliseconds. */
+    val sinceTouchMs: Long get() = SystemClock.uptimeMillis() - lastTouch
+
+    /** True while words are picked or a highlight has its handles out: the reader is working on the page. */
+    val busy: Boolean get() = tv.hasSelection() || pinned != null
+
     /** True while follow-along is paused because the reader scrolled away. */
     var paused = false
         private set
@@ -1591,6 +1602,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
         val s = style ?: return
         val a = d.words.getOrNull(first)
         val b = d.words.getOrNull(last)
+        // Counts as the spoken place, so scrolling away pauses following and offers Back to now.
+        activeIdx = if (a != null && b != null) first else -1
         tv.setSpoken(null, 0)
         tv.setLit(if (a == null || b == null) null else a.charStart until b.charEnd, (s.accent and 0x00FFFFFF) or 0x38000000)
     }

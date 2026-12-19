@@ -40,7 +40,7 @@ object PrivateMovies {
         if (ids.isEmpty()) return emptyList()
         ReelLibrary.load(context)
         val store = Movies.store(context)
-        val shelf = MovieShelf.build(ReelLibrary.titles.value, store.movies.value, store.wants.value, store.dropped.value)
+        val shelf = MovieShelf.build(ReelLibrary.titles.value, store.movies.value, store.wants.value, store.dropped.value, store.settings.value.viewingEdits)
         val byId = shelf.associateBy(::idOf)
         return ids.map { id ->
             val i = byId[id]

@@ -65,6 +65,16 @@ data class Movie(
     val episode: Int = 0,
     val episodeName: String = "",
     val updatedAt: Long = 0L,
+    /**
+     * True when this counts as a viewing: in the history, and logged in Reel. A movie followed here only
+     * counts once most of it was watched (see [WatchRule]) or you said so. Older movies and watches logged
+     * by hand count.
+     */
+    val counted: Boolean = true,
+    /** How long the movie really played while followed, in milliseconds. Time paused is left out. */
+    val playedMs: Long = 0L,
+    /** The furthest place in the movie it was followed to, in seconds. */
+    val reachedSec: Double = 0.0,
 ) {
     val active: Boolean get() = endedAt == 0L
     val label: String get() = when {
@@ -128,7 +138,13 @@ data class MovieSettings(
     val noteName: String = "",
     /** Folders asked of Reel from here ("filmFolder" → "Film notes"), used until Reel has made the change. */
     val reelAsk: Map<String, String> = emptyMap(),
+    /** Changes to viewings in the history, by "film key|day" (see [MovieShelf.filmKey]): kept here until Reel can take them. */
+    val viewingEdits: Map<String, ViewingEdit> = emptyMap(),
 )
+
+/** A viewing changed here: moved to [date], Rewatch set, or taken out of the history ([removed]). */
+@Serializable
+data class ViewingEdit(val date: String, val rewatch: Boolean = false, val removed: Boolean = false)
 
 /** A film you want to watch, added here. It waits until Reel has it, then Reel's note is the one that counts. */
 @Serializable

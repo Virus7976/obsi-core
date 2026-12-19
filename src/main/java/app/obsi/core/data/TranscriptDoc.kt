@@ -29,6 +29,8 @@ class TranscriptDoc(
     val stamps: List<IntRange>,
     /** Character ranges the page shows but a copy leaves out, like footnote numbers: "sulcus.20" copies as "sulcus.". */
     val skip: List<IntRange> = emptyList(),
+    /** Character ranges of sung lines (song lyrics in a film's subtitles), drawn apart from speech. */
+    val music: List<IntRange> = emptyList(),
 ) {
     /** The word that contains [c], or the next one after it. -1 if there is none. */
     fun wordAtChar(c: Int): Int {
@@ -132,16 +134,24 @@ class TranscriptDoc(
         private val sentenceEnd = Regex("[.?!][\"')\\]]?$")
         private val spaces = Regex("\\s+")
 
-        fun build(cues: List<Cue>, chapters: List<Chapter>, lengthSetting: Int, showStamps: Boolean): TranscriptDoc {
+        /** The note set before each sung block. */
+        const val NOTE = "\u266A"
+
+        /**
+         * [musicApart] sets sung cues (song lyrics) apart: each song gets its own block, one cue per line, with a
+         * note in front, and never shares a paragraph with speech. Films use it; videos do not.
+         */
+        fun build(cues: List<Cue>, chapters: List<Chapter>, lengthSetting: Int, showStamps: Boolean, musicApart: Boolean = false): TranscriptDoc {
             val (target, max) = when (lengthSetting) {
                 0 -> 90 to 150
                 2 -> 300 to 480
                 else -> 170 to 280
             }
             // 1. every word with its time
-            class W(val text: String, val t: Double, val noise: Boolean = false)
+            class W(val text: String, val t: Double, val noise: Boolean = false, val music: Boolean = false, val cueFirst: Boolean = false)
             val all = ArrayList<W>(cues.size * 6)
-            for (c in cues) {
+            val sung = if (musicApart) MusicCues.split(cues) else cues.map { MusicCues.Sung(it, false) }
+            for ((c, sungCue) in sung) {
                 val tokens = c.text.split(spaces).filter { it.isNotEmpty() }
                 if (tokens.isEmpty()) continue
                 // ">>" and tags like [music] are marks, not speech. [upbeat music] is two tokens.
@@ -153,13 +163,13 @@ class TranscriptDoc(
                 }
                 val offs = c.offs?.takeIf { it.size == tokens.size }
                 if (offs != null) {
-                    tokens.forEachIndexed { i, tk -> all += W(tk, c.start + offs[i], noise[i]) }
+                    tokens.forEachIndexed { i, tk -> all += W(tk, c.start + offs[i], noise[i], sungCue, i == 0) }
                 } else {
                     val total = tokens.sumOf { it.length + 1 }.toDouble()
                     var cum = 0
                     val span = if (c.dur > 0) c.dur else tokens.size * 0.35
                     tokens.forEachIndexed { i, tk ->
-                        all += W(tk, c.start + span * (cum / total), noise[i])
+                        all += W(tk, c.start + span * (cum / total), noise[i], sungCue, i == 0)
                         cum += tk.length + 1
                     }
                 }
@@ -171,6 +181,9 @@ class TranscriptDoc(
             val paras = ArrayList<Para>()
             val headings = ArrayList<IntRange>()
             val stamps = ArrayList<IntRange>()
+            val music = ArrayList<IntRange>()
+            var paraMusic = false
+            var musicStart = -1
             var chapter = -1
             var paraStartChar = -1
             var paraFirst = -1
@@ -182,10 +195,13 @@ class TranscriptDoc(
             fun closePara() {
                 if (paraFirst >= 0 && words.size > paraFirst) {
                     paras += Para(paraStartChar, sb.length, paraStartSec, paraFirst, words.lastIndex)
+                    if (paraMusic && musicStart >= 0) music += musicStart until sb.length
                     sb.append("\n\n")
                 }
                 paraFirst = -1
                 paraLen = 0
+                paraMusic = false
+                musicStart = -1
             }
 
             for (w in all) {
@@ -193,7 +209,9 @@ class TranscriptDoc(
                 val newChapter = ci != chapter && ci >= 0
                 val silence = paraFirst >= 0 && w.t - lastT > 4.0
                 val long = paraFirst >= 0 && ((paraLen >= target && sentenceEnd.containsMatchIn(lastText)) || paraLen >= max)
-                if (paraFirst >= 0 && (newChapter || silence || long)) closePara()
+                // Song and speech never share a paragraph.
+                val turn = paraFirst >= 0 && w.music != paraMusic
+                if (paraFirst >= 0 && (newChapter || silence || long || turn)) closePara()
                 if (newChapter) {
                     chapter = ci
                     val h0 = sb.length
@@ -210,8 +228,13 @@ class TranscriptDoc(
                         stamps += s0 until sb.length
                         sb.append("  ")
                     }
+                    if (w.music) {
+                        paraMusic = true
+                        musicStart = sb.length
+                        sb.append(NOTE).append("  ")
+                    }
                     paraFirst = words.size
-                } else sb.append(' ')
+                } else sb.append(if (paraMusic && w.cueFirst) '\n' else ' ')
                 val c0 = sb.length
                 sb.append(w.text)
                 words += Word(w.t, c0, sb.length, w.noise)
@@ -221,7 +244,7 @@ class TranscriptDoc(
             }
             closePara()
             val text = sb.toString().trimEnd()
-            return TranscriptDoc(text, words, paras, headings, stamps)
+            return TranscriptDoc(text, words, paras, headings, stamps, music = music)
         }
     }
 }

@@ -73,6 +73,8 @@ object MovieMarker {
         val base = again ?: Movie(
             id = Movies.newId(), title = title.trim().ifBlank { "Movie" }, year = year, startedAt = now, mode = mode, lang = st.settings.value.lang,
             show = show, season = season, episode = episode, episodeName = episodeName, imdbId = imdbId,
+            // Not a viewing yet: it becomes one once most of it is watched (WatchRule), or you say so.
+            counted = false,
         )
         // On a TV, the phone may still play it (cast, or a site): its pause and play are followed.
         val link = player ?: if (mode != Movies.PHONE) MediaNow.anyPlayer(context) else null
@@ -132,16 +134,33 @@ object MovieMarker {
         if (st.get(id)?.notePath?.isNotBlank() == true) writeNote(context, id)
     }
 
-    fun end(context: Context, id: String, askRating: Boolean = true) {
+    /**
+     * Ends the movie. It counts as a viewing (history, Reel) only when most of it was watched: then true.
+     * A few minutes in keeps its quotes and its place, and is not logged; [logAnyway] logs it all the same.
+     */
+    fun end(context: Context, id: String, askRating: Boolean = true, logAnyway: Boolean = false): Boolean {
         val st = Movies.store(context)
         // Ended while it still plays: do not offer it again straight away.
         st.get(id)?.let { quiet(context, it.title) }
-        st.edit(id) { MovieClock.pause(it).copy(endedAt = System.currentTimeMillis()) }
+        val now = System.currentTimeMillis()
+        st.edit(id) { x ->
+            val done = x.counted || logAnyway || WatchRule.finished(x, now)
+            MovieClock.pause(x, now).copy(endedAt = now, counted = done)
+        }
         MovieListenService.stop(context)
         cancel(context, NOTE_ID)
         refreshTile(context)
         val m = st.get(id)
-        if (askRating && m != null && m.rating == 0.0 && m.endedAt - m.startedAt > 20 * 60_000L) askRate(context, m)
+        if (m != null && m.notePath.isNotBlank()) { val app = context.applicationContext; scope.launch(Dispatchers.IO) { writeNote(app, id) } }
+        if (askRating && m != null && m.counted && m.rating == 0.0) askRate(context, m)
+        return m?.counted == true
+    }
+
+    /** Counts an ended movie as watched after all ([yes]), or takes it out of the history: Reel gets the note again. */
+    fun setCounted(context: Context, id: String, yes: Boolean) {
+        Movies.store(context).edit(id) { it.copy(counted = yes) }
+        val app = context.applicationContext
+        scope.launch(Dispatchers.IO) { writeNote(app, id) }
     }
 
     /** After a movie: one quiet notification that opens it, where the stars are. */
@@ -289,7 +308,7 @@ object MovieMarker {
                 val pos = p?.posSec ?: if (m.clockKnown) MovieClock.now(m, now) else -1.0
                 st.edit(m.id) { x ->
                     val withMark = x.copy(marks = x.marks + MovieMark(id, now, pos, state = if (pos >= 0) MovieMark.PLACED else MovieMark.LOST))
-                    if (p != null) withMark.copy(clockBase = p.posSec, clockSince = if (p.playing) now else 0L, clockKnown = true) else withMark
+                    if (p != null) MovieClock.follow(withMark, true, p.playing, p.posSec, now) else withMark
                 }
                 said = if (pos >= 0) "Marked at ${movieTime(pos)}" else "Marked"
             }
@@ -387,7 +406,19 @@ object MovieMarker {
         val cues = cues(context, m.id).takeIf { it.isNotEmpty() } ?: return null
         val pos = posNow(context, m, now).takeIf { it >= 0 } ?: return null
         val i = QuoteFinder.lineAt(cues, pos, m.shiftSec) ?: return null
-        val text = QuoteFinder.lineText(cues, i).takeIf { it.isNotBlank() } ?: return null
+        return keepLine(context, m, cues, i, now)
+    }
+
+    /** Saves subtitle line [i] as a quote: a line you tapped on the live words page. Says what happened. */
+    fun saveCue(context: Context, m: Movie, i: Int, now: Long = System.currentTimeMillis()): String? {
+        val cues = cues(context, m.id)
+        if (i !in cues.indices) return null
+        return keepLine(context, m, cues, i, now)
+    }
+
+    private fun keepLine(context: Context, m: Movie, cues: List<Cue>, i: Int, now: Long): String? {
+        // Song marks stay out of the quote: "♪ I was made for lovin' you ♪" is kept as the words.
+        val text = LiveWords.cleanLine(QuoteFinder.lineText(cues, i)).takeIf { it.isNotBlank() } ?: return null
         val start = cues[i].start + m.shiftSec
         if (m.quotes.any { kotlin.math.abs(it.startSec - start) < 0.01 }) return "Already saved"
         val color = (context.applicationContext as? ObsiHost)?.settings?.value?.highlightColor ?: 0

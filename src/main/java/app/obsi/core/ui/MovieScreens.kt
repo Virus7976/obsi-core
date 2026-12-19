@@ -66,6 +66,7 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Widgets
@@ -206,11 +207,21 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
     LaunchedEffect(cues.isNotEmpty()) { if (cues.isNotEmpty() && wasEmpty && m.active) live = true; wasEmpty = cues.isEmpty() }
     if (live && m.active && cues.isNotEmpty()) {
         Box(Modifier.fillMaxSize()) {
-            MovieLive(m, cues, onList = { live = false }, onMark = { MovieMarker.mark(ctx)?.let(::say) })
-            androidx.compose.material3.SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp))
+            MovieLive(m, cues, onList = { live = false })
         }
         return
     }
+    // Ending a movie only a few minutes in: ask, quietly, whether it counts. It does not, unless you say so.
+    var askEnd by remember { mutableStateOf(false) }
+    fun endMovie() {
+        if (m.counted || app.obsi.core.movie.WatchRule.finished(m)) { MovieMarker.end(ctx, m.id, askRating = false); verdict = true }
+        else askEnd = true
+    }
+    // What stops the words following the movie, read again on coming back from the phone's settings.
+    val resumedHere = rememberResumeCount()
+    val accessHere = remember(resumedHere) { MediaNow.accessGranted(ctx) }
+    val playerAlive = remember(resumedHere, m.player, accessHere) { m.player.isBlank() || !accessHere || MediaNow.alive(ctx, m.player) }
+    val problem = app.obsi.core.movie.LiveWords.problem(m.mode == Movies.PHONE, accessHere, m.player.isNotBlank(), playerAlive, m.clockKnown || m.mode == Movies.LISTEN)
 
     // The clock moves on screen while it runs.
     var tick by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -237,6 +248,15 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
                         PillButton("Mark quote", onClick = { MovieMarker.mark(ctx)?.let(::say) })
+                        if (problem != app.obsi.core.movie.LiveWords.Problem.NONE) {
+                            Spacer(Modifier.height(Space.m))
+                            FollowProblemRow(problem, m, onLineUp = { lining = true }, modifier = Modifier)
+                        }
+                        // The words, one glance away: the line being said now. Tap to follow them.
+                        if (cues.isNotEmpty() && m.mode != Movies.LISTEN) {
+                            Spacer(Modifier.height(Space.m))
+                            LiveLinesPreview(m, cues) { live = true }
+                        }
                         Spacer(Modifier.height(Space.l))
                         GroupCard {
                             if (m.mode == Movies.CLOCK) ListRow(
@@ -245,8 +265,8 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                                 onClick = { if (m.clockSince > 0) MovieMarker.pause(ctx, m.id) else MovieMarker.resume(ctx, m.id) },
                             )
                             if (m.mode != Movies.PHONE) ListRow(Icons.Rounded.Timer, "Set the time") { setTime = true }
-                            if (cues.isNotEmpty()) ListRow(Icons.Rounded.Subtitles, "Follow the words") { live = true }
-                            ListRow(Icons.Rounded.Stop, "End movie") { MovieMarker.end(ctx, m.id, askRating = false); verdict = true }
+                            if (cues.isNotEmpty() && m.mode == Movies.LISTEN) ListRow(Icons.Rounded.Subtitles, "Follow the words") { live = true }
+                            ListRow(Icons.Rounded.Stop, "End movie") { endMovie() }
                         }
                     }
                 }
@@ -344,6 +364,23 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
         "Review", m.review, onDone = { t -> MovieMarker.rate(ctx, m.id) { it.copy(review = t.trim()) } },
         onDismiss = { writing = false }, help = "What did you think?", lines = 5,
     )
+    if (askEnd) SmoothSheet(onDismissRequest = { askEnd = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.navigationBarsPadding().padding(horizontal = Space.gutter).padding(bottom = Space.l)) {
+            SheetHeader("End movie", "You watched ${app.obsi.core.movie.WatchRule.progress(app.obsi.core.movie.MovieClock.bank(m))}.")
+            GroupCard {
+                ListRow("Not finished", "Keeps your quotes and place. Not added to your history.", Icons.Rounded.Stop, onClick = {
+                    askEnd = false
+                    MovieMarker.end(ctx, m.id, askRating = false)
+                    say("Ended. Not added to your history.")
+                })
+                ListRow("Log as watched", "Adds it to your history and Reel", Icons.Rounded.CheckCircle, onClick = {
+                    askEnd = false
+                    MovieMarker.end(ctx, m.id, askRating = false, logAnyway = true)
+                    verdict = true
+                })
+            }
+        }
+    }
     if (finding) SubtitleSheet(m, onDismiss = { finding = false }, onDone = { say(it); finding = false })
     if (lining) LineUpSheet(m.id, cues, onDismiss = { lining = false })
     if (keyFor) KeySheet(MovieKey.WYZIE, onDismiss = {
