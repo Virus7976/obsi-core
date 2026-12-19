@@ -109,7 +109,7 @@ class WorldTextTest {
     // ---- sentence ends
 
     @Test fun japaneseFullStopsEndSentences() {
-        assertTrue(Highlights.endsSentence("今日は。明日", 2))
+        assertTrue(Highlights.endsSentence("今日は。明日", 3))
         assertTrue(Highlights.endsSentence("本当？", 2))
         assertFalse(Highlights.endsSentence("e.g., this", 1))
         assertTrue(Highlights.wordEndsSentence("です。」"))
