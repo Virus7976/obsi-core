@@ -521,7 +521,7 @@ fun SettingsScreen(
                                     templatesMore = false
                                     runCatching {
                                         val text = ctx.assets.open("default_clipper_settings.json").bufferedReader().use { it.readText() }
-                                        set { ClipperImport.apply(text, it.copy(templates = emptyList())) }
+                                        set { BundledTemplates.apply(text, it.copy(templates = emptyList())) }
                                     }.onSuccess { say("Templates reset to the bundled ones.") }
                                 },
                             )
