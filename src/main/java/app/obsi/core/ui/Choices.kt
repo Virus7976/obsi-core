@@ -66,8 +66,9 @@ fun selectedFill(): Color =
 @Composable
 fun CapsLabel(text: String, modifier: Modifier = Modifier) {
     Text(
-        text.uppercase(), modifier.fillMaxWidth().padding(start = Space.xs, top = Space.l, bottom = Space.s),
-        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.8.sp, fontWeight = FontWeight.Medium),
+        // The same quiet label as a Section's title, so sheets and pages read alike. Never in capitals.
+        text, modifier.fillMaxWidth().padding(start = Space.xs, top = Space.l, bottom = Space.s),
+        style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }

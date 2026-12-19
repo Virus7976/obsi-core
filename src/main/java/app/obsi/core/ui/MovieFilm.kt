@@ -29,7 +29,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.StarHalf
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Shield
@@ -278,51 +281,52 @@ fun WatchSheet(
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(Modifier.imePadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = Space.gutter).padding(bottom = Space.l)) {
             SheetHeader(title, subtitle)
-            if (pickDay) {
+            // The same rows as the film page: one group for when, one for your verdict.
+            if (pickDay || showRewatch) {
                 CapsLabel("When")
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    val other = !same(day, today) && !same(day, today - dayMs)
-                    SoftPick("Today", same(day, today)) { day = today }
-                    SoftPick("Yesterday", same(day, today - dayMs)) { day = today - dayMs }
-                    SoftPick(if (other) java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(day)) else "Other day", other) { picking = true }
+                GroupCard {
+                    if (pickDay) {
+                        val dayText = when {
+                            same(day, today) -> "Today"
+                            same(day, today - dayMs) -> "Yesterday"
+                            else -> java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(day))
+                        }
+                        ListRow("Day", null, Icons.Rounded.CalendarMonth, value = dayText, onClick = { picking = true })
+                    }
+                    if (showRewatch) ListRow("Rewatch", if (rewatch) "You had seen it before" else null, Icons.Rounded.Replay, onClick = { rewatch = !rewatch }) {
+                        androidx.compose.material3.Switch(rewatch, { rewatch = it })
+                    }
                 }
             }
-            CapsLabel("Your rating")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Stars(rating, { rating = it }, size = 34.dp)
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = { liked = !liked }) {
-                    Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "Liked" else "Like", tint = if (liked) scheme.primary else scheme.outline)
-                }
-            }
-            CapsLabel("Review")
-            BasicTextField(
-                review, { review = it },
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
-                cursorBrush = SolidColor(scheme.primary),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(RoundedCornerShape(Radius.tile))
-                    .background(scheme.surfaceContainerHigh).padding(Space.l),
-                decorationBox = { inner ->
-                    Box { if (review.isEmpty()) Text("What did you think?", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant); inner() }
-                },
-            )
-            if (showRewatch) {
-                Spacer(Modifier.height(Space.m))
+            CapsLabel("Your verdict")
+            GroupCard {
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.tile)).clickable { rewatch = !rewatch }.padding(vertical = Space.s),
+                    Modifier.fillMaxWidth().groupGap().heightIn(min = 56.dp).padding(start = Space.l, end = Space.s),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Rewatch", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                    androidx.compose.material3.Switch(rewatch, { rewatch = it })
+                    Text(if (rating > 0) "Your rating" else "Rate it", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Stars(rating, { rating = it }, size = 26.dp)
                 }
+                ListRow(
+                    if (liked) "Liked" else "Like", null, if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    titleColor = if (liked) scheme.primary else androidx.compose.ui.graphics.Color.Unspecified, onClick = { liked = !liked },
+                )
+                BasicTextField(
+                    review, { review = it },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+                    cursorBrush = SolidColor(scheme.primary),
+                    modifier = Modifier.fillMaxWidth().groupGap().heightIn(min = 96.dp).padding(horizontal = Space.l, vertical = Space.m),
+                    decorationBox = { inner ->
+                        Box { if (review.isEmpty()) Text("Write a review", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant); inner() }
+                    },
+                )
             }
             Spacer(Modifier.height(Space.xl))
             PillButton(saveLabel, onClick = { onSave(WatchLog(day, rating, liked, review.trim(), rewatch)) })
             if (onDelete != null) {
-                Spacer(Modifier.height(Space.s))
-                PillButton("Delete this watch", onClick = onDelete, tone = PillTone.Danger)
-            }
-            Caption(if (onDelete != null) "Changes go to Reel. A deleted watch stays in Reel: delete it there too." else "Goes to Reel too.")
+                Spacer(Modifier.height(Space.l))
+                GroupCard { ListRow(Icons.Rounded.Delete, "Delete this watch", tint = scheme.error, subtitle = "A deleted watch stays in Reel: delete it there too.", onClick = onDelete) }
+            } else Caption("Goes to Reel too.")
         }
     }
     if (picking) {
