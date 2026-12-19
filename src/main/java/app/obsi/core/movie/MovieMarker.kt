@@ -8,13 +8,16 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import app.obsi.core.ObsiHost
 import app.obsi.core.R
 import app.obsi.core.data.Cue
@@ -29,6 +32,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -43,7 +48,9 @@ object MovieMarker {
     const val NOTE_ID = 7301
     private const val ASK_ID = 7302
     private const val RATE_ID = 7303
-    private const val CHANNEL = "obsi-movie"
+    // A quiet channel: the ongoing movie notification never makes a sound or lights the screen.
+    private const val CHANNEL = "obsi-movie-quiet"
+    private const val OLD_CHANNEL = "obsi-movie"
 
     const val MARK = "app.obsi.movie.MARK"
     const val PAUSE = "app.obsi.movie.PAUSE"
@@ -321,7 +328,7 @@ object MovieMarker {
                     x.copy(marks = x.marks + MovieMark(id, now, if (ok) -1.0 else fallback, state = when { ok -> MovieMark.HEARING; fallback >= 0 -> MovieMark.PLACED; else -> MovieMark.LOST }))
                 }
                 if (ok) scope.launch { hear(context.applicationContext, m.id, id) }
-                said = "Marked. Finding the words…"
+                said = when { ok -> "Marked. Finding the words…"; fallback >= 0 -> "Marked at ${movieTime(fallback)}"; else -> "Marked" }
             }
             else -> {
                 val pos = MovieClock.now(m, now)
@@ -395,14 +402,14 @@ object MovieMarker {
 
     /** True when Mark quote would save a line itself: a line was just said, and the movie's place is known. Listening still uses the ears. */
     fun knowsLine(context: Context, m: Movie, now: Long = System.currentTimeMillis()): Boolean =
-        m.mode != Movies.LISTEN && m.clockKnown && QuoteFinder.lineAt(cues(context, m.id), MovieClock.now(m, now), m.shiftSec) != null
+        !MovieSync.usesEars(m) && m.clockKnown && QuoteFinder.lineAt(cues(context, m.id), MovieClock.now(m, now), m.shiftSec) != null
 
     /**
      * Saves the line you just heard as a quote, straight away. Null when it cannot tell which line that was:
      * then a mark is made, to finish later.
      */
     fun saveLine(context: Context, m: Movie, now: Long = System.currentTimeMillis()): String? {
-        if (m.mode == Movies.LISTEN) return null
+        if (MovieSync.usesEars(m)) return null
         val cues = cues(context, m.id).takeIf { it.isNotEmpty() } ?: return null
         val pos = posNow(context, m, now).takeIf { it >= 0 } ?: return null
         val i = QuoteFinder.lineAt(cues, pos, m.shiftSec) ?: return null
@@ -431,15 +438,23 @@ object MovieMarker {
 
     // ---------- subtitles ----------
 
-    private var cueCache: Triple<String, Long, List<Cue>>? = null
+    @Volatile private var cueCache: Pair<String, List<Cue>>? = null
 
-    /** The movie's subtitle lines, or empty when it has none. */
+    /**
+     * The movie's subtitle lines, or empty when it has none, with their times run at the movie's
+     * [Movie.subRate]. Kept in memory by movie, subtitles and speed, so a check every few seconds does not
+     * ask the disk each time; [setSubs] is the only writer and clears it.
+     */
     fun cues(context: Context, movieId: String): List<Cue> {
-        val f = Movies.store(context).subsFile(movieId)
-        if (!f.isFile) return emptyList()
-        cueCache?.let { (id, at, c) -> if (id == movieId && at == f.lastModified()) return c }
-        val c = runCatching { Transcripts.parseSubtitles(f.readText()).cues }.getOrDefault(emptyList())
-        cueCache = Triple(movieId, f.lastModified(), c)
+        val st = Movies.store(context)
+        val m = st.get(movieId)
+        val rate = m?.subRate?.takeIf { it > 0 } ?: 1.0
+        val key = "$movieId|${m?.subs}|$rate"
+        cueCache?.let { (k, c) -> if (k == key) return c }
+        val f = st.subsFile(movieId)
+        val raw = if (f.isFile) runCatching { Transcripts.parseSubtitles(f.readText()).cues }.getOrDefault(emptyList()) else emptyList()
+        val c = if (rate == 1.0) raw else raw.map { it.copy(start = it.start * rate, dur = it.dur * rate, offs = it.offs?.map { o -> o * rate }) }
+        cueCache = key to c
         return c
     }
 
@@ -450,7 +465,7 @@ object MovieMarker {
         val st = Movies.store(context)
         st.subsFile(movieId).writeText(text)
         cueCache = null
-        st.edit(movieId) { it.copy(subs = label, shiftSec = 0.0, subsNote = "") }
+        st.edit(movieId) { MovieSync.fresh(it).copy(subs = label, shiftSec = 0.0, subsNote = "") }
         placeHeard(context, movieId)
         return true
     }
@@ -536,10 +551,12 @@ object MovieMarker {
     private fun channel(context: Context): NotificationManager {
         val nm = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Movie quotes", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "The Mark quote button while you watch a movie."
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Movie quotes", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "The Mark quote button and the line being said while you watch a movie."
                 setShowBadge(false)
             })
+            // The old channel made the phone treat every new line as news. A channel's importance cannot change, so it goes.
+            runCatching { nm.deleteNotificationChannel(OLD_CHANNEL) }
         }
         return nm
     }
@@ -558,7 +575,8 @@ object MovieMarker {
         channel(context)
         val open = m.open.size
         val text = said ?: line?.let { "\u201C$it\u201D" } ?: when {
-            m.mode == Movies.LISTEN -> "Listening. Tap Mark quote when you hear a line."
+            m.mode == Movies.LISTEN && m.subs.isBlank() -> "Listening. Tap Mark quote when you hear a line."
+            m.mode == Movies.LISTEN && !m.clockKnown -> "Listening for a moment to find the place in the movie."
             m.mode == Movies.CLOCK && m.clockSince == 0L -> "Clock paused at ${movieTime(m.clockBase)}"
             open > 0 -> if (open == 1) "1 mark" else "$open marks"
             else -> "Tap Mark quote when you hear a line."
@@ -572,11 +590,11 @@ object MovieMarker {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openIntent(context, m.id))
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .addAction(0, if (knowsLine(context, m)) "Save line" else "Mark quote", action(context, MARK, 1))
-        if (m.mode == Movies.CLOCK) {
+        if (m.mode != Movies.PHONE) {
             if (m.clockSince > 0) b.addAction(0, "Pause", action(context, PAUSE, 2)) else b.addAction(0, "Play", action(context, RESUME, 3))
         }
         b.addAction(0, "End", action(context, END, 4))
@@ -586,7 +604,13 @@ object MovieMarker {
     /** Puts the movie's notification up, or takes it down when no movie is on. */
     fun show(context: Context, said: String? = null) {
         val m = Movies.store(context).active
-        if (m == null) { cancel(context, NOTE_ID); return }
+        if (m == null) { cancel(context, NOTE_ID); shownFor = null; return }
+        // A movie just started: the player watcher must be up to follow its pauses and jumps.
+        if (shownFor != m.id) { shownFor = m.id; MediaNow.wake(context) }
+        // Listening on a TV: the service looks again when the movie plays, pauses or gets subtitles.
+        val listenKey = if (m.mode == Movies.LISTEN) "${m.id}|${m.clockSince > 0}|${m.subs}" else null
+        if (listenKey != null && listenKey != pokedFor) MovieListenService.poke()
+        pokedFor = listenKey
         if (!canNotify(context)) return
         if (said != null) { saidText = said; saidUntil = System.currentTimeMillis() + SAID_MS }
         val now = System.currentTimeMillis()
@@ -604,30 +628,93 @@ object MovieMarker {
     @Volatile private var saidUntil = 0L
     @Volatile private var shownLine: String? = null
     @Volatile private var shownSave = false
+    @Volatile private var shownFor: String? = null
+    @Volatile private var pokedFor: String? = null
     private var ticker: Job? = null
 
     /** The line being said now, or null in quiet parts and when it is not known. */
     private fun lineNow(context: Context, m: Movie, now: Long): String? {
-        if (m.mode == Movies.LISTEN || !m.clockKnown) return null
+        if (MovieSync.usesEars(m) || !m.clockKnown) return null
         val cues = cues(context, m.id).takeIf { it.isNotEmpty() } ?: return null
         val pos = MovieClock.now(m, now)
         val i = cues.indexOfLast { it.start + m.shiftSec <= pos }.takeIf { it >= 0 } ?: return null
         return if (pos <= cues[i].start + m.shiftSec + cues[i].dur + 1.0) QuoteFinder.lineText(cues, i) else null
     }
 
-    /** While a movie with words is on, keeps the notification on the line being said. */
+    /**
+     * Seconds from movie time [pos] until the notification's line or button could change: the next start or
+     * end of a line near now, with the margins [lineNow] and [QuoteFinder.lineAt] use. At most 30.
+     */
+    internal fun nextChange(cues: List<Cue>, pos: Double, shift: Double): Double {
+        var best = 30.0
+        var lo = 0; var hi = cues.lastIndex; var i = -1
+        while (lo <= hi) { val mid = (lo + hi) ushr 1; if (cues[mid].start + shift <= pos) { i = mid; lo = mid + 1 } else hi = mid - 1 }
+        for (k in (i - 1).coerceAtLeast(0)..(i + 2).coerceAtMost(cues.lastIndex)) {
+            val a = cues[k].start + shift
+            val e = a + cues[k].dur
+            for (b in doubleArrayOf(a, a + QuoteFinder.LATE, e, e + 1.0, e + QuoteFinder.GAP)) if (b > pos + 0.01 && b - pos < best) best = b - pos
+        }
+        return best
+    }
+
+    /**
+     * While a movie with words plays, keeps the notification on the line being said. It wakes only when a
+     * line starts or ends, not every second, and not at all while the screen is off: nobody sees it then.
+     * Turning the screen on shows the line now once. Paused, it stops; playing again shows the line and
+     * starts it again.
+     */
     private fun keepLine(appCtx: Context, m: Movie) {
-        if (ticker?.isActive == true || m.mode == Movies.LISTEN || m.subs.isBlank()) return
+        if (ticker?.isActive == true || MovieSync.usesEars(m) || m.subs.isBlank()) return
+        if (m.clockSince == 0L && saidText == null) return
+        val screen = Screen.watch(appCtx)
         ticker = scope.launch {
             while (isActive) {
-                delay(1000)
                 val cur = Movies.store(appCtx).active ?: break
-                if (cur.subs.isBlank() || cur.mode == Movies.LISTEN) break
+                if (cur.subs.isBlank() || MovieSync.usesEars(cur)) break
+                val running = cur.clockSince > 0
+                if (!running && saidText == null) break
+                if (!screen.value) {
+                    screen.first { it }
+                    saidText = null
+                    show(appCtx)
+                    continue
+                }
                 val now = System.currentTimeMillis()
-                val due = saidText != null && now >= saidUntil
+                val wait = when {
+                    saidText != null && now < saidUntil -> saidUntil - now
+                    running && cur.clockKnown -> (nextChange(cues(appCtx, cur.id), MovieClock.now(cur, now), cur.shiftSec) * 1000).toLong() + 30
+                    running -> 30_000L
+                    else -> 0L
+                }
+                delay(wait.coerceIn(150L, 30_000L))
+                val after = Movies.store(appCtx).active ?: break
+                val t = System.currentTimeMillis()
+                val due = saidText != null && t >= saidUntil
                 if (due) saidText = null
-                if (due || (now >= saidUntil && (lineNow(appCtx, cur, now) != shownLine || knowsLine(appCtx, cur, now) != shownSave))) show(appCtx)
+                if (due || (t >= saidUntil && (lineNow(appCtx, after, t) != shownLine || knowsLine(appCtx, after, t) != shownSave))) show(appCtx)
             }
+        }
+    }
+
+    /** Whether the screen is on, told by the phone when it changes. Watched once for the life of the app. */
+    private object Screen {
+        private val on = MutableStateFlow(true)
+        @Volatile private var watching = false
+        private val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { on.value = intent.action != Intent.ACTION_SCREEN_OFF }
+        }
+
+        fun watch(appCtx: Context): MutableStateFlow<Boolean> {
+            if (!watching) synchronized(this) {
+                if (!watching) {
+                    watching = true
+                    on.value = appCtx.getSystemService(PowerManager::class.java)?.isInteractive ?: true
+                    val f = IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }
+                    runCatching { ContextCompat.registerReceiver(appCtx, receiver, f, ContextCompat.RECEIVER_NOT_EXPORTED) }
+                        .onFailure { watching = false }
+                }
+            }
+            return on
         }
     }
 

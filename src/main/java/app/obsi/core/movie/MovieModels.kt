@@ -75,6 +75,20 @@ data class Movie(
     val playedMs: Long = 0L,
     /** The furthest place in the movie it was followed to, in seconds. */
     val reachedSec: Double = 0.0,
+    /**
+     * How fast the subtitles run against the movie: 1.0, or about 1.043 / 0.959 for subtitles made for
+     * 23.976 or 25 frames a second. Subtitle times are multiplied by it before [shiftSec] is added.
+     */
+    val subRate: Double = 1.0,
+    /** How the words were last synced: [MovieSync.HEARD], [MovieSync.TAP], [MovieSync.TIME], or "" not yet. */
+    val syncHow: String = "",
+    /** When the words were last synced, 0 for never. */
+    val syncedAt: Long = 0L,
+    /** The first good sync: a subtitle time (before [subRate]) and the movie time it was said at. -1 for none. */
+    val syncSub: Double = -1.0,
+    val syncMovie: Double = 0.0,
+    /** [shiftSec] as the last sync left it, so a move by hand since then can be told in plain words. */
+    val syncShift: Double = 0.0,
 ) {
     val active: Boolean get() = endedAt == 0L
     val label: String get() = when {

@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInNew
@@ -54,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -61,8 +64,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -81,20 +86,25 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.obsi.core.ObsiHost
 import app.obsi.core.data.Cue
 import app.obsi.core.data.Highlight
 import app.obsi.core.data.Highlights
 import app.obsi.core.data.TranscriptDoc
+import app.obsi.core.data.Para
 import app.obsi.core.movie.LiveFollow
 import app.obsi.core.movie.LiveWords
 import app.obsi.core.movie.MediaNow
 import app.obsi.core.movie.Movie
 import app.obsi.core.movie.MovieClock
-import app.obsi.core.movie.MovieLineUp
 import app.obsi.core.movie.MovieMarker
+import app.obsi.core.movie.MovieSync
 import app.obsi.core.movie.Movies
 import app.obsi.core.movie.QuoteFinder
+import app.obsi.core.movie.SyncListen
 import app.obsi.core.movie.movieTime
 import app.obsi.core.obsidian.Sender
 import kotlinx.coroutines.Dispatchers
@@ -106,7 +116,10 @@ import kotlinx.coroutines.withContext
  * The movie's words as it plays, like a video's transcript: the line being said is lit and the page
  * follows it. Scroll away and the page stays put, with Back to now to return; leave it near the line
  * being said and it follows again by itself. Swipe over words to save them; tap a line to save it or to
- * line the words up with it; tap a saved quote for its note and tags.
+ * sync the words to it; tap a saved quote for its note and tags.
+ *
+ * Light on the battery: the clock ticks only while the movie plays and the page is on screen, and the page
+ * is drawn again only when the lit paragraph or the shown second changes, not on every tick.
  */
 @Composable
 fun MovieLive(m: Movie, cues: List<Cue>, onList: () -> Unit) {
@@ -143,53 +156,87 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
             TranscriptDoc.build(cues.map { it.copy(start = it.start + m.shiftSec) }, emptyList(), s.lineLength, s.showTimestamps, musicApart = true)
         }
     }
-    var tick by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(400); tick = System.currentTimeMillis() } }
-    val pos = if (m.clockKnown) MovieClock.now(m, tick) else -1.0
+    val started = rememberStarted()
     val running = m.clockSince > 0
-    val activeWord = doc?.takeIf { pos >= 0 }?.wordAtTime(pos) ?: -1
+    var tick by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(running, started, m.clockBase, m.clockSince, m.shiftSec) {
+        tick = System.currentTimeMillis()
+        while (running && started) { delay(250); tick = System.currentTimeMillis() }
+    }
+    // Worked out on every tick, but the page is only drawn again when the answer changes.
+    val mNow by rememberUpdatedState(m)
+    val docNow by rememberUpdatedState(doc)
+    val cuesNow by rememberUpdatedState(cues)
+    fun posAt(t: Long): Double = mNow.let { if (it.clockKnown) MovieClock.now(it, t) else -1.0 }
+    val posSec by remember { derivedStateOf { posAt(tick).let { if (it < 0) -1L else it.toLong() } } }
+    val activeWord by remember { derivedStateOf { val d = docNow; val p = posAt(tick); if (d == null || p < 0) -1 else d.wordAtTime(p) } }
     // The whole paragraph is lit, not one word: the clock is never exact, so the line is somewhere in there.
-    val activePara = doc?.takeIf { activeWord >= 0 }?.paras?.indexOfFirst { activeWord <= it.lastWord } ?: -1
-    val nowWord = doc?.paras?.getOrNull(activePara)?.firstWord ?: activeWord
+    val activePara by remember { derivedStateOf { val d = docNow; val w = activeWord; if (d == null || w < 0) -1 else paraOf(d.paras, w) } }
+    val nowWord by remember { derivedStateOf { docNow?.paras?.getOrNull(activePara)?.firstWord ?: activeWord } }
     // The button saves the line just said; when nothing was said just now, it makes a mark to finish later.
-    val saves = m.mode != Movies.LISTEN && pos >= 0 && QuoteFinder.lineAt(cues, pos, m.shiftSec) != null
+    val saves by remember {
+        derivedStateOf { val p = posAt(tick); !MovieSync.usesEars(mNow) && p >= 0 && QuoteFinder.lineAt(cuesNow, p, mNow.shiftSec) != null }
+    }
     val colors = remember(doc, m.quotes) { doc?.let { Highlights.colorByWord(it.words, m.quotes) } }
     val noted = remember(doc, m.quotes) { doc?.let { Highlights.notedRuns(it.words, m.quotes) } }
 
     // Is anything stopping it from following the movie? Read again on coming back from the phone's settings.
     val resumed = rememberResumeTick()
     val access = remember(resumed) { MediaNow.accessGranted(ctx) }
-    var playerAlive by remember(m.player) { mutableStateOf(true) }
-    LaunchedEffect(m.player, access, phone) {
-        while (phone && access && m.player.isNotBlank()) {
-            playerAlive = withContext(Dispatchers.IO) { MediaNow.alive(ctx, m.player) }
-            delay(3000)
-        }
+    // Which players are open comes from the phone's own calls, not from asking every few seconds.
+    val sessions by MediaNow.sessions.collectAsState()
+    val playerAlive = remember(sessions, resumed, m.player, phone, access) {
+        sessions?.contains(m.player) ?: (!phone || !access || m.player.isBlank() || MediaNow.alive(ctx, m.player))
     }
     val problem = LiveWords.problem(phone, access, m.player.isNotBlank(), playerAlive, m.clockKnown)
+    // A player on this phone that tells its place: the words follow it exactly. Checked again now and then
+    // while the page is open, which also keeps up with a player that plays faster or slower.
+    val playerPlace = remember(resumed, sessions, m.player, phone, access) {
+        phone && access && m.player.isNotBlank() && MediaNow.place(ctx, m.player)?.givesPlace == true
+    }
+    LaunchedEffect(phone, access, started, m.player) {
+        while (phone && access && started && m.player.isNotBlank()) {
+            val p = withContext(Dispatchers.IO) { MediaNow.place(ctx, m.player) }
+            val cur = st.get(m.id)
+            if (p != null && p.givesPlace && cur != null && cur.active &&
+                (kotlin.math.abs(MovieClock.now(cur) - p.posSec) > 0.4 || (cur.clockSince > 0) != p.playing)
+            ) {
+                st.edit(m.id) { MovieMarker.follow(it, p) }
+            }
+            delay(20_000)
+        }
+    }
+    val listening by SyncListen.busy.collectAsState()
+    val syncNow = rememberSyncNow(m.id, ::say)
 
     val scheme = MaterialTheme.colorScheme
-    val style = ReaderStyle(
-        textColor = scheme.onSurface.toArgb(),
-        mutedColor = scheme.onSurfaceVariant.toArgb(),
-        accent = scheme.primary.toArgb(),
-        sizeSp = s.readerFontSize,
-        lineMult = s.lineHeight,
-        typeface = readerTypeface(ctx, s),
-        highlightAlpha = if (scheme.background.luminance() < 0.5f) 0.30f else 0.55f,
-        holdSelects = s.holdSelects,
-        maxWidthPx = with(density) { (s.maxWidth * s.readerFontSize).dp.roundToPx() },
-        highlighterOn = true,
-        paragraphMult = s.paragraphSpacing,
-        letterEm = s.letterSpacing,
-        justify = s.justify,
-        hyphenate = s.hyphenate,
-    )
+    // Kept while nothing it is made of changes: a new style each time made the page lay out all its text again.
+    val style = remember(s, scheme, density) {
+        ReaderStyle(
+            textColor = scheme.onSurface.toArgb(),
+            mutedColor = scheme.onSurfaceVariant.toArgb(),
+            accent = scheme.primary.toArgb(),
+            sizeSp = s.readerFontSize,
+            lineMult = s.lineHeight,
+            typeface = readerTypeface(ctx, s),
+            highlightAlpha = if (scheme.background.luminance() < 0.5f) 0.30f else 0.55f,
+            holdSelects = s.holdSelects,
+            maxWidthPx = with(density) { (s.maxWidth * s.readerFontSize).dp.roundToPx() },
+            highlighterOn = true,
+            paragraphMult = s.paragraphSpacing,
+            letterEm = s.letterSpacing,
+            justify = s.justify,
+            hyphenate = s.hyphenate,
+        )
+    }
     var tview by remember { mutableStateOf<TranscriptView?>(null) }
     val textTools = rememberTextTools()
 
     // Follow the line being said. Scrolling by hand pauses this (the view tells us through onAway).
-    LaunchedEffect(activeWord, tview) { if (activeWord >= 0 && !away) tview?.follow(activeWord) }
+    LaunchedEffect(tview) {
+        val tv = tview ?: return@LaunchedEffect
+        snapshotFlow { activeWord }.collect { w -> if (w >= 0 && !away) tv.follow(w) }
+    }
     // Opening the page lands on now, not on the first line of the film.
     var landed by remember(m.id) { mutableStateOf(false) }
     LaunchedEffect(tview, doc != null, nowWord >= 0) {
@@ -241,17 +288,16 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
             text = lineText(i),
             at = at,
             saved = m.quotes.any { kotlin.math.abs(it.startSec - at) < 0.01 },
-            // Another app's player can only be lined up while its place is known.
-            canLineUp = !phone || pos >= 0,
+            // Another app's player can only be synced while its place is known.
+            canLineUp = !phone || m.clockKnown,
             onDismiss = { tappedLine = -1 },
             onSave = { tappedLine = -1; MovieMarker.saveCue(ctx, m, i)?.let(::say) },
             onLineUp = {
                 tappedLine = -1
-                val now = MovieMarker.posNow(ctx, m)
-                st.edit(m.id) { MovieLineUp.seen(it, cue.start, now) }
+                st.edit(m.id) { MovieSync.tapped(it, cue.start, System.currentTimeMillis()) }
                 MovieMarker.show(ctx)
                 away = false
-                say("Lined up with this line.")
+                say("Synced to this line.")
             },
             onCopy = { tappedLine = -1; Sender.copy(ctx, lineText(i)); say("Copied.") },
             onShare = {
@@ -265,15 +311,17 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             LiveTopBar(
                 title = m.label,
-                subtitle = listOfNotNull(
-                    if (pos >= 0 && phone) m.playerName.ifBlank { null } else null,
-                    when {
-                        pos < 0 -> null
-                        running -> movieTime(pos)
-                        else -> "Paused at " + movieTime(pos)
-                    },
-                    when (m.quotes.size) { 0 -> null; 1 -> "1 quote"; else -> "${m.quotes.size} quotes" },
-                ).joinToString(" · ").ifBlank { null },
+                subtitle = {
+                    val pos = posSec
+                    listOfNotNull(
+                        when {
+                            pos < 0 -> null
+                            running -> movieTime(pos.toDouble())
+                            else -> "Paused at " + movieTime(pos.toDouble())
+                        },
+                        when (m.quotes.size) { 0 -> null; 1 -> "1 quote"; else -> "${m.quotes.size} quotes" },
+                    ).joinToString(" · ").ifBlank { null }
+                },
                 onBack = onList,
                 onLineUp = { lining = true },
                 onReading = { reading = true },
@@ -285,6 +333,11 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
             ) {
                 FollowProblemRow(problem, m, onLineUp = { lining = true })
             }
+            if (problem == LiveWords.Problem.NONE) SyncLine(
+                m, playerPlace, listening,
+                onSync = syncNow?.takeIf { !(phone && playerPlace) },
+                onOpen = { lining = true },
+            )
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 val d = doc
                 if (d == null) {
@@ -408,7 +461,7 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
  * The name takes the room that is left, up to two lines, so it never runs under the buttons, at any text size.
  */
 @Composable
-private fun LiveTopBar(title: String, subtitle: String?, onBack: () -> Unit, onLineUp: () -> Unit, onReading: () -> Unit) {
+private fun LiveTopBar(title: String, subtitle: () -> String?, onBack: () -> Unit, onLineUp: () -> Unit, onReading: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
@@ -420,13 +473,14 @@ private fun LiveTopBar(title: String, subtitle: String?, onBack: () -> Unit, onL
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            if (!subtitle.isNullOrBlank()) Text(
-                subtitle, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = Tabular),
+            val sub = subtitle()
+            if (!sub.isNullOrBlank()) Text(
+                sub, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = Tabular),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
         IconButton(onClick = onReading, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.TextFields, "Text size and font") }
-        IconButton(onClick = onLineUp, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Tune, "Line up the words") }
+        IconButton(onClick = onLineUp, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Tune, "Sync the words") }
     }
 }
 
@@ -446,7 +500,7 @@ internal fun FollowProblemRow(
     when (problem) {
         LiveWords.Problem.NO_ACCESS -> { text = "To follow the movie, turn on Notification access."; action = "Turn on"; icon = Icons.Rounded.NotificationsActive }
         LiveWords.Problem.PLAYER_GONE -> { text = "${m.playerName.ifBlank { "The player" }} is closed."; action = "Open"; icon = Icons.Rounded.OpenInNew }
-        LiveWords.Problem.NOT_LINED_UP -> { text = "Find a line you see to line up the words."; action = "Line up"; icon = Icons.Rounded.Tune }
+        LiveWords.Problem.NOT_LINED_UP -> { text = "Not synced yet. Tap a line you just heard, or sync by listening."; action = "Sync"; icon = Icons.Rounded.Tune }
         LiveWords.Problem.NONE -> return
     }
     val go: () -> Unit = {
@@ -507,7 +561,7 @@ private fun LineSheet(
             Column(Modifier.padding(horizontal = Space.gutter, vertical = Space.s)) {
                 GroupCard {
                     ListRow(if (saved) "Saved" else "Save line", null, Icons.Rounded.FormatQuote, onClick = if (saved) null else onSave)
-                    if (canLineUp) ListRow(Icons.Rounded.MyLocation, "This line is on screen now", subtitle = "Lines the words up with the movie", onClick = onLineUp)
+                    if (canLineUp) ListRow(Icons.Rounded.MyLocation, "I just heard this line", subtitle = "Syncs the words to it", onClick = onLineUp)
                     ListRow(Icons.Rounded.ContentCopy, "Copy", onClick = onCopy)
                     ListRow(Icons.Rounded.Share, "Share as a card", onClick = onShare)
                 }
@@ -522,10 +576,19 @@ private fun LineSheet(
  */
 @Composable
 internal fun LiveLinesPreview(m: Movie, cues: List<Cue>, onOpen: () -> Unit) {
+    // Ticks only while the movie plays and the page is on screen; drawn again only when the lines or the second change.
+    val started = rememberStarted()
+    val running = m.clockSince > 0
     var tick by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(m.id) { while (true) { delay(500); tick = System.currentTimeMillis() } }
-    val pos = if (m.clockKnown) MovieClock.now(m, tick) else -1.0
-    val lines = remember(cues, m.shiftSec, (pos * 2).toLong()) { LiveWords.around(cues, pos, m.shiftSec) }
+    LaunchedEffect(running, started, m.clockBase, m.clockSince, m.shiftSec) {
+        tick = System.currentTimeMillis()
+        while (running && started) { delay(500); tick = System.currentTimeMillis() }
+    }
+    val mNow by rememberUpdatedState(m)
+    val cuesNow by rememberUpdatedState(cues)
+    val posSec by remember { derivedStateOf { if (mNow.clockKnown) MovieClock.now(mNow, tick).toLong() else -1L } }
+    val lines by remember { derivedStateOf { LiveWords.around(cuesNow, if (mNow.clockKnown) MovieClock.now(mNow, tick) else -1.0, mNow.shiftSec) } }
+    val pos = posSec.toDouble()
     val scheme = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(Radius.group), color = scheme.surfaceContainer,
@@ -541,7 +604,7 @@ internal fun LiveLinesPreview(m: Movie, cues: List<Cue>, onOpen: () -> Unit) {
             }
             Spacer(Modifier.size(6.dp))
             if (lines.isEmpty()) Text(
-                if (pos < 0) "Line up the words to see them here." else "No one is speaking.",
+                if (pos < 0) "Sync the words to see them here." else "No one is speaking.",
                 style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
             ) else lines.forEach { l ->
                 Text(
@@ -556,6 +619,77 @@ internal fun LiveLinesPreview(m: Movie, cues: List<Cue>, onOpen: () -> Unit) {
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+/** The paragraph that holds word [w]: the first whose last word is at or after it. -1 when none does. */
+internal fun paraOf(paras: List<Para>, w: Int): Int {
+    var lo = 0
+    var hi = paras.lastIndex
+    var ans = -1
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        if (paras[mid].lastWord >= w) { ans = mid; hi = mid - 1 } else lo = mid + 1
+    }
+    return ans
+}
+
+/** True while the screen is started (on screen, not in the background), told by the screen's lifecycle. */
+@Composable
+internal fun rememberStarted(): Boolean {
+    val owner = LocalLifecycleOwner.current
+    var on by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+    DisposableEffect(owner) {
+        val o = LifecycleEventObserver { _, e ->
+            when (e) {
+                Lifecycle.Event.ON_START -> on = true
+                Lifecycle.Event.ON_STOP -> on = false
+                else -> {}
+            }
+        }
+        owner.lifecycle.addObserver(o)
+        onDispose { owner.lifecycle.removeObserver(o) }
+    }
+    return on
+}
+
+/**
+ * The one small line that says whether the words are in time: "In sync with Netflix", "Synced by listening
+ * 2 min ago", "Not synced. Tap a line you just heard." Tapping it opens Sync the words. [onSync] adds Sync
+ * now, when listening can help.
+ */
+@Composable
+private fun SyncLine(m: Movie, playerPlace: Boolean, listening: Boolean, onSync: (() -> Unit)?, onOpen: () -> Unit) {
+    // "2 min ago" moves on by itself, once in a while, only while the page is on screen.
+    val started = rememberStarted()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(started, m.syncedAt) {
+        now = System.currentTimeMillis()
+        while (started) { delay(30_000); now = System.currentTimeMillis() }
+    }
+    val scheme = MaterialTheme.colorScheme
+    val synced = (m.mode == Movies.PHONE && playerPlace && m.clockKnown) || m.syncedAt > 0
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "Sync the words", onClick = onOpen)
+            .padding(start = Space.gutter, end = Space.s).heightIn(min = 40.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).background(if (synced) scheme.primary else scheme.outline, CircleShape))
+        Spacer(Modifier.width(10.dp))
+        Text(
+            if (listening) "Listening for a few seconds…" else MovieSync.status(m, playerPlace, now),
+            Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (onSync != null) Row(
+            Modifier.clickable(enabled = !listening, onClickLabel = "Sync now by listening", onClick = onSync)
+                .padding(horizontal = Space.s, vertical = Space.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Hearing, null, Modifier.size(16.dp), tint = if (listening) scheme.onSurfaceVariant else scheme.primary)
+            Spacer(Modifier.width(4.dp))
+            Text(if (listening) "Listening" else "Sync now", style = MaterialTheme.typography.labelLarge, color = if (listening) scheme.onSurfaceVariant else scheme.primary)
         }
     }
 }

@@ -118,6 +118,7 @@ import app.obsi.core.movie.MovieListenService
 import app.obsi.core.movie.MovieMark
 import app.obsi.core.movie.MovieMarker
 import app.obsi.core.movie.MovieNote
+import app.obsi.core.movie.MovieSync
 import app.obsi.core.movie.MovieTitle
 import app.obsi.core.movie.Movies
 import app.obsi.core.movie.OpenSubtitles
@@ -186,7 +187,7 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
     // End, then "How was it?" at once, while it is fresh.
     var verdict by remember { mutableStateOf(false) }
     var writing by remember { mutableStateOf(false) }
-    val cues = remember(m.subs, m.id, movies.size) { MovieMarker.cues(ctx, m.id) }
+    val cues = remember(m.subs, m.id, movies.size, m.subRate) { MovieMarker.cues(ctx, m.id) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
             val ok = withContext(Dispatchers.IO) {
@@ -224,7 +225,9 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
 
     // The clock moves on screen while it runs.
     var tick by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(m.clockSince, m.active) { while (m.active && m.clockSince > 0) { delay(1000); tick = System.currentTimeMillis() } }
+    // Only while the page is on screen: in the background nobody sees it.
+    val startedHere = rememberStarted()
+    LaunchedEffect(m.clockSince, m.active, startedHere) { tick = System.currentTimeMillis(); while (startedHere && m.active && m.clockSince > 0) { delay(1000); tick = System.currentTimeMillis() } }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -240,7 +243,11 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                         Text(
                             when (m.mode) {
                                 Movies.PHONE -> "Following ${m.playerName.ifBlank { "the player" }}"
-                                Movies.LISTEN -> if (m.clockKnown) "Listening · ${movieTime(MovieClock.now(m, tick))}" else "Listening for the last 30 seconds"
+                                Movies.LISTEN -> when {
+                                    m.subs.isBlank() -> "Listening for the last 30 seconds"
+                                    m.clockKnown -> "Synced by listening · ${movieTime(MovieClock.now(m, tick))}"
+                                    else -> "Listening for a moment to find the place"
+                                }
                                 else -> (if (m.clockSince > 0) "Clock · " else "Clock paused · ") + movieTime(MovieClock.now(m, tick))
                             },
                             Modifier.fillMaxWidth().padding(bottom = Space.m), style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = Tabular),
@@ -252,7 +259,7 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                             FollowProblemRow(problem, m, onLineUp = { lining = true }, modifier = Modifier)
                         }
                         // The words, one glance away: the line being said now. Tap to follow them.
-                        if (cues.isNotEmpty() && m.mode != Movies.LISTEN) {
+                        if (cues.isNotEmpty() && !MovieSync.usesEars(m)) {
                             Spacer(Modifier.height(Space.m))
                             LiveLinesPreview(m, cues) { live = true }
                         }
@@ -264,7 +271,7 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                                 onClick = { if (m.clockSince > 0) MovieMarker.pause(ctx, m.id) else MovieMarker.resume(ctx, m.id) },
                             )
                             if (m.mode != Movies.PHONE) ListRow(Icons.Rounded.Timer, "Set the time") { setTime = true }
-                            if (cues.isNotEmpty() && m.mode == Movies.LISTEN) ListRow(Icons.Rounded.Subtitles, "Follow the words") { live = true }
+                            if (cues.isNotEmpty() && MovieSync.usesEars(m)) ListRow(Icons.Rounded.Subtitles, "Follow the words") { live = true }
                             ListRow(Icons.Rounded.Stop, "End movie") { endMovie() }
                         }
                     }
@@ -881,7 +888,7 @@ fun MovieStartSheet(
                 subtitle = {
                     when (it) {
                         Movies.PHONE -> when { !access -> "Tap to let the app see what plays"; site -> "Playing in ${playing!!.appName}"; playing != null -> "${playing.appName}: ${playing.title.ifBlank { "playing" }}"; else -> "Play the movie first, then come back" }
-                        Movies.LISTEN -> if (canHear) "Hears the line when you tap Mark quote" else "Needs a transcript service in Settings › AI"
+                        Movies.LISTEN -> if (canHear) "Listens a few seconds now and then to keep the words in time" else "Needs a transcript service in Settings › AI"
                         else -> "Start it with the movie. Pause it when you pause."
                     }
                 },
@@ -927,6 +934,7 @@ fun MovieSettingsPage(onBack: () -> Unit) {
     val s by st.settings.collectAsState()
     val resumed = rememberResumeCount()
     val access = remember(resumed) { MediaNow.accessGranted(ctx) }
+    LaunchedEffect(s.suggest, access) { if (s.suggest && access) MediaNow.wake(ctx) }
     var keySheet by remember { mutableStateOf<MovieKey?>(null) }
     var account by remember { mutableStateOf(false) }
     var players by remember { mutableStateOf(false) }

@@ -13,6 +13,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * What another app on this phone is playing, and where it is: the title and place it gives the lock
@@ -73,13 +75,21 @@ object MediaNow {
         val st = c.playbackState
         val md = c.metadata
         val playing = st?.state == PlaybackState.STATE_PLAYING
-        var pos = (st?.position ?: 0L) / 1000.0
-        if (playing && st != null && st.lastPositionUpdateTime > 0) {
-            pos += (SystemClock.elapsedRealtime() - st.lastPositionUpdateTime) / 1000.0 * (st.playbackSpeed.takeIf { it > 0f } ?: 1f)
-        }
+        val pos = if (st == null) 0.0 else placeAt(st.position, st.lastPositionUpdateTime, st.playbackSpeed, playing, SystemClock.elapsedRealtime())
         val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: ""
         val dur = (md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L) / 1000.0
         return Playing(c.packageName, appName(context, c.packageName), title, pos, dur, playing)
+    }
+
+    /**
+     * Where a player is at [nowElapsed] (the phone's elapsed clock), in seconds: the place it last told,
+     * [posMs] at [updatedAt], moved on by the time since at its [speed] while it plays. Paused, or with no
+     * time told, it is where it said.
+     */
+    fun placeAt(posMs: Long, updatedAt: Long, speed: Float, playing: Boolean, nowElapsed: Long): Double {
+        val base = posMs.coerceAtLeast(0L) / 1000.0
+        if (!playing || updatedAt <= 0 || nowElapsed < updatedAt) return base
+        return base + (nowElapsed - updatedAt) / 1000.0 * (speed.takeIf { it > 0f } ?: 1f)
     }
 
     /**
@@ -118,11 +128,36 @@ object MediaNow {
 
     /** True while [pkg] still has a session, so its movie has not ended. */
     fun alive(context: Context, pkg: String): Boolean = controllers(context).any { it.packageName == pkg }
+
+    private val _sessions = MutableStateFlow<Set<String>?>(null)
+    /**
+     * The apps with a player open now, as the watcher last saw them, kept up to date by the phone's own
+     * calls: nothing asks again and again. Null while the watcher is not running; ask [alive] then.
+     */
+    val sessions: StateFlow<Set<String>?> = _sessions
+    internal fun sessionsNow(pkgs: Set<String>?) { _sessions.value = pkgs }
+
+    /**
+     * Brings the watcher back when it was let go (see [MediaWatch]): a movie starts, or the app opens.
+     * Asking while it already runs does nothing.
+     */
+    fun wake(context: Context) {
+        if (!accessGranted(context)) return
+        runCatching { NotificationListenerService.requestRebind(ComponentName(context, MediaWatch::class.java)) }
+    }
+
+    /** The watcher is needed: a movie is on (its pauses and jumps are followed), or Offer Mark quote is on. */
+    fun needed(context: Context): Boolean {
+        val st = Movies.store(context)
+        return st.active != null || st.settings.value.suggest
+    }
 }
 
 /**
  * Only here so the phone lets the app see what other apps play (see [MediaNow]). It reads no
- * notifications. It watches for a movie starting, to offer Mark quote, and for one ending.
+ * notifications. It watches for a movie starting, to offer Mark quote, and for one ending. With no movie
+ * on and Offer Mark quote off it has nothing to watch for, so it lets the phone unbind it: the app's
+ * process can then close instead of staying up all day. [MediaNow.wake] brings it back.
  */
 class MediaWatch : NotificationListenerService() {
     private val main = Handler(Looper.getMainLooper())
@@ -139,12 +174,16 @@ class MediaWatch : NotificationListenerService() {
             m.addOnActiveSessionsChangedListener(sessions, ComponentName(this, MediaWatch::class.java), main)
             follow(m.getActiveSessions(ComponentName(this, MediaWatch::class.java)))
         }
+        main.postDelayed(rest, 2_000)
     }
 
     override fun onListenerDisconnected() = stop()
     override fun onDestroy() { stop(); super.onDestroy() }
 
     private fun stop() {
+        main.removeCallbacks(look)
+        main.removeCallbacks(rest)
+        MediaNow.sessionsNow(null)
         runCatching { msm?.removeOnActiveSessionsChangedListener(sessions) }
         for ((pkg, cb) in watched) runCatching { controllersOf[pkg]?.unregisterCallback(cb) }
         watched.clear(); controllersOf.clear()
@@ -167,10 +206,18 @@ class MediaWatch : NotificationListenerService() {
             watched[c.packageName] = cb
             controllersOf[c.packageName] = c
         }
+        MediaNow.sessionsNow(now.map { it.packageName }.toSet())
         changed()
     }
 
     // Many changes come at once (a seek sends several). Look once they settle.
-    private val look = Runnable { runCatching { MovieMarker.playersChanged(this) } }
+    private val look = Runnable {
+        runCatching { MovieMarker.playersChanged(this) }
+        main.removeCallbacks(rest)
+        main.postDelayed(rest, 2_000)
+    }
+
+    // Nothing to watch for: let the phone unbind this, so the app is not kept running for it.
+    private val rest = Runnable { if (!runCatching { MediaNow.needed(this) }.getOrDefault(true)) runCatching { requestUnbind() } }
     private fun changed() { main.removeCallbacks(look); main.postDelayed(look, 600) }
 }
