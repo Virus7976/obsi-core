@@ -1130,14 +1130,14 @@ class ReadAloud private constructor(private val app: Context) {
                         val n = sha1("${v.id}|${p.text}")
                         val have = listOf("m4a", "mp3", "wav").any { File(dir, "$n.$it").exists() }
                         if (!have) {
-                            WorkNotice.progress(app, tag, "Saving audio", "${d.title} · ${done + 1} of ${pieces.size}", done, pieces.size)
+                            WorkNotice.progress(app, tag, "Saving audio", "${d.title} · ${done + 1} of ${pieces.size}", done, pieces.size, open = d.id)
                             made++
                             // Wi-Fi only and on mobile data: wait here, on show, until Wi-Fi comes back. Then go on.
                             while (prefs.wifiOnly && onMobileData()) {
-                                WorkNotice.progress(app, tag, "Saving audio", "${d.title} · Waiting for Wi-Fi", done, pieces.size)
+                                WorkNotice.progress(app, tag, "Saving audio", "${d.title} · Waiting for Wi-Fi", done, pieces.size, open = d.id)
                                 delay(15_000)
                             }
-                            WorkNotice.progress(app, tag, "Saving audio", "${d.title} · ${done + 1} of ${pieces.size}", done, pieces.size)
+                            WorkNotice.progress(app, tag, "Saving audio", "${d.title} · ${done + 1} of ${pieces.size}", done, pieces.size, open = d.id)
                             // Listening comes first: wait while the player needs its next sentences.
                             while (liveMaking.get() > 0) delay(250)
                             // A dropped connection is common on a phone: try again a few times before giving up.
@@ -1175,7 +1175,7 @@ class ReadAloud private constructor(private val app: Context) {
                     prefs.queue(d.id, false)
                     _keeps.update { it + (d.id to KeepState(d.id, v.id, done, pieces.size, running = false)) }
                     // Only work that took time gets a "saved" notice. Audio that was already there needs none.
-                    if (made > 0) WorkNotice.done(app, tag, "Audio saved", "${d.title} plays with no internet.")
+                    if (made > 0) WorkNotice.done(app, tag, "Audio saved", "${d.title} plays with no internet.", open = d.id)
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) { WorkNotice.cancel(app, tag); throw e }
                     _keeps.update { it + (d.id to KeepState(d.id, v.id, done, pieces.size, running = false, error = keepError(e))) }

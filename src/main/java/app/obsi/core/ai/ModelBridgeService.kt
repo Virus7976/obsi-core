@@ -1,5 +1,6 @@
 package app.obsi.core.ai
 
+import app.obsi.core.notify.ObsiNotify
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -98,6 +99,7 @@ class ModelBridgeService : Service() {
         val open = packageManager.getLaunchIntentForPackage(packageName)?.let { PendingIntent.getActivity(this, 2, it, PendingIntent.FLAG_IMMUTABLE) }
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.obsi_ic_model)
+            .setColor(ObsiNotify.accent(this))
             .setContentTitle("Lending the AI model")
             .setContentText("Apps you linked can use it. It stops after 20 minutes unused.")
             .setPriority(NotificationCompat.PRIORITY_MIN)

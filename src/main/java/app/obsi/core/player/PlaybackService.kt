@@ -1,5 +1,6 @@
 package app.obsi.core.player
 
+import app.obsi.core.notify.MediaNotice
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -51,6 +52,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        // The notification's small icon is the app's own mark, like every other Obsi notification.
+        MediaNotice.use(this)
         androidx.core.content.ContextCompat.registerReceiver(
             this, screenOn, android.content.IntentFilter(Intent.ACTION_SCREEN_ON),
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,

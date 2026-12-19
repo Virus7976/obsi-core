@@ -1,5 +1,6 @@
 package app.obsi.core.speech
 
+import app.obsi.core.notify.MediaNotice
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
@@ -24,6 +25,8 @@ class ReadAloudService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        // The notification's small icon is the app's own mark, like every other Obsi notification.
+        MediaNotice.use(this)
         val engine = ReadAloud.get(this)
         val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)

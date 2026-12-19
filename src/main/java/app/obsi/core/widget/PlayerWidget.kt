@@ -206,7 +206,7 @@ class PlayerWidget : AppWidgetProvider() {
             // Nothing to play: Play opens the app, like the rest of the widget.
             val playIntent = if (n.empty || p == null) open else button(context, ACTION_TOGGLE, 21)
             playIntent?.let { v.setOnClickPendingIntent(R.id.obsi_player_play, it) }
-            if (small) return v
+            if (small) { WidgetLook.paint(context, v, LOOK_SMALL); return v }
 
             val step = p?.step ?: WidgetStep.TEN_SECONDS
             val time = PlayerWidgetText.timeLine(n)
@@ -238,7 +238,24 @@ class PlayerWidget : AppWidgetProvider() {
             val next = live && n.hasNext
             v.setViewVisibility(R.id.obsi_player_next, if (next) View.VISIBLE else View.GONE)
             if (next) v.setOnClickPendingIntent(R.id.obsi_player_next, button(context, ACTION_NEXT, 25))
+            WidgetLook.paint(context, v, LOOK_BIG)
             return v
         }
+
+        /** Which view wears which part of the app's theme. */
+        private val LOOK_SMALL = listOf(
+            R.id.obsi_player_root to WidgetLook.Part.Surface,
+            R.id.obsi_player_play to WidgetLook.Part.PillIcon,
+            R.id.obsi_player_title to WidgetLook.Part.Text,
+            R.id.obsi_player_source to WidgetLook.Part.Muted,
+        )
+        private val LOOK_BIG = LOOK_SMALL + listOf(
+            R.id.obsi_player_progress to WidgetLook.Part.Bar,
+            R.id.obsi_player_time to WidgetLook.Part.Muted,
+            R.id.obsi_player_back to WidgetLook.Part.Icon,
+            R.id.obsi_player_forward to WidgetLook.Part.Icon,
+            R.id.obsi_player_next to WidgetLook.Part.Icon,
+            R.id.obsi_player_highlight to WidgetLook.Part.Icon,
+        )
     }
 }

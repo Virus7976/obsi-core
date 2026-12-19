@@ -192,7 +192,7 @@ object HighlightContext {
         val item = host?.items()?.firstOrNull { it.id == itemId } ?: return
         if (item.id in working.value) return
         // Shows at once, before the wait for another item's turn.
-        val job = Jobs.start(app, tag(item), title(item), if (lock.isLocked) "Waiting for the item before it…" else "Starting…", icon = R.drawable.obsi_ic_model)
+        val job = Jobs.start(app, tag(item), title(item), if (lock.isLocked) "Waiting for the item before it…" else "Starting…", icon = R.drawable.obsi_ic_model, open = item.id)
         if (!allowed(app)) { job.failed("AI is not set up for big jobs. See Settings, AI service."); return }
         scope.launch { runOne(app, item, byYou = true, job = job) }
     }
@@ -202,7 +202,7 @@ object HighlightContext {
 
     /** Links one item as its own job: a notification and a card that show each step, then what it made. */
     private suspend fun runOne(context: Context, item: Item, byYou: Boolean, job: Jobs.Tracker? = null): Boolean {
-        val j = job ?: Jobs.start(context, tag(item), title(item), byYou = byYou, icon = R.drawable.obsi_ic_model)
+        val j = job ?: Jobs.start(context, tag(item), title(item), byYou = byYou, icon = R.drawable.obsi_ic_model, open = item.id)
         return runCatching { link(context, item) { step, done, total -> j.step(step, done, total) } }
             .onSuccess { j.done(it.said()) }
             .onFailure { j.failed(it.message ?: "It did not work.") }

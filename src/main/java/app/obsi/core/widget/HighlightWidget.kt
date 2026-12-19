@@ -129,10 +129,21 @@ class HighlightWidget : AppWidgetProvider() {
                 home(context, review = true)?.let { v.setOnClickPendingIntent(R.id.obsi_widget_review, it) }
             } else v.setViewVisibility(R.id.obsi_widget_review, View.GONE)
             home(context, review = false)?.let { v.setOnClickPendingIntent(R.id.obsi_widget_root, it) }
+            WidgetLook.paint(context, v, LOOK)
             manager.updateAppWidget(ids, v)
         }
 
         private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+
+        /** Which view wears which part of the app's theme. */
+        private val LOOK = listOf(
+            R.id.obsi_widget_root to WidgetLook.Part.Surface,
+            R.id.obsi_widget_top to WidgetLook.Part.Muted,
+            R.id.obsi_widget_rule to WidgetLook.Part.Rule,
+            R.id.obsi_widget_quote to WidgetLook.Part.Text,
+            R.id.obsi_widget_source to WidgetLook.Part.Muted,
+            R.id.obsi_widget_review to WidgetLook.Part.Pill,
+        )
 
         private fun home(context: Context, review: Boolean): PendingIntent? {
             val i = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null

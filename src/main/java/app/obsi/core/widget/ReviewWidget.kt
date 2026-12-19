@@ -177,6 +177,7 @@ class ReviewWidget : AppWidgetProvider() {
                 v.setViewVisibility(R.id.obsi_review_show, View.GONE)
                 v.setViewVisibility(R.id.obsi_review_grade, View.GONE)
                 open(context)?.let { v.setOnClickPendingIntent(R.id.obsi_review_body, it) }
+                WidgetLook.paint(context, v, LOOK)
                 return v
             }
             val gap = if (card.kind == ReviewPick.HIGHLIGHT && l.settings.reviewRecall && card.text.isNotBlank()) {
@@ -207,8 +208,24 @@ class ReviewWidget : AppWidgetProvider() {
                 v.setOnClickPendingIntent(R.id.obsi_review_show, reveal)
                 v.setOnClickPendingIntent(R.id.obsi_review_body, reveal)
             }
+            WidgetLook.paint(context, v, LOOK)
             return v
         }
+
+        /** Which view wears which part of the app's theme. Again is a pill with plain text; Got it is the filled one. */
+        private val LOOK = listOf(
+            R.id.obsi_review_root to WidgetLook.Part.Surface,
+            R.id.obsi_review_count to WidgetLook.Part.Pill,
+            R.id.obsi_review_ask to WidgetLook.Part.Muted,
+            R.id.obsi_review_front to WidgetLook.Part.Text,
+            R.id.obsi_review_answer to WidgetLook.Part.AccentText,
+            R.id.obsi_review_detail to WidgetLook.Part.Text,
+            R.id.obsi_review_source to WidgetLook.Part.Muted,
+            R.id.obsi_review_show to WidgetLook.Part.Pill,
+            R.id.obsi_review_again to WidgetLook.Part.Pill,
+            R.id.obsi_review_again to WidgetLook.Part.Text,
+            R.id.obsi_review_good to WidgetLook.Part.Button,
+        )
 
         private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 

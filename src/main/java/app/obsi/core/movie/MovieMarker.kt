@@ -1,5 +1,6 @@
 package app.obsi.core.movie
 
+import app.obsi.core.notify.ObsiNotify
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -177,6 +178,7 @@ object MovieMarker {
         if (!canNotify(context)) return
         val n = NotificationCompat.Builder(context, CHANNEL.also { channel(context) })
             .setSmallIcon(R.drawable.obsi_ic_quote)
+            .setColor(ObsiNotify.accent(context))
             .setContentTitle("How was ${m.label}?")
             .setContentText("Tap to rate it.")
             .setSilent(true)
@@ -647,6 +649,7 @@ object MovieMarker {
         }
         val b = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.obsi_ic_quote)
+            .setColor(ObsiNotify.accent(context))
             .setContentTitle(m.label)
             .setContentText(text)
             .setOngoing(true)
@@ -789,6 +792,7 @@ object MovieMarker {
         val site = MovieTitle.isSite(p.title, p.appName)
         val n = NotificationCompat.Builder(context, CHANNEL.also { channel(context) })
             .setSmallIcon(R.drawable.obsi_ic_quote)
+            .setColor(ObsiNotify.accent(context))
             .setContentTitle(if (site) "A movie is playing in ${p.appName}" else t)
             .setContentText(if (site) "Tap to pick the movie and follow its words." else "Playing in ${p.appName}. Tap to follow the words.")
             .setSilent(true)

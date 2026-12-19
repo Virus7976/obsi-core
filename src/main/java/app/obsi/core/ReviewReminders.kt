@@ -1,5 +1,8 @@
 package app.obsi.core
 
+import app.obsi.core.notify.NoticeIds
+import app.obsi.core.notify.NoticeRules
+import app.obsi.core.notify.ObsiNotify
 import android.Manifest
 import android.app.Activity
 import android.app.AlarmManager
@@ -22,8 +25,9 @@ import java.util.Calendar
  * receiver (named in its manifest) and calls [schedule] and [post].
  */
 object ReviewReminders {
-    private const val CHANNEL = "review"
-    private const val NOTIFICATION = 7301
+    private val CHANNEL = ObsiNotify.Channel.Review
+    /** Its own slot. It was 7301, which ObsiTube's movie notification and ObsiLearn's work notice also used. */
+    private const val NOTIFICATION = NoticeIds.REVIEW
     /** Put on the intent that opens the app, so it opens Review. */
     const val EXTRA_REVIEW = "review"
 
@@ -60,29 +64,37 @@ object ReviewReminders {
         /** Cards the other apps send ([ReviewCount.others]), so the count is the one Review shows. */
         others: Int = 0,
     ) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
+        if (!ObsiNotify.canPost(context)) return
         val settings = (context.applicationContext as? ObsiHost)?.settings?.value ?: AppSettings()
         // The same count as the Home badge, the widgets and Review: words and the other apps' cards too.
         val count = ReviewCount.local(context, others)
         if (count <= 0) return
         val first = reviews.today(items, settings).firstOrNull()
-        val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Review", NotificationManager.IMPORTANCE_DEFAULT))
+        val nm = ObsiNotify.manager(context, CHANNEL) ?: return
         val text = first?.let { it.highlight.text.ifBlank { it.highlight.note }.trim() } ?: "Words and cards are waiting."
         val open = PendingIntent.getActivity(
             context, 7302, Intent(context, activity).putExtra(EXTRA_REVIEW, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val n = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(icon)
-            .setContentTitle(if (count > 1) "$count cards to review" else "1 card to review")
+        val title = ReviewText.title(count)
+        val b = ObsiNotify.builder(context, CHANNEL.id, icon)
+            .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text).also { b -> first?.let { b.setSummaryText(itemTitle(it.item)) } })
             .setContentIntent(open)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setNumber(count)
             .setAutoCancel(true)
-            .build()
-        nm.notify(NOTIFICATION, n)
+            // Yesterday's nudge never waits in the shade: the next one comes tomorrow.
+            .setTimeoutAfter(NoticeRules.REVIEW_TIMEOUT_MS)
+        // A locked phone shows the count, never the highlight itself.
+        ObsiNotify.lockScreenSafe(context, b, CHANNEL.id, title, icon = icon)
+        nm.notify(NOTIFICATION, b.build())
     }
+}
+
+/** The words of the Review nudge, with no Android in them so they can be tested. */
+object ReviewText {
+    /** "1 card to review", "3 cards to review". */
+    fun title(count: Int): String = if (count == 1) "1 card to review" else "$count cards to review"
 }

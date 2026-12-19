@@ -13,6 +13,8 @@
     <string name="obsi_widget_sample_source">Your highlights  ·  every Obsi app</string>
     <string name="obsi_widget_sample_review">3 to review</string>
     <color name="obsi_widget_on_accent">#FFFFFFFF</color>
+    <!-- The widget's corners. Android 12 and up use the phone's own widget corners instead (values-v31). -->
+    <dimen name="obsi_widget_radius">26dp</dimen>
     <string name="obsi_widget_review_name">Review</string>
     <string name="obsi_widget_review_about">Your next card to review. Show the answer, then tap Again or Got it.</string>
     <string name="obsi_widget_review_sample_count">3 to review</string>

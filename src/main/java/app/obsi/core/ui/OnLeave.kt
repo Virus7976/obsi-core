@@ -55,6 +55,10 @@ object OnLeave {
             runCatching { app.obsi.core.widget.HighlightWidget.refresh(context) }
             runCatching { app.obsi.core.widget.ReviewWidget.refresh(context) }
             runCatching { app.obsi.core.widget.ContinueWidget.refresh(context) }
+            // The player widget too, so a theme picked in the app reaches it. Cheap when there is none. Its player lives on the main thread.
+            android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { app.obsi.core.widget.PlayerWidget.refresh(context) } }
+            // The app icon's Continue shortcut: what you opened last. Changed only when that changed.
+            runCatching { app.obsi.core.widget.AppShortcuts.continueLast(context) }
         }
     }
 }

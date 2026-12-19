@@ -82,6 +82,15 @@ class ContinueWidget : AppWidgetProvider() {
         private val BAR = intArrayOf(R.id.obsi_continue_bar1, R.id.obsi_continue_bar2, R.id.obsi_continue_bar3)
         private val SUB = intArrayOf(R.id.obsi_continue_sub1, R.id.obsi_continue_sub2, R.id.obsi_continue_sub3)
 
+        /** Which view wears which part of the app's theme. */
+        private val LOOK: List<Pair<Int, WidgetLook.Part>> = listOf(
+            R.id.obsi_continue_root to WidgetLook.Part.Surface,
+            R.id.obsi_continue_empty to WidgetLook.Part.Muted,
+            R.id.obsi_continue_label to WidgetLook.Part.Muted,
+            R.id.obsi_continue_add to WidgetLook.Part.Pill,
+            R.id.obsi_continue_search to WidgetLook.Part.Pill,
+        ) + TITLE.map { it to WidgetLook.Part.Text } + BAR.map { it to WidgetLook.Part.Bar } + SUB.map { it to WidgetLook.Part.Muted }
+
         private fun ids(context: Context): IntArray =
             runCatching { AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, ContinueWidget::class.java)) }.getOrNull() ?: IntArray(0)
 
@@ -142,6 +151,7 @@ class ContinueWidget : AppWidgetProvider() {
             launch(context, 40_000 + wid * 8 + 5) { it.putExtra(WidgetActions.EXTRA, WidgetActions.ADD) }?.let { v.setOnClickPendingIntent(R.id.obsi_continue_add, it) }
             launch(context, 40_000 + wid * 8 + 6) { it.putExtra(WidgetActions.EXTRA, WidgetActions.SEARCH) }?.let { v.setOnClickPendingIntent(R.id.obsi_continue_search, it) }
             launch(context, 40_000 + wid * 8 + 7) { }?.let { v.setOnClickPendingIntent(R.id.obsi_continue_root, it) }
+            WidgetLook.paint(context, v, LOOK)
             return v
         }
 

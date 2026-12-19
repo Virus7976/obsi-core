@@ -35,6 +35,7 @@
         android:orientation="horizontal">
 
         <ImageView
+            android:id="@+id/obsi_widget_rule"
             android:layout_width="3dp"
             android:layout_height="match_parent"
             android:layout_marginEnd="12dp"

@@ -42,6 +42,9 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Read aloud notices when the internet is back, to switch back to an online voice. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Android 16: a job you started and wait on (an update download, context for an item) may show as a
+         Live Update, a chip in the status bar with how far it is. A normal permission: nothing is asked. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
     <application>
         <!--

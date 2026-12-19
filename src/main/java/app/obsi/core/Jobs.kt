@@ -47,13 +47,17 @@ object Jobs {
     /** How long a finished job stays in the app's card. */
     private const val SHOW_DONE_MS = 8_000L
 
-    /** Starts a job and returns the handle that reports on it. [byYou] is true when the person started it. */
-    fun start(context: Context, tag: String, title: String, step: String = "Starting…", byYou: Boolean = true, icon: Int = 0): Tracker {
+    /**
+     * Starts a job and returns the handle that reports on it. [byYou] is true when the person started it: then it
+     * shows as a Live Update on Android 16, since they are waiting on it. [open] is the id of the thing it works on,
+     * so a tap on its notification opens that.
+     */
+    fun start(context: Context, tag: String, title: String, step: String = "Starting…", byYou: Boolean = true, icon: Int = 0, open: String? = null): Tracker {
         val app = context.applicationContext
         if (byYou && Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) askPermission.value = true
-        return Tracker(app, tag, title, icon).also { it.step(step) }
+        return Tracker(app, tag, title, icon, open, byYou).also { it.step(step) }
     }
 
     /** Takes a finished job out of the app's card now. */
@@ -75,11 +79,14 @@ object Jobs {
 
     internal fun remove(tag: String) = _all.update { list -> list.filterNot { it.tag == tag } }
 
-    class Tracker internal constructor(private val context: Context, val tag: String, val title: String, private val icon: Int) {
+    class Tracker internal constructor(
+        private val context: Context, val tag: String, val title: String, private val icon: Int,
+        private val open: String? = null, private val live: Boolean = false,
+    ) {
         /** The step it is on, like "Linking highlights 11 to 20 of 42". [total] 0 shows a bar that only moves. */
-        fun step(text: String, done: Int = 0, total: Int = 0) = WorkNotice.progress(context, tag, title, text, done, total, icon)
+        fun step(text: String, done: Int = 0, total: Int = 0) = WorkNotice.progress(context, tag, title, text, done, total, icon, open, live)
         /** It worked: [text] says what it did. */
-        fun done(text: String) = WorkNotice.done(context, tag, title, text)
+        fun done(text: String) = WorkNotice.done(context, tag, title, text, open)
         /** It stopped: [text] says why. */
         fun failed(text: String) = WorkNotice.failed(context, tag, title, text)
         /** It was stopped on purpose: nothing to say. */

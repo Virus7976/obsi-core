@@ -1,5 +1,7 @@
 package app.obsi.core.update
 
+import app.obsi.core.notify.NoticeIds
+import app.obsi.core.notify.ObsiNotify
 import app.obsi.core.*
 import app.obsi.core.data.*
 import app.obsi.core.obsidian.*
@@ -237,7 +239,7 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
                                 if (now - last > 120) {
                                     last = now
                                     _state.value = UpdateState.Downloading(info, done, total)
-                                    WorkNotice.progress(context, "update", "Downloading ${Brand.name} ${info.version}", "${done / 1_000_000} of ${total / 1_000_000} MB", (done / 1024).toInt(), (total / 1024).toInt())
+                                    WorkNotice.progress(context, "update", "Downloading ${Brand.name} ${info.version}", "${done / 1_000_000} of ${total / 1_000_000} MB", (done / 1024).toInt(), (total / 1024).toInt(), promote = installWhenDone)
                                 }
                             }
                         }
@@ -450,19 +452,14 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
 
     /** A notice that stays until tapped: the tap opens Android's install prompt. Same slot as the download notice. */
     private fun postTapToInstall(title: String, text: String, tap: PendingIntent) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) return
-        val nm = context.getSystemService(android.app.NotificationManager::class.java) ?: return
-        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel("update") == null) {
-            nm.createNotificationChannel(android.app.NotificationChannel("update", "Updates", android.app.NotificationManager.IMPORTANCE_DEFAULT))
-        }
-        val n = androidx.core.app.NotificationCompat.Builder(context, "update")
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+        val nm = ObsiNotify.manager(context, ObsiNotify.Channel.Update) ?: return
+        val n = ObsiNotify.builder(context, ObsiNotify.Channel.Update.id)
             .setContentTitle(title).setContentText(text)
             .setContentIntent(tap).setAutoCancel(true)
+            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PUBLIC)
             .build()
-        runCatching { nm.notify("update", 7400, n) }
+        runCatching { nm.notify("update", NoticeIds.WORK, n) }
     }
 
     init {

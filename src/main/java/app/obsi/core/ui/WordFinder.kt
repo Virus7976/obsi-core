@@ -192,18 +192,15 @@ object Dictionary {
         return q.length >= 2 && q.length <= 40 && q.split(Regex("\\s+")).size <= 2 && q.all { it.isLetter() || it == ' ' || it == '-' || it == '\'' }
     }
 
-    /** Puts "Look up a word" on the app icon's long-press menu. */
+    /**
+     * Puts "Look up a word" on the app icon's long-press menu, with the rest of the menu (Add, Review, Search;
+     * Continue follows as you use the app). See [app.obsi.core.widget.AppShortcuts].
+     */
     fun start(context: Context) {
         runCatching {
             val c = context.applicationContext
-            val intent = Intent(c, DictionaryActivity::class.java).setAction(Intent.ACTION_VIEW)
-            val shortcut = ShortcutInfoCompat.Builder(c, "obsi-lookup")
-                .setShortLabel("Look up a word")
-                .setLongLabel("Look up a word")
-                .setIcon(IconCompat.createWithResource(c, app.obsi.core.R.drawable.obsi_ic_lookup))
-                .setIntent(intent)
-                .build()
-            ShortcutManagerCompat.pushDynamicShortcut(c, shortcut)
+            app.obsi.core.widget.AppShortcuts.publish(c)
+            app.obsi.core.widget.AppShortcuts.lookup(c, Intent(c, DictionaryActivity::class.java).setAction(Intent.ACTION_VIEW))
         }
     }
 }
