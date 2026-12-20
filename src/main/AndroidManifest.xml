@@ -49,6 +49,12 @@
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
     <application>
+        <!-- The buttons and typed notes of the apps' own notices (Add a note, Next lesson). Not exported: only this
+             app's notifications reach it. -->
+        <receiver
+            android:name="app.obsi.core.notify.NoticeReceiver"
+            android:exported="false" />
+
         <!--
         The AI model bridge: answers apps the person linked, on 127.0.0.1 only. Not exported, so no
         other app can start or stop it.

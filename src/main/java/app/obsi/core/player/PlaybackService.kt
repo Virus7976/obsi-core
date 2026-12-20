@@ -171,8 +171,14 @@ class PlaybackService : MediaSessionService() {
                         // Off the main thread: it may read and lay out the transcript.
                         val ctx = applicationContext
                         h.appScope.launch {
-                            val message = runCatching { h.lockHost.quickHighlight() }.getOrElse { "Could not highlight." }
-                            Handler(Looper.getMainLooper()).post { Toast.makeText(ctx, message, Toast.LENGTH_SHORT).show() }
+                            val words = h.highlightNotice
+                            val message = if (words == null) runCatching { h.lockHost.quickHighlight() }.getOrElse { "Could not highlight." }
+                            else {
+                                val m = runCatching { QuickHighlight.mark(h.lockHost) }.getOrElse { QuickHighlight.Marked("Could not highlight.") }
+                                // The app's own notice in place of the toast: the quote, a box for a note, and Remove.
+                                if (m.highlightId.isNotEmpty() && postMarked(ctx, words, m)) null else m.message
+                            }
+                            if (message != null) Handler(Looper.getMainLooper()).post { Toast.makeText(ctx, message, Toast.LENGTH_SHORT).show() }
                         }
                     }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -193,6 +199,24 @@ class PlaybackService : MediaSessionService() {
         // The "Now playing" widget follows play, pause and the title from now on.
         app.obsi.core.widget.PlayerWidget.watch(this)
     }
+
+    /** "Quote saved · <the words>" with a text box for a note and Remove. False when it could not post. */
+    private fun postMarked(ctx: android.content.Context, words: HighlightNotice, m: QuickHighlight.Marked): Boolean =
+        app.obsi.core.notify.ItemNotices.post(
+            ctx,
+            app.obsi.core.notify.ItemNotice(
+                id = app.obsi.core.notify.NoticeIds.MARKED,
+                tag = m.highlightId,
+                title = words.title,
+                text = m.text.ifBlank { m.message },
+                lockTitle = words.title,
+                open = app.obsi.core.notify.ObsiNotify.openItem(ctx, m.itemId),
+                reply = app.obsi.core.notify.NoticeReply(words.kind, m.itemId, m.highlightId, words.reply, words.hint),
+                // Remove works from the lock screen too: a tap in a pocket is undone without unlocking.
+                acts = listOf(app.obsi.core.notify.NoticeAct(words.removeKind, m.itemId, m.highlightId, words.remove, onLock = true)),
+                timeoutMs = app.obsi.core.notify.NoticeKit.NOTE_TIMEOUT_MS,
+            ),
+        )
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 

@@ -16,6 +16,15 @@ interface WidgetSource {
 
     /** This app's review schedule and its highlights, for the Review widget. Saved words are added by core. */
     fun reviewDeck(): WidgetDeck
+
+    /** The short word on the app icon's Continue shortcut, in this app's own voice: "Watch", "Read", "Continue". */
+    val continueWord: String get() = ShortcutText.CONTINUE
+
+    /**
+     * True puts Review first in the app icon's menu, with "12 cards waiting", around the hour you usually review.
+     * For an app where Review is the daily habit (ObsiLearn); the others keep Review in its usual place.
+     */
+    val reviewAtUsualHour: Boolean get() = false
 }
 
 /**

@@ -29,4 +29,24 @@ interface PlayerApp {
      * from its place. Null means nothing.
      */
     fun resumeItem(): PlayerHost.Upcoming? = null
+
+    /**
+     * After Highlight on the media notification or the lock screen: a quiet notice in this app's words, with a
+     * text box for a note on the highlight and a Remove for a tap made in a pocket. Null (the default) keeps the
+     * short toast only. The app's [app.obsi.core.notify.NoticeHost] gets the note and the Remove
+     * ([QuickHighlight.note], [QuickHighlight.remove]).
+     */
+    val highlightNotice: HighlightNotice? get() = null
+}
+
+/** The words of the notice after a Highlight from outside the app. [kind] tells its note and Remove apart. */
+data class HighlightNotice(
+    val title: String,
+    val reply: String,
+    val hint: String,
+    val remove: String = "Remove",
+    val kind: String = "quote",
+) {
+    /** The kind of its Remove button. */
+    val removeKind: String get() = "$kind-remove"
 }

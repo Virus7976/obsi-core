@@ -858,19 +858,31 @@ class ReadAloud private constructor(private val app: Context) {
 
     private fun flushPlace() { place.flush()?.let { (id, w) -> onPlace?.invoke(id, w) } }
 
+    /**
+     * Set by an app: called on the main thread when [docId] was read to its very end and nothing more plays,
+     * because nothing waits after it or the sleep timer was set to stop there ([bySleep]). ObsiRead offers a note.
+     */
+    var onStoppedAtEnd: ((docId: String, bySleep: Boolean) -> Unit)? = null
+
     private fun onEnded() {
         val stopHere = _ui.value.sleepMinutes == SLEEP_END || _ui.value.sleepMinutes == SLEEP_CHAPTER
         _ui.update { it.copy(playing = false, ended = true, minutesLeft = 0, sleepMinutes = if (stopHere) 0 else it.sleepMinutes) }
         val d = doc ?: return
-        if (stopHere) return
+        if (stopHere) { runCatching { onStoppedAtEnd?.invoke(d.id, true) }; return }
         advance(d, skipped = false)
     }
 
     /** Goes on to what the app's queue has next. [skipped]: Next was pressed on the last sentence. */
     private fun advance(d: ListenDoc, skipped: Boolean) {
-        val next = upNext ?: return
+        val next = upNext ?: run { if (!skipped) runCatching { onStoppedAtEnd?.invoke(d.id, false) }; return }
         main.launch {
-            val (n, para) = withContext(Dispatchers.IO) { runCatching { next(d.id) }.getOrNull() } ?: return@launch
+            val found = withContext(Dispatchers.IO) { runCatching { next(d.id) }.getOrNull() }
+            if (found == null) {
+                // Nothing waits: it stopped at the end, unless something else started meanwhile.
+                if (!skipped && doc?.id == d.id && player.playbackState == Player.STATE_ENDED) runCatching { onStoppedAtEnd?.invoke(d.id, false) }
+                return@launch
+            }
+            val (n, para) = found
             // Something else may have started while the next one loaded.
             if (doc?.id != d.id || (!skipped && player.playbackState != Player.STATE_ENDED)) return@launch
             val v = pickVoice(n.locale, n.id) ?: return@launch

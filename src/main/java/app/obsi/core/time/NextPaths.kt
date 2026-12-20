@@ -1,6 +1,6 @@
 package app.obsi.core.time
 
-import app.obsi.core.time.TimeDates.DAY
+import app.obsi.core.phone.TimeOfDayRank
 import java.time.DayOfWeek
 
 /**
@@ -13,30 +13,15 @@ import java.time.DayOfWeek
  * age. Archived paths, and [exclude] (what runs or just ended), never show.
  */
 object NextPaths {
-    /** Within an hour of now (either way, across midnight too). */
-    private const val NEAR = 60
-    /** Within two hours: a weaker vote. */
-    private const val CLOSE = 120
     /** "Straight after": a start within this many minutes of the end of an [after] entry. */
     private const val FOLLOWS = 30
 
-    /** Minutes between two times of day, the short way round the clock. */
-    fun clockDistance(a: Int, b: Int): Int {
-        val d = Math.floorMod(a - b, DAY)
-        return minOf(d, DAY - d)
-    }
+    /** Minutes between two times of day, the short way round the clock. The math lives in [TimeOfDayRank]. */
+    fun clockDistance(a: Int, b: Int): Int = TimeOfDayRank.clockDistance(a, b)
 
-    /** One entry's vote. Pure, so the weights can be tested on their own. */
-    fun vote(entryStart: Int, minute: Int, sameWeekday: Boolean, ageDays: Int, follows: Boolean): Double {
-        val dist = clockDistance(entryStart, minute)
-        var w = 1.0
-        if (dist <= NEAR) w += 4.0 else if (dist <= CLOSE) w += 1.5
-        if (sameWeekday) w += if (dist <= CLOSE) 3.0 else 0.5
-        if (follows) w += 4.0
-        // A week old counts about half; a month old about a sixth. Habits change, so recent days lead.
-        val fade = 1.0 / (1.0 + ageDays.coerceAtLeast(0) / 7.0)
-        return w * fade
-    }
+    /** One entry's vote. Pure, so the weights can be tested on their own. The same weights as [TimeOfDayRank.vote]. */
+    fun vote(entryStart: Int, minute: Int, sameWeekday: Boolean, ageDays: Int, follows: Boolean): Double =
+        TimeOfDayRank.vote(entryStart, minute, sameWeekday, ageDays, follows)
 
     /**
      * The ranked paths for [date] at [minute]. [days] are past days (and today so far); entries on or after
@@ -54,8 +39,9 @@ object NextPaths {
         val weekday: DayOfWeek? = TimeDates.parseYmd(date)?.dayOfWeek
         val skip = exclude.map { TimePaths.keyOf(it) }.toSet()
         val afterKey = after?.let { TimePaths.keyOf(it) }?.takeIf { it.isNotEmpty() }
-        class Score(val path: String, var w: Double, var last: Long)
-        val score = LinkedHashMap<String, Score>()
+        // The path as first written, for each key: what the ranked keys are shown as.
+        val shown = HashMap<String, String>()
+        val uses = ArrayList<TimeOfDayRank.Use<String>>()
         for (d in days) {
             val age = TimeDates.daysBetween(d.date, date)
             if (age < 0) continue
@@ -67,12 +53,10 @@ object NextPaths {
                 if (k.isEmpty() || k in skip || rows[k]?.archived == true) continue
                 val prev = sorted.getOrNull(i - 1)
                 val follows = afterKey != null && prev != null && TimePaths.keyOf(prev.shown) == afterKey && e.start - prev.until in 0..FOLLOWS
-                val s = score.getOrPut(k) { Score(e.shown, 0.0, Long.MIN_VALUE) }
-                s.w += vote(e.start, minute, same, age, follows)
-                val at = -age.toLong() * DAY + e.start
-                if (at > s.last) s.last = at
+                shown.getOrPut(k) { e.shown }
+                uses += TimeOfDayRank.Use(k, age, e.start, same, follows)
             }
         }
-        return score.values.sortedWith(compareByDescending<Score> { it.w }.thenByDescending { it.last }).take(limit).map { it.path }
+        return TimeOfDayRank.rank(uses, minute, limit).map { shown[it] ?: it }
     }
 }

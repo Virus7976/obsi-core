@@ -34,11 +34,17 @@ object QuickHighlight {
         runCatching { docFor(host, id, item.chapters) }
     }
 
+    /** What a tap on Highlight did: the [message] for the user, and the highlight made (empty when none was). */
+    data class Marked(val message: String, val itemId: String = "", val highlightId: String = "", val text: String = "", val title: String = "")
+
     /** Returns a short message for the user. */
-    fun run(host: LockScreenHost): String {
+    fun run(host: LockScreenHost): String = mark(host).message
+
+    /** Highlights the sentence being said now, and says which highlight it made, so a note can go on it. */
+    fun mark(host: LockScreenHost): Marked {
         val ps = host.playingNow
-        val id = ps.itemId ?: return "Nothing is playing."
-        val item = host.item(id) ?: return "This is not in your library."
+        val id = ps.itemId ?: return Marked("Nothing is playing.")
+        val item = host.item(id) ?: return Marked("This is not in your library.")
         val s = host.settings.value
         val doc = docFor(host, id, item.chapters)
         if (doc == null) {
@@ -46,10 +52,10 @@ object QuickHighlight {
             val t = ps.positionSec
             val mark = Highlight(java.util.UUID.randomUUID().toString(), t, t, "", "", s.highlightColor, createdAt = System.currentTimeMillis())
             host.editHighlights(id) { it + mark }
-            return "Marked " + host.formatTime(t) + "."
+            return Marked("Marked " + host.formatTime(t) + ".", id, mark.id, "", ps.title)
         }
         val w = doc.wordAtTime(ps.positionSec)
-        if (w < 0) return "No words here yet."
+        if (w < 0) return Marked("No words here yet.")
 
         fun endsSentence(i: Int): Boolean {
             val from = doc.words[i].charStart
@@ -62,7 +68,30 @@ object QuickHighlight {
         while (b < doc.words.lastIndex && b - w < 40 && !endsSentence(b)) b++
 
         val text = doc.plainText(a, b)
-        host.editHighlights(id) { Highlights.apply(it, doc.words, doc::plainText, a, b, s.highlightColor) }
-        return "Highlighted: " + text.take(60)
+        var made = ""
+        host.editHighlights(id) { before ->
+            val after = Highlights.apply(before, doc.words, doc::plainText, a, b, s.highlightColor)
+            val old = before.mapTo(HashSet()) { it.id }
+            made = after.firstOrNull { it.id !in old }?.id ?: after.firstOrNull { it.w0 <= a && it.w1 >= b }?.id.orEmpty()
+            after
+        }
+        return Marked("Highlighted: " + text.take(60), id, made, text, ps.title)
+    }
+
+    /** Puts [note] on highlight [highlightId] of [itemId] (after what it already had). False when it is gone. */
+    fun note(host: LockScreenHost, itemId: String, highlightId: String, note: String): Boolean {
+        var found = false
+        host.editHighlights(itemId) { list ->
+            list.map { h ->
+                if (h.id != highlightId) h
+                else { found = true; h.copy(note = if (h.note.isBlank()) note.trim() else h.note.trimEnd() + "\n" + note.trim()) }
+            }
+        }
+        return found
+    }
+
+    /** Takes highlight [highlightId] off [itemId] again: a tap in a pocket, undone from the shade. */
+    fun remove(host: LockScreenHost, itemId: String, highlightId: String) {
+        host.editHighlights(itemId) { list -> list.filterNot { it.id == highlightId } }
     }
 }

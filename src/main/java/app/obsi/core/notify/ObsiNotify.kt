@@ -167,6 +167,10 @@ object NoticeIds {
     const val MOVIE = 7301
     const val MOVIE_ASK = 7302
     const val MOVIE_RATE = 7303
+    /** Something you listened to ended ("Lesson done", "Finished"): one per item, told apart by its id as the tag. */
+    const val DONE = 7450
+    /** A highlight made from the lock screen or the shade, with a place for a note: one per highlight (tag). */
+    const val MARKED = 7460
 }
 
 /** The rules behind the notifications, with no Android in them so they can be tested. */
@@ -202,6 +206,25 @@ object NoticeRules {
     /** Whether a progress update posts now, or is skipped because one posted a moment ago. */
     fun shouldPost(done: Int, total: Int, nowMs: Long, lastMs: Long?): Boolean =
         lastMs == null || done !in 1 until total || nowMs - lastMs >= MIN_GAP_MS
+
+    /** How many of [next] buttons fit after [main] ones: a phone shows three ([NoticeKit.MAX_BUTTONS]). */
+    fun fit(main: Int, next: Int): Int = (NoticeKit.MAX_BUTTONS - main).coerceAtLeast(0).coerceAtMost(next.coerceAtLeast(0))
+
+    /**
+     * The title a notice may show for an item: [title] cut to fit a line, or [fallback] (the app's words, like
+     * "Lesson done") when the item is private or has no title.
+     */
+    fun itemTitle(title: String?, private: Boolean, fallback: String, max: Int = 60): String {
+        val t = title?.trim()?.replace(Regex("""\s+"""), " ").orEmpty()
+        if (private || t.isEmpty()) return fallback
+        return if (t.length <= max) t else t.take(max - 1).trimEnd() + "…"
+    }
+
+    /** A notification button's label cut to fit (about 14 characters show before the phone cuts it). */
+    fun buttonLabel(label: String, max: Int = 14): String {
+        val t = label.trim().replace(Regex("""\s+"""), " ")
+        return if (t.length <= max) t else t.take(max - 1).trimEnd() + "…"
+    }
 
     /** A Live Update is asked for only on Android 16 and up, for an ongoing notice with a title. */
     fun promotable(sdk: Int, ongoing: Boolean, title: String, wanted: Boolean): Boolean =

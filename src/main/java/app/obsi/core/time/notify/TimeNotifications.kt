@@ -12,6 +12,8 @@ import android.content.LocusId
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import app.obsi.core.notify.NoticeKit
+import app.obsi.core.notify.NoticeRules
 import app.obsi.core.time.Day
 import app.obsi.core.time.DayEntry
 import app.obsi.core.time.TimeDates
@@ -83,12 +85,9 @@ object TimeNotifications {
             .setSmallIcon(t.smallIcon)
             .setColor(accent(context))
 
-    /** A broadcast to the receiver. Request codes keep each button's PendingIntent its own. */
-    private fun broadcast(context: Context, t: TimeTargets, code: Int, action: String, mutable: Boolean = false, extras: Bundle.() -> Unit = {}): PendingIntent {
-        val i = Intent(context, t.receiver).setAction(action).putExtras(Bundle().apply(extras))
-        val flags = if (mutable && Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE else IMMUTABLE
-        return PendingIntent.getBroadcast(context, code, i, flags)
-    }
+    /** A broadcast to the receiver. Request codes keep each button's PendingIntent its own. The shared kit's. */
+    private fun broadcast(context: Context, t: TimeTargets, code: Int, action: String, mutable: Boolean = false, extras: Bundle.() -> Unit = {}): PendingIntent =
+        NoticeKit.broadcast(context, t.receiver, code, action, mutable, extras)
 
     /** Opens one of the app's screens straight from a notification (no trampoline, as Android 12 asks). */
     fun activity(context: Context, cls: Class<out Activity>, code: Int, extras: Bundle.() -> Unit = {}): PendingIntent {
@@ -168,7 +167,7 @@ object TimeNotifications {
                 .setContentIntent(open)
                 .addAction(action(android.R.drawable.ic_media_pause, "Stop", stop).build())
                 .addAction(action(android.R.drawable.ic_menu_rotate, "Switch", switch).build())
-                .addExtras(Bundle().apply { putBoolean(app.obsi.core.notify.NoticeRules.EXTRA_PROMOTE, true) })
+                .addExtras(NoticeKit.promoteExtras())
                 .build(),
         )
         if (Build.VERSION.SDK_INT >= 29) b.setLocusId(LocusId("path:" + TimePaths.keyOf(e.shown)))
@@ -177,10 +176,7 @@ object TimeNotifications {
         // Bar where the phone promotes them). The extras are what setRequestPromotedOngoing writes, so this builds
         // on every SDK. No short chip text on purpose: Android shows that text in place of the time, and a timer's
         // chip should tick ("1:12:05") without a single update from the app. The path is one pull of the shade away.
-        b.addExtras(Bundle().apply {
-            putBoolean(app.obsi.core.notify.NoticeRules.EXTRA_PROMOTE, true)
-            TimeActions.liveChip(e.shown, timing = true)?.let { putString(app.obsi.core.notify.NoticeRules.EXTRA_CHIP, it.take(app.obsi.core.notify.NoticeRules.CHIP_MAX)) }
-        })
+        b.addExtras(NoticeKit.promoteExtras(TimeActions.liveChip(e.shown, timing = true)))
         return runCatching { nm.notify(RUNNING_ID, b.build()); true }.getOrDefault(false)
     }
 
@@ -259,7 +255,8 @@ object TimeNotifications {
             .addRemoteInput(RemoteInput.Builder(TimeActions.KEY_TEXT).setLabel("What did you do?").build())
             .setAllowGeneratedReplies(false)
             .build()
-        val paths = TimeActions.nextAfter(next, ended)
+        // Note takes one of the phone's three buttons; the likeliest next paths fill the rest.
+        val paths = TimeActions.nextAfter(next, ended, NoticeRules.fit(main = 1, next = 2))
         val starts = paths.mapIndexed { i, p -> action(0, TimeActions.startLabel(p), startPath(context, t, 9410 + i, p)).build() }
         val b = base(context, t, TimeChannels.REFLECT)
             .setContentTitle(if (rating != null) TimeActions.savedTitle(rating) else "What did you do?")
@@ -361,6 +358,5 @@ object TimeNotifications {
     fun cancelEvening(context: Context) { nm(context)?.cancel(EVENING_ID) }
 
     /** The text typed into a notification (Note, Type, a watch's Switch), or null. */
-    fun typed(intent: Intent): String? =
-        RemoteInput.getResultsFromIntent(intent)?.getCharSequence(TimeActions.KEY_TEXT)?.toString()
+    fun typed(intent: Intent): String? = NoticeKit.typed(intent, TimeActions.KEY_TEXT)
 }

@@ -68,6 +68,8 @@ object ReviewReminders {
         val settings = (context.applicationContext as? ObsiHost)?.settings?.value ?: AppSettings()
         // The same count as the Home badge, the widgets and Review: words and the other apps' cards too.
         val count = ReviewCount.local(context, others)
+        // The reminder's hour is a good moment for the app icon's Review too: "12 cards waiting", first in the menu.
+        runCatching { app.obsi.core.widget.AppShortcuts.reviewWaiting(context, count) }
         if (count <= 0) return
         val first = reviews.today(items, settings).firstOrNull()
         val nm = ObsiNotify.manager(context, CHANNEL) ?: return
