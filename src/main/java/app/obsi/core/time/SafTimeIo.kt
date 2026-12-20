@@ -140,6 +140,22 @@ class SafTimeIo(private val context: Context, private val tree: () -> Uri?) : Ti
         }.getOrNull() ?: c.modified
     }
 
+    override fun size(path: String): Long {
+        val (t, c) = find(path) ?: return -1L
+        if (c.dir) return -1L
+        return runCatching {
+            resolver.query(uriOf(t, c.id), arrayOf(Document.COLUMN_SIZE), null, null, null)?.use { q -> if (q.moveToFirst() && !q.isNull(0)) q.getLong(0) else -1L }
+        }.getOrNull() ?: -1L
+    }
+
+    override fun delete(path: String): Boolean {
+        val (t, c) = find(path) ?: return true
+        if (c.dir) return false
+        val ok = runCatching { DocumentsContract.deleteDocument(resolver, uriOf(t, c.id)) }.getOrDefault(false)
+        synchronized(listings) { listings.clear() }
+        return ok
+    }
+
     /** Drops every kept listing, so the next read sees changes made by Obsidian or sync. */
     fun clear() = synchronized(listings) { listings.clear() }
 }

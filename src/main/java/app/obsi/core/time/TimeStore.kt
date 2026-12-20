@@ -15,6 +15,10 @@ interface TimeIo {
     fun list(folder: String): List<String>
     /** Last change time in ms, or 0. */
     fun mtime(path: String): Long
+    /** Size in bytes, or -1 when not known. With [mtime] it tells that a file read before has not changed. */
+    fun size(path: String): Long = -1L
+    /** Deletes a file. True when it is gone (or was never there); false when this vault cannot delete. */
+    fun delete(path: String): Boolean = false
 }
 
 class StoreEnv(
@@ -70,8 +74,27 @@ class TimeStore(private val env: StoreEnv) {
     val seen = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val lock = Any()
 
+    /** Parsed Waiting and archive files, by path; good while the file's time and size stay the same. */
+    private val files = java.util.concurrent.ConcurrentHashMap<String, FileIndex>()
+
+    /** The vault, through which every write also forgets that file's parse. */
+    private val io = object : TimeIo {
+        override fun read(path: String) = env.io.read(path)
+        override fun process(path: String, fn: (String) -> String) = try { env.io.process(path, fn) } finally { files.remove(path) }
+        override fun create(path: String, text: String) = try { env.io.create(path, text) } finally { files.remove(path) }
+        override fun list(folder: String) = env.io.list(folder)
+        override fun mtime(path: String) = env.io.mtime(path)
+        override fun size(path: String) = env.io.size(path)
+        override fun delete(path: String) = try { env.io.delete(path) } finally { files.remove(path) }
+    }
+
     companion object {
         const val WAITING_PATH = "Obsi/ObsiTime/Waiting.md"
+        /** Archive files are "<folder>/Imported from <Source>.md": read for every date, never written by tracking. */
+        const val ARCHIVE_PREFIX = "Imported from "
+        /** The region an import goes in. */
+        const val IMPORT_DEVICE = "import"
+        private val FILE_UNSAFE = Regex("""[\\/:*?"<>|#^\[\]]+""")
         private val DAY_LINE = Regex("""^#{1,6}$WS+(\d{4}-\d{2}-\d{2})$WS*$""")
         private val HOURS_OPEN = Regex("""^$WS*%%$WS*hours$WS""")
         private val HEADING_START = Regex("""^#{1,6}$WS""")
@@ -93,7 +116,7 @@ class TimeStore(private val env: StoreEnv) {
     // ------------------------------------------------------------ Settings file
 
     fun loadShared() {
-        val text = env.io.read(TimeShared.SHARED_PATH)
+        val text = io.read(TimeShared.SHARED_PATH)
         shared = if (text == null) TimeShared.DEFAULT else TimeShared.readShared(text)
         rows = if (text == null) emptyList() else TimeShared.readRows(text)
         aliases = Aliases(rows)
@@ -109,13 +132,13 @@ class TimeStore(private val env: StoreEnv) {
     /** Changes the settings file by line (made when missing). */
     fun editShared(fn: (Lines) -> Unit) {
         serial {
-            val exists = env.io.read(TimeShared.SHARED_PATH) != null
+            val exists = io.read(TimeShared.SHARED_PATH) != null
             if (!exists) {
                 var base = shared
                 if (env.zone.isNotEmpty()) base = base.copy(devices = base.devices + (device to env.zone))
-                env.io.create(TimeShared.SHARED_PATH, TimeShared.newSharedFile(base))
+                io.create(TimeShared.SHARED_PATH, TimeShared.newSharedFile(base))
             }
-            env.io.process(TimeShared.SHARED_PATH) { t ->
+            io.process(TimeShared.SHARED_PATH) { t ->
                 val l = Lines(t)
                 fn(l)
                 l.toString()
@@ -134,7 +157,7 @@ class TimeStore(private val env: StoreEnv) {
     fun noteZone() {
         val z = env.zone
         if (z.isEmpty() || shared.devices[device] == z) return
-        if (env.io.read(TimeShared.SHARED_PATH) == null) return
+        if (io.read(TimeShared.SHARED_PATH) == null) return
         setSetting("devices") { it.copy(devices = it.devices + (device to z)) }
     }
 
@@ -147,7 +170,7 @@ class TimeStore(private val env: StoreEnv) {
     fun renameDevice(from: String, to: String) {
         val old = TimeDoc.cleanDevice(from)
         val next = TimeDoc.cleanDevice(to)
-        if (next == old || env.io.read(TimeShared.SHARED_PATH) == null) return
+        if (next == old || io.read(TimeShared.SHARED_PATH) == null) return
         loadShared()
         val devices = LinkedHashMap<String, String>()
         for ((k, v) in shared.devices) if (TimeDoc.cleanDevice(k) != old) devices[k] = v
@@ -223,9 +246,25 @@ class TimeStore(private val env: StoreEnv) {
     /** The date of a daily note path, or null. */
     fun dateOf(path: String): String? = DailyNote.dateOfDaily(path, dailyConfig(), env.fmt)
 
+    /** The archive file for imports from [source]: "Obsi/ObsiTime/Imported from WorkingHours.md". */
+    fun archivePath(source: String): String {
+        val name = source.replace(FILE_UNSAFE, " ").replace(Regex("""$WS+"""), " ").jsTrim().ifEmpty { "another app" }
+        return shared.folder.trimEnd('/') + "/" + ARCHIVE_PREFIX + name + ".md"
+    }
+
+    /** True for an archive file: right in the settings folder, named "Imported from" something. */
+    fun isArchive(path: String): Boolean {
+        val pre = shared.folder.trimEnd('/') + "/" + ARCHIVE_PREFIX
+        if (!path.startsWith(pre) || !path.endsWith(".md") || path.length <= pre.length + 3) return false
+        return !path.substring(pre.length).contains('/') && !CONFLICT.matches(path)
+    }
+
+    /** Forgets every parsed file, so the next read takes each from the vault again. */
+    fun clearCache() = files.clear()
+
     /** True when a change to this file may change what we show. */
     fun isOurs(path: String): Boolean {
-        if (path == TimeShared.SHARED_PATH || path == WAITING_PATH) return true
+        if (path == TimeShared.SHARED_PATH || path == WAITING_PATH || isArchive(path)) return true
         if (shared.storage != StorageMode.DailyNote && path.startsWith(shared.folder + "/")) return true
         return dateOf(path) != null
     }
@@ -234,20 +273,74 @@ class TimeStore(private val env: StoreEnv) {
 
     data class DateRead(val entries: List<Entry>, val bad: Int)
 
-    /** Entries of one date from its file and the Waiting file. */
-    fun readDate(date: String): DateRead {
+    /** One file with day headings, read once: its entries and unreadable lines by date. */
+    private class FileIndex(val path: String, val mtime: Long, val size: Long, val byDate: Map<String, List<Entry>>, val bad: Map<String, Int>)
+
+    /**
+     * A file with day headings (Waiting, an archive), parsed once and kept while its time and size stay the
+     * same. A file whose time is not known is read every time. Null when it is not there.
+     */
+    private fun indexed(path: String): FileIndex? {
+        val m = io.mtime(path)
+        val sz = if (m != 0L) io.size(path) else -1L
+        val had = files[path]
+        if (m != 0L && had != null && had.mtime == m && had.size == sz) return had
+        val text = io.read(path)
+        if (text == null) {
+            files.remove(path)
+            return null
+        }
+        val l = Lines(text)
+        val p = TimeDoc.parseDoc(l)
+        val bad = HashMap<String, Int>()
+        for (b in p.bad) dayAbove(l, b.line)?.let { bad[it] = (bad[it] ?: 0) + 1 }
+        val idx = FileIndex(path, m, sz, p.entries.groupBy { it.date }, bad)
+        if (m != 0L) files[path] = idx else files.remove(path)
+        return idx
+    }
+
+    /** The files whose parse is kept now: for tests. */
+    internal fun cachedPaths(): Set<String> = files.keys.toSet()
+
+    /** The archive files in the settings folder, each parsed once. Read for every date. */
+    private fun archives(): List<FileIndex> {
+        val folder = shared.folder.trimEnd('/')
+        val list = runCatching { io.list(folder) }.getOrDefault(emptyList()).filter { isArchive(it) }.sorted()
+        // A file gone from the vault is forgotten.
+        for (k in files.keys) if (isArchive(k) && k !in list) files.remove(k)
+        return list.mapNotNull { runCatching { indexed(it) }.getOrNull() }
+    }
+
+    /**
+     * Entries of one date: its own file and the Waiting file, then the archive files. An archived entry with the
+     * same id as one in the date's own file is left out: the date's own file wins.
+     */
+    fun readDate(date: String): DateRead = readDate(date, archives())
+
+    private fun readDate(date: String, arch: List<FileIndex>): DateRead {
         val src = sourceFor(date)
         val out = ArrayList<Entry>()
+        val ids = HashSet<String>()
         var bad = 0
-        fun add(text: String?, dayHeadings: Boolean) {
-            if (text == null) return
-            val p = TimeDoc.parseDoc(text, if (dayHeadings) "" else date)
-            for (e in p.entries) if (e.date == date) out += e
-            // Unreadable lines: in a daily note all count; in a shared file only the ones under this day.
-            bad += if (dayHeadings) countBadFor(text, date) else p.bad.size
+        fun take(list: List<Entry>?) {
+            if (list != null) for (e in list) if (e.date == date && ids.add(e.id)) out += e
         }
-        add(env.io.read(src.path), src.dayHeadings)
-        if (shared.storage == StorageMode.DailyNote) add(env.io.read(WAITING_PATH), true)
+        val text = io.read(src.path)
+        if (text != null) {
+            val p = TimeDoc.parseDoc(text, if (src.dayHeadings) "" else date)
+            // Every line of the date's own file counts, even two with one id (one per device).
+            for (e in p.entries) if (e.date == date) { out += e; ids += e.id }
+            // Unreadable lines: in a daily note all count; in a shared file only the ones under this day.
+            bad += if (src.dayHeadings) countBadFor(text, date) else p.bad.size
+        }
+        if (shared.storage == StorageMode.DailyNote) indexed(WAITING_PATH)?.let { w ->
+            for (e in w.byDate[date].orEmpty()) if (e.date == date) { out += e; ids += e.id }
+            bad += w.bad[date] ?: 0
+        }
+        for (a in arch) {
+            take(a.byDate[date])
+            bad += a.bad[date] ?: 0
+        }
         for (e in out) seen.putIfAbsent(TimePaths.keyOf(e.path), e.path)
         return DateRead(out, bad)
     }
@@ -258,8 +351,10 @@ class TimeStore(private val env: StoreEnv) {
         val all = ArrayList<Entry>()
         val bad = HashMap<String, Int>()
         val read = listOf(TimeDates.addDays(from, -1)) + dates + TimeDates.addDays(to, 1)
+        // The archive files are listed and checked once for the whole range, not once per date.
+        val arch = archives()
         for (d in read) {
-            val r = readDate(d)
+            val r = readDate(d, arch)
             all += r.entries
             bad[d] = r.bad
         }
@@ -274,7 +369,8 @@ class TimeStore(private val env: StoreEnv) {
     /** The last three days' entries with their ends worked out. */
     private fun recentEnds(): List<DayEntry> {
         val today = nowPoint().date
-        val all = listOf(TimeDates.addDays(today, -2), TimeDates.addDays(today, -1), today).flatMap { readDate(it).entries }
+        val arch = archives()
+        val all = listOf(TimeDates.addDays(today, -2), TimeDates.addDays(today, -1), today).flatMap { readDate(it, arch).entries }
         return DayBuild.resolveEnds(BuildInput(all, aliases, nowPoint()))
     }
 
@@ -322,18 +418,18 @@ class TimeStore(private val env: StoreEnv) {
     /** Makes the daily note from its template when it is missing (and the setting allows). */
     fun ensureDaily(date: String): String? {
         val path = dailyPathFor(date)
-        if (env.io.read(path) != null) return path
+        if (io.read(path) != null) return path
         if (!shared.createDaily) return null
         val c = dailyConfig()
         val tp = DailyNote.templatePath(c)
-        val tpl = if (tp.isNotEmpty()) env.io.read(tp).orEmpty() else ""
+        val tpl = if (tp.isNotEmpty()) io.read(tp).orEmpty() else ""
         val d = now()
         val title = path.substring(path.lastIndexOf('/') + 1, path.length - 3)
         val (df, tf) = env.templateFormats()
         val text = if (tpl.isNotEmpty()) DailyNote.fillTemplate(
             tpl, TemplateOptions(date, title, TimeDates.hhmm(d.hour * 60 + d.minute), df, tf), env.fmt,
         ) else ""
-        env.io.create(path, text)
+        io.create(path, text)
         return path
     }
 
@@ -341,11 +437,11 @@ class TimeStore(private val env: StoreEnv) {
     private fun writeTarget(date: String): Source {
         val src = sourceFor(date)
         if (shared.storage != StorageMode.DailyNote) {
-            if (env.io.read(src.path) == null) env.io.create(src.path, newLogFile(date))
+            if (io.read(src.path) == null) io.create(src.path, newLogFile(date))
             return src
         }
         if (ensureDaily(date) != null) return src
-        if (env.io.read(WAITING_PATH) == null) env.io.create(WAITING_PATH, "---\ntags: [hours-log]\n---\n")
+        if (io.read(WAITING_PATH) == null) io.create(WAITING_PATH, "---\ntags: [hours-log]\n---\n")
         return Source(WAITING_PATH, true)
     }
 
@@ -355,12 +451,13 @@ class TimeStore(private val env: StoreEnv) {
 
     private data class Located(val src: Source, val entry: Entry)
 
-    /** Finds an entry by id on a date: the file it is in and its line data. */
+    /** Finds an entry by id on a date: the file it is in and its line data. The date's own files come first. */
     private fun locate(date: String, id: String): Located? {
         val srcs = arrayListOf(sourceFor(date))
         if (shared.storage == StorageMode.DailyNote) srcs += Source(WAITING_PATH, true)
+        for (a in archives()) if (a.byDate[date]?.any { it.id == id } == true) srcs += Source(a.path, true)
         for (src in srcs) {
-            val text = env.io.read(src.path) ?: continue
+            val text = io.read(src.path) ?: continue
             val e = TimeDoc.parseDoc(text, if (src.dayHeadings) "" else date).entries.firstOrNull { it.id == id && it.date == date }
             if (e != null) return Located(src, e)
         }
@@ -368,7 +465,7 @@ class TimeStore(private val env: StoreEnv) {
     }
 
     private fun write(src: Source, date: String, device: String, e: Entry) {
-        env.io.process(src.path) { t ->
+        io.process(src.path) { t ->
             val l = Lines(t)
             TimeDoc.putEntry(l, device, date, e, place(src.dayHeadings))
             l.toString()
@@ -417,15 +514,15 @@ class TimeStore(private val env: StoreEnv) {
         val end = TimeDates.daysBetween(run.date, at.date) * DAY + at.minute
         val loc = locate(run.date, run.id) ?: return null
         if (end <= run.start) {
-            env.io.process(loc.src.path) { t ->
+            io.process(loc.src.path) { t ->
                 val l = Lines(t)
-                TimeDoc.removeEntry(l, run.id, run.device)
+                TimeDoc.removeEntry(l, run.id, run.device, run.date.takeIf { loc.src.dayHeadings })
                 l.toString()
             }
             return null
         }
         val next = loc.entry.copy(end = end)
-        env.io.process(loc.src.path) { t ->
+        io.process(loc.src.path) { t ->
             val l = Lines(t)
             TimeDoc.replaceEntry(l, next, loc.src.dayHeadings, run.date)
             l.toString()
@@ -458,29 +555,32 @@ class TimeStore(private val env: StoreEnv) {
                 hasId = true,
             )
             if (next.end != null && next.end!! < next.start) next = next.copy(end = next.end!! + DAY)
-            env.io.process(loc.src.path) { t ->
+            val archived = isArchive(loc.src.path)
+            io.process(loc.src.path) { t ->
                 val l = Lines(t)
-                if (next.start == e.start) TimeDoc.replaceEntry(l, next, loc.src.dayHeadings, date)
+                // An archived entry is changed on its own line, in its file: nothing else there moves.
+                if (next.start == e.start || archived) TimeDoc.replaceEntry(l, next, loc.src.dayHeadings, date)
                 else {
                     // A new start time: take the line out and put it back in time order.
-                    TimeDoc.removeEntry(l, e.id, e.device)
+                    TimeDoc.removeEntry(l, e.id, e.device, date.takeIf { loc.src.dayHeadings })
                     TimeDoc.putEntry(l, e.device, date, next, place(loc.src.dayHeadings))
                 }
                 l.toString()
             }
-            totalsFor(listOf(date))
+            // An archive stays apart from the daily notes: its edits write no totals into them.
+            if (!archived) totalsFor(listOf(date))
         }
     }
 
     fun remove(date: String, id: String) {
         serial {
             val loc = locate(date, id) ?: return@serial
-            env.io.process(loc.src.path) { t ->
+            io.process(loc.src.path) { t ->
                 val l = Lines(t)
-                TimeDoc.removeEntry(l, id, loc.entry.device)
+                TimeDoc.removeEntry(l, id, loc.entry.device, date.takeIf { loc.src.dayHeadings })
                 l.toString()
             }
-            totalsFor(listOf(date))
+            if (!isArchive(loc.src.path)) totalsFor(listOf(date))
         }
     }
 
@@ -509,7 +609,7 @@ class TimeStore(private val env: StoreEnv) {
     /** Writes the day's totals into its daily note's front matter, by line. Only when values change. */
     fun writeTotals(date: String): Boolean {
         val path = dailyPathFor(date)
-        val text = env.io.read(path) ?: return false
+        val text = io.read(path) ?: return false
         val day = day(date)
         val o = KeyOptions(shared.keyPrefix, shared.keys, shared.keyDepth, shared.rounding)
         val values = DayBuild.keyValues(day, o)
@@ -530,7 +630,7 @@ class TimeStore(private val env: StoreEnv) {
         // Try first, so a note whose keys are already right is not written at all.
         val next = apply(text)
         if (!changed || next == text) return false
-        env.io.process(path, apply)
+        io.process(path, apply)
         return true
     }
 
@@ -539,23 +639,23 @@ class TimeStore(private val env: StoreEnv) {
     /** Moves this device's waiting entries into daily notes that exist now. Returns how many moved. */
     fun flushWaiting(): Int = serial {
         if (shared.storage != StorageMode.DailyNote) return@serial 0
-        val text = env.io.read(WAITING_PATH) ?: return@serial 0
+        val text = io.read(WAITING_PATH) ?: return@serial 0
         val mine = TimeDoc.parseDoc(text).entries.filter { it.device == device }
         var moved = 0
         for (date in mine.map { it.date }.distinct()) {
             val path = dailyPathFor(date)
-            if (env.io.read(path) == null) continue
+            if (io.read(path) == null) continue
             val list = mine.filter { it.date == date }
-            env.io.process(path) { t ->
+            io.process(path) { t ->
                 val l = Lines(t)
                 for (e in list) TimeDoc.putEntry(l, device, date, e, place(false))
                 l.toString()
             }
-            val check = TimeDoc.parseDoc(env.io.read(path).orEmpty(), date).entries
+            val check = TimeDoc.parseDoc(io.read(path).orEmpty(), date).entries
             val ok = list.filter { e -> check.any { it.id == e.id && it.device == device } }
-            env.io.process(WAITING_PATH) { t ->
+            io.process(WAITING_PATH) { t ->
                 val l = Lines(t)
-                for (e in ok) TimeDoc.removeEntry(l, e.id, device)
+                for (e in ok) TimeDoc.removeEntry(l, e.id, device, e.date)
                 l.toString()
             }
             moved += ok.size
@@ -569,9 +669,9 @@ class TimeStore(private val env: StoreEnv) {
         val out = ArrayList<FileEntries>()
         if (mode == StorageMode.DailyNote) {
             val c = dailyConfig()
-            for (path in env.io.list(c.folder)) {
+            for (path in io.list(c.folder)) {
                 val date = DailyNote.dateOfDaily(path, c, env.fmt) ?: continue
-                val text = env.io.read(path) ?: continue
+                val text = io.read(path) ?: continue
                 val p = TimeDoc.parseDoc(text, date)
                 if (p.entries.isNotEmpty()) out += FileEntries(path, false, p.entries)
             }
@@ -579,23 +679,26 @@ class TimeStore(private val env: StoreEnv) {
         }
         val name = if (mode == StorageMode.Month) shared.monthName else shared.yearName
         val pre = shared.folder.trimEnd('/') + "/"
-        for (path in env.io.list(shared.folder)) {
+        for (path in io.list(shared.folder)) {
             if (!path.startsWith(pre) || path.substring(pre.length).contains("/")) continue
             val base = path.substring(pre.length, path.length - 3)
             val ok = env.fmt.parse(base, name) != null ||
                 env.fmt.parse(base + if (mode == StorageMode.Year) "-01-01" else "-01", name + if (mode == StorageMode.Year) "-MM-DD" else "-DD") != null
             if (!ok) continue
-            val text = env.io.read(path) ?: continue
+            val text = io.read(path) ?: continue
             val p = TimeDoc.parseDoc(text)
             if (p.entries.isNotEmpty()) out += FileEntries(path, true, p.entries)
         }
         return out
     }
 
+    /** Every archive file with its entries (for export and backup). */
+    fun archiveEntries(): List<FileEntries> = archives().map { a -> FileEntries(a.path, true, a.byDate.values.flatten()) }
+
     /** Entries waiting for their daily notes (every device's). */
     fun waitingEntries(): List<Entry> {
         if (shared.storage != StorageMode.DailyNote) return emptyList()
-        val t = env.io.read(WAITING_PATH) ?: return emptyList()
+        val t = io.read(WAITING_PATH) ?: return emptyList()
         return TimeDoc.parseDoc(t).entries
     }
 
@@ -616,7 +719,7 @@ class TimeStore(private val env: StoreEnv) {
             byTarget.getOrPut(src.path) { src to ArrayList() }.second += e
         }
         for ((src, list) in byTarget.values) {
-            env.io.process(src.path) { t ->
+            io.process(src.path) { t ->
                 val l = Lines(t)
                 for (e in list) {
                     val have = TimeDoc.parseDoc(l, if (src.dayHeadings) "" else e.date).entries.any { it.id == e.id && it.device == e.device && it.date == e.date }
@@ -628,7 +731,7 @@ class TimeStore(private val env: StoreEnv) {
         // Check, then remove what made it across.
         val there = HashSet<String>()
         for ((src, list) in byTarget.values) {
-            val text = env.io.read(src.path).orEmpty()
+            val text = io.read(src.path).orEmpty()
             for (e in list) {
                 val date = if (src.dayHeadings) "" else e.date
                 if (TimeDoc.parseDoc(text, date).entries.any { it.id == e.id && it.device == e.device && it.date == e.date }) there += "${e.device}|${e.date}|${e.id}"
@@ -637,11 +740,11 @@ class TimeStore(private val env: StoreEnv) {
         var moved = 0
         var kept = 0
         for (f in files) {
-            env.io.process(f.path) { t ->
+            io.process(f.path) { t ->
                 val l = Lines(t)
                 for (e in f.entries) {
                     if ("${e.device}|${e.date}|${e.id}" in there) {
-                        TimeDoc.removeEntry(l, e.id, e.device)
+                        TimeDoc.removeEntry(l, e.id, e.device, e.date.takeIf { f.dayHeadings })
                         moved++
                     } else kept++
                 }
@@ -658,7 +761,7 @@ class TimeStore(private val env: StoreEnv) {
     fun conflictCopies(): List<ConflictCopy> {
         val out = ArrayList<ConflictCopy>()
         val seenPaths = HashSet<String>()
-        for (folder in listOf(dailyConfig().folder, shared.folder)) for (p in env.io.list(folder)) {
+        for (folder in listOf(dailyConfig().folder, shared.folder)) for (p in io.list(folder)) {
             val m = CONFLICT.find(p) ?: continue
             if (!seenPaths.add(p)) continue
             val original = m.groupValues[1] + ".md"
@@ -672,15 +775,15 @@ class TimeStore(private val env: StoreEnv) {
      * both that differs, the newer file's line wins. Returns how many lines it added or changed.
      */
     fun mergeCopy(copy: String, original: String): Int = serial {
-        val a = env.io.read(original)
-        val b = env.io.read(copy)
+        val a = io.read(original)
+        val b = io.read(copy)
         if (a == null || b == null) return@serial 0
         val date = dateOf(original)
         val dayHeadings = date == null
         val theirs = TimeDoc.parseDoc(b, date.orEmpty()).entries
-        val copyNewer = env.io.mtime(copy) > env.io.mtime(original)
+        val copyNewer = io.mtime(copy) > io.mtime(original)
         var n = 0
-        env.io.process(original) { t ->
+        io.process(original) { t ->
             val l = Lines(t)
             val mine = TimeDoc.parseDoc(l, date.orEmpty()).entries
             for (e in theirs) {
@@ -717,9 +820,9 @@ class TimeStore(private val env: StoreEnv) {
     fun addSectionToTemplate(): String? {
         val tp = DailyNote.templatePath(dailyConfig())
         if (tp.isEmpty()) return null
-        val text = env.io.read(tp) ?: return null
+        val text = io.read(tp) ?: return null
         val add = templateSection(text) ?: return tp
-        env.io.process(tp) { t ->
+        io.process(tp) { t ->
             val l = Lines(t)
             var n = l.length
             while (n > 0 && l[n - 1].jsTrim() == "") n--
@@ -734,19 +837,16 @@ class TimeStore(private val env: StoreEnv) {
     /** Unreadable lines under one day heading of a month or year file. */
     private fun countBadFor(text: String, date: String): Int {
         val l = Lines(text)
-        val p = TimeDoc.parseDoc(l)
-        var n = 0
-        for (b in p.bad) {
-            // The day heading above the bad line.
-            for (i in b.line - 1 downTo 0) {
-                val m = DAY_LINE.find(l[i])
-                if (m != null) {
-                    if (m.groupValues[1] == date) n++
-                    break
-                }
-                if (HOURS_OPEN.containsMatchIn(l[i])) break
-            }
+        return TimeDoc.parseDoc(l).bad.count { dayAbove(l, it.line) == date }
+    }
+
+    /** The day heading above a line inside a region, or null when there is none before the region opens. */
+    private fun dayAbove(l: Lines, line: Int): String? {
+        for (i in line - 1 downTo 0) {
+            val m = DAY_LINE.find(l[i])
+            if (m != null) return m.groupValues[1]
+            if (HOURS_OPEN.containsMatchIn(l[i])) return null
         }
-        return n
+        return null
     }
 }

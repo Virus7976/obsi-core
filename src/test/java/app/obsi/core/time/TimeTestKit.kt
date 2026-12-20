@@ -7,6 +7,8 @@ class MemVault(init: Map<String, String> = emptyMap()) : TimeIo {
     val files = LinkedHashMap<String, String>()
     val times = HashMap<String, Long>()
     val writes = HashMap<String, Int>()
+    /** Every read per path. */
+    val reads = HashMap<String, Int>()
     private var tick = 1L
 
     init {
@@ -18,7 +20,10 @@ class MemVault(init: Map<String, String> = emptyMap()) : TimeIo {
         times[path] = tick++
     }
 
-    override fun read(path: String): String? = files[path]
+    override fun read(path: String): String? {
+        reads[path] = (reads[path] ?: 0) + 1
+        return files[path]
+    }
     override fun process(path: String, fn: (String) -> String) {
         val t = files[path] ?: throw IllegalStateException("No file $path")
         val next = fn(t)
@@ -36,6 +41,12 @@ class MemVault(init: Map<String, String> = emptyMap()) : TimeIo {
         return files.keys.filter { it.endsWith(".md") && it.startsWith(pre) }.sorted()
     }
     override fun mtime(path: String): Long = times[path] ?: 0L
+    override fun size(path: String): Long = files[path]?.length?.toLong() ?: -1L
+    override fun delete(path: String): Boolean {
+        files.remove(path)
+        times.remove(path)
+        return true
+    }
     operator fun get(path: String): String? = files[path]
 }
 

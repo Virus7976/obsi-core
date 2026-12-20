@@ -256,10 +256,14 @@ object TimeDoc {
         l.insert(slot(l, days[k].second + 1, to, e.start), line)
     }
 
-    /** Removes the entry with this id from any region (or only [device]'s). Drops a day heading left empty. */
-    fun removeEntry(l: Lines, id: String, device: String? = null): Boolean {
+    /**
+     * Removes the entry with this id from any region (or only [device]'s). Drops a day heading left empty.
+     * [date]: in a file with day headings, only the entry under that day (ids made from start and path repeat
+     * on other days).
+     */
+    fun removeEntry(l: Lines, id: String, device: String? = null, date: String? = null): Boolean {
         val p = parseDoc(l, "x")
-        val e = p.entries.firstOrNull { it.id == id && (device == null || it.device == device) } ?: return false
+        val e = p.entries.firstOrNull { it.id == id && (device == null || it.device == device) && (date == null || it.date == date) } ?: return false
         l.remove(e.line)
         // A day heading with nothing under it now.
         val h = e.line - 1
@@ -270,10 +274,13 @@ object TimeDoc {
         return true
     }
 
-    /** Changes one entry's line wherever it is (any region). For edits the person makes on purpose. */
+    /**
+     * Changes one entry's line wherever it is (any region). For edits the person makes on purpose. With day
+     * headings, only the entry under [date]: the same id may be on another day.
+     */
     fun replaceEntry(l: Lines, e: Entry, dayHeadings: Boolean, date: String): Boolean {
         val p = parseDoc(l, if (dayHeadings) "" else date)
-        val old = p.entries.firstOrNull { it.id == e.id && it.device == e.device } ?: return false
+        val old = p.entries.firstOrNull { it.id == e.id && it.device == e.device && (!dayHeadings || it.date == date) } ?: return false
         l[old.line] = TimeLine.formatLine(e)
         return true
     }
