@@ -201,7 +201,11 @@ fun HighlightNoteBar(
                     items(near, key = { "nt$it" }) { s -> FilterChip(selected = false, onClick = { addTag(s) }, label = { Text("#$s") }) }
                 }
             }
-            TagIdeasRow(h.text, suggestTags, tags, { addTag(it) }, open = tagMode, note = text, writing = (noteFocus && imeUp) || linking)
+            TagIdeasRow(
+                h.text, suggestTags, tags, { addTag(it) }, open = tagMode, note = text, writing = (noteFocus && imeUp) || linking,
+                onAutoAdd = { more -> onTags((tags + more).distinctBy { it.lowercase() }) },
+                onUndo = { back -> onTags(tags.filterNot { t -> back.any { it.equals(t, true) } }) },
+            )
             if (colorOpen) {
                 ColourPicker(h.color, h.text, Modifier.fillMaxWidth()) { onColor(it); colorOpen = false }
                 // Fill, underline or a wavy line, like a pen on paper.

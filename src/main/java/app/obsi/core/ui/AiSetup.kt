@@ -119,6 +119,17 @@ fun AiPanel() {
     var testing by remember { mutableStateOf(false) }
 
     Column {
+        // ---- Auto: one tap, and every small job runs by itself in every Obsi app, with Undo where it shows.
+        // ObsiTime's tags work from your own tags with no AI, so there it never waits for a service.
+        // No label over it: the row's own name says it.
+        Column(Modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = Space.s)) { GroupCard {
+            SwitchListRow(
+                "Auto",
+                if (c.auto && !usable && Brand.app.clips) "Starts once an AI service below works." else "Fills in tags and fields in the background. You see what it added, with Undo.",
+                c.auto,
+            ) { v -> store.update { it.copy(auto = v) } }
+        } }
+
         // ---- where it stands
         val using = remember(c, phone, usable) { Ai.using(ctx) }
         val everyday = c.route(AiJob.Everyday)
@@ -201,25 +212,31 @@ fun AiPanel() {
         }
 
         // ---- what AI does
-        if (c.ready || phone.ready) Section("What it does") {
-            SwitchListRow("Suggest tags by themselves", if (c.tagIdeas == "ask") "Off: a Suggest tags button waits for a tap." else "A few tags appear once you finish a note.", c.tagIdeas != "ask") { v ->
+        // ObsiTime has only the tags row, which Auto covers: no empty group then.
+        if ((c.ready || phone.ready) && (!c.auto || Brand.app.clips)) Section("What it does") {
+            // With Auto on, tags, fields, word notes and context run by themselves: their own switches step aside.
+            if (!c.auto) SwitchListRow("Suggest tags by themselves", if (c.tagIdeas == "ask") "Off: a Suggest tags button waits for a tap." else "A few tags appear once you finish a note.", c.tagIdeas != "ask") { v ->
                 store.update { it.copy(tagIdeas = if (v) "auto" else "ask") }
             }
             // Fields, colours, words and highlights belong to the apps that save clips (Brand.app.clips).
             if (app.obsi.core.Brand.app.clips) {
-            RowDivider()
-            SwitchListRow("Fill in fields by themselves", if (c.fillIns == "ask") "Off: a Write it for me button waits for a tap." else "Empty fields like Big Idea are filled when you save.", c.fillIns != "ask") { v ->
-                store.update { it.copy(fillIns = if (v) "auto" else "ask") }
+            if (!c.auto) {
+                RowDivider()
+                SwitchListRow("Fill in fields by themselves", if (c.fillIns == "ask") "Off: a Write it for me button waits for a tap." else "Empty fields like Big Idea are filled when you save.", c.fillIns != "ask") { v ->
+                    store.update { it.copy(fillIns = if (v) "auto" else "ask") }
+                }
+                RowDivider()
             }
-            RowDivider()
             SwitchListRow("Which colour?", "In the text menu: you guess the colour, then it says which and why.", c.coach) { v -> store.update { it.copy(coach = v) } }
-            RowDivider()
-            SwitchListRow("Word notes", "A note in your Words folder for each word you save.", c.wordNotes) { v -> store.update { it.copy(wordNotes = v) } }
-            RowDivider()
-            SwitchListRow("Highlight context", "When you finish a book, video or lesson, each highlight gets its context and links. Uses Big jobs.", c.highlightContext != "off") { v ->
-                store.update { it.copy(highlightContext = if (v) "full" else "off") }
+            if (!c.auto) {
+                RowDivider()
+                SwitchListRow("Word notes", "A note in your Words folder for each word you save.", c.wordNotes) { v -> store.update { it.copy(wordNotes = v) } }
+                RowDivider()
+                SwitchListRow("Highlight context", "When you finish a book, video or lesson, each highlight gets its context and links. Uses Big jobs.", c.highlightContext != "off") { v ->
+                    store.update { it.copy(highlightContext = if (v) "full" else "off") }
+                }
             }
-            if (c.highlightContext != "off") {
+            if (app.obsi.core.ai.AiAuto.context(c)) {
                 RowDivider()
                 ListRow(
                     "Highlight colours",
@@ -236,7 +253,7 @@ fun AiPanel() {
                     )
                 }
             }
-            if (c.highlightContext != "off") {
+            if (app.obsi.core.ai.AiAuto.context(c)) {
                 val running by app.obsi.core.ai.HighlightContext.past.collectAsState()
                 val result by app.obsi.core.ai.HighlightContext.pastResult.collectAsState()
                 val webs by app.obsi.core.ai.HighlightContext.webs.collectAsState()

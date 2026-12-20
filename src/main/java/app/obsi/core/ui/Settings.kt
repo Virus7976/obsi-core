@@ -128,6 +128,8 @@ fun SettingsScreen(
     /** The app's own settings pages, shown first in the menu. */
     appPages: List<SettingsEntry> = emptyList(),
     onAppPage: (String) -> Unit = {},
+    /** The page to open on, like "ai" for AI service. Null opens the menu. */
+    startPage: String? = null,
 ) {
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as ObsiHost
     val ctx = LocalContext.current
@@ -191,7 +193,7 @@ fun SettingsScreen(
     var pickFor by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     // null is the menu; otherwise the id of the open screen
-    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(startPage) }
     androidx.activity.compose.BackHandler(enabled = page != null) { page = null; query = "" }
     // every word typed must appear in the section's keyword list
     fun hit(words: String) = query.isBlank() ||
@@ -1304,7 +1306,7 @@ private fun MenuRow(e: SettingsEntry, s: AppSettings, onClick: () -> Unit) {
             "sync" -> onOff(s.syncSettings)
             "backup" -> if (s.autoBackup) "Auto" else "Off"
             "private" -> app.obsi.core.lock.PrivateMarks.count().let { n -> if (!app.obsi.core.lock.PrivateLock.setup.value.isSet) "Off" else if (n == 0) "On" else n.toString() }
-            "ai" -> onOff(app.obsi.core.ai.Ai.readyNow)
+            "ai" -> app.obsi.core.ai.AiAuto.menuValue(app.obsi.core.ai.AiAuto.flag(ctx), app.obsi.core.ai.Ai.readyNow, worksWithoutAi = !Brand.app.clips)
             else -> null
         })
     }

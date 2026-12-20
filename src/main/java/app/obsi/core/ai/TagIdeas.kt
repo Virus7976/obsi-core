@@ -24,6 +24,21 @@ object TagIdeas {
     fun cached(context: Context, text: String, note: String = ""): List<String>? =
         prefs(context).getString(key(text, note), null)?.split(',')?.map { it.trim() }?.filter { it.isNotBlank() }
 
+    // Auto (Settings › AI service): which ideas were already added by themselves, and which the person undid,
+    // so a sheet opened again neither adds them twice nor brings back what was undone.
+    private fun autoPrefs(c: Context) = c.getSharedPreferences("obsi_tag_auto1", Context.MODE_PRIVATE)
+
+    /** True once the ideas for this quote and note were added by themselves. */
+    fun autoDone(context: Context, text: String, note: String = ""): Boolean = autoPrefs(context).getBoolean("d" + key(text, note), false)
+
+    fun markAutoDone(context: Context, text: String, note: String = "") = autoPrefs(context).edit().putBoolean("d" + key(text, note), true).apply()
+
+    /** Tags the person took back with Undo for this quote, whatever the note. Never added by themselves again. */
+    fun undone(context: Context, text: String): Set<String> = autoPrefs(context).getStringSet("u" + key(text, ""), null).orEmpty()
+
+    fun markUndone(context: Context, text: String, tags: Collection<String>) =
+        autoPrefs(context).edit().putStringSet("u" + key(text, ""), undone(context, text) + tags.map { it.lowercase() }).apply()
+
     /** A tag as people type it in Obsidian: lower case, words joined by "-", no "#". */
     fun clean(t: String): String = t.trim().removePrefix("#").lowercase().replace(Regex("""[\s_]+"""), "-").replace(Regex("""[^\p{L}\p{N}/-]"""), "").trim('-')
 

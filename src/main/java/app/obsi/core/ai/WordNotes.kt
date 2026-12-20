@@ -204,7 +204,7 @@ object WordNotes {
     /** Words saved in this app with no note yet, made one by one, at most [max]. */
     suspend fun makeMissing(context: Context, max: Int) = lock.withLock {
         val cfg = Ai.store(context).state.value
-        if (!cfg.wordNotes || !Ai.usable.value) return@withLock
+        if (!AiAuto.wordNotes(cfg) || !Ai.usable.value) return@withLock
         val seen = done(context)
         val todo = Vocabulary.get(context).words.value
             .filter { !it.own && !it.gone && it.app == Brand.app.title && it.key !in seen }

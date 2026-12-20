@@ -148,7 +148,7 @@ object HighlightContext {
     /** True when AI may run: this feature is on, and a service (not the phone's small model) answers. */
     fun allowed(context: Context): Boolean {
         val c = Ai.store(context).state.value
-        return c.highlightContext != "off" && Ai.usable.value && c.route(AiJob.Big) != null
+        return AiAuto.context(c) && Ai.usable.value && c.route(AiJob.Big) != null
     }
 
     /** What the web of [item] is made from: its highlights and your notes on them. A change means it is out of date. */

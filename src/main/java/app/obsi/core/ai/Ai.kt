@@ -150,6 +150,8 @@ data class AiConfig(
     val thinkBig: Boolean = true,
     /** Highlight colours, checked while context is made: "suggest" shows a better colour to take, "fix" changes it (with Undo), "off" never. */
     val colourFix: String = "suggest",
+    /** Auto: tags, fields, word notes and context are done by themselves, with Undo, in every Obsi app. See [AiAuto]. */
+    val auto: Boolean = false,
     val updatedAt: Long = 0L,
 ) {
     val service: AiProvider? get() = AiProvider.of(provider)
