@@ -45,8 +45,11 @@ data class NoteTarget(val id: String, val title: String)
 /** A text box on a notice: the button's [label] and the box's [hint]. */
 data class NoticeReply(val kind: String, val item: String, val ref: String = "", val label: String, val hint: String)
 
-/** A one-tap button on a notice. [onLock]: also works from the lock screen, without unlocking. */
-data class NoticeAct(val kind: String, val item: String, val ref: String = "", val label: String, val onLock: Boolean = false)
+/**
+ * A one-tap button on a notice. [onLock]: also works from the lock screen, without unlocking. [open]: the button
+ * opens this screen instead of going to [NoticeHost.noticeAct] (a screen cannot be opened from a receiver).
+ */
+data class NoticeAct(val kind: String, val item: String, val ref: String = "", val label: String, val onLock: Boolean = false, val open: PendingIntent? = null)
 
 /**
  * A notice about one item, in the app's words: "Lesson done · <lesson>" with What stuck? and Next lesson.
@@ -81,7 +84,10 @@ object ItemNotices {
         val reply = n.reply?.let { r ->
             NoticeKit.reply(NoticeReceiver.reply(ctx, r, n.tag, n.id), NoticeRules.buttonLabel(r.label), r.hint)
         }
-        val acts = n.acts.map { a -> a to NoticeKit.button(NoticeReceiver.act(ctx, a, n.tag, n.id), NoticeRules.buttonLabel(a.label)) }
+        val acts = n.acts.map { a ->
+            val pi = a.open ?: NoticeReceiver.act(ctx, a, n.tag, n.id)
+            a to NoticeKit.button(pi, NoticeRules.buttonLabel(a.label), opens = a.open != null)
+        }
         NoticeKit.actions(b, listOfNotNull(reply), acts.map { it.second })
         NoticeKit.privateVersion(ctx, b, NoticeChannel.ID, n.lockTitle, icon, acts.filter { it.first.onLock }.map { it.second }, n.timeoutMs)
         return runCatching { nm.notify(n.tag, n.id, b.build()); true }.getOrDefault(false)

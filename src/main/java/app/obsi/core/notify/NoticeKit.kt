@@ -67,9 +67,9 @@ object NoticeKit {
             .setShowsUserInterface(false)
             .build()
 
-    /** A one-tap button ("Next lesson", "Remove"). Nothing opens unless [pi] opens a screen. */
-    fun button(pi: PendingIntent, label: String, icon: Int = 0): NotificationCompat.Action =
-        NotificationCompat.Action.Builder(icon, label, pi).setShowsUserInterface(false).build()
+    /** A one-tap button ("Next lesson", "Remove"). Nothing opens unless [opens]: then [pi] opens a screen. */
+    fun button(pi: PendingIntent, label: String, icon: Int = 0, opens: Boolean = false): NotificationCompat.Action =
+        NotificationCompat.Action.Builder(icon, label, pi).setShowsUserInterface(opens).build()
 
     /**
      * Adds [main] then [next] to [b], at most [MAX_BUTTONS] in all, main ones first. Returns how many it added.
