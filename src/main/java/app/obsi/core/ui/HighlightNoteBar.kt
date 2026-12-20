@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Sell
 import androidx.compose.material.icons.rounded.Style
@@ -112,6 +113,7 @@ fun HighlightNoteBar(
     var linking by remember(h.id) { mutableStateOf(false) }
     var noteFocus by remember(h.id) { mutableStateOf(false) }
     var finding by remember(h.id) { mutableStateOf(false) }
+    var more by remember(h.id) { mutableStateOf(false) }
     // Playback stays paused for the whole note: the box, the tag entry and the link picker. Only leaving all of them lets it go on.
     LaunchedEffect(noteFocus, tagMode, linking) { onTyping(noteFocus || tagMode || linking) }
     // True when the picker was opened by typing [[, so the typed brackets are replaced and not doubled.
@@ -228,10 +230,6 @@ fun HighlightNoteBar(
                 if (vault != null) IconButton(onClick = { linkTyped = false; linking = true }, Modifier.size(40.dp)) {
                     Icon(Icons.Rounded.Link, "Link a note", tint = scheme.onSurfaceVariant)
                 }
-                // Who first said it: the person, show or film, not the mix it was heard in.
-                if (h.text.isNotBlank() && itemId.isNotBlank() && app.obsi.core.source.SourceFinder.host != null) IconButton(onClick = { finding = true }, Modifier.size(40.dp)) {
-                    Icon(Icons.Rounded.TravelExplore, "Find the source", tint = if (h.source != null) scheme.primary else scheme.onSurfaceVariant)
-                }
                 // Share as a card, Share as text or Copy.
                 if (h.text.isNotBlank() || h.note.isNotBlank()) IconButton(onClick = {
                     shareScope.launch { sharer.menu(share ?: QuoteShares.ofHighlight(itemId, h)) }
@@ -240,7 +238,23 @@ fun HighlightNoteBar(
                 // Only highlights you pick come up in Review.
                 if (reviews != null) MemorizeChip(reviews, h.id)
                 if (onPlay != null) IconButton(onClick = onPlay, Modifier.size(40.dp)) { Icon(Icons.Rounded.PlayArrow, "Play from here", tint = scheme.onSurfaceVariant) }
-                IconButton(onClick = onDelete, Modifier.size(40.dp)) { Icon(Icons.Rounded.Delete, "Remove highlight", tint = scheme.onSurfaceVariant) }
+                // The rarer actions sit in one menu, so the row fits a phone without cutting off the last button.
+                Box {
+                    IconButton(onClick = { more = true }, Modifier.size(40.dp)) { Icon(Icons.Rounded.MoreVert, "More", tint = scheme.onSurfaceVariant) }
+                    DrawerMenu(expanded = more, onDismissRequest = { more = false }) {
+                        // Who first said it: the person, show or film, not the mix it was heard in.
+                        if (h.text.isNotBlank() && itemId.isNotBlank() && app.obsi.core.source.SourceFinder.host != null) MenuItem(
+                            text = { Text(if (h.source != null) "Source" else "Find the source") },
+                            onClick = { more = false; finding = true },
+                            leadingIcon = { Icon(Icons.Rounded.TravelExplore, null) },
+                        )
+                        MenuItem(
+                            text = { Text("Remove highlight") },
+                            onClick = { more = false; onDelete() },
+                            leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+                        )
+                    }
+                }
             }
         }
     }
