@@ -13,10 +13,12 @@ import app.obsi.core.ReviewReminders
 import app.obsi.core.link.Links
 import app.obsi.core.phone.ShortcutRank
 import app.obsi.core.phone.TimeOfDayRank
+import app.obsi.core.quick.QuickNoteActivity
 
 /**
  * The app icon's long-press menu, the same in every Obsi app: Continue (what you opened last, at your place),
- * Add, Review, Search, and Look up a word. They open the same screens the Continue widget's buttons open.
+ * Add, Review, Quick note (a line in today's daily note), Search, and Look up a word. They open the same
+ * screens the Continue widget's buttons open; Quick note opens its own small sheet.
  * A shortcut can be dragged out onto the home screen as its own icon.
  *
  * The fixed ones are set when the app starts ([publish]); Continue follows what you open each time you leave the
@@ -33,6 +35,7 @@ object AppShortcuts {
     const val REVIEW = "obsi-review"
     const val SEARCH = "obsi-search"
     const val LOOKUP = "obsi-lookup"
+    const val QUICK_NOTE = "obsi-quick-note"
 
     @Volatile private var lastContinue: String? = null
     /** The item Continue offers now, so opening it counts as using the shortcut. */
@@ -52,6 +55,8 @@ object AppShortcuts {
             push(c, shortcut(c, ADD, ShortcutText.ADD, ShortcutText.ADD_LONG, R.drawable.obsi_ic_sc_add, Intent(Intent.ACTION_MAIN).setComponent(main).putExtra(WidgetActions.EXTRA, WidgetActions.ADD)))
             push(c, shortcut(c, REVIEW, ShortcutText.REVIEW, ShortcutText.REVIEW_LONG, R.drawable.obsi_ic_sc_review, Intent(Intent.ACTION_MAIN).setComponent(main).putExtra(ReviewReminders.EXTRA_REVIEW, true)))
             push(c, shortcut(c, SEARCH, ShortcutText.SEARCH, ShortcutText.SEARCH_LONG, R.drawable.obsi_ic_sc_search, Intent(Intent.ACTION_MAIN).setComponent(main).putExtra(WidgetActions.EXTRA, WidgetActions.SEARCH)))
+            // Quick note opens its own small sheet over the home screen, not the app.
+            push(c, shortcut(c, QUICK_NOTE, ShortcutText.QUICK_NOTE, ShortcutText.QUICK_NOTE_LONG, R.drawable.obsi_ic_sc_note, Intent(c, QuickNoteActivity::class.java).setAction(Intent.ACTION_VIEW)))
         }
     }
 
@@ -145,6 +150,8 @@ object ShortcutText {
     const val SEARCH = "Search"
     const val SEARCH_LONG = "Search everything"
     const val LOOKUP = "Look up a word"
+    const val QUICK_NOTE = "Quick note"
+    const val QUICK_NOTE_LONG = "Add to today's note"
 
     /** Launchers cut a long label at about 25 characters. */
     const val LONG_MAX = 25
@@ -156,15 +163,16 @@ object ShortcutText {
     }
 
     /**
-     * Continue first, then Add, Review, Search, Look up a word. Launchers show about four. With [reviewFirst]
-     * (cards wait, at your usual review hour) Review goes ahead of everything.
+     * Continue first, then Add, Review, Quick note, Search, Look up a word. Launchers show about four. With
+     * [reviewFirst] (cards wait, at your usual review hour) Review goes ahead of everything.
      */
     fun rank(id: String, reviewFirst: Boolean = false): Int = when (id) {
         AppShortcuts.REVIEW -> if (reviewFirst) 0 else 2
         AppShortcuts.CONTINUE -> if (reviewFirst) 1 else 0
         AppShortcuts.ADD -> if (reviewFirst) 2 else 1
-        AppShortcuts.SEARCH -> 3
-        else -> 4
+        AppShortcuts.QUICK_NOTE -> 3
+        AppShortcuts.SEARCH -> 4
+        else -> 5
     }
 
     /** "12 cards waiting" while cards wait, else the plain long label. */

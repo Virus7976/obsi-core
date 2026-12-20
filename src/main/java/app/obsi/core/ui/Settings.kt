@@ -61,6 +61,9 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.EditNote
+import app.obsi.core.quick.QuickNote
+import app.obsi.core.quick.QuickNoteText
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
@@ -830,6 +833,37 @@ fun SettingsScreen(
                 }
                 if (editSubject) TextDialog("Default subject", s.nameSubject, { v -> set { it.copy(nameSubject = v.trim()) } }, { editSubject = false })
 
+                // ----- Quick note: a line in today's daily note, from any Obsi app -----
+                var editQuickHeading by remember { mutableStateOf(false) }
+                val quickWaiting = remember { QuickNote.waiting(ctx).size }
+                Section(
+                    "Quick note",
+                    footer = (if (Brand.app == ObsiApp.Time) "Long-press the app icon, or add the Quick note widget," else "Long-press the app icon, or use the ⋮ menu while reading,") +
+                        " to add a line to today's daily note." +
+                        if (quickWaiting > 0) " $quickWaiting kept on the phone, waiting for the vault." else "",
+                ) {
+                    ListRow(
+                        "Add a quick note", "Opens a small box. Save adds it to today's daily note.",
+                        icon = Icons.Rounded.EditNote, onClick = { QuickNote.open(ctx) },
+                    )
+                    ListRow(
+                        "Heading", "Notes go at the end of this section. Empty puts them at the end of the note.",
+                        value = QuickNoteText.headingOf(s.quickNoteHeading).first.ifEmpty { "End of note" },
+                        onClick = { editQuickHeading = true },
+                    )
+                    ListRow(
+                        "Add the time", "Each note starts with the time, like 14:05.",
+                        onClick = { set { it.copy(quickNoteTime = !it.quickNoteTime) } },
+                        trailing = { Switch(checked = s.quickNoteTime, onCheckedChange = { v -> set { it.copy(quickNoteTime = v) } }) },
+                    )
+                }
+                if (editQuickHeading) TextDialog(
+                    "Heading", s.quickNoteHeading,
+                    { v -> set { it.copy(quickNoteHeading = v.trim()) } },
+                    { editQuickHeading = false },
+                    help = "Like Notes or ## Ideas. A heading the note does not have yet is added at the end.",
+                )
+
                 // ----- The one folder for all Obsi apps -----
                 var editRoot by remember { mutableStateOf(false) }
                 Section("Folder") {
@@ -1002,7 +1036,7 @@ private object SettingsKeys {
     const val reading = "reading font serif sans system custom own text size line height width length short medium long pin player mark current line follow along scroll timestamps"
     const val highlights = "highlights highlight highlighter always show replace content holding word selects sentence paragraph in the note obsidian plain text syntax layout each quote callout bullet inline"
     const val updates = "updates update version install installer android shizuku wireless adb pair pairing code port check on its own sources github repo token mirror skip release"
-    const val obsidian = "obsidian obsi folder root where when i tap clip open save file copy share vaults vault folder reindex index tags notes search fill prefill existing already saved always every automatic auto properties property templates template new import export presets clipper settings reset git gitsync github sync push pull merge conflict"
+    const val obsidian = "obsidian obsi folder root where when i tap clip open save file copy share vaults vault folder reindex index tags notes search fill prefill existing already saved always every automatic auto properties property templates template new import export presets clipper settings reset git gitsync github sync push pull merge conflict quick note idea capture daily heading time"
     const val lock = "lock screen lockscreen player cover minimal words background blurred theme colour black clock date transcript spoken highlight button display over other apps overlay permission"
     const val sync = "sync share same settings every all obsi apps one file copy other apps together link"
     const val backup = "backup restore save file new phone export import move automatic daily sync device tablet same library"

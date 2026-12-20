@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.obsi.core.quick.QuickNoteMenuItem
 
 /** One quick button at the top of a ⋮ menu. [key] is what the Quick buttons page stores. */
 class QuickAction(
@@ -66,6 +67,8 @@ fun ColumnScope.ActionMenu(
     pages: List<MenuPage> = emptyList(),
     /** Quick buttons that must always be reachable: when one is not picked for the top, it is the first row. */
     always: List<String> = emptyList(),
+    /** Closes the menu. Quick note, always last, calls it before its sheet opens. */
+    close: () -> Unit = {},
     main: @Composable ColumnScope.(open: (String) -> Unit) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -98,6 +101,8 @@ fun ColumnScope.ActionMenu(
             }
             main { setPage(it) }
             MenuDivider()
+            // The same in every Obsi app: a line into today's daily note, for the idea you have while reading.
+            QuickNoteMenuItem(close)
             MenuGroupRow("Edit quick buttons", Icons.Rounded.Tune, "") { setPage(customise) }
         }
         page == customise -> {

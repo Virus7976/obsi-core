@@ -193,14 +193,16 @@ object Dictionary {
     }
 
     /**
-     * Puts "Look up a word" on the app icon's long-press menu, with the rest of the menu (Add, Review, Search;
-     * Continue follows as you use the app). See [app.obsi.core.widget.AppShortcuts].
+     * Puts "Look up a word" on the app icon's long-press menu, with the rest of the menu (Add, Review, Quick note,
+     * Search; Continue follows as you use the app). See [app.obsi.core.widget.AppShortcuts]. Also writes any
+     * quick notes still kept on the phone ([app.obsi.core.quick.QuickNote]).
      */
     fun start(context: Context) {
         runCatching {
             val c = context.applicationContext
             app.obsi.core.widget.AppShortcuts.publish(c)
             app.obsi.core.widget.AppShortcuts.lookup(c, Intent(c, DictionaryActivity::class.java).setAction(Intent.ACTION_VIEW))
+            app.obsi.core.quick.QuickNote.start(c)
         }
     }
 }
