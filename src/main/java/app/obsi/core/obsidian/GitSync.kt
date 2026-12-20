@@ -146,7 +146,33 @@ object GitSync {
         if (problem == null) p.putLong(REQUEST, now).remove(PROBLEM) else p.putString(PROBLEM, problem)
         p.apply()
         if (problem != null) tell(ctx, problem, now)
+        else Thread { runCatching { Thread.sleep(GitSyncPlan.ANSWER_MS); checkAnswer(ctx, now) } }.start()
         return problem == null
+    }
+
+    /**
+     * Handing the request over is not the same as GitSync syncing: when Android has stopped GitSync, the request
+     * wakes it but its sync never starts. So look in the repo a little later, and say so when no fetch came.
+     */
+    private fun checkAnswer(c: Context, requestedAt: Long) {
+        val p = prefs(c)
+        if (p.getLong(REQUEST, 0L) != requestedAt) return // a newer request checks for itself
+        val fetchAt = fetchHeadAt(c) ?: return
+        if (GitSyncPlan.answered(requestedAt, fetchAt)) {
+            if (p.getString(PROBLEM, null) == GitSyncPlan.NO_ANSWER) p.edit().remove(PROBLEM).apply()
+        } else {
+            p.edit().putString(PROBLEM, GitSyncPlan.NO_ANSWER).apply()
+            tell(c, GitSyncPlan.NO_ANSWER, System.currentTimeMillis())
+        }
+    }
+
+    /** When .git/FETCH_HEAD last changed, or null when the vault or its .git folder cannot be read. */
+    private fun fetchHeadAt(c: Context): Long? {
+        val s = settings(c) ?: return null
+        val t = tree(s) ?: return null
+        val git = gitDir(c, t) ?: return null
+        val gitId = runCatching { DocumentsContract.getDocumentId(git.uri) }.getOrNull() ?: return null
+        return repoState(c, t, gitId).first
     }
 
     private fun send(c: Context, pkg: String): Boolean {

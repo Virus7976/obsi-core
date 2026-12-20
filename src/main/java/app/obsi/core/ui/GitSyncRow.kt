@@ -51,7 +51,11 @@ fun GitSyncSection(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) 
             subtitleColor = if (i.problem) MaterialTheme.colorScheme.error else Color.Unspecified,
             onClick = { turn(!i.on) },
         ) {
-            if (i.on) TextButton(onClick = {
+            val pkg = if (i.problem) GitSync.installedPackage(ctx) else null
+            if (pkg != null) TextButton(onClick = {
+                ctx.packageManager.getLaunchIntentForPackage(pkg)?.let { ctx.startActivity(it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }) { Text("Open GitSync") }
+            else if (i.on) TextButton(onClick = {
                 scope.launch { withContext(Dispatchers.IO) { GitSync.request(ctx) }; tick++ }
             }) { Text("Sync now") }
             Switch(checked = i.on, onCheckedChange = { turn(it) })

@@ -80,6 +80,13 @@ class GitSyncPlanTest {
         assertFalse(GitSyncPlan.on("off", installed = true, vaultIsRepo = true))
     }
 
+    @Test fun aFetchAfterTheRequestMeansGitSyncAnswered() {
+        assertTrue(GitSyncPlan.answered(t0, t0 + 4_000L))
+        assertTrue(GitSyncPlan.answered(t0, t0 - 500L)) // same second on coarse storage clocks
+        assertFalse(GitSyncPlan.answered(t0, t0 - 60_000L)) // the fetch before: GitSync never started
+        assertFalse(GitSyncPlan.answered(t0, 0L))
+    }
+
     @Test fun theRowSaysWhatHappened() {
         assertEquals("Last sync request 2 min ago", GitSyncPlan.status(true, true, t0 - 2 * min, null, t0))
         assertEquals("Last sync request just now", GitSyncPlan.status(true, true, t0 - 10_000L, null, t0))

@@ -65,6 +65,18 @@ object GitSyncPlan {
         return fetched && !locked
     }
 
+    /** How long after a request GitSync has to show it fetched, before the row says it did not answer. */
+    const val ANSWER_MS = 30_000L
+
+    const val NO_ANSWER = "GitSync did not answer. Open GitSync once, then tap Sync now."
+
+    /**
+     * Did GitSync act on a request made at [requestedAt]? Every sync starts with a fetch, which rewrites
+     * .git/FETCH_HEAD ([fetchHeadAt], 0 when unknown). Android can stop GitSync so hard that the request wakes it
+     * but its sync never starts: then FETCH_HEAD stays old.
+     */
+    fun answered(requestedAt: Long, fetchHeadAt: Long): Boolean = fetchHeadAt > 0L && fetchHeadAt >= requestedAt - 1_000L
+
     /** The newest of [times], 0 when none. */
     fun newest(vararg times: Long): Long = times.maxOrNull()?.coerceAtLeast(0L) ?: 0L
 
