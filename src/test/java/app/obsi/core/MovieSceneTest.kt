@@ -171,4 +171,49 @@ class MovieSceneTest {
         assertEquals(1, again.text.split(path).size - 1)
         assertEquals(1, again.text.split(quiet).size - 1)
     }
+
+    // ---------- Just this moment ----------
+
+    @Test fun momentIsTimeAloneAndTwoTapsMakeOne() {
+        val (q1, id) = MovieNote.addMoment(emptyList(), 5025.4, 3, 1L, "m1")
+        val h = q1.single()
+        assertEquals("m1", id)
+        assertEquals("", h.text)
+        assertEquals(5025.4, h.startSec, 0.0)
+        assertTrue(MovieNote.isMoment(h))
+        // A second tap within a second keeps the first.
+        val (q2, id2) = MovieNote.addMoment(q1, 5025.9, 3, 2L, "m2")
+        assertEquals(q1, q2)
+        assertEquals("m1", id2)
+        // Even while a line is being said: a quote of that line does not stop it.
+        val withLine = listOf(Highlight("q", 5024.0, 5027.0, "Words said now"))
+        assertEquals(2, MovieNote.addMoment(withLine, 5025.0, 0, 1L, "m3").first.size)
+        assertFalse(MovieNote.isMoment(withLine[0]))
+        assertFalse(MovieNote.isMoment(Scenes.attach(emptyList(), null, 3.0, path, 0, 1L, "p").quotes.single()))
+    }
+
+    @Test fun momentInTheNoteIsItsTimeLinkThenYourNote() {
+        val h = MovieNote.addMoment(emptyList(), 5025.0, 0, 1L, "m1").first.single()
+        val bare = MovieNote.entry(movie(h), h, s)
+        assertTrue(bare, bare.startsWith("- [1:23:45](obsitube://movie/heat?t=5025)"))
+        assertTrue(bare, bare.trimEnd().endsWith("^hl-m1"))
+        val noted = h.copy(note = "The look before the shot")
+        val e = MovieNote.entry(movie(noted), noted, s)
+        assertTrue(e, e.startsWith("- [1:23:45](obsitube://movie/heat?t=5025) The look before the shot"))
+    }
+
+    @Test fun momentGoesIntoAnExistingNoteBeforeItHasANote() {
+        val q = Highlight("q1", 100.0, 103.0, "First line of the film.")
+        val before = MovieNote.build(movie(q), s, "2026-12-19").markdown
+        val h = MovieNote.addMoment(listOf(q), 5025.0, 0, 1L, "m1").first
+        val m = movie(*h.toTypedArray())
+        val merged = MovieNote.merge(before, m, s, MovieNote.build(m, s, "2026-12-19"), "").text
+        assertEquals(1, merged.split("[1:23:45](obsitube://movie/heat?t=5025)").size - 1)
+        // Written again: still once. Then your note goes onto the same line.
+        assertEquals(merged, MovieNote.merge(merged, m, s, MovieNote.build(m, s, "2026-12-19"), "").text)
+        val noted = movie(h[0], h[1].copy(note = "Why"))
+        val withNote = MovieNote.merge(merged, noted, s, MovieNote.build(noted, s, "2026-12-19"), "").text
+        assertTrue(withNote, withNote.contains("[1:23:45](obsitube://movie/heat?t=5025) Why"))
+        assertEquals(1, withNote.split("^hl-m1").size - 1)
+    }
 }

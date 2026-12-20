@@ -344,6 +344,26 @@ object MovieMarker {
         return said
     }
 
+    /**
+     * Marks this moment by time alone ("Just this moment"), even when a line is being said: a highlight with no
+     * words at the movie's place now, for your note. Gives back what to say and the moment's id (null when the
+     * place is not known, or nothing plays).
+     */
+    fun markMoment(context: Context): Pair<String, String?> {
+        val m = follow(context) ?: return "Nothing is playing." to null
+        val now = System.currentTimeMillis()
+        val pos = posNow(context, m, now)
+        if (pos < 0) return "Where the movie is is not known yet." to null
+        val color = (context.applicationContext as? ObsiHost)?.settings?.value?.highlightColor ?: 0
+        var id: String? = null
+        // NoteKeeper sees it and writes it into the note, as its time link.
+        Movies.store(context).edit(m.id) { x -> MovieNote.addMoment(x.quotes, pos, color, now, Movies.newId()).let { (q, i) -> id = i; x.copy(quotes = q) } }
+        val said = "Marked " + movieTime(pos)
+        buzz(context)
+        show(context, said)
+        return said to id
+    }
+
     private val hearLock = Mutex()
 
     /** Turns a listening mark's sound into words, then finds its place. The sound is deleted after. */

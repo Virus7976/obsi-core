@@ -21,6 +21,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.Icon
@@ -100,6 +102,25 @@ internal fun rememberScenePossible(m: Movie): Boolean {
         }
     }
     return can
+}
+
+/**
+ * What a hold on Mark quote offers: "Just this moment" (its time alone, for your note, even while a line is
+ * said), and, only while the real frame can be grabbed, "Quote and scene" and "Scene only".
+ */
+@Composable
+internal fun MarkHoldSheet(canScene: Boolean, onDismiss: () -> Unit, onMoment: () -> Unit) {
+    val ctx = LocalContext.current
+    SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.navigationBarsPadding().padding(horizontal = Space.gutter).padding(bottom = Space.l)) {
+            SheetHeader("Mark")
+            GroupCard {
+                if (canScene) ListRow(Icons.Rounded.FormatQuote, "Quote and scene") { onDismiss(); SceneSaver.start(ctx, quote = true) }
+                ListRow(Icons.Rounded.Schedule, "Just this moment") { onDismiss(); onMoment() }
+                if (canScene) ListRow(Icons.Rounded.PhotoCamera, "Scene only") { onDismiss(); SceneSaver.start(ctx, quote = false) }
+            }
+        }
+    }
 }
 
 /** Says each scene saved for movie [movieId] (any watch of the same film) in [snack], with Undo. */

@@ -280,6 +280,12 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
     // A scene saved from here, the notification or the movie page: said with Undo.
     SceneNews(m.id, snack)
     val canScene = rememberScenePossible(m)
+    var holding by remember { mutableStateOf(false) }
+    // Just this moment: its time alone, and the note bar opens on it so you can say why.
+    if (holding) MarkHoldSheet(canScene, onDismiss = { holding = false }, onMoment = {
+        val (said, id) = MovieMarker.markMoment(ctx)
+        if (id != null) { editingId = id; justMade = id } else say(said)
+    })
 
     val share = rememberQuoteShare()
     if (lining) LineUpSheet(m.id, cues, onDismiss = { lining = false })
@@ -452,11 +458,8 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
                             }
                         }
                     }
-                    // Only when the real frame can be grabbed: Save scene, and a hold that saves the line and the scene together.
-                    HoldPill(
-                        if (saves) "Save line" else "Mark quote", onClick = { mark() },
-                        onHold = if (canScene) ({ SceneSaver.start(ctx, quote = true) }) else null, modifier = Modifier.weight(1f),
-                    )
+                    // Held: Just this moment, and Quote and scene or Scene only while the real frame can be grabbed.
+                    HoldPill(if (saves) "Save line" else "Mark quote", onClick = { mark() }, onHold = { holding = true }, modifier = Modifier.weight(1f))
                     if (canScene) SceneButton { SceneSaver.start(ctx, quote = false) }
                 }
             }

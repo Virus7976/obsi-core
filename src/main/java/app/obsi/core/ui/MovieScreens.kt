@@ -214,6 +214,19 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
     // A scene saved from the notification or this page: said with Undo.
     SceneNews(m.id, snack)
     val canScene = rememberScenePossible(m)
+    var holding by remember { mutableStateOf(false) }
+    // Just this moment: its time alone, then the note box, to say why.
+    var noteFor by remember { mutableStateOf<String?>(null) }
+    if (holding) MarkHoldSheet(canScene, onDismiss = { holding = false }, onMoment = {
+        val (said, id) = MovieMarker.markMoment(ctx)
+        say(said)
+        noteFor = id
+    })
+    noteFor?.let { qid ->
+        TextDialog("Note", m.quotes.firstOrNull { it.id == qid }?.note.orEmpty(), onDone = { note ->
+            st.edit(m.id) { x -> x.copy(quotes = x.quotes.map { if (it.id == qid) it.copy(note = note) else it }) }
+        }, onDismiss = { noteFor = null }, help = "Why this moment?", lines = 3)
+    }
     // Ending a movie only a few minutes in: ask, quietly, whether it counts. It does not, unless you say so.
     var askEnd by remember { mutableStateOf(false) }
     fun endMovie() {
@@ -257,11 +270,8 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                            // Only when the real frame can be grabbed: Save scene, and a hold that saves the line and the scene together.
-                            HoldPill(
-                                "Mark quote", onClick = { MovieMarker.mark(ctx)?.let(::say) },
-                                onHold = if (canScene) ({ SceneSaver.start(ctx, quote = true) }) else null, modifier = Modifier.weight(1f),
-                            )
+                            // Held: Just this moment, and Quote and scene or Scene only while the real frame can be grabbed.
+                            HoldPill("Mark quote", onClick = { MovieMarker.mark(ctx)?.let(::say) }, onHold = { holding = true }, modifier = Modifier.weight(1f))
                             if (canScene) SceneButton { SceneSaver.start(ctx, quote = false) }
                         }
                         if (problem != app.obsi.core.movie.LiveWords.Problem.NONE) {
@@ -551,8 +561,11 @@ private fun QuoteRow(h: Highlight, onNote: (String) -> Unit, onShare: () -> Unit
             Box(Modifier.padding(top = 6.dp).size(10.dp).clip(RoundedCornerShape(5.dp)).background(Color(HighlightColors.getOrElse(h.color) { HighlightColors[0] }.ui)))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(h.text, style = MaterialTheme.typography.bodyLarge)
-                if (h.startSec >= 0) Text(movieTime(h.startSec), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // A moment marked by time alone shows its time; tap it to say why.
+                if (h.text.isBlank()) Text(if (h.startSec >= 0) movieTime(h.startSec) else "Moment", style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = Tabular))
+                else Text(h.text, style = MaterialTheme.typography.bodyLarge)
+                if (h.startSec >= 0 && h.text.isNotBlank()) Text(movieTime(h.startSec), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (h.text.isBlank() && h.note.isBlank()) Text("Tap to add a note", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (h.note.isNotBlank()) Text(h.note, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onShare) { Icon(Icons.Rounded.IosShare, "Share as a card") }

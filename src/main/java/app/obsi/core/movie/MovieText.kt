@@ -444,6 +444,21 @@ object MovieNote {
         override fun highlightsOf(item: Movie) = item.quotes
         override fun entry(item: Movie, h: Highlight, settings: AppSettings) = MovieNote.entry(item, h, settings)
         override fun wordsOf(item: Movie): List<VocabWord> = emptyList()
+        // A moment marked by time alone is in the note from the start: its time link, then your note when you write one.
+        override fun writesBare(item: Movie, h: Highlight) = isMoment(h)
+    }
+
+    /** A moment marked by time alone ("Just this moment"): no words, no picture, a place in the movie. */
+    fun isMoment(h: Highlight): Boolean = h.text.isBlank() && !h.picture && h.startSec >= 0
+
+    /**
+     * [quotes] with a moment at [posSec] marked by time alone, and its id. One already within a second of it is
+     * kept instead, so two taps make one. In the note it is its time link ("1:23:45"), with your note after it.
+     */
+    fun addMoment(quotes: List<Highlight>, posSec: Double, color: Int, now: Long, newId: String): Pair<List<Highlight>, String> {
+        quotes.firstOrNull { isMoment(it) && kotlin.math.abs(it.startSec - posSec) < 1.0 }?.let { return quotes to it.id }
+        val at = posSec.coerceAtLeast(0.0)
+        return (quotes + Highlight(id = newId, startSec = at, endSec = at, text = "", color = color, createdAt = now)) to newId
     }
 
     // ---------- the whole note ----------

@@ -23,6 +23,12 @@ interface NoteShape<T> {
      * app names no chapters. A note with that exact line gets the chapter put in.
      */
     fun entryWithoutChapter(item: T, h: Highlight, settings: AppSettings): String? = null
+    /**
+     * True when [h] goes into the note even with no words and no note yet: a movie's moment marked by time
+     * alone, written as its time link with room for your note. Other apps write a wordless note only once it
+     * has words.
+     */
+    fun writesBare(item: T, h: Highlight): Boolean = false
 }
 
 /**
@@ -530,7 +536,7 @@ object NoteMerge {
         }
 
         // 4. New highlights, in time order: before the first block that comes later, else after the last one.
-        val toAdd = highlights.filter { it.id !in located && it.id !in present && keyOf(it).isNotEmpty() }.sortedBy { it.startSec }
+        val toAdd = highlights.filter { it.id !in located && it.id !in present && (keyOf(it).isNotEmpty() || shape.writesBare(item, it)) }.sortedBy { it.startSec }
         val appended = ArrayList<String>()
         for (h in toAdd) {
             val after = highlights.filter { it.id in located && it.startSec > h.startSec }.sortedBy { it.startSec }

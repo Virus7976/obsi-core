@@ -150,8 +150,8 @@ object MovieNotes {
     fun contextItems(context: Context): List<HighlightContext.Item> =
         films(Movies.store(context).movies.value).mapNotNull { w ->
             val film = MovieNote.combine(w)
-            // A scene with no line has no words to give context to.
-            val quotes = film.quotes.filterNot { it.picture }
+            // A scene with no line, or a moment marked by time alone, has no words to give context to.
+            val quotes = film.quotes.filterNot { it.picture || it.text.isBlank() }
             if (quotes.isEmpty()) return@mapNotNull null
             val last = w.last()
             HighlightContext.Item(
