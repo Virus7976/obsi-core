@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
+import app.obsi.core.Brand
 import app.obsi.core.R
 import app.obsi.core.player.PlayerApp
 import kotlinx.coroutines.CoroutineScope
@@ -119,12 +120,17 @@ class PlayerWidget : AppWidgetProvider() {
         }
         private val cache = HashMap<String, WidgetPlayer>()
 
-        /** The app's player for the widget, or null when the app has none. */
+        /**
+         * The app's player for the widget, or null when the app has none. In an app that plays videos it also
+         * shows a movie you follow (see [MovieWidgetPlayer]), so the widget is never stuck on an old video.
+         */
         fun playerOf(context: Context): WidgetPlayer? {
             val app = context.applicationContext
-            (app as? WidgetPlayerApp)?.let { return it.widgetPlayer }
-            val media = app as? PlayerApp ?: return null
-            return cache.getOrPut("media") { MediaWidgetPlayer(media) }
+            val own = (app as? WidgetPlayerApp)?.widgetPlayer
+                ?: (app as? PlayerApp)?.let { media -> cache.getOrPut("media") { MediaWidgetPlayer(media) } }
+                ?: return null
+            if (!Brand.app.timed) return own
+            return cache.getOrPut("movie") { MovieWidgetPlayer(app, own) }
         }
 
         private fun ids(context: Context): IntArray = runCatching {
@@ -222,16 +228,19 @@ class PlayerWidget : AppWidgetProvider() {
             v.setContentDescription(R.id.obsi_player_forward, PlayerWidgetText.forwardLabel(step))
             v.setContentDescription(R.id.obsi_player_highlight, "Highlight")
 
-            // Back, Forward and Highlight need something in the player.
+            // Back, Forward and Highlight need something in the player. Back and Forward also need a player
+            // that can jump: a movie on a TV the phone cannot reach cannot.
             val live = n.loaded && p != null
-            val dim = if (live) 255 else 90
-            for (id in intArrayOf(R.id.obsi_player_back, R.id.obsi_player_forward, R.id.obsi_player_highlight)) v.setInt(id, "setImageAlpha", dim)
-            if (live) {
+            val skip = live && n.canSkip
+            v.setInt(R.id.obsi_player_highlight, "setImageAlpha", if (live) 255 else 90)
+            for (id in intArrayOf(R.id.obsi_player_back, R.id.obsi_player_forward)) v.setInt(id, "setImageAlpha", if (skip) 255 else 90)
+            if (live) v.setOnClickPendingIntent(R.id.obsi_player_highlight, button(context, ACTION_HIGHLIGHT, 24))
+            else open?.let { v.setOnClickPendingIntent(R.id.obsi_player_highlight, it) }
+            if (skip) {
                 v.setOnClickPendingIntent(R.id.obsi_player_back, button(context, ACTION_BACK, 22))
                 v.setOnClickPendingIntent(R.id.obsi_player_forward, button(context, ACTION_FORWARD, 23))
-                v.setOnClickPendingIntent(R.id.obsi_player_highlight, button(context, ACTION_HIGHLIGHT, 24))
             } else open?.let { o ->
-                for (id in intArrayOf(R.id.obsi_player_back, R.id.obsi_player_forward, R.id.obsi_player_highlight)) v.setOnClickPendingIntent(id, o)
+                for (id in intArrayOf(R.id.obsi_player_back, R.id.obsi_player_forward)) v.setOnClickPendingIntent(id, o)
             }
             v.setViewVisibility(R.id.obsi_player_highlight, if (p?.canHighlight == true) View.VISIBLE else View.GONE)
             // Next shows only when something waits in the queue or course.

@@ -19,6 +19,8 @@ data class NowPlaying(
     val error: String? = null,
     /** Something waits after this one, so Next can skip to it. */
     val hasNext: Boolean = false,
+    /** False when Back and Forward cannot move it: a movie on a TV the phone cannot reach. They are dimmed then. */
+    val canSkip: Boolean = true,
 ) {
     /** Nothing loaded and nothing to go on with: every tap opens the app. */
     val empty get() = !loaded && !resumable

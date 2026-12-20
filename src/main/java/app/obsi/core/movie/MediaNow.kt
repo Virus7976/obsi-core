@@ -126,6 +126,13 @@ object MediaNow {
     /** Where [pkg] is now, playing or paused. Null when it has no session or gives no place. */
     fun place(context: Context, pkg: String): Playing? = controllers(context).firstOrNull { it.packageName == pkg }?.let { read(context, it) }
 
+    /**
+     * The controls of [pkg]'s player: what the lock screen's buttons drive. For a movie cast to a TV, they
+     * drive the cast. Null without Notification access, or when it has no player open.
+     */
+    fun controller(context: Context, pkg: String): MediaController? =
+        if (pkg.isBlank()) null else controllers(context).firstOrNull { it.packageName == pkg }
+
     /** True while [pkg] still has a session, so its movie has not ended. */
     fun alive(context: Context, pkg: String): Boolean = controllers(context).any { it.packageName == pkg }
 

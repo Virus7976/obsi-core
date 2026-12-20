@@ -592,6 +592,7 @@ object MovieMarker {
 
     /** Puts the movie's notification up, or takes it down when no movie is on. */
     fun show(context: Context, said: String? = null) {
+        watchWidget(context)
         val m = Movies.store(context).active
         if (m == null) { cancel(context, NOTE_ID); shownFor = null; return }
         // A movie just started: the player watcher must be up to follow its pauses and jumps.
@@ -609,6 +610,15 @@ object MovieMarker {
         shownSave = knowsLine(context, m, now)
         runCatching { channel(context).notify(NOTE_ID, notification(context, m, keep, line)) }
         keepLine(context.applicationContext, m)
+    }
+
+    /**
+     * The "Now playing" widget follows the movie from now on (start, play, pause, jumps, end), even when no
+     * video played since the app started. Asking again while it already follows does nothing.
+     */
+    private fun watchWidget(context: Context) {
+        val ctx = context.applicationContext
+        android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { app.obsi.core.widget.PlayerWidget.watch(ctx) } }
     }
 
     // What you did shows for a few seconds; then the line being said comes back.
