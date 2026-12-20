@@ -216,7 +216,7 @@ fun Modifier.appSwitch(state: AppSwitchState): Modifier {
                             state.armed = 0
                         }
                         val dir = AppSwitch.swipe(dx, dy, threshold, rtl)
-                        state.target(dir)?.let { AppSwitch.open(context, it, dir = dir) }
+                        state.target(dir)?.let { AppSwitch.open(context, it, dir = dir, source = view) }
                     }
                     else -> Unit
                 }

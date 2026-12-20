@@ -184,10 +184,10 @@ object AppSwitch {
     /**
      * Opens [to], or the exact thing [live] points at in it. [dir] is which way it came in from: +1 from the
      * right (a swipe to the next app), -1 from the left, 0 the phone's own opening. Anything that cannot open
-     * falls back to opening the app.
+     * falls back to opening the app. [source] is any view in this window, for the slide.
      */
-    fun open(context: Context, to: ObsiApp, live: AppLive? = null, dir: Int = 0) {
-        val options = slide(context, dir)
+    fun open(context: Context, to: ObsiApp, live: AppLive? = null, dir: Int = 0, source: android.view.View? = null) {
+        val options = slide(context, dir, source)
         val link = live?.link.orEmpty()
         val intent: Intent? = when (linkKind(link, to)) {
             LinkKind.App -> null
@@ -218,13 +218,40 @@ object AppSwitch {
         i
     }.getOrNull()
 
-    /** The next app slides in from the side the finger came from. Null keeps the phone's own animation. */
-    private fun slide(context: Context, dir: Int): android.os.Bundle? {
+    /**
+     * The next app comes in from the side the finger came from. Null keeps the phone's own opening.
+     *
+     * Not makeCustomAnimation: since Android 12 the system drops an app's custom animation when the launch opens
+     * or brings forward another task (every other Obsi app is its own task), and plays its default task opening,
+     * which always goes one way. A clip reveal is honoured across tasks, so the new app opens out of a strip at
+     * the edge the swipe came from. The phone's "remove animations" setting still turns it off.
+     */
+    private fun slide(context: Context, dir: Int, source: android.view.View?): android.os.Bundle? {
         if (dir == 0) return null
-        val rtl = context.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
-        val fromRight = (dir > 0) != rtl
-        val enter = if (fromRight) app.obsi.core.R.anim.obsi_switch_in_right else app.obsi.core.R.anim.obsi_switch_in_left
-        val exit = if (fromRight) app.obsi.core.R.anim.obsi_switch_out_left else app.obsi.core.R.anim.obsi_switch_out_right
-        return runCatching { ActivityOptions.makeCustomAnimation(context, enter, exit).toBundle() }.getOrNull()
+        val view = (source ?: context.activity()?.window?.decorView)?.rootView ?: return null
+        val rtl = view.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL ||
+            context.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+        val r = revealFrom(view.width, view.height, dir, rtl) ?: return null
+        return runCatching { ActivityOptions.makeClipRevealAnimation(view, r[0], r[1], r[2], r[3]).toBundle() }.getOrNull()
+    }
+
+    /** True when an app reached with [dir] (+1 next, -1 back) comes in from the right edge. */
+    fun fromRight(dir: Int, rtl: Boolean): Boolean = (dir > 0) != rtl
+
+    /**
+     * The strip a switched-to app opens out of, as x, y, width, height inside a [width] x [height] window: a
+     * full-height fifth of the screen at the edge it comes in from. Null for no direction or no size.
+     */
+    fun revealFrom(width: Int, height: Int, dir: Int, rtl: Boolean): IntArray? {
+        if (dir == 0 || width <= 0 || height <= 0) return null
+        val strip = maxOf(1, width / 5)
+        val x = if (fromRight(dir, rtl)) width - strip else 0
+        return intArrayOf(x, 0, strip, height)
+    }
+
+    private tailrec fun Context.activity(): android.app.Activity? = when (this) {
+        is android.app.Activity -> this
+        is android.content.ContextWrapper -> baseContext.activity()
+        else -> null
     }
 }

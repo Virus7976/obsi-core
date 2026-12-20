@@ -197,4 +197,30 @@ class AppSwitchTest {
         assertEquals(AppSwitch.LinkKind.App, AppSwitch.linkKind("https://example.com", tube))
         assertEquals(AppSwitch.LinkKind.App, AppSwitch.linkKind("obsitube://nothing", tube))
     }
+
+    // ---- which side the next app comes in from
+
+    @Test fun nextComesFromTheRightAndBackFromTheLeft() {
+        assertTrue(AppSwitch.fromRight(1, rtl = false))
+        assertFalse(AppSwitch.fromRight(-1, rtl = false))
+        // Right-to-left layouts turn the other way.
+        assertFalse(AppSwitch.fromRight(1, rtl = true))
+        assertTrue(AppSwitch.fromRight(-1, rtl = true))
+    }
+
+    @Test fun aFingerMovingLeftRevealsFromTheRightEdge() {
+        val dir = AppSwitch.swipe(-200f, 0f, 100f)
+        assertEquals(listOf(800, 0, 200, 2000), AppSwitch.revealFrom(1000, 2000, dir, rtl = false)!!.toList())
+        val back = AppSwitch.swipe(200f, 0f, 100f)
+        assertEquals(listOf(0, 0, 200, 2000), AppSwitch.revealFrom(1000, 2000, back, rtl = false)!!.toList())
+        // RTL: the finger moving right is next, and it still comes in from the side the finger left.
+        val rtlNext = AppSwitch.swipe(200f, 0f, 100f, rtl = true)
+        assertEquals(listOf(0, 0, 200, 2000), AppSwitch.revealFrom(1000, 2000, rtlNext, rtl = true)!!.toList())
+    }
+
+    @Test fun noRevealWithoutDirectionOrSize() {
+        assertNull(AppSwitch.revealFrom(1000, 2000, 0, rtl = false))
+        assertNull(AppSwitch.revealFrom(0, 2000, 1, rtl = false))
+        assertEquals(1, AppSwitch.revealFrom(3, 10, 1, rtl = false)!![2])
+    }
 }
