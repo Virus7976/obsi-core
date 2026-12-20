@@ -334,7 +334,13 @@ fun MarginaliaTheme(settings: AppSettings, content: @Composable () -> Unit) {
             motionScheme = if (settings.motion == "calm") MotionScheme.standard() else MotionScheme.expressive(),
             shapes = shapes,
             typography = typography(uiFont),
-            content = { WideFrame(settings.centreWide) { content(); ReportHost(); ColourGuideHost() } },
+            // Text with no colour of its own reads LocalContentColor, which is black until a Surface sets it. A screen
+            // drawn straight on a background (no Scaffold or Surface) showed its title black on a dark look.
+            content = {
+                CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides androidx.compose.material3.MaterialTheme.colorScheme.onSurface) {
+                    WideFrame(settings.centreWide) { content(); ReportHost(); ColourGuideHost() }
+                }
+            },
         )
     }
 }

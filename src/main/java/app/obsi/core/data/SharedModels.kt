@@ -290,6 +290,8 @@ data class AppSettings(
     val deviceSync: Boolean = true,
     /** On a tablet or a wide screen, keep the app in a centred column instead of stretching it. */
     val centreWide: Boolean = true,
+    /** Now and then a small pill slides out of a screen's ⋮ with what ObsiTime tracks (ui/TimePeek.kt). */
+    val timePeek: Boolean = true,
     /** True once the first-run walk-through was finished or skipped. */
     val onboarded: Boolean = false,
     /** Ask again, each time the app opens, for a permission that is still off. */

@@ -1,6 +1,7 @@
 package app.obsi.core.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.Arrangement
@@ -53,36 +54,71 @@ val ObsiApp.icon: ImageVector
         ObsiApp.Time -> Icons.Rounded.Timer
     }
 
-/** The other Obsi apps, each one tap away. A missing app opens its download page. */
+/**
+ * The other Obsi apps, each one tap away. A missing app opens its download page. Each card stacks its icon, the
+ * full name and a short line, centred. The names never cut off: they are measured at the phone's font size, and
+ * when the cards would be too narrow side by side the row scrolls sideways with each card as wide as its name.
+ */
 @Composable
 fun ObsiAppsRow(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val scheme = MaterialTheme.colorScheme
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Brand.others.forEach { other ->
-            val has = remember(other) { other.installed(context) }
-            Surface(
-                onClick = { Links.launch(context, other) },
-                shape = RoundedCornerShape(16.dp),
-                color = scheme.surfaceContainerHigh,
-                modifier = Modifier.weight(1f),
-            ) {
-                Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(36.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
-                        Surface(color = scheme.primaryContainer, shape = CircleShape, modifier = Modifier.size(36.dp)) {
-                            Box(contentAlignment = Alignment.Center) { Icon(other.icon, null, tint = scheme.onPrimaryContainer) }
-                        }
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(other.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            if (has) other.about else "Get it",
-                            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+    val others = Brand.others
+    if (others.isEmpty()) return
+    val nameStyle = MaterialTheme.typography.titleSmall
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val gap = 10.dp
+    val pad = 12.dp
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        // The widest name, at this font size, plus the card's padding: the narrowest a card may be.
+        val need = with(density) {
+            val name = others.maxOf { measurer.measure(it.title, nameStyle, softWrap = false, maxLines = 1).size.width }
+            name.toDp() + pad * 2 + 2.dp
+        }
+        val share = (maxWidth - gap * (others.size - 1)) / others.size
+        if (share >= need) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                others.forEach { other -> AppCard(other, context, pad, Modifier.weight(1f)) }
             }
+        } else {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                others.forEach { other -> AppCard(other, context, pad, Modifier.width(maxOf(need, 104.dp))) }
+            }
+        }
+    }
+}
+
+/** One app: icon on top, its full name, then what it is (or "Get it"), all centred. */
+@Composable
+private fun AppCard(other: ObsiApp, context: android.content.Context, pad: androidx.compose.ui.unit.Dp, modifier: Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val has = remember(other) { other.installed(context) }
+    Surface(
+        onClick = { Links.launch(context, other) },
+        shape = RoundedCornerShape(16.dp),
+        color = scheme.surfaceContainerHigh,
+        modifier = modifier,
+    ) {
+        Column(
+            Modifier.padding(horizontal = pad, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Surface(color = scheme.primaryContainer, shape = CircleShape, modifier = Modifier.size(36.dp)) {
+                Box(contentAlignment = Alignment.Center) { Icon(other.icon, null, tint = scheme.onPrimaryContainer) }
+            }
+            Spacer(Modifier.size(8.dp))
+            Text(
+                other.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Text(
+                if (has) other.about else "Get it",
+                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
         }
     }
 }

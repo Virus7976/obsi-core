@@ -19,17 +19,24 @@ object TimeChannels {
     const val NUDGE = "nudge"
     const val EVENING = "evening"
     private const val GROUP = "time"
+    /** The reminder channels that may pass Do Not Disturb once ObsiTime has DND access. Never the running timer. */
+    val PASS_DND = setOf(REFLECT, NUDGE, EVENING)
 
     /** Makes the channels (cheap when they exist). Call before posting. */
     fun ensure(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         runCatching { nm.createNotificationChannelGroup(NotificationChannelGroup(GROUP, "Time")) }
+        // With Do Not Disturb access (the user turns ObsiTime on in the phone's DND access page), Android lets an app
+        // set "Override Do Not Disturb" on its channels, as long as the user has not changed that channel by hand.
+        // Without access the flag is ignored, so this never fights the user's own choice.
+        val dnd = runCatching { nm.isNotificationPolicyAccessGranted }.getOrDefault(false)
         fun ch(id: String, name: String, about: String, importance: Int, silent: Boolean) =
             NotificationChannel(id, name, importance).apply {
                 description = about
                 group = GROUP
                 setShowBadge(false)
                 if (silent) { setSound(null, null); enableVibration(false) }
+                if (dnd && id in PASS_DND) setBypassDnd(true)
             }
         nm.createNotificationChannels(
             listOf(

@@ -349,6 +349,9 @@ fun SettingsScreen(
             if (show("look", SettingsKeys.look)) item { Group("Look") {
                 app.IconPicker()
                 SwitchRow("Centre on wide screens", "On a tablet or a phone on its side, the app stays a comfortable width.", s.centreWide) { v -> set { it.copy(centreWide = v) } }
+                // Only with ObsiTime on the phone, and not in ObsiTime itself.
+                val timeHere = remember { Brand.app != ObsiApp.Time && ObsiApp.Time.installed(ctx) }
+                if (timeHere) SwitchRow("Show the running timer now and then", "A small pill slides out of ⋮ with what ObsiTime is tracking.", s.timePeek) { v -> set { it.copy(timePeek = v) } }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     androidx.compose.foundation.lazy.LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -992,7 +995,7 @@ class SettingsEntry(val id: String, val title: String, val hint: String, val ico
 /** Every setting name in each section, so the search box can find a section by what is inside it. */
 private object SettingsKeys {
     const val vocabulary = "vocabulary words word dictionary look up lookup meaning define definition learn learning known practise practice"
-    const val look = "look app icon logo purple amethyst ruby sapphire emerald amber classic theme palette palettes make colour color appearance auto light dusk dark oled accent home tabs add library layout list grid compact pull refresh pixel ghost heart star invader motion calm lively playful corner roundness"
+    const val look = "look app icon logo purple amethyst ruby sapphire emerald amber classic theme palette palettes make colour color appearance auto light dusk dark oled accent home tabs add library layout list grid compact pull refresh pixel ghost heart star invader motion calm lively playful corner roundness timer obsitime pill tracking"
     const val reading = "reading font serif sans system custom own text size line height width length short medium long pin player mark current line follow along scroll timestamps"
     const val highlights = "highlights highlight highlighter always show replace content holding word selects sentence paragraph in the note obsidian plain text syntax layout each quote callout bullet inline"
     const val updates = "updates update version install installer android shizuku wireless adb pair pairing code port check on its own sources github repo token mirror skip release"

@@ -151,6 +151,10 @@ fun ReaderHeader(
     caption: (() -> String?)? = null,
     /** Only the picture, with no buttons, line or captions: the app is a small window (picture in picture). */
     bare: Boolean = false,
+    /** Offered once by the ObsiTime peek when nothing is tracked, like "Watching/<channel>". Null offers nothing. */
+    timeSuggest: String? = null,
+    /** True while the screen has something open over it (a sheet, find): the peek waits. */
+    peekBusy: Boolean = false,
     menuItems: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -179,6 +183,11 @@ fun ReaderHeader(
     LaunchedEffect(collapsed, picture) { if (collapsed || picture) listenOpen = false }
     LaunchedEffect(listenOpen, listenPokes, menuOpen) { if (listenOpen && !menuOpen) { delay(5000); listenOpen = false } }
     val controlsOpen = !picture && listenOpen
+    // The ObsiTime peek slides out of ⋮ now and then. Never while a menu or the controls are in use.
+    val peek = app.obsi.core.ui.rememberTimePeek(
+        timeSuggest,
+        busy = peekBusy || menuOpen || controlsOpen || (picture && !collapsed && shown && playing),
+    )
     // One tap on the small bar does the one thing it can: show the picture's player, or open the listening controls.
     fun tapBar() {
         if (picture) onExpand()
@@ -226,9 +235,12 @@ fun ReaderHeader(
                 }
                 // One play button at a time: with the controls open, the big one below has the job.
                 if (folded && !controlsOpen) MorphingPlayButton(playing = playing, onClick = { host.toggle() }, size = 40.dp)
-                Box {
-                    IconButton(onClick = { onMenu(true) }) { Icon(Icons.Rounded.MoreVert, "More") }
-                    ReaderMenu(menuOpen, onMenu, menuItems)
+                // Over the picture its own ⋮ has the peek; this one only while the bar is what you see.
+                app.obsi.core.ui.TimePeekAnchor(peek, active = !picture || t >= 0.5f) {
+                    Box {
+                        IconButton(onClick = { onMenu(true) }) { Icon(Icons.Rounded.MoreVert, "More") }
+                        ReaderMenu(menuOpen, onMenu, menuItems)
+                    }
                 }
             }
 
@@ -276,7 +288,7 @@ fun ReaderHeader(
                         AnimatedVisibility(visible = on, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) {
                             Box(Modifier.fillMaxSize().background(Color(0x55000000)))
                         }
-                        PictureTopButtons(ps, host, onBack, on, full, pinned, onPin, menuOpen, onMenu, menuItems, onPoke = { pokes++ })
+                        PictureTopButtons(ps, host, onBack, on, full, pinned, onPin, menuOpen, onMenu, menuItems, peek, onPoke = { pokes++ })
                         AnimatedVisibility(visible = on, enter = fadeIn(tween(200)), exit = fadeOut(tween(300)), modifier = Modifier.fillMaxSize()) {
                             PictureCentre(ps, host, chapters, onJump, full, onFull, onPoke = { pokes++ })
                         }
@@ -319,6 +331,7 @@ private fun PictureTopButtons(
     menuOpen: Boolean,
     onMenu: (Boolean) -> Unit,
     menuItems: @Composable ColumnScope.() -> Unit,
+    peek: app.obsi.core.ui.TimePeekState,
     onPoke: () -> Unit,
 ) {
     val speed by remember { derivedStateOf { ps.value.speed } }
@@ -342,9 +355,11 @@ private fun PictureTopButtons(
                 }
             }
         }
-        if (!full) Box {
-            OverlayButton("More", { onMenu(true) }) { Icon(Icons.Rounded.MoreVert, null, Modifier.size(22.dp), tint = Color.White) }
-            ReaderMenu(menuOpen, onMenu, menuItems)
+        if (!full) app.obsi.core.ui.TimePeekAnchor(peek, onPicture = true) {
+            Box {
+                OverlayButton("More", { onMenu(true) }) { Icon(Icons.Rounded.MoreVert, null, Modifier.size(22.dp), tint = Color.White) }
+                ReaderMenu(menuOpen, onMenu, menuItems)
+            }
         }
     }
 }
