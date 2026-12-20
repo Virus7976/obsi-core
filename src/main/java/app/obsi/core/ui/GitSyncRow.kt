@@ -54,6 +54,8 @@ fun GitSyncSection(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) 
             val pkg = if (i.problem) GitSync.installedPackage(ctx) else null
             if (pkg != null) TextButton(onClick = {
                 ctx.packageManager.getLaunchIntentForPackage(pkg)?.let { ctx.startActivity(it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                // GitSync is awake now that it is open: ask again, so one tap fixes it.
+                scope.launch { delay(2_000L); withContext(Dispatchers.IO) { GitSync.request(ctx) }; tick++ }
             }) { Text("Open GitSync") }
             else if (i.on) TextButton(onClick = {
                 scope.launch { withContext(Dispatchers.IO) { GitSync.request(ctx) }; tick++ }

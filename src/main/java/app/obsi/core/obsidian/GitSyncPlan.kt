@@ -68,7 +68,7 @@ object GitSyncPlan {
     /** How long after a request GitSync has to show it fetched, before the row says it did not answer. */
     const val ANSWER_MS = 30_000L
 
-    const val NO_ANSWER = "GitSync did not answer. Open GitSync once, then tap Sync now."
+    const val NO_ANSWER = "GitSync did not answer. Open GitSync to wake it and sync."
 
     /**
      * Did GitSync act on a request made at [requestedAt]? Every sync starts with a fetch, which rewrites
