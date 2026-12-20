@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   The Obsi app icon: the app's mark as one glass object. Its left half is cut like the Obsi crystal,
-  its right half is smooth frosted glass. Open as icon.html?app=tube (tube, read, bible, learn).
+  its right half is smooth frosted glass. Open as icon.html?app=tube (tube, read, bible, learn, time).
   ?mode=fg draws the full-bleed adaptive-icon foreground (108 dp, launcher masks it),
   ?mode=tile draws a rounded preview. render.py turns these into the app resources.
 -->
@@ -17,6 +17,7 @@ const G = {
   tube:{d:'M-6,-8.5L9.5,0L-6,8.5Z', dx:-1.2, dy:0, cut:''},
   read:{d:'M-7.5,-9.5H7.5V9.5H-7.5Z', dx:0, dy:0, cut:'M-3.8,-4.5H3.8 M-3.8,0H3.8 M-3.8,4.5H1'},
   bible:{d:'M-8,-9.5H6Q8,-9.5 8,-7.5V9.5H-6Q-8,9.5 -8,7.5Z', dx:0, dy:0, cut:'M0,-6V5 M-3.8,-2.2H3.8'},
+  time:{d:'M1.15,-6.92A8.5,8.5 0 0 1 5.14,-5.27L6.47,-6.6L8.1,-4.97L6.77,-3.64A8.5,8.5 0 1 1 -1.15,-6.92V-8.3H-2.7V-9.9H2.7V-8.3H1.15Z', dx:-0.3, dy:0, cut:'M0,1.5L2.9,-2.6'},
   learn:{d:'M0,-8.5L11.5,-2.8L0,3L-11.5,-2.8Z M-6.8,0.6V5.6Q0,10.4 6.8,5.6V0.6L0,4Z', dx:0, dy:-1, cut:'', tassel:true},
 };
 const g = G[app];
