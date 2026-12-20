@@ -1,5 +1,6 @@
 package app.obsi.core
 
+import app.obsi.core.obsidian.GitSync
 import app.obsi.core.data.StoreFiles
 import app.obsi.core.lock.PrivateLock
 import app.obsi.core.lock.PrivateMarks
@@ -32,7 +33,7 @@ object ObsiStart {
         FolderShelf.init(app)
         AutoBackup.later(app)
         // The vault in step with git: GitSync pulls when the app comes to the front and pushes after it writes.
-        app.obsi.core.obsidian.GitSync.start(app)
+        GitSync.start(app)
         warnWhenSavesFail(app)
     }
 
