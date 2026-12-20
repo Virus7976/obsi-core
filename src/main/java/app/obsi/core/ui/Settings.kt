@@ -128,8 +128,6 @@ fun SettingsScreen(
     /** The app's own settings pages, shown first in the menu. */
     appPages: List<SettingsEntry> = emptyList(),
     onAppPage: (String) -> Unit = {},
-    /** The page to open on, like "ai" for AI service. Null opens the menu. */
-    startPage: String? = null,
 ) {
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as ObsiHost
     val ctx = LocalContext.current
@@ -193,7 +191,7 @@ fun SettingsScreen(
     var pickFor by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     // null is the menu; otherwise the id of the open screen
-    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(startPage) }
+    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     androidx.activity.compose.BackHandler(enabled = page != null) { page = null; query = "" }
     // every word typed must appear in the section's keyword list
     fun hit(words: String) = query.isBlank() ||
