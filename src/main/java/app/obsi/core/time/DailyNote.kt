@@ -34,13 +34,21 @@ data class TemplateOptions(
     /** Core Templates' date and time formats. */
     val dateFormat: String = "",
     val timeFormat: String = "",
+    /**
+     * Also fill the plain Templater tags ([DailyNote.fillSimpleTemplater]), for a note made on the phone where
+     * Templater never runs. Off by default, so the desktop plugin's cases stay the same.
+     */
+    val simpleTemplater: Boolean = false,
+    /** Today ("YYYY-MM-DD") for tp.date.now; "" = [date]. */
+    val today: String = "",
 )
 
 /**
  * Finds daily notes the way Obsidian does: Periodic Notes when it is on and has daily notes on, else the
  * core Daily notes settings, else the defaults. The shared settings can override each part.
  * Also fills a template for a new daily note, as core Templates does; Templater code is left as it is
- * for Templater to run. (daily.ts)
+ * for Templater to run, apart from the plain tags a phone-made note fills itself
+ * ([TemplateOptions.simpleTemplater]). (daily.ts)
  */
 object DailyNote {
     const val DAILY_NOTES_JSON = ".obsidian/daily-notes.json"
@@ -128,7 +136,108 @@ object DailyNote {
             last = m.range.last + 1
         }
         out.append(fillPart(tpl.substring(last), o, f, df, tf))
+        return if (o.simpleTemplater) fillSimpleTemplater(out.toString(), o, f) else out.toString()
+    }
+
+    private val TP_TAG = Regex("""<%([-_]?)(?![*])([\s\S]*?)([-_]?)%>""")
+    private val TP_CALL = Regex("""^tp\.date\.(now|tomorrow|yesterday)\s*\(([\s\S]*)\)\s*;?$""")
+    private val TP_TITLE = Regex("""^tp\.file\.title\s*;?$""")
+    /** Time tokens outside [brackets]: a date alone cannot fill them, so such a tag is left for Templater. */
+    private val TIME_IN_FORMAT = Regex("""[HhmsSAaXxkZ]""")
+
+    /**
+     * Fills the plain Templater tags a daily note template uses, so a note made on the phone (where Templater
+     * never runs) does not keep raw code: `<% tp.file.title %>`, `<% tp.date.now("FORMAT") %>` with a day offset,
+     * the daily-note form `tp.date.now("FORMAT", 1, tp.file.title, "YYYY-MM-DD")`, and tp.date.tomorrow /
+     * tp.date.yesterday. Anything else (scripts, prompts, time formats, other functions) is left exactly as it is.
+     */
+    fun fillSimpleTemplater(text: String, o: TemplateOptions, f: DateFormatter): String {
+        if (!text.contains("<%")) return text
+        val out = StringBuilder()
+        var last = 0
+        for (m in TP_TAG.findAll(text)) {
+            val value = simpleTag(m.groupValues[2].trim(), o, f)
+            if (value == null) {
+                out.append(text, last, m.range.last + 1)
+                last = m.range.last + 1
+                continue
+            }
+            out.append(text, last, m.range.first)
+            // Whitespace control: "-" takes one newline away, "_" all whitespace, on that side.
+            when (m.groupValues[1]) {
+                "-" -> { if (out.endsWith("\n")) { out.setLength(out.length - 1); if (out.endsWith("\r")) out.setLength(out.length - 1) } }
+                "_" -> { while (out.isNotEmpty() && out.last().isWhitespace()) out.setLength(out.length - 1) }
+            }
+            out.append(value)
+            last = m.range.last + 1
+            when (m.groupValues[3]) {
+                "-" -> { if (text.startsWith("\r\n", last)) last += 2 else if (text.startsWith("\n", last)) last += 1 }
+                "_" -> { while (last < text.length && text[last].isWhitespace()) last++ }
+            }
+        }
+        out.append(text, minOf(last, text.length), text.length)
         return out.toString()
+    }
+
+    /** The text for one plain tag, or null when it is not one this can fill. */
+    private fun simpleTag(expr: String, o: TemplateOptions, f: DateFormatter): String? {
+        if (TP_TITLE.matches(expr)) return o.title
+        val m = TP_CALL.matchEntire(expr) ?: return null
+        val args = tpArgs(m.groupValues[2], o.title) ?: return null
+        val today = o.today.ifEmpty { o.date }
+        val fmt = when (val a = args.getOrNull(0)) { null -> "YYYY-MM-DD"; is String -> a; else -> return null }
+        if (TIME_IN_FORMAT.containsMatchIn(fmt.replace(Regex("""\[[^\]]*]"""), ""))) return null
+        return when (m.groupValues[1]) {
+            "tomorrow" -> if (args.size <= 1) f.format(TimeDates.addDays(today, 1), fmt) else null
+            "yesterday" -> if (args.size <= 1) f.format(TimeDates.addDays(today, -1), fmt) else null
+            else -> {
+                if (args.size > 4) return null
+                val offset = when (val a = args.getOrNull(1)) { null -> 0; is Int -> a; else -> return null }
+                val base = if (args.size >= 3) {
+                    val ref = args[2] as? String ?: return null
+                    val refFmt = (args.getOrNull(3) as? String) ?: "YYYY-MM-DD"
+                    f.parse(ref, refFmt) ?: return null
+                } else today
+                f.format(TimeDates.addDays(base, offset), fmt)
+            }
+        }
+    }
+
+    /** Arguments of a plain call: quoted strings, whole numbers and tp.file.title (as the title). Null otherwise. */
+    private fun tpArgs(src: String, title: String): List<Any>? {
+        val out = ArrayList<Any>()
+        var i = 0
+        fun skip() { while (i < src.length && src[i].isWhitespace()) i++ }
+        skip()
+        if (i >= src.length) return out
+        while (i <= src.length) {
+            skip()
+            if (i >= src.length) return null
+            val c = src[i]
+            when {
+                c == '"' || c == '\'' || c == '`' -> {
+                    val j = src.indexOf(c, i + 1)
+                    if (j < 0) return null
+                    val s = src.substring(i + 1, j)
+                    if (s.contains('\\') || (c == '`' && s.contains("\${"))) return null
+                    out += s
+                    i = j + 1
+                }
+                c == '-' || c == '+' || c.isDigit() -> {
+                    val start = i
+                    i++
+                    while (i < src.length && src[i].isDigit()) i++
+                    out += src.substring(start, i).toIntOrNull() ?: return null
+                }
+                src.startsWith("tp.file.title", i) -> { out += title; i += "tp.file.title".length }
+                else -> return null
+            }
+            skip()
+            if (i >= src.length) return out
+            if (src[i] != ',') return null
+            i++
+        }
+        return null
     }
 
     private fun fillPart(part: String, o: TemplateOptions, f: DateFormatter, df: String, tf: String): String =

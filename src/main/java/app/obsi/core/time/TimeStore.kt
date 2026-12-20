@@ -420,17 +420,30 @@ class TimeStore(private val env: StoreEnv) {
         val path = dailyPathFor(date)
         if (io.read(path) != null) return path
         if (!shared.createDaily) return null
+        makeDaily(date)
+        return path
+    }
+
+    /**
+     * Makes the daily note of [date] when it is missing, whatever the "create-daily" setting says: at the path
+     * the daily note settings give, from their template (empty when none is set or it cannot be found), with
+     * the date tokens filled as core Daily notes fills them and the plain Templater tags filled too. Folders are
+     * made as needed. An existing note is never touched. True when a note was made.
+     */
+    fun makeDaily(date: String): Boolean {
+        val path = dailyPathFor(date)
+        if (io.read(path) != null) return false
         val c = dailyConfig()
         val tp = DailyNote.templatePath(c)
-        val tpl = if (tp.isNotEmpty()) io.read(tp).orEmpty() else ""
+        val tpl = if (tp.isNotEmpty()) runCatching { io.read(tp) }.getOrNull().orEmpty() else ""
         val d = now()
         val title = path.substring(path.lastIndexOf('/') + 1, path.length - 3)
         val (df, tf) = env.templateFormats()
         val text = if (tpl.isNotEmpty()) DailyNote.fillTemplate(
-            tpl, TemplateOptions(date, title, TimeDates.hhmm(d.hour * 60 + d.minute), df, tf), env.fmt,
+            tpl, TemplateOptions(date, title, TimeDates.hhmm(d.hour * 60 + d.minute), df, tf, simpleTemplater = true, today = TimeDates.ymd(d)), env.fmt,
         ) else ""
         io.create(path, text)
-        return path
+        return true
     }
 
     /** Where our entries for a date are written now: the source, or the Waiting file. */
