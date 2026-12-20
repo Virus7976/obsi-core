@@ -250,7 +250,8 @@ object GitSync {
      */
     private fun showNotice(c: Context, answer: GitSyncPlan.Answer): Boolean {
         val show = settings(c)?.syncNotice ?: true
-        val n = GitSyncPlan.notice(show, answer) ?: return false
+        // Turned off: also take away a notice from a sync that started while it was on.
+        val n = GitSyncPlan.notice(show, answer) ?: run { cancelNotice(c); return false }
         if (!ObsiNotify.canPost(c)) return false
         val nm = ObsiNotify.ensure(c, CHANNEL, "Sync", NotificationManager.IMPORTANCE_LOW, "While GitSync syncs your vault, then whether it worked.")
             ?: return false

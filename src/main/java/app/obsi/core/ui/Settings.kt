@@ -51,6 +51,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -221,7 +222,7 @@ fun SettingsScreen(
         SettingsEntry("playback", "Playback and captions", "Autoplay, background, muting", Icons.Rounded.PlayCircle),
         SettingsEntry("lock", "Lock screen", "The player when the screen is off", Icons.Rounded.Lock),
         SettingsEntry("gitsync", "Sync", "GitSync: pull and push your vault", Icons.Rounded.Sync),
-        SettingsEntry("sync", "Sync settings", "The same settings in every Obsi app", Icons.Rounded.Sync),
+        SettingsEntry("sync", "Shared settings", "The same settings in every Obsi app", Icons.Rounded.Share),
         SettingsEntry("backup", "Backup", "Save every Obsi app to one file", androidx.compose.material.icons.Icons.Rounded.Backup),
         SettingsEntry("private", "Private", "Things only you can open, with a PIN", Icons.Rounded.Lock),
         SettingsEntry("ai", "AI service", if (clips) "Optional. Tag ideas, fill in fields, word notes" else "Optional. Tag ideas", Icons.Rounded.Key),
@@ -520,7 +521,7 @@ fun SettingsScreen(
 
             if (show("weekly", "weekly note week periodic notes calendar journals templater template summary obsidian")) item { Group("Weekly note") { WeeklyPanel() } }
             if (show("export", "export save share file markdown csv spreadsheet json html opml highlights library feeds print")) item { ExportGroup() }
-            if (show("sync", SettingsKeys.sync)) item { Group("Sync settings") { SyncPanel(s, ::set) } }
+            if (show("sync", SettingsKeys.sync)) item { Group("Shared settings") { SyncPanel(s, ::set) } }
             if (show("backup", SettingsKeys.backup)) item { BackupPanel() }
             if (show("ai", SettingsKeys.ai)) item { AiPanel() }
             if (show("updates", SettingsKeys.updates)) item { UpdateGroup(s, ::set) }
@@ -1052,7 +1053,7 @@ private object SettingsKeys {
     const val updates = "updates update version install installer android shizuku wireless adb pair pairing code port check on its own sources github repo token mirror skip release"
     const val obsidian = "obsidian obsi folder root where when i tap clip open save file copy share vaults vault folder reindex index tags notes search fill prefill existing already saved always every automatic auto properties property templates template new import export presets clipper settings reset quick note idea capture daily heading time"
     const val lock = "lock screen lockscreen player cover minimal words background blurred theme colour black clock date transcript spoken highlight button display over other apps overlay permission"
-    const val sync = "sync share same settings every all obsi apps one file copy other apps together link"
+    const val sync = "shared sync share same settings every all obsi apps one file copy other apps together link"
     const val backup = "backup restore save file new phone export import move automatic daily sync device tablet same library"
     const val ai = "ai service key model openrouter openai anthropic claude gemini groq mistral deepseek ollama grok transcript meaning find tags which colour color highlight helper coach learn fill fields big idea topics write automatic auto word notes vocab highlight context quote explain"
     const val review = "review round cards limit how many reminder daily notification highlight again remember spaced old quote remind morning evening time"
