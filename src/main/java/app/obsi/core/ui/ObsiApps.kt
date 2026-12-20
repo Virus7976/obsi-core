@@ -18,6 +18,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.HourglassEmpty
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Timer
@@ -215,6 +219,55 @@ fun ObsiAppsSection(modifier: Modifier = Modifier, sides: androidx.compose.ui.un
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 4.dp, top = 8.dp),
         )
+        Spacer(Modifier.size(Space.groupGap))
+        ObsidianPluginsGroup()
+    }
+}
+
+/**
+ * The Obsidian plugins that read what the Obsi apps write. All four are in Obsidian's community plugins
+ * (checked 2026-12-20 against obsidianmd/obsidian-releases community-plugins.json, matched by manifest id).
+ * The same list, with the repos, is in docs/ecosystem and tools/ecosystem/members.json.
+ */
+enum class ObsidianPlugin(val title: String, val id: String, val repo: String, val about: String, val icon: ImageVector) {
+    Hours("Hours", "hours", "Virus7976/Time-tracker-integration-", "The ObsiTime timer on your computer.", Icons.Rounded.HourglassEmpty),
+    Clips("Clips", "clips", "Virus7976/Obsi-Clips", "Your highlights beside the note you are writing.", Icons.Rounded.FormatQuote),
+    Reel("Reel", "reel", "Virus7976/2026-08-16_obsidian_plugin-movie-tracker_v1", "Films and series, with your ObsiTube quotes.", Icons.Rounded.Movie),
+    SpacedWriting("Spaced Writing", "spaced-writing", "Virus7976/obsidian-spaced-witing-repetition", "Write about the words and quotes you save.", Icons.Rounded.EditNote);
+
+    /** Obsidian's own page for the plugin, with its Install button. Needs Obsidian on this phone. */
+    val inObsidian: String get() = "obsidian://show-plugin?id=$id"
+
+    /** The same page on the web, for a phone without Obsidian. */
+    val webPage: String get() = "https://community.obsidian.md/plugins/$id"
+
+    /** Opens the plugin in Obsidian, or its web page when Obsidian is not on the phone. */
+    fun open(context: android.content.Context) {
+        fun view(url: String) = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(view(inObsidian))
+        } catch (e: android.content.ActivityNotFoundException) {
+            runCatching { context.startActivity(view(webPage)) }
+        }
+    }
+}
+
+/** "In Obsidian": the plugins, one row each. A tap opens the plugin's page to install it. */
+@Composable
+fun ObsidianPluginsGroup(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Column(modifier.fillMaxWidth()) {
+        Text("In Obsidian", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+        GroupCard {
+            ObsidianPlugin.entries.forEach { plugin ->
+                ListRow(
+                    plugin.title, plugin.about, plugin.icon,
+                    onClick = { plugin.open(context) },
+                    trailing = { RowAction("Get it", { plugin.open(context) }) },
+                )
+            }
+        }
     }
 }
 

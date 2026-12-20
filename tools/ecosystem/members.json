@@ -1,0 +1,116 @@
+{
+  "about": "Every app and plugin in the Obsi family, for the banner, the README table and apply.py. Change it here, then run banner.py and apply.py.",
+  "apps": [
+    {
+      "id": "obsitube",
+      "name": "ObsiTube",
+      "mark": "tube",
+      "platform": "Android",
+      "repo": "Virus7976/obsidian-web-clipper-YouTube-android-Private",
+      "line": "YouTube and films",
+      "folder": "ObsiTube",
+      "wire": "video notes",
+      "what": "Watch YouTube and films with the words on screen. Highlight what is said and keep it as a note."
+    },
+    {
+      "id": "obsiread",
+      "name": "ObsiRead",
+      "mark": "read",
+      "platform": "Android",
+      "repo": "Virus7976/obsiread",
+      "line": "Articles, books, PDFs",
+      "folder": "ObsiRead",
+      "wire": "articles",
+      "what": "Read web pages, books and PDFs in a clean reader. Highlight them and clip them to your vault."
+    },
+    {
+      "id": "obsilearn",
+      "name": "ObsiLearn",
+      "mark": "learn",
+      "platform": "Android",
+      "repo": "Virus7976/Obsi-Learn",
+      "line": "Video courses",
+      "folder": "ObsiLearn",
+      "wire": "lessons",
+      "what": "Your video courses from a folder, a NAS, Drive or a feed. Highlight what the teacher says."
+    },
+    {
+      "id": "obsitime",
+      "name": "ObsiTime",
+      "mark": "time",
+      "platform": "Android",
+      "repo": "Virus7976/Obsitime",
+      "line": "Your time",
+      "folder": "Daily notes",
+      "wire": "entries",
+      "what": "Track your time with one tap, rate how it went, and find it in your daily notes."
+    }
+  ],
+  "core": {
+    "id": "obsi-core",
+    "name": "obsi-core",
+    "platform": "Library",
+    "repo": "Virus7976/obsi-core",
+    "what": "The shared code under all four apps: one look, one vault setup, one review, one timer peek."
+  },
+  "plugins": [
+    {
+      "id": "spaced-writing",
+      "storeId": "spaced-writing",
+      "name": "Spaced Writing",
+      "platform": "Obsidian",
+      "repo": "Virus7976/obsidian-spaced-witing-repetition",
+      "inStore": true,
+      "line": "Write to remember",
+      "from": [
+        "Obsi"
+      ],
+      "wire": "words, quotes",
+      "what": "Spaced repetition by writing. The words and quotes you save in the apps come in too."
+    },
+    {
+      "id": "reel",
+      "storeId": "reel",
+      "name": "Reel",
+      "platform": "Obsidian",
+      "repo": "Virus7976/2026-08-16_obsidian_plugin-movie-tracker_v1",
+      "inStore": true,
+      "line": "Films and series",
+      "from": [
+        "ObsiTube"
+      ],
+      "wire": "films",
+      "what": "Tracks films and series. A film you watch in ObsiTube shows in its diary, with your quotes."
+    },
+    {
+      "id": "clips",
+      "storeId": "clips",
+      "name": "Clips",
+      "platform": "Obsidian",
+      "repo": "Virus7976/Obsi-Clips",
+      "inStore": true,
+      "line": "Clips for this note",
+      "from": [
+        "ObsiTube",
+        "ObsiRead",
+        "ObsiLearn"
+      ],
+      "wire": "highlights",
+      "what": "Puts the highlights that fit the note you are writing beside it, and brings back ones you forgot."
+    },
+    {
+      "id": "hours",
+      "storeId": "hours",
+      "name": "Hours",
+      "platform": "Obsidian",
+      "repo": "Virus7976/Time-tracker-integration-",
+      "inStore": true,
+      "line": "The same timer",
+      "from": [
+        "Daily notes"
+      ],
+      "wire": "entries",
+      "what": "The ObsiTime timer inside Obsidian. Start, stop, and read your days back like a diary."
+    }
+  ]
+}

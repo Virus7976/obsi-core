@@ -1,0 +1,125 @@
+<!doctype html>
+<!--
+  The Obsi ecosystem banner. banner.py fills in __DATA__ (members.json plus the real app icons), the fonts
+  and __MODE__: "banner" draws the whole picture, "mark:<plugin id>" draws one plugin mark alone.
+-->
+<html><head><meta charset="utf-8"><title>Obsi ecosystem</title>
+<style>
+@font-face{font-family:Bricolage;src:url("__BRICOLAGE__")}
+@font-face{font-family:Atkinson;src:url("__ATKINSON__")}
+@font-face{font-family:Atkinson;font-weight:700;src:url("__ATKINSON_BOLD__")}
+:root{--ink:#f3eeff;--soft:#b9adda;--faint:#7d7299;--wire:#9b7bff;--line:rgba(255,255,255,.07)}
+html,body{margin:0;background:transparent;overflow:hidden}
+*{box-sizing:border-box}
+#card{position:relative;width:880px;height:500px;border-radius:28px;overflow:hidden;
+  background:radial-gradient(120% 90% at 50% 38%,#24164a 0%,#170e31 46%,#0f0a20 100%);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.09);font-family:Atkinson,sans-serif;color:var(--ink)}
+#card:before{content:"";position:absolute;inset:0;background:
+  radial-gradient(40% 34% at 50% 44%,rgba(124,77,255,.20),transparent 70%);pointer-events:none}
+svg#wires{position:absolute;inset:0;width:880px;height:500px;pointer-events:none}
+.head{position:absolute;left:0;right:0;top:30px;text-align:center}
+.head h1{margin:0;font:600 27px/1.1 Bricolage,sans-serif;letter-spacing:-.4px}
+.head p{margin:8px 0 0;font-size:14px;color:var(--soft)}
+.head code{font-family:Atkinson,sans-serif;font-weight:700;color:var(--ink);background:rgba(255,255,255,.07);
+  padding:1px 7px;border-radius:6px}
+.col{position:absolute;top:122px;width:228px}
+.col.left{left:34px}.col.right{right:34px}
+.label{font:600 11px/1 Bricolage,sans-serif;letter-spacing:1.6px;text-transform:uppercase;color:var(--faint);
+  margin:0 0 12px 4px}
+.right .label{text-align:right;margin:0 4px 12px 0}
+.row{display:flex;align-items:center;gap:12px;height:56px;margin-bottom:12px}
+.right .row{flex-direction:row-reverse;text-align:right}
+.row img,.row .mark{width:52px;height:52px;flex:none;filter:drop-shadow(0 6px 14px rgba(70,30,180,.45))}
+.row b{display:block;font:600 16.5px/1.15 Bricolage,sans-serif;letter-spacing:-.1px}
+.row span{display:block;font-size:12.5px;color:var(--soft);margin-top:3px}
+.mark{flex:none}
+.vault{position:absolute;left:331px;top:134px;width:218px;border-radius:20px;padding:14px 14px 10px;
+  background:linear-gradient(180deg,rgba(255,255,255,.085),rgba(255,255,255,.035));
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.12),0 18px 40px rgba(5,0,20,.55)}
+.vault .title{display:flex;align-items:center;gap:8px;font:600 15px/1 Bricolage,sans-serif;padding:2px 4px 10px;
+  border-bottom:1px solid var(--line);margin-bottom:6px}
+.vault .title small{margin-left:auto;font:400 11px Atkinson,sans-serif;color:var(--faint)}
+.f{display:flex;align-items:center;gap:8px;height:30px;padding:0 6px;border-radius:8px;font-size:13.5px;color:var(--ink)}
+.f.sub{padding-left:26px;color:#ded4fb}
+.f svg{flex:none;opacity:.8}
+.f.top{color:var(--ink);font-weight:700}
+.sync{position:absolute;left:0;right:0;bottom:26px;display:flex;justify-content:center}
+.sync div{display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--soft);
+  padding:9px 16px;border-radius:999px;background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+.sync b{color:var(--ink);font-weight:700}
+.tag{position:absolute;transform:translate(-50%,-50%);font-size:10.5px;letter-spacing:.2px;color:#d9ccff;
+  padding:2px 7px;border-radius:999px;background:#1d1340;box-shadow:inset 0 0 0 1px rgba(155,123,255,.35);white-space:nowrap}
+#solo{position:absolute;left:0;top:0}
+</style></head>
+<body>
+<script>
+const D = __DATA__;
+const MODE = "__MODE__";
+
+// Plugin marks: a round glass disc with a white line mark, in a 24 box. Same glass as the app icons, smaller.
+const GLYPH = {
+  "hours": '<path d="M7 3.5h10M7 20.5h10M8 3.5c0 4.5 8 5 8 8.5s-8 4-8 8.5M16 3.5c0 4.5-8 5-8 8.5s8 4 8 8.5"/><path d="M10 18.2h4" stroke-width="2.2"/>',
+  "clips": '<path d="M5.5 16.5c0-4 1.2-7 4.5-9M5.5 16.5a2.6 2.6 0 1 0 2.6-2.6c-1.4 0-2.6 1.1-2.6 2.6zM13.5 16.5c0-4 1.2-7 4.5-9M13.5 16.5a2.6 2.6 0 1 0 2.6-2.6c-1.4 0-2.6 1.1-2.6 2.6z"/>',
+  "reel": '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="7.6" r="1.7"/><circle cx="12" cy="16.4" r="1.7"/><circle cx="7.6" cy="12" r="1.7"/><circle cx="16.4" cy="12" r="1.7"/><path d="M12 20h8"/>',
+  "spaced-writing": '<path d="M4.5 19.5l1-4.2L15.8 5a2 2 0 0 1 2.9 0l.3.3a2 2 0 0 1 0 2.9L8.7 18.5z"/><path d="M13.8 7l3.2 3.2"/><path d="M13 19.5h6.5"/>',
+};
+function mark(id, px) {
+  // The app tiles' deep purple and glow, as a disc, with the mark in the tiles' light violet glass.
+  return `<svg class="mark" viewBox="0 0 48 48" width="${px}" height="${px}" xmlns="http://www.w3.org/2000/svg"><defs>
+    <radialGradient id="d-${id}" cx=".5" cy=".42" r=".75"><stop offset="0" stop-color="#2a1560"/><stop offset=".7" stop-color="#1a0d3c"/><stop offset="1" stop-color="#160b33"/></radialGradient>
+    <linearGradient id="g-${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4eeff"/><stop offset="1" stop-color="#a586ff"/></linearGradient>
+    <filter id="b-${id}" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.6"/></filter></defs>
+    <circle cx="24" cy="24" r="23" fill="url(#d-${id})"/>
+    <g transform="translate(10.5 10.5) scale(1.125)" fill="none" stroke="#6a3df0" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" filter="url(#b-${id})" opacity=".9">${GLYPH[id]}</g>
+    <g transform="translate(10.5 10.5) scale(1.125)" fill="none" stroke="url(#g-${id})" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${GLYPH[id]}</g>
+    <circle cx="24" cy="24" r="22.5" fill="none" stroke="#fff" stroke-opacity=".14"/>
+  </svg>`;
+}
+const folder = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#c9b8ff" stroke-width="2" stroke-linejoin="round"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2.2h9A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>';
+const daily = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#c9b8ff" stroke-width="2" stroke-linejoin="round"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 9.5h16M8.5 3v4M15.5 3v4"/></svg>';
+const gem = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#c9b8ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M6 3.5h9l4 4v13H6z"/><path d="M14.5 3.5v4.5H19M9 12.5h6.5M9 16.5h4.5"/></svg>';
+
+if (MODE.startsWith("mark:")) {
+  document.body.innerHTML = `<div id="solo">${mark(MODE.slice(5), 48)}</div>`;
+} else {
+  const app = a => `<div class="row" data-id="${a.id}"><img src="data:image/png;base64,${D.icons[a.id]}"><div><b>${a.name}</b><span>${a.line}</span></div></div>`;
+  const plug = p => `<div class="row" data-id="${p.id}">${mark(p.id, 52)}<div><b>${p.name}</b><span>${p.line}</span></div></div>`;
+  const rows = [["Obsi", folder, "top"], ...D.apps.filter(a => a.folder !== "Daily notes").map(a => [a.folder, folder, "sub"]), ["Daily notes", daily, "top"]];
+  document.body.innerHTML = `<div id="card">
+    <svg id="wires"></svg>
+    <div class="head"><h1>Four apps and four plugins. One vault.</h1>
+      <p>Every Obsi app writes plain notes into <code>Obsi/</code> in your Obsidian vault.</p></div>
+    <div class="col left"><div class="label">On your phone</div>${D.apps.map(app).join("")}</div>
+    <div class="vault"><div class="title">${gem}Your vault<small>markdown</small></div>
+      ${rows.map(([n, ic, k]) => `<div class="f ${k}" data-f="${n}">${ic}${n}${k !== "sub" && n === "Obsi" ? "/" : ""}</div>`).join("")}</div>
+    <div class="col right"><div class="label">In Obsidian</div>${D.plugins.map(plug).join("")}</div>
+    <div class="sync"><div><b>GitSync</b> on Android <span style="opacity:.6">&#8644;</span> <b>Obsidian Git</b> on your computer <span style="opacity:.5">&middot;</span> the same notes everywhere</div></div>
+  </div>`;
+  const card = document.getElementById("card").getBoundingClientRect();
+  const box = el => { const r = el.getBoundingClientRect(); return {l: r.left - card.left, r: r.right - card.left, y: r.top - card.top + r.height / 2}; };
+  const svg = document.getElementById("wires");
+  let paths = "";
+  const tags = [];
+  const wire = (x1, y1, x2, y2, label, side, t) => {
+    const mx = (x1 + x2) / 2;
+    paths += `<path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" fill="none" stroke="#9b7bff" stroke-opacity=".55" stroke-width="1.6"/>`;
+    paths += `<circle cx="${x1}" cy="${y1}" r="2.6" fill="#b49bff"/><circle cx="${x2}" cy="${y2}" r="2.6" fill="#b49bff"/>`;
+    if (label) {
+      // A cubic with flat ends: the point at t, for the label.
+      const u = 1 - t, bx = u*u*u*x1 + 3*u*u*t*mx + 3*u*t*t*mx + t*t*t*x2, by = u*u*u*y1 + 3*u*u*t*y1 + 3*u*t*t*y2 + t*t*t*y2;
+      tags.push(`<div class="tag" style="left:${bx}px;top:${by}px">${label}</div>`);
+    }
+  };
+  const f = n => box(document.querySelector(`[data-f="${n}"]`));
+  D.apps.forEach(a => {
+    const r = box(document.querySelector(`.left [data-id="${a.id}"] > div`)), v = f(a.folder);
+    wire(r.r + 10, r.y, v.l + 4, v.y, a.wire, "l", .5);
+  });
+  D.plugins.forEach(p => {
+    const r = box(document.querySelector(`.right [data-id="${p.id}"] > div`));
+    p.from.forEach((n, i) => { const v = f(n); wire(v.r - 4, v.y, r.l - 10, r.y, i === Math.floor((p.from.length - 1) / 2) ? p.wire : "", "r", .5); });
+  });
+  svg.innerHTML = `<defs><linearGradient id="w" x1="0" x2="1"><stop offset="0" stop-color="#9b7bff" stop-opacity=".85"/><stop offset=".5" stop-color="#9b7bff" stop-opacity=".45"/><stop offset="1" stop-color="#9b7bff" stop-opacity=".85"/></linearGradient></defs>${paths}`;
+  document.getElementById("card").insertAdjacentHTML("beforeend", tags.join(""));
+}
+</script></body></html>
