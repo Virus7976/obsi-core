@@ -267,11 +267,25 @@ object GitSync {
                     ),
                 )
         }
-        return runCatching { nm.notify(NoticeIds.SYNC, b.build()); true }.getOrDefault(false)
+        // "Syncing…" and the answer have their own tags. Android keeps a notice's timeout when the notice is
+        // replaced, so an answer posted over "Syncing…" went away when the "Syncing…" timeout ran out.
+        return runCatching {
+            if (n == GitSyncPlan.Notice.Syncing) nm.cancel(TAG_ANSWER, NoticeIds.SYNC)
+            else nm.cancel(TAG_SYNCING, NoticeIds.SYNC)
+            nm.notify(if (n == GitSyncPlan.Notice.Syncing) TAG_SYNCING else TAG_ANSWER, NoticeIds.SYNC, b.build())
+            true
+        }.getOrDefault(false)
     }
 
+    private const val TAG_SYNCING = "obsi.sync.syncing"
+    private const val TAG_ANSWER = "obsi.sync.answer"
+
     private fun cancelNotice(c: Context) {
-        runCatching { c.getSystemService(NotificationManager::class.java)?.cancel(NoticeIds.SYNC) }
+        runCatching {
+            val nm = c.getSystemService(NotificationManager::class.java) ?: return@runCatching
+            nm.cancel(TAG_SYNCING, NoticeIds.SYNC)
+            nm.cancel(TAG_ANSWER, NoticeIds.SYNC)
+        }
     }
 
     /** When .git/FETCH_HEAD last changed, or null when the vault or its .git folder cannot be read. */
