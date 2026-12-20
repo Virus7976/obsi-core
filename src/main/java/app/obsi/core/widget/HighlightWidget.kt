@@ -24,7 +24,8 @@ import java.time.LocalDate
 
 /**
  * The home-screen widget: one of your highlights each day from every Obsi app, your streak and
- * time today, and how many highlights wait for review. Tap the highlight to open it where it is.
+ * time today, and how many highlights wait for review. Tap the highlight to see it as a card: share it,
+ * open it where it is, or review.
  * No AI.
  */
 class HighlightWidget : AppWidgetProvider() {
@@ -152,12 +153,8 @@ class HighlightWidget : AppWidgetProvider() {
             return PendingIntent.getActivity(context, if (review) 2 else 1, i, FLAGS)
         }
 
-        /** Opens the highlight in its own app, at its place. */
-        private fun open(context: Context, h: SharedHighlight): PendingIntent? {
-            val i = context.packageManager.getLaunchIntentForPackage(h.app.pkg) ?: return home(context, false)
-            i.putExtra(Links.EXTRA_OPEN_ID, h.itemId).putExtra(Links.EXTRA_OPEN_AT, h.at).putExtra(Links.EXTRA_FROM, Brand.app.pkg)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            return PendingIntent.getActivity(context, 3, i, FLAGS)
-        }
+        /** Shows the highlight as a card, with Share, Open where it is and Review. */
+        private fun open(context: Context, h: SharedHighlight): PendingIntent? =
+            PendingIntent.getActivity(context, 3, HighlightCardActivity.intent(context, h), FLAGS)
     }
 }

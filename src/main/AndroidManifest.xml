@@ -110,6 +110,14 @@
             android:windowSoftInputMode="adjustResize"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- The Highlight widget's tap: the highlight as a card over the home screen, to share or open. -->
+        <activity
+            android:name="app.obsi.core.widget.HighlightCardActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Quick note: a line added to today's daily note, over whatever is on screen. Opened from the app icon's
              menu, the reader's menu and ObsiTime's widget. Not exported: ObsiTime opens it to Share itself. -->
         <activity

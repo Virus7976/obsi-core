@@ -42,12 +42,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.FilterChip
@@ -129,6 +131,11 @@ class QuoteActions(
     val onDelete: (() -> Unit)? = null,
     /** Puts it back after Delete, from the Undo that shows then. Null: the screen shows its own Undo. */
     val onUndo: (() -> Unit)? = null,
+    /** Opens it in its own app, at its place. For a quote shown away from it, like the Highlight widget's. */
+    val onOpen: (() -> Unit)? = null,
+    /** The Review row's words, like "Review · 4 due", and what it opens. */
+    val review: String? = null,
+    val onReview: (() -> Unit)? = null,
 )
 
 /** Opens the quote sheets of one screen. Made by [rememberQuoteShare]. */
@@ -140,6 +147,9 @@ class QuoteSharer internal constructor() {
 
     /** The hold menu for [q]. */
     fun menu(q: QuoteShare, actions: QuoteActions = QuoteActions()) { open = QuoteOpen(q, actions, card = false) }
+
+    /** True while a sheet of this sharer is up. */
+    val busy: Boolean get() = open != null || finding != null
 
     /** Straight to the card editor for [q]. */
     fun card(q: QuoteShare) { open = QuoteOpen(q, QuoteActions(), card = true) }
@@ -303,6 +313,10 @@ private fun QuoteMenu(
             ListRow(Icons.Rounded.Image, "Share as a card") { onPage(QuotePage.Card) }
             ListRow(Icons.Rounded.IosShare, "Share as text") { shareText(ctx, q.asText(), q.title); close() }
             ListRow(Icons.Rounded.ContentCopy, "Copy") { Sender.copy(ctx, q.words); close() }
+        }
+        if (a.onOpen != null || a.onReview != null) GroupCard {
+            a.onOpen?.let { go -> ListRow(Icons.AutoMirrored.Rounded.OpenInNew, "Open where it is") { go(); close() } }
+            a.onReview?.let { go -> ListRow(Icons.Rounded.Replay, a.review ?: "Review") { go(); close() } }
         }
         val find = a.findSource?.takeIf { SourceFinder.host != null }
         if (find != null || a.onNote != null || a.onTags != null) GroupCard {
