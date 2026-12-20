@@ -1,5 +1,6 @@
 package app.obsi.core.ai
 
+import app.obsi.core.obsidian.GitSync
 import android.content.Context
 import app.obsi.core.Brand
 import app.obsi.core.ObsiHost
@@ -237,6 +238,7 @@ object WordNotes {
         if (dir.findFile(name) != null) return true
         val f = dir.createFile("application/octet-stream", name) ?: return false
         context.contentResolver.openOutputStream(f.uri, "wt")?.use { it.write(body.toByteArray()) } ?: return false
+        GitSync.wrote(context)
         return true
     }
 }

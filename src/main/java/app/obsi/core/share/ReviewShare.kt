@@ -1,5 +1,6 @@
 package app.obsi.core.share
 
+import app.obsi.core.obsidian.GitSync
 import android.content.Context
 import app.obsi.core.Brand
 import app.obsi.core.ObsiHost
@@ -112,6 +113,7 @@ object ReviewShare {
         val f = dir.findFile(name) ?: (if (list.isEmpty()) null else dir.createFile("application/octet-stream", name)) ?: run { lastPicked = hash; return }
         val text = storeJson.encodeToString(PickedFile.serializer(), PickedFile(1, Brand.app.title, DeviceSync.device(context), System.currentTimeMillis(), list))
         context.contentResolver.openOutputStream(f.uri, "wt")!!.use { it.write(text.toByteArray()) }
+        GitSync.wrote(context)
         lastPicked = hash
     }
 
@@ -202,6 +204,7 @@ object ReviewShare {
             val text = storeJson.encodeToString(SyncFile.serializer(), withFuzzy(old, me, id, at, System.currentTimeMillis()))
             val out = f ?: dir.createFile("application/octet-stream", name) ?: return@runCatching
             context.contentResolver.openOutputStream(out.uri, "wt")!!.use { it.write(text.toByteArray()) }
+            GitSync.wrote(context)
         }
     }
 
@@ -217,6 +220,7 @@ object ReviewShare {
             val text = storeJson.encodeToString(SyncFile.serializer(), withTopic(old, me, topic.copy(card = card), System.currentTimeMillis()))
             val out = f ?: dir.createFile("application/octet-stream", name) ?: return@runCatching
             context.contentResolver.openOutputStream(out.uri, "wt")!!.use { it.write(text.toByteArray()) }
+            GitSync.wrote(context)
         }
     }
 }

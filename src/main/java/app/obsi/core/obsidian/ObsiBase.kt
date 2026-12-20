@@ -58,6 +58,7 @@ object ObsiBase {
         if (dir.findFile(FILE) != null) { done += vault; return false }
         val file = dir.createFile("application/octet-stream", FILE) ?: return false
         context.contentResolver.openOutputStream(file.uri, "wt")!!.bufferedWriter().use { it.write(text) }
+        GitSync.wrote(context)
         done += vault
         true
     }.getOrDefault(false)

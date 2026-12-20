@@ -1,5 +1,6 @@
 package app.obsi.core.share
 
+import app.obsi.core.obsidian.GitSync
 import android.content.Context
 import app.obsi.core.Brand
 import app.obsi.core.ObsiHost
@@ -170,6 +171,7 @@ object DeviceSync {
             val f = dir.findFile("$prefix$me.json") ?: dir.createFile("application/octet-stream", "$prefix$me.json")
             if (f != null) {
                 context.contentResolver.openOutputStream(f.uri, "wt")!!.use { it.write(storeJson.encodeToString(SyncFile.serializer(), own).toByteArray()) }
+                GitSync.wrote(context)
                 written = written.copy(writtenHash = hash, writtenQuiet = quietHash, writtenAt = now)
             }
         }

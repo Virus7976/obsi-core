@@ -1,5 +1,6 @@
 package app.obsi.core.source
 
+import app.obsi.core.obsidian.GitSync
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -401,6 +402,7 @@ object SourceFinder {
                 val file = f ?: dir.createFile("application/octet-stream", name) ?: continue
                 val ok = runCatching { c.contentResolver.openOutputStream(file.uri, "wt")?.use { it.write(next.toByteArray()) } != null }.getOrDefault(false)
                 if (!ok) continue
+                GitSync.wrote(c)
                 writes++
             }
             done += mark
@@ -416,6 +418,7 @@ object SourceFinder {
         val old = c.contentResolver.openInputStream(f.uri)?.bufferedReader()?.use { it.readText() } ?: return
         val next = SourceNotes.drop(old, src, entry(item, h)) ?: return
         c.contentResolver.openOutputStream(f.uri, "wt")?.use { it.write(next.toByteArray()) }
+        GitSync.wrote(c)
         val p = prefs(c)
         p.edit().putStringSet("notes", p.getStringSet("notes", emptySet()).orEmpty().filterNot { it.startsWith(SourceNotes.marker(h) + "|") }.toSet()).apply()
     }

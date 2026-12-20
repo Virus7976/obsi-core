@@ -1,5 +1,6 @@
 package app.obsi.core.movie
 
+import app.obsi.core.obsidian.GitSync
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -261,6 +262,7 @@ object SceneSaver {
         if (runCatching { File(dir, name).writeBytes(bytes) }.isFailure) return@withContext "Not saved: the phone is full."
         // A vault that cannot be written now gets it when the note is next written (see toVault).
         vaultDir?.let { d -> runCatching { d.createFile("application/octet-stream", name)?.let { f -> app.contentResolver.openOutputStream(f.uri, "w")!!.use { it.write(bytes) } } } }
+        GitSync.wrote(app)
         val path = "$folder/$name"
         val color = s.highlightColor
         var attached: Scenes.Attached? = null
@@ -335,6 +337,7 @@ object SceneSaver {
             val have = dir.listFiles().mapNotNull { it.name }.toHashSet()
             for (f in local) if (f.name !in have) runCatching {
                 dir.createFile("application/octet-stream", f.name)?.let { out -> app.contentResolver.openOutputStream(out.uri, "w")!!.use { o -> f.inputStream().use { it.copyTo(o) } } }
+                GitSync.wrote(app)
             }
         }
     }

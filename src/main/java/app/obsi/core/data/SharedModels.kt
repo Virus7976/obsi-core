@@ -288,6 +288,8 @@ data class AppSettings(
     val autoBackup: Boolean = true,
     /** Keep the library the same on every device, through files in the vault (Obsi/<App>/Sync). */
     val deviceSync: Boolean = true,
+    /** Sync with GitSync (obsidian/GitSync.kt): "on", "off", or "" for on when GitSync is installed and the vault is a git repo. */
+    val gitSync: String = "",
     /** On a tablet or a wide screen, keep the app in a centred column instead of stretching it. */
     val centreWide: Boolean = true,
     /** Now and then a small pill slides out of a screen's ⋮ with what ObsiTime tracks (ui/TimePeek.kt). */

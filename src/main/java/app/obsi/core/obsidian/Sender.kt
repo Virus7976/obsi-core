@@ -89,6 +89,7 @@ object Sender {
         val ok = put(bytes) || put(bytes)
         if (!ok && old != null) put(old)
         if (ok || old == null) spare?.delete()
+        if (ok) GitSync.wrote(context)
         return ok
     }
 
@@ -108,13 +109,16 @@ object Sender {
      * meanwhile (Obsidian, sync, another save), [again] merges into the new text instead, so their change is
      * kept. Nothing is written when the merge adds nothing. False only when the write failed.
      */
-    suspend fun update(context: Context, path: String, uri: String, read: String, text: String, again: (String) -> String): Boolean =
-        lockFor(path).withLock {
+    suspend fun update(context: Context, path: String, uri: String, read: String, text: String, again: (String) -> String): Boolean {
+        // After a long gap with no sync, GitSync pulls first: a note changed on the computer comes in, and [again] merges into it.
+        GitSync.beforeWrite(context)
+        return lockFor(path).withLock {
             val now = readText(context, uri) ?: return@withLock false
             // A Windows note keeps its "\r\n" line ends.
             val out = app.obsi.core.data.ObsidianText.lineEnds(if (now == read) text else again(now), now)
             out == now || writeText(context, uri, out)
         }
+    }
 
     /** Pictures bigger than this stay out of the vault, which is often kept in git. */
     private const val MAX_PICTURE = 5L * 1024 * 1024

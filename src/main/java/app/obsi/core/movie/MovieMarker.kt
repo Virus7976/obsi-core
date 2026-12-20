@@ -1,5 +1,6 @@
 package app.obsi.core.movie
 
+import app.obsi.core.obsidian.GitSync
 import app.obsi.core.notify.ObsiNotify
 import android.app.Notification
 import android.app.NotificationChannel
@@ -215,6 +216,7 @@ object MovieMarker {
         return runCatching {
             val f = dir.findFile(WatchlistNote.NAME) ?: dir.createFile("application/octet-stream", WatchlistNote.NAME) ?: error("no file")
             context.contentResolver.openOutputStream(f.uri, "wt")!!.bufferedWriter().use { it.write(text) }
+            GitSync.wrote(context)
             null
         }.getOrElse { "Could not write the watchlist note." }
     }
@@ -526,6 +528,7 @@ object MovieMarker {
         return runCatching {
             val f = dir.findFile(ReelSettingsNote.NAME) ?: dir.createFile("application/octet-stream", ReelSettingsNote.NAME) ?: error("no file")
             context.contentResolver.openOutputStream(f.uri, "wt")!!.bufferedWriter().use { it.write(text) }
+            GitSync.wrote(context)
             st.setSettings { it.copy(reelAsk = all) }
             null
         }.getOrElse { "Could not write the note for Reel." }

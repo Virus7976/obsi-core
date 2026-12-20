@@ -23,6 +23,9 @@
         <package android:name="app.obsiread" />
         <package android:name="app.obsilearn" />
         <package android:name="app.obsitime" />
+        <!-- Settings › Obsidian, Sync with GitSync: asks GitSync to sync the vault (Play and F-Droid, and its debug build). -->
+        <package android:name="com.viscouspot.gitsync" />
+        <package android:name="com.viscouspot.gitsync.dev" />
         <!-- Settings, Movie quotes, Apps it watches: lists your apps, to pick the ones that play movies. -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -53,6 +56,11 @@
              app's notifications reach it. -->
         <receiver
             android:name="app.obsi.core.notify.NoticeReceiver"
+            android:exported="false" />
+
+        <!-- Sync with GitSync: the alarm that asks for one push once the apps stop writing. Not exported. -->
+        <receiver
+            android:name="app.obsi.core.obsidian.GitSyncReceiver"
             android:exported="false" />
 
         <!--

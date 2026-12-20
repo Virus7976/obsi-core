@@ -719,6 +719,9 @@ fun SettingsScreen(
                     help = "Type the name Obsidian shows for it.",
                 )
 
+                // ----- Git: GitSync pulls before the apps write and pushes after. Only when GitSync is on the phone. -----
+                GitSyncSection(s, ::set)
+
                 // ----- Clip -----
                 var clipMenu by remember { mutableStateOf(false) }
                 val clipChoices = listOf("addToObsidian" to "Open Obsidian", "saveFile" to "Save a file", "copyToClipboard" to "Copy it", "share" to "Share it")
@@ -999,7 +1002,7 @@ private object SettingsKeys {
     const val reading = "reading font serif sans system custom own text size line height width length short medium long pin player mark current line follow along scroll timestamps"
     const val highlights = "highlights highlight highlighter always show replace content holding word selects sentence paragraph in the note obsidian plain text syntax layout each quote callout bullet inline"
     const val updates = "updates update version install installer android shizuku wireless adb pair pairing code port check on its own sources github repo token mirror skip release"
-    const val obsidian = "obsidian obsi folder root where when i tap clip open save file copy share vaults vault folder reindex index tags notes search fill prefill existing already saved always every automatic auto properties property templates template new import export presets clipper settings reset"
+    const val obsidian = "obsidian obsi folder root where when i tap clip open save file copy share vaults vault folder reindex index tags notes search fill prefill existing already saved always every automatic auto properties property templates template new import export presets clipper settings reset git gitsync github sync push pull merge conflict"
     const val lock = "lock screen lockscreen player cover minimal words background blurred theme colour black clock date transcript spoken highlight button display over other apps overlay permission"
     const val sync = "sync share same settings every all obsi apps one file copy other apps together link"
     const val backup = "backup restore save file new phone export import move automatic daily sync device tablet same library"

@@ -1,0 +1,97 @@
+package app.obsi.core.obsidian
+
+/**
+ * When the Obsi apps ask GitSync to sync, as pure rules, so the tests can pin them. See [GitSync] for the
+ * part that talks to the phone, and docs/gitsync.md for what GitSync itself does with a request.
+ *
+ * Why the timing matters: GitSync only pulls into a clean working tree. When a note was changed and not yet
+ * committed, its pull step skips ("Uncommitted changes exist") and the push step commits first, then rebases
+ * on the remote; two edits to the same lines then stop on GitSync's conflict screen. So the apps pull while
+ * the tree is clean (when they come to the front, before writing after a long gap), and push soon after a
+ * burst of writes, before the desktop edits the same note.
+ *
+ * Times are wall-clock milliseconds. "Any app" times are the newest across the four Obsi apps, read through
+ * the share door, so four apps writing at once make one request, not four.
+ */
+object GitSyncPlan {
+    /** A pull is due when no Obsi app asked for a sync this long ago. */
+    const val IDLE_MS = 10L * 60_000L
+
+    /** Writes must stop for this long before the push request goes out. */
+    const val QUIET_MS = 25_000L
+
+    /** The longest a write waits for a pull it asked for. Under a broadcast's 10 s limit. */
+    const val WAIT_MS = 6_000L
+
+    /** True when the apps should pull before writing. [lastRequestAny]: the newest request by any Obsi app, 0 for never. */
+    fun pullDue(lastRequestAny: Long, now: Long, idleMs: Long = IDLE_MS): Boolean =
+        lastRequestAny <= 0L || now < lastRequestAny || now - lastRequestAny >= idleMs
+
+    /** What to do about writes not yet pushed. */
+    sealed class Push {
+        /** Nothing waits to be pushed, or a request made after the last write covers it. */
+        data object None : Push()
+        /** Writes are still coming: check again in [ms]. */
+        data class Wait(val ms: Long) : Push()
+        /** Quiet long enough: ask for a sync now. */
+        data object Send : Push()
+    }
+
+    /**
+     * The push step. [lastWriteAny]: the newest vault write by any Obsi app. [lastRequestAny]: the newest request
+     * by any Obsi app. A request made after the last write covers it, because GitSync commits every change in the
+     * folder, whichever app made it. [leaving]: the app is going to the background, so it sends without waiting
+     * for quiet (the process may not live 25 s more).
+     */
+    fun push(lastWriteAny: Long, lastRequestAny: Long, now: Long, leaving: Boolean = false, quietMs: Long = QUIET_MS): Push {
+        if (lastWriteAny <= 0L || lastRequestAny > lastWriteAny) return Push.None
+        if (leaving) return Push.Send
+        // A clock set back: the write counts as just made.
+        val since = if (now < lastWriteAny) 0L else now - lastWriteAny
+        return if (since >= quietMs) Push.Send else Push.Wait(quietMs - since)
+    }
+
+    /**
+     * True when a write that asked for a pull at [requestedAt] may go ahead. GitSync sends nothing back, so the
+     * sign is in the repo: libgit2 rewrites .git/FETCH_HEAD on every fetch ([fetchHeadAt], 0 when unknown), and
+     * holds .git/index.lock while it changes the files ([locked]). Done when a fetch after the request is in and
+     * the lock is gone, or when [waitedMs] reaches [maxMs] (offline, GitSync idle): the note is then written from
+     * a fresh read, as always, so nothing is lost by going on.
+     */
+    fun pullDone(requestedAt: Long, fetchHeadAt: Long, locked: Boolean, waitedMs: Long, maxMs: Long = WAIT_MS): Boolean {
+        if (waitedMs >= maxMs) return true
+        // Storage times can be a second coarse: a fetch in the same second as the request counts.
+        val fetched = fetchHeadAt > 0L && fetchHeadAt >= requestedAt - 1_000L
+        return fetched && !locked
+    }
+
+    /** The newest of [times], 0 when none. */
+    fun newest(vararg times: Long): Long = times.maxOrNull()?.coerceAtLeast(0L) ?: 0L
+
+    /** On or off, from the setting: "on", "off", or "" for automatic (on when GitSync is installed and the vault is a git repo). */
+    fun on(setting: String, installed: Boolean, vaultIsRepo: Boolean): Boolean = when (setting) {
+        "on" -> installed
+        "off" -> false
+        else -> installed && vaultIsRepo
+    }
+
+    /** The setting row's line: what went wrong, else "Last sync request 2 min ago". [problem]: why the last request failed. */
+    fun status(on: Boolean, vaultIsRepo: Boolean, lastRequestAny: Long, problem: String?, now: Long): String = when {
+        problem != null -> problem
+        !on && !vaultIsRepo -> "Your vault folder is not a git repo."
+        !on -> "Pulls before the app writes, pushes after."
+        lastRequestAny <= 0L -> "Pulls before the app writes, pushes after."
+        else -> "Last sync request " + ago(now - lastRequestAny)
+    }
+
+    /** "just now", "2 min ago", "3 h ago", "2 days ago". */
+    fun ago(ms: Long): String {
+        val min = ms.coerceAtLeast(0L) / 60_000L
+        return when {
+            min < 1 -> "just now"
+            min < 60 -> "$min min ago"
+            min < 48 * 60 -> "${min / 60} h ago"
+            else -> "${min / (24 * 60)} days ago"
+        }
+    }
+}

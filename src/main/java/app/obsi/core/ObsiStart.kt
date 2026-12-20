@@ -31,6 +31,8 @@ object ObsiStart {
         // Folders you make, in every space of the app (articles, books, courses), kept and synced.
         FolderShelf.init(app)
         AutoBackup.later(app)
+        // The vault in step with git: GitSync pulls when the app comes to the front and pushes after it writes.
+        app.obsi.core.obsidian.GitSync.start(app)
         warnWhenSavesFail(app)
     }
 

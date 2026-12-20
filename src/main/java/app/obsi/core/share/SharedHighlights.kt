@@ -104,6 +104,8 @@ class SharedHighlightsProvider : ContentProvider() {
         if (uri.lastPathSegment == "vocab") return context?.let { SharedVocab.cursor(it) }
         if (uri.lastPathSegment == "activity") return context?.let { app.obsi.core.data.SharedActivity.cursor(it) }
         if (uri.lastPathSegment == "search") return SharedSearch.cursor(selectionArgs?.firstOrNull().orEmpty())
+        // GitSync: when this app last wrote to the vault and asked for a sync, so the apps make one request between them.
+        if (uri.lastPathSegment == app.obsi.core.obsidian.GitSync.PATH) return context?.let { app.obsi.core.obsidian.GitSync.cursor(it) }
         // ObsiTime: what it is tracking now, for the time chip in the other apps.
         if (uri.lastPathSegment == app.obsi.core.time.TimeShare.PATH) return app.obsi.core.time.TimeShare.cursor()
         // "now": what plays and what waits in Review, for the other apps' switcher. Older apps do not answer it.

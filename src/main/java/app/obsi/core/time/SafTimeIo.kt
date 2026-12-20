@@ -118,6 +118,8 @@ class SafTimeIo(private val context: Context, private val tree: () -> Uri?) : Ti
      * [fn] may run more than once, so it must not count or log anything outside the text it returns.
      */
     override fun process(path: String, fn: (String) -> String) {
+        // After a long gap with no sync, GitSync pulls first, so the fresh read below sees the computer's changes.
+        app.obsi.core.obsidian.GitSync.beforeWrite(context)
         val (t, c) = find(path) ?: throw FileNotFoundException(path)
         val uri = uriOf(t, c.id)
         repeat(3) {
@@ -131,12 +133,14 @@ class SafTimeIo(private val context: Context, private val tree: () -> Uri?) : Ti
             }
             if (!readBytes(uri, path).contentEquals(bytes)) return@repeat
             writeText(uri, next, bytes)
+            app.obsi.core.obsidian.GitSync.wrote(context)
             return
         }
         throw ChangedWhileWritingException(path)
     }
 
     override fun create(path: String, text: String) {
+        app.obsi.core.obsidian.GitSync.beforeWrite(context)
         val (t, rootId) = root() ?: throw IOException("No vault folder.")
         val parts = path.split('/').filter { it.isNotEmpty() }
         var id = rootId
@@ -156,6 +160,7 @@ class SafTimeIo(private val context: Context, private val tree: () -> Uri?) : Ti
         forget(id)
         try {
             writeText(made, text)
+            app.obsi.core.obsidian.GitSync.wrote(context)
         } catch (e: Exception) {
             // A new file that did not fill is taken away again, so no half-made note is left behind.
             runCatching { DocumentsContract.deleteDocument(resolver, made) }

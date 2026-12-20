@@ -113,6 +113,7 @@ object WeeklyNote {
 
     private fun write(context: Context, f: DocumentFile, text: String) {
         context.contentResolver.openOutputStream(f.uri, "wt")!!.bufferedWriter().use { it.write(text) }
+        GitSync.wrote(context)
     }
 
     private fun readJson(context: Context, root: DocumentFile, path: String): JsonObject? =
