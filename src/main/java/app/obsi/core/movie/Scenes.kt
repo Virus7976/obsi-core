@@ -8,25 +8,24 @@ import app.obsi.core.data.Highlights
  * These are the parts with no Android in them, so they are unit tested. The work is in [SceneSaver]; the
  * screen grab is in SceneActivity and SceneCaptureService.
  *
- * Where the picture comes from, best first, picked by itself:
+ * Only the real frame is ever kept (Jake: a stand-in picture is of no use). Where it comes from, best first:
  * 1. [Source.FRAME]: the exact frame, read from the movie's own file or stream at its place, when the player
  *    tells where the movie is (a link in its media session). Works offline for a file.
  * 2. [Source.SCREEN]: one screen grab, when the movie plays on this phone and no link is told. Android asks
  *    each time. Never a recording: one picture, then the grab ends.
- * 3. [Source.STILL]: a still of the film from TMDB, when it plays on a TV no link reaches. Not the exact
- *    frame, and the note says so.
+ * With neither (a cast to a TV that gives no link, a TV heard by the mic), there is no Save scene at all.
  */
 object Scenes {
-    enum class Source { FRAME, SCREEN, STILL }
+    enum class Source { FRAME, SCREEN }
 
     /**
-     * The sources to try, best first. [hasUri]: the player told a link the phone can read. [onThisPhone]: the
-     * movie plays on this phone's screen, not cast. [canStill]: a TMDB key and the film's number are known.
+     * The sources to try, best first. [hasUri]: the player told a link the phone can read, and the place is
+     * known. [onThisPhone]: the movie plays on this phone's screen, not cast. Empty: no real frame can be had,
+     * so Save scene is not offered.
      */
-    fun plan(hasUri: Boolean, onThisPhone: Boolean, canStill: Boolean): List<Source> = buildList {
+    fun plan(hasUri: Boolean, onThisPhone: Boolean): List<Source> = buildList {
         if (hasUri) add(Source.FRAME)
         if (onThisPhone) add(Source.SCREEN)
-        if (canStill) add(Source.STILL)
     }
 
     // ---------- the link to the movie ----------
@@ -117,22 +116,14 @@ object Scenes {
 
     // ---------- the file ----------
 
-    /** What the note says under a still from TMDB. */
-    const val STILL_ALT = "Still from TMDB, not the exact frame"
-    private const val STILL_TAG = "-tmdb-still"
-    private val stillName = Regex("""$STILL_TAG(-\d+)?\.webp$""")
-
-    /**
-     * The picture's file name: the film, its year, the place in it, like "heat-1995-1-23-45.webp". A still
-     * from TMDB ends "-tmdb-still.webp", so the note can always tell it from a real frame.
-     */
-    fun fileName(title: String, year: Int, posSec: Double, still: Boolean): String {
+    /** The picture's file name: the film, its year, the place in it, like "heat-1995-1-23-45.webp". */
+    fun fileName(title: String, year: Int, posSec: Double): String {
         val slug = title.lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), "-").trim('-')
             .let { java.text.Normalizer.normalize(it, java.text.Normalizer.Form.NFD).replace(Regex("""\p{M}+"""), "") }
             .replace(Regex("""[^a-z0-9-]+"""), "").replace(Regex("-+"), "-").trim('-').take(40).trim('-').ifBlank { "movie" }
         val y = if (year > 0) "-$year" else ""
         val at = if (posSec >= 0) "-" + movieTime(posSec).replace(':', '-') else ""
-        return slug + y + at + (if (still) STILL_TAG else "") + ".webp"
+        return "$slug$y$at.webp"
     }
 
     /** [name], or "name-2.webp", "name-3.webp"… : the first one [taken] says is free. */
@@ -140,30 +131,6 @@ object Scenes {
         if (!taken(name)) return name
         val base = name.removeSuffix(".webp")
         return (2..999).map { "$base-$it.webp" }.firstOrNull { !taken(it) } ?: "$base-${System.currentTimeMillis()}.webp"
-    }
-
-    /** The words under the picture in the note: [STILL_ALT] for a TMDB still, else none. */
-    fun altFor(picture: String): String = if (stillName.containsMatchIn(picture)) STILL_ALT else ""
-
-    /** The note's words for [pictures]: the still's when one of them is a TMDB still. */
-    fun altFor(pictures: List<String>): String = pictures.firstNotNullOfOrNull { altFor(it).ifEmpty { null } }.orEmpty()
-
-    // ---------- the TMDB still ----------
-
-    /** A still or backdrop of a film at TMDB: its path, its language ("" for none: no words on it), its votes. */
-    data class Still(val path: String, val lang: String, val votes: Double)
-
-    /**
-     * Which still stands in for the moment at [posSec] of a [runtimeSec] film. TMDB does not say when in the
-     * film a still is from, so: the ones with no words on them first, best voted first, then one picked by how
-     * far into the film the moment is, so scenes from different parts get different stills and the same moment
-     * the same one. Null when there are none.
-     */
-    fun pickStill(stills: List<Still>, posSec: Double, runtimeSec: Double): Still? {
-        if (stills.isEmpty()) return null
-        val clean = stills.filter { it.lang.isBlank() }.ifEmpty { stills }.sortedByDescending { it.votes }
-        val part = if (runtimeSec > 0 && posSec >= 0) (posSec / runtimeSec).coerceIn(0.0, 0.999) else 0.0
-        return clean[(part * clean.size).toInt().coerceIn(0, clean.lastIndex)]
     }
 
     // ---------- into the quotes ----------

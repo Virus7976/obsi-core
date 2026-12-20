@@ -7,7 +7,6 @@ import app.obsi.core.movie.Movie
 import app.obsi.core.movie.MovieNote
 import app.obsi.core.movie.Movies
 import app.obsi.core.movie.Scenes
-import app.obsi.core.movie.Tmdb
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,16 +18,15 @@ import org.junit.Test
 class MovieSceneTest {
     private val S = Scenes.Source.FRAME
     private val SCREEN = Scenes.Source.SCREEN
-    private val STILL = Scenes.Source.STILL
 
     @Test fun sourcesBestFirst() {
-        assertEquals(listOf(S, SCREEN, STILL), Scenes.plan(hasUri = true, onThisPhone = true, canStill = true))
-        // Cast to a TV with no link: only the TMDB still.
-        assertEquals(listOf(STILL), Scenes.plan(hasUri = false, onThisPhone = false, canStill = true))
-        // On this phone, no link: the screen grab, then the still.
-        assertEquals(listOf(SCREEN, STILL), Scenes.plan(hasUri = false, onThisPhone = true, canStill = true))
-        // Offline and cast, no key: nothing to try.
-        assertEquals(emptyList<Scenes.Source>(), Scenes.plan(hasUri = false, onThisPhone = false, canStill = false))
+        assertEquals(listOf(S, SCREEN), Scenes.plan(hasUri = true, onThisPhone = true))
+        // Cast, but the player gives the movie's link: the exact frame from it.
+        assertEquals(listOf(S), Scenes.plan(hasUri = true, onThisPhone = false))
+        // On this phone, no link: the screen grab.
+        assertEquals(listOf(SCREEN), Scenes.plan(hasUri = false, onThisPhone = true))
+        // Cast to a TV with no link: no real frame, so no Save scene at all (never a stand-in picture).
+        assertEquals(emptyList<Scenes.Source>(), Scenes.plan(hasUri = false, onThisPhone = false))
         assertTrue(Scenes.onThisPhone(Movies.PHONE, remote = false))
         assertFalse("a cast is not on this phone's screen", Scenes.onThisPhone(Movies.PHONE, remote = true))
         assertFalse("a TV heard by the mic", Scenes.onThisPhone(Movies.LISTEN, remote = false))
@@ -92,39 +90,13 @@ class MovieSceneTest {
     }
 
     @Test fun fileNames() {
-        assertEquals("heat-1995-1-23-45.webp", Scenes.fileName("Heat", 1995, 5025.0, still = false))
-        assertEquals("amelie-2001-4-05-tmdb-still.webp", Scenes.fileName("Amélie", 2001, 245.0, still = true))
-        assertEquals("the-dark-knight.webp", Scenes.fileName("The Dark Knight: ", 0, -1.0, still = false))
-        assertEquals("movie-12-00.webp", Scenes.fileName("千と千尋", 0, 720.0, still = false))
+        assertEquals("heat-1995-1-23-45.webp", Scenes.fileName("Heat", 1995, 5025.0))
+        assertEquals("amelie-2001-4-05.webp", Scenes.fileName("Amélie", 2001, 245.0))
+        assertEquals("the-dark-knight.webp", Scenes.fileName("The Dark Knight: ", 0, -1.0))
+        assertEquals("movie-12-00.webp", Scenes.fileName("千と千尋", 0, 720.0))
         val taken = setOf("a.webp", "a-2.webp")
         assertEquals("a-3.webp", Scenes.freeName("a.webp") { it in taken })
         assertEquals("b.webp", Scenes.freeName("b.webp") { it in taken })
-        assertEquals(Scenes.STILL_ALT, Scenes.altFor("Obsi/ObsiTube/Movies/Attachments/heat-1995-1-23-45-tmdb-still-2.webp"))
-        assertEquals("", Scenes.altFor("Obsi/ObsiTube/Movies/Attachments/heat-1995-1-23-45.webp"))
-    }
-
-    @Test fun stillPickedByPlaceWithNoWordsFirst() {
-        val st = listOf(
-            Scenes.Still("/en.jpg", "en", 9.0),
-            Scenes.Still("/a.jpg", "", 5.0),
-            Scenes.Still("/b.jpg", "", 7.0),
-            Scenes.Still("/c.jpg", "", 6.0),
-        )
-        assertEquals("/b.jpg", Scenes.pickStill(st, 0.0, 6000.0)?.path)
-        assertEquals("/c.jpg", Scenes.pickStill(st, 2500.0, 6000.0)?.path)
-        assertEquals("/a.jpg", Scenes.pickStill(st, 5999.0, 6000.0)?.path)
-        // Unknown runtime: the best one.
-        assertEquals("/b.jpg", Scenes.pickStill(st, 2500.0, 0.0)?.path)
-        assertEquals("/en.jpg", Scenes.pickStill(listOf(Scenes.Still("/en.jpg", "en", 1.0)), 10.0, 100.0)?.path)
-        assertNull(Scenes.pickStill(emptyList(), 1.0, 2.0))
-    }
-
-    @Test fun stillsFromTmdb() {
-        val text = """{"id":949,"backdrops":[{"file_path":"/x.jpg","iso_639_1":null,"vote_average":5.3},{"file_path":"/y.jpg","iso_639_1":"en","vote_average":4}],"posters":[{"file_path":"/p.jpg"}]}"""
-        assertEquals(listOf(Scenes.Still("/x.jpg", "", 5.3), Scenes.Still("/y.jpg", "en", 4.0)), Tmdb.parseStills(text))
-        val ep = """{"stills":[{"file_path":"/s.jpg","iso_639_1":null,"vote_average":0}]}"""
-        assertEquals(listOf(Scenes.Still("/s.jpg", "", 0.0)), Tmdb.parseStills(ep))
-        assertEquals(emptyList<Scenes.Still>(), Tmdb.parseStills("not json"))
     }
 
     private val path = "Obsi/ObsiTube/Movies/Attachments/heat-1995-1-23-45.webp"
@@ -181,23 +153,15 @@ class MovieSceneTest {
         assertTrue(parts.last(), parts.last().startsWith("^hl-"))
     }
 
-    @Test fun stillIsSaidToBeAStill() {
-        val still = "Obsi/ObsiTube/Movies/Attachments/heat-1995-1-23-45-tmdb-still.webp"
-        val q = Scenes.attach(emptyList(), line, 5025.0, still, 0, 1L, "abc").quotes.single()
-        assertTrue(MovieNote.entry(movie(q), q, s).contains("![Still from TMDB, not the exact frame]($still)"))
-        val alone = Scenes.attach(emptyList(), null, 61.0, still, 0, 1L, "p1").quotes.single()
-        assertTrue(MovieNote.entry(movie(alone), alone, s).contains("![Still from TMDB, not the exact frame]($still)"))
-    }
-
     @Test fun mergingAgainChangesNothing() {
-        val still = "Obsi/ObsiTube/Movies/Attachments/heat-1995-0-01-01-tmdb-still.webp"
-        val alone = Scenes.attach(emptyList(), null, 61.0, still, 0, 1L, "p1").quotes.single()
+        val quiet = "Obsi/ObsiTube/Movies/Attachments/heat-1995-1-01.webp"
+        val alone = Scenes.attach(emptyList(), null, 61.0, quiet, 0, 1L, "p1").quotes.single()
         val withLine = Scenes.attach(emptyList(), line, 5025.0, path, 0, 1L, "q2").quotes.single()
         val m = movie(alone, withLine)
         val note = MovieNote.build(m, s, "2026-12-19")
         val merged = MovieNote.merge(note.markdown, m, s, note, "")
         assertEquals(note.markdown, merged.text)
-        assertEquals(1, merged.text.split(still).size - 1)
+        assertEquals(1, merged.text.split(quiet).size - 1)
         assertEquals(1, merged.text.split(path).size - 1)
         // A note you edited under the scene stays when the app writes again.
         val edited = note.markdown.replace("![]($path)", "![]($path)\n\nThe bank.")
@@ -205,6 +169,6 @@ class MovieSceneTest {
         val again = MovieNote.merge(edited, m, s, note, "")
         assertTrue(again.text, again.text.contains("The bank."))
         assertEquals(1, again.text.split(path).size - 1)
-        assertEquals(1, again.text.split(still).size - 1)
+        assertEquals(1, again.text.split(quiet).size - 1)
     }
 }

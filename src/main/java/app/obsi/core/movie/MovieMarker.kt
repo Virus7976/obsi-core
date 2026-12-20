@@ -594,8 +594,9 @@ object MovieMarker {
             .addAction(0, if (knowsLine(context, m)) "Save line" else "Mark quote", action(context, MARK, 1))
         if (m.mode != Movies.PHONE) {
             if (m.clockSince > 0) b.addAction(0, "Pause", action(context, PAUSE, 2)) else b.addAction(0, "Play", action(context, RESUME, 3))
-        } else if (SceneSaver.available(context)) {
-            // A player on this phone needs no Pause here, so its third button saves the scene.
+        } else if (SceneSaver.possible(context, m)) {
+            // A player on this phone needs no Pause here, so its third button saves the scene: only when the real
+            // frame can be grabbed (a link to the movie, or it plays on this screen), never a stand-in.
             b.addAction(0, "Save scene", sceneIntent(context))
         }
         b.addAction(0, "End", action(context, END, 4))

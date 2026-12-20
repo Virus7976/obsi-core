@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.MediaMetadata
 import android.media.MediaMetadataRetriever
 import android.media.session.MediaController
@@ -26,12 +25,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 
 /**
  * Save scene: keeps a small picture of the moment you are watching in the movie's note, with the line said
@@ -53,7 +49,6 @@ object SceneSaver {
     const val EXTRA_FROM_APP = "app.obsi.scene.FROM_APP"
 
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val http by lazy { OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build() }
 
     /** The moment a tap asked for: the movie, its place, the line said then, and the sources to try. */
     class Moment(
@@ -95,13 +90,24 @@ object SceneSaver {
     }.getOrDefault(false).also { known = it }
 
     /**
-     * The moment of a tap: the movie (started from what plays when none is on), its place, the line said then.
-     * [quote]: Mark quote first, so the line is saved even when no picture can be had. Null when nothing plays.
+     * True when a real frame of [m] can be had now: its player gives a link to the movie (and its place is
+     * known), or it plays on this phone's screen. Save scene (and Quote and scene) is offered only then: a
+     * movie cast to a TV that gives no link, or one heard by the mic, has no Save scene at all.
+     */
+    fun possible(context: Context, m: Movie?): Boolean {
+        if (m == null || !m.active || !available(context)) return false
+        val p = probe(context.applicationContext, m, log = false)
+        return Scenes.plan(p.uri != null && MovieMarker.posNow(context, m) >= 0, p.onThisPhone).isNotEmpty()
+    }
+
+    /**
+     * The moment of a tap: the movie, its place, the line said then. [quote]: Mark quote first, so the line is
+     * saved even when no picture can be had. Null when no movie is on.
      */
     fun begin(context: Context, quote: Boolean): Moment? {
         val app = context.applicationContext
         val st = Movies.store(app)
-        val m0 = MovieMarker.follow(app) ?: return null
+        val m0 = st.active ?: return null
         val before = (st.get(m0.id) ?: m0).quotes.map { it.id }.toSet()
         if (quote) MovieMarker.mark(app)
         val m = st.get(m0.id) ?: m0
@@ -109,8 +115,7 @@ object SceneSaver {
         val now = System.currentTimeMillis()
         val pos = MovieMarker.posNow(app, m, now)
         val p = probe(app, m)
-        val canStill = SubtitleSources.tmdbKey(app).isNotBlank() && (m.tmdbId > 0 || !m.show)
-        val plan = Scenes.plan(p.uri != null && pos >= 0, p.onThisPhone, canStill)
+        val plan = Scenes.plan(p.uri != null && pos >= 0, p.onThisPhone)
         Log.i(TAG, "moment at ${if (pos >= 0) movieTime(pos) else "?"} plan=$plan")
         val mo = Moment(Movies.newId(), m.id, pos, now, lineAt(app, m, pos), made, p.uri, plan, quote)
         pending[mo.token] = mo
@@ -120,24 +125,20 @@ object SceneSaver {
     /** What a try came to: saved (or nothing could be had), or the screen grab is next and needs Android's yes. */
     class Try(val said: String, val needScreen: Boolean = false)
 
-    /** Tries the sources that need no question, best first, until the screen grab is next. */
+    /** Reads the exact frame from the movie's link when it has one; else the screen grab is next. */
     suspend fun quiet(context: Context, mo: Moment): Try {
         for (src in mo.plan) when (src) {
-            Scenes.Source.FRAME -> frame(context, mo.uri ?: continue, mo.posSec)?.let { return Try(keep(context, mo, it, src)) }
+            Scenes.Source.FRAME -> frame(context, mo.uri ?: continue, mo.posSec)?.let { return Try(keep(context, mo, it)) }
             Scenes.Source.SCREEN -> return Try("", needScreen = true)
-            Scenes.Source.STILL -> still(context, mo)?.let { return Try(keep(context, mo, it, src)) }
         }
         pending.remove(mo.token)
         return Try(nothing(mo))
     }
 
-    /** After the screen grab: keeps [grabbed], or goes on to the sources after it (a TMDB still). Null [token]s do nothing. */
+    /** After the screen grab: keeps [grabbed]. With none (no yes, or all black), nothing is kept. */
     suspend fun afterScreen(context: Context, token: String, grabbed: Bitmap?): String {
         val mo = pending[token] ?: return "Not saved."
-        if (grabbed != null) return keep(context, mo, grabbed, Scenes.Source.SCREEN)
-        for (src in mo.plan.dropWhile { it != Scenes.Source.SCREEN }.drop(1)) {
-            if (src == Scenes.Source.STILL) still(context, mo)?.let { return keep(context, mo, it, src) }
-        }
+        if (grabbed != null) return keep(context, mo, grabbed)
         pending.remove(token)
         return nothing(mo)
     }
@@ -145,7 +146,7 @@ object SceneSaver {
     /** Forgets a moment you cancelled. */
     fun drop(token: String) { pending.remove(token) }
 
-    private fun nothing(mo: Moment) = if (mo.made.isNotEmpty()) "Quote saved. No picture of this scene." else "No picture of this scene."
+    private fun nothing(mo: Moment) = if (mo.made.isNotEmpty()) "Quote saved. The frame could not be grabbed." else "The frame could not be grabbed."
 
     // ---------- where the picture comes from ----------
 
@@ -158,9 +159,10 @@ object SceneSaver {
      * source. The log says which names a player gives, never their values, so a phone check can see what Web
      * Video Caster and others really tell (logcat tag ObsiScene).
      */
-    fun probe(context: Context, m: Movie): Probe {
+    fun probe(context: Context, m: Movie, log: Boolean = true): Probe {
         if (m.mode != Movies.PHONE) return Probe(null, false)
-        val c = MediaNow.controller(context, m.player) ?: return Probe(null, true)
+        // No player session to read (it closed, or no Notification access): no frame can be promised.
+        val c = MediaNow.controller(context, m.player) ?: return Probe(null, false)
         val remote = runCatching { c.playbackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE }.getOrDefault(false)
         val told = ArrayList<Pair<String, String>>()
         runCatching {
@@ -175,7 +177,7 @@ object SceneSaver {
             for (k in bundle.keySet()) (runCatching { @Suppress("DEPRECATION") bundle.get(k) }.getOrNull() as? String)?.let { told += k to it }
         }
         val uri = Scenes.pickUri(told)
-        Log.i(TAG, "player ${m.player} remote=$remote tells " + told.joinToString { (k, v) -> k + "=" + v.substringBefore(':', "text").take(8) } + " -> " + (uri?.substringBefore(':') ?: "no link"))
+        if (log) Log.i(TAG, "player ${m.player} remote=$remote tells " + told.joinToString { (k, v) -> k + "=" + v.substringBefore(':', "text").take(8) } + " -> " + (uri?.substringBefore(':') ?: "no link"))
         return Probe(uri, Scenes.onThisPhone(m.mode, remote))
     }
 
@@ -199,21 +201,6 @@ object SceneSaver {
         }
         // The reader cannot be stopped: past the wait it is left to finish by itself, and its picture is not used.
         return withTimeoutOrNull(9_000) { work.await() }
-    }
-
-    /** A still of the film from TMDB, standing in for the moment. Null without a key, a TMDB number or the internet. */
-    suspend fun still(context: Context, mo: Moment): Bitmap? = withContext(Dispatchers.IO) {
-        val app = context.applicationContext
-        val m = Movies.store(app).get(mo.movieId) ?: return@withContext null
-        val key = SubtitleSources.tmdbKey(app).ifBlank { return@withContext null }
-        val id = runCatching { SubtitleSources.tmdbId(app, m) }.getOrDefault(0).takeIf { it > 0 } ?: return@withContext null
-        val stills = runCatching { Tmdb(key).stills(id, m.show, m.season, m.episode) }.getOrDefault(emptyList())
-        val pick = Scenes.pickStill(stills, mo.posSec, (m.film?.runtime ?: 0) * 60.0) ?: return@withContext null
-        runCatching {
-            http.newCall(Request.Builder().url(Tmdb.poster(pick.path, "w1280")).build()).execute().use { r ->
-                if (!r.isSuccessful) null else r.body?.bytes()?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-            }
-        }.getOrNull()
     }
 
     /** The line said at [pos], the way Mark quote finds it. Null in a quiet part, or with no subtitles. */
@@ -257,7 +244,7 @@ object SceneSaver {
         MovieNote.watchesOf(Movies.store(context).movies.value, movieId).any { PrivateMovies.isPrivate(it) }
 
     /** Keeps [bmp] as the scene of [mo]: the file on the phone and in the vault, the quote, the news. Says what happened. */
-    private suspend fun keep(context: Context, mo: Moment, bmp: Bitmap, source: Scenes.Source): String = withContext(Dispatchers.IO) {
+    private suspend fun keep(context: Context, mo: Moment, bmp: Bitmap): String = withContext(Dispatchers.IO) {
         pending.remove(mo.token)
         val app = context.applicationContext
         val host = app as? ObsiHost ?: return@withContext "Not saved."
@@ -270,7 +257,7 @@ object SceneSaver {
         val vaultDir = if (!isPrivate(app, m.id) && VaultNotes.hasVault(s)) runCatching { VaultNotes.folder(app, s, folder, true) }.getOrNull() else null
         val names = runCatching { vaultDir?.listFiles()?.mapNotNull { it.name }?.toHashSet() }.getOrNull() ?: emptySet<String>()
         val dir = localDir(app)
-        val name = Scenes.freeName(Scenes.fileName(m.title, m.year, mo.posSec, source == Scenes.Source.STILL)) { it in names || File(dir, it).exists() }
+        val name = Scenes.freeName(Scenes.fileName(m.title, m.year, mo.posSec)) { it in names || File(dir, it).exists() }
         if (runCatching { File(dir, name).writeBytes(bytes) }.isFailure) return@withContext "Not saved: the phone is full."
         // A vault that cannot be written now gets it when the note is next written (see toVault).
         vaultDir?.let { d -> runCatching { d.createFile("application/octet-stream", name)?.let { f -> app.contentResolver.openOutputStream(f.uri, "w")!!.use { it.write(bytes) } } } }
@@ -281,11 +268,7 @@ object SceneSaver {
         st.edit(m.id) { x -> Scenes.attach(x.quotes, mo.line, mo.posSec, path, color, System.currentTimeMillis(), Movies.newId(), mo.made).also { attached = it }.let { x.copy(quotes = it.quotes) } }
         val a = attached ?: return@withContext "Not saved."
         val at = if (mo.posSec >= 0) " at " + movieTime(mo.posSec) else ""
-        val said = when {
-            source == Scenes.Source.STILL -> "Saved a TMDB still$at"
-            mo.quote && mo.line != null -> "Quote and scene saved$at"
-            else -> "Scene saved$at"
-        }
+        val said = if (mo.quote && mo.line != null) "Quote and scene saved$at" else "Scene saved$at"
         _events.tryEmit(Saved(m.id, a, path, said))
         MovieMarker.show(app, said)
         said

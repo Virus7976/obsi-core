@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -57,7 +58,10 @@ import app.obsi.core.movie.SceneSaver
 import app.obsi.core.movie.Scenes
 import app.obsi.core.movie.movieTime
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Save scene: the round camera button beside Mark quote. */
 @Composable
@@ -67,15 +71,35 @@ internal fun SceneButton(onClick: () -> Unit) {
     }
 }
 
-/** The main pill, looking like [PillButton], that also does something on a hold: Mark quote, held, saves the quote and the scene. */
+/**
+ * The main pill, looking like [PillButton], that also does something on a hold: Mark quote, held, saves the
+ * quote and the scene. With no [onHold] a hold does nothing.
+ */
 @Composable
-internal fun HoldPill(text: String, onClick: () -> Unit, onHold: () -> Unit, modifier: Modifier = Modifier) {
+internal fun HoldPill(text: String, onClick: () -> Unit, onHold: (() -> Unit)?, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     Surface(shape = CircleShape, color = scheme.onSurface, contentColor = scheme.surface, modifier = modifier.fillMaxWidth().heightIn(min = 52.dp)) {
         Box(Modifier.holdable(onHold, onClick).heightIn(min = 52.dp).padding(horizontal = Space.xl, vertical = Space.m), contentAlignment = Alignment.Center) {
             Text(text, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium))
         }
     }
+}
+
+/**
+ * True while a real frame of [m] can be had (see [SceneSaver.possible]): Save scene and Quote and scene show
+ * only then, never as a greyed button. Looked at again every few seconds while the screen is open, since the
+ * player can start casting or close.
+ */
+@Composable
+internal fun rememberScenePossible(m: Movie): Boolean {
+    val ctx = LocalContext.current
+    val can by produceState(false, m.id, m.player, m.mode, m.active) {
+        while (true) {
+            value = withContext(Dispatchers.Default) { runCatching { SceneSaver.possible(ctx, Movies.store(ctx).get(m.id)) }.getOrDefault(false) }
+            delay(3_000)
+        }
+    }
+    return can
 }
 
 /** Says each scene saved for movie [movieId] (any watch of the same film) in [snack], with Undo. */
@@ -162,10 +186,9 @@ private fun SceneViewer(h: Highlight, path: String, onDismiss: () -> Unit) {
         Box(Modifier.fillMaxSize().background(Color.Black).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 AsyncImage(sceneModel(ctx, path), if (h.picture) "Scene" else h.text, Modifier.fillMaxWidth(), contentScale = ContentScale.Fit)
-                val alt = Scenes.altFor(path)
-                val words = listOfNotNull(
+                        val words = listOfNotNull(
                     h.text.takeIf { !h.picture && it.isNotBlank() }?.let { "\u201C$it\u201D" },
-                    listOfNotNull(h.startSec.takeIf { it >= 0 }?.let { movieTime(it) }, alt.ifBlank { null }).joinToString(" · ").ifBlank { null },
+                    h.startSec.takeIf { it >= 0 }?.let { movieTime(it) },
                 )
                 for ((i, w) in words.withIndex()) Text(
                     w, Modifier.fillMaxWidth().padding(horizontal = Space.gutter).padding(top = if (i == 0) Space.l else Space.xs),

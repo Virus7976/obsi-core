@@ -177,9 +177,6 @@ object NoteMerge {
     private val trailingTags = Regex("""(\s+#[\p{L}\p{N}_/-]+)+\s*$""")
     private val trailingLinks = Regex("""(\s*\[[^\]]*\]\([^)]*\))+\s*$""")
 
-    /** Pictures with their words taken out ("![words](a.png)" is "![](a.png)"): the words never tell which picture it is. */
-    private fun noAlt(s: String) = s.replace(Regex("""!\[[^\]]*]\("""), "![](")
-
     private fun squash(s: String) = s.lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
 
     /**
@@ -425,7 +422,7 @@ object NoteMerge {
         fun entryOf(h: Highlight) = fresh.getOrPut(h.id) { shape.entry(item, h, settings) }
         val byBlock = highlights.associateBy { HighlightContext.blockId(it) }
         fun isHeadOf(h: Highlight): (Para) -> Boolean = { p ->
-            if (h.picture && h.pictures.isNotEmpty()) noAlt(p.text).contains(Highlights.picturesMarkdown(h.pictures).lineSequence().first())
+            if (h.picture && h.pictures.isNotEmpty()) p.text.contains(Highlights.picturesMarkdown(h.pictures).lineSequence().first())
             else h.text.isNotBlank() && p.lines.any { isQuoteOf(it, h.text) }
         }
 
@@ -522,7 +519,7 @@ object NoteMerge {
             // There, but not for sure (an older shape, or words changed since): left alone, never added twice.
             val key = if (h.picture && h.pictures.isNotEmpty()) norm(Highlights.picturesMarkdown(h.pictures)) else norm(h.text.ifBlank { h.note })
             val shaped = { p: Para -> if (noteOnly) Regex("""^[-*+]\s""").containsMatchIn(p.lines.first().trimStart()) else looksLikeHead(p.lines.first()) }
-            if (key.isNotEmpty() && ps.any { p -> shaped(p) && norm(noAlt(p.text)).contains(key) }) present += h.id
+            if (key.isNotEmpty() && ps.any { p -> shaped(p) && norm(p.text).contains(key) }) present += h.id
         }
 
         // An older note written after its quote ("- … ^h-id") is in the quote's block now, so it goes.

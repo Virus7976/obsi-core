@@ -139,14 +139,9 @@ object Highlights {
             run?.let { it to h.color }
         }
 
-    /**
-     * A highlight's pictures as Markdown, one under the other. Empty when it has none. [alt] is the words
-     * written with each picture, like "Still from TMDB, not the exact frame"; none by default.
-     */
-    fun picturesMarkdown(pictures: List<String>, alt: String = ""): String {
-        val a = alt.replace("[", "(").replace("]", ")")
-        return pictures.joinToString("\n") { "![$a](" + it.replace(" ", "%20") + ")" }
-    }
+    /** A highlight's pictures as Markdown, one under the other. Empty when it has none. */
+    fun picturesMarkdown(pictures: List<String>): String =
+        pictures.joinToString("\n") { "![](" + it.replace(" ", "%20") + ")" }
 
     /** Each highlight's words and colour, longest first, so one inside another is drawn on top of it. */
     fun runs(words: List<Word>, highlights: List<Highlight>): List<HighlightRun> =

@@ -35,7 +35,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * The see-through screen every Save scene tap goes through: it finds the moment, tries the sources that need
- * no question (the movie's own frame, a TMDB still), and only when the movie plays on this phone with no link
+ * no question (the movie's own frame, from its link), and only when the movie plays on this phone with no link
  * to it asks Android for one screen grab. The first time, it first says why Android asks.
  *
  * The grab itself is [SceneCaptureService]: Android 14 and up only lets a foreground service of the
@@ -60,7 +60,7 @@ class SceneActivity : ComponentActivity() {
         SceneSaver.scope.launch {
             val mo = runCatching { SceneSaver.begin(app, quote) }.getOrNull()
             if (mo == null) {
-                withContext(Dispatchers.Main) { tell("Nothing is playing."); finish() }
+                withContext(Dispatchers.Main) { tell("No movie is on."); finish() }
                 return@launch
             }
             val r = runCatching { SceneSaver.quiet(app, mo) }.getOrElse { SceneSaver.Try("Not saved.") }
@@ -117,7 +117,7 @@ class SceneActivity : ComponentActivity() {
                 return
             }
         }
-        // No yes (or no grab to be had): a TMDB still instead, when there is one.
+        // No yes, or no grab to be had: nothing is kept (never a stand-in picture).
         SceneSaver.scope.launch {
             val said = runCatching { SceneSaver.afterScreen(app, t, null) }.getOrDefault("Not saved.")
             if (!fromApp) withContext(Dispatchers.Main) { tell(said) }

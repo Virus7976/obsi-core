@@ -279,6 +279,7 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
     fun lineText(i: Int) = LiveWords.cleanLine(QuoteFinder.lineText(cues, i))
     // A scene saved from here, the notification or the movie page: said with Undo.
     SceneNews(m.id, snack)
+    val canScene = rememberScenePossible(m)
 
     val share = rememberQuoteShare()
     if (lining) LineUpSheet(m.id, cues, onDismiss = { lining = false })
@@ -451,9 +452,12 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
                             }
                         }
                     }
-                    // Held, it saves the line and a picture of the scene together.
-                    HoldPill(if (saves) "Save line" else "Mark quote", onClick = { mark() }, onHold = { SceneSaver.start(ctx, quote = true) }, modifier = Modifier.weight(1f))
-                    SceneButton { SceneSaver.start(ctx, quote = false) }
+                    // Only when the real frame can be grabbed: Save scene, and a hold that saves the line and the scene together.
+                    HoldPill(
+                        if (saves) "Save line" else "Mark quote", onClick = { mark() },
+                        onHold = if (canScene) ({ SceneSaver.start(ctx, quote = true) }) else null, modifier = Modifier.weight(1f),
+                    )
+                    if (canScene) SceneButton { SceneSaver.start(ctx, quote = false) }
                 }
             }
         }

@@ -213,6 +213,7 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
     }
     // A scene saved from the notification or this page: said with Undo.
     SceneNews(m.id, snack)
+    val canScene = rememberScenePossible(m)
     // Ending a movie only a few minutes in: ask, quietly, whether it counts. It does not, unless you say so.
     var askEnd by remember { mutableStateOf(false) }
     fun endMovie() {
@@ -256,9 +257,12 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                            // Held, it saves the line and a picture of the scene together.
-                            HoldPill("Mark quote", onClick = { MovieMarker.mark(ctx)?.let(::say) }, onHold = { SceneSaver.start(ctx, quote = true) }, modifier = Modifier.weight(1f))
-                            SceneButton { SceneSaver.start(ctx, quote = false) }
+                            // Only when the real frame can be grabbed: Save scene, and a hold that saves the line and the scene together.
+                            HoldPill(
+                                "Mark quote", onClick = { MovieMarker.mark(ctx)?.let(::say) },
+                                onHold = if (canScene) ({ SceneSaver.start(ctx, quote = true) }) else null, modifier = Modifier.weight(1f),
+                            )
+                            if (canScene) SceneButton { SceneSaver.start(ctx, quote = false) }
                         }
                         if (problem != app.obsi.core.movie.LiveWords.Problem.NONE) {
                             Spacer(Modifier.height(Space.m))
