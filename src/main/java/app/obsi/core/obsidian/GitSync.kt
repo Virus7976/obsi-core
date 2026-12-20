@@ -17,6 +17,7 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import androidx.documentfile.provider.DocumentFile
@@ -53,6 +54,8 @@ import kotlinx.coroutines.launch
  *
  * Every request is then watched in the repo (.git/FETCH_HEAD) and shown: a quiet notification "Syncing with
  * GitSync…", then "Synced" or "Not synced. Tap to sync" (Settings › Sync › Show sync in notifications).
+ * The four apps share that notice: one posting it tells the others to take theirs away ([GitSyncPlan.tellOthers]),
+ * so the phone shows one at most.
  */
 object GitSync {
     /** The share door path where each app tells the others when it last wrote and asked. */
@@ -98,6 +101,29 @@ object GitSync {
 
     private fun turnedOff(c: Context, pkg: String): Boolean =
         runCatching { !c.packageManager.getApplicationInfo(pkg, 0).enabled }.getOrDefault(false)
+
+    /**
+     * True when GitSync is on the phone but not on its battery allowlist (battery "Optimized", not
+     * "Unrestricted"). Android then refuses our start while GitSync sits idle, and a sync needs a tap. On the
+     * allowlist, Android lets other apps start its service at any time. Needs no permission: GitSync is in the
+     * manifest's <queries>, so this app can see it.
+     */
+    fun asleep(c: Context): Boolean {
+        val pkg = installedPackage(c) ?: return false
+        val pm = c.getSystemService(PowerManager::class.java) ?: return false
+        return runCatching { !pm.isIgnoringBatteryOptimizations(pkg) }.getOrDefault(false)
+    }
+
+    /** GitSync's app page in the phone's settings, where its battery can be set to Unrestricted. */
+    private fun batteryIntent(pkg: String): Intent =
+        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    /** Opens GitSync's app page in the phone's settings. */
+    fun openBatterySettings(c: Context) {
+        val pkg = installedPackage(c) ?: return
+        runCatching { c.startActivity(batteryIntent(pkg)) }
+    }
 
     // ---------- is the vault a git repo ----------
 
@@ -183,7 +209,7 @@ object GitSync {
             val shown = pkg != null && !off && showNotice(ctx, GitSyncPlan.Answer.NoAnswer)
             if (!shown) tell(ctx, problem, now)
         } else {
-            showNotice(ctx, GitSyncPlan.Answer.Waiting)
+            showNotice(ctx, GitSyncPlan.Answer.Waiting, now)
             Thread { runCatching { watch(ctx, now) } }.start()
         }
         return problem == null
@@ -203,17 +229,20 @@ object GitSync {
                 val state = repoStateNow(c)
                 if (state == null) { cancelNotice(c); return } // the .git folder cannot be read: nothing to tell
                 val waited = System.currentTimeMillis() - requestedAt
-                when (GitSyncPlan.answer(requestedAt, state.first, state.second, waited)) {
+                val answer = GitSyncPlan.answer(requestedAt, state.first, state.second, waited)
+                // Another Obsi app asked since and holds the one sync notice: its request covers this one.
+                if (answer == GitSyncPlan.Answer.NoAnswer && !GitSyncPlan.showAfterTold(answer, requestedAt, toldAt)) { bump(); return }
+                when (answer) {
                     GitSyncPlan.Answer.Waiting -> continue
                     GitSyncPlan.Answer.Synced -> {
                         if (p.getString(PROBLEM, null) == GitSyncPlan.NO_ANSWER) p.edit().remove(PROBLEM).apply()
-                        showNotice(c, GitSyncPlan.Answer.Synced)
+                        showNotice(c, GitSyncPlan.Answer.Synced, requestedAt)
                         bump()
                         return
                     }
                     GitSyncPlan.Answer.NoAnswer -> {
                         p.edit().putString(PROBLEM, GitSyncPlan.NO_ANSWER).apply()
-                        if (!showNotice(c, GitSyncPlan.Answer.NoAnswer)) tell(c, GitSyncPlan.NO_ANSWER, System.currentTimeMillis())
+                        if (!showNotice(c, GitSyncPlan.Answer.NoAnswer, requestedAt)) tell(c, GitSyncPlan.NO_ANSWER, System.currentTimeMillis())
                         bump()
                         return
                     }
@@ -244,11 +273,45 @@ object GitSync {
 
     // ---------- the notification ----------
 
+    /** When another Obsi app last told this one to take its sync notice away, 0 for never. */
+    @Volatile private var toldAt = 0L
+
+    /** The request this app last told the other apps about, so one request tells them once. */
+    @Volatile private var toldOthersFor = 0L
+
     /**
-     * Shows where a request stands in a quiet notification, when the person wants it and the app may post.
-     * True when it was posted.
+     * Shows where a request stands in a quiet notification, when the person wants it and the app may post, and
+     * tells the other Obsi apps to take theirs away ([GitSyncPlan.tellOthers]). [requestedAt]: the request it
+     * answers, 0 for none. True when it was posted.
      */
-    private fun showNotice(c: Context, answer: GitSyncPlan.Answer): Boolean {
+    private fun showNotice(c: Context, answer: GitSyncPlan.Answer, requestedAt: Long = 0L): Boolean {
+        val posted = postNotice(c, answer)
+        if (GitSyncPlan.tellOthers(answer, posted, requestedAt, toldOthersFor, toldAt)) {
+            toldOthersFor = requestedAt
+            cancelOthers(c)
+        }
+        return posted
+    }
+
+    /** Tells each other Obsi app on the phone to take its sync notice away. Off the main thread; only "cancel" is sent. */
+    private fun cancelOthers(c: Context) {
+        val ctx = c.applicationContext
+        scope.launch {
+            for (other in Brand.others) {
+                if (!other.installed(ctx)) continue
+                // An older version does not know the method and does nothing.
+                runCatching { ctx.contentResolver.call(Uri.parse("content://${SharedHighlights.authority(other)}"), GitSyncPlan.CANCEL_METHOD, null, null) }
+            }
+        }
+    }
+
+    /** Another Obsi app posted its sync notice, or synced: this app's notice goes ([GitSyncPlan.CANCEL_METHOD]). */
+    internal fun told(c: Context) {
+        toldAt = System.currentTimeMillis()
+        cancelNotice(c.applicationContext)
+    }
+
+    private fun postNotice(c: Context, answer: GitSyncPlan.Answer): Boolean {
         val show = settings(c)?.syncNotice ?: true
         // Turned off: also take away a notice from a sync that started while it was on.
         val n = GitSyncPlan.notice(show, answer) ?: run { cancelNotice(c); return false }
@@ -260,13 +323,23 @@ object GitSync {
         when (n) {
             GitSyncPlan.Notice.Syncing -> b.setProgress(0, 0, true).setTimeoutAfter(GitSyncPlan.SYNCING_TIMEOUT_MS)
             GitSyncPlan.Notice.Synced -> b.setAutoCancel(true).setTimeoutAfter(GitSyncPlan.SYNCED_TIMEOUT_MS)
-            GitSyncPlan.Notice.NotSynced -> b.setAutoCancel(true).setContentText("GitSync did not answer.")
-                .setContentIntent(
-                    PendingIntent.getActivity(
-                        c, NoticeIds.SYNC, Intent(c, GitSyncOpenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                    ),
+            GitSyncPlan.Notice.NotSynced -> {
+                val asleep = asleep(c)
+                val (title, text) = GitSyncPlan.notSyncedLines(asleep)
+                b.setContentTitle(title).setAutoCancel(true).setContentText(text)
+                    .setContentIntent(
+                        PendingIntent.getActivity(
+                            c, NoticeIds.SYNC, Intent(c, GitSyncOpenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                        ),
+                    )
+                // The lasting fix: GitSync's app page, to set its battery to Unrestricted.
+                val pkg = if (asleep) installedPackage(c) else null
+                if (pkg != null) b.addAction(
+                    0, "Battery setting",
+                    PendingIntent.getActivity(c, NoticeIds.SYNC + 1, batteryIntent(pkg), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
                 )
+            }
         }
         // "Syncing…" and the answer have their own tags. Android keeps a notice's timeout when the notice is
         // replaced, so an answer posted over "Syncing…" went away when the "Syncing…" timeout ran out.
@@ -509,7 +582,11 @@ object GitSync {
      * What the Sync page and a status line show. Off the main thread: it may look in the vault and ask the other
      * apps. [line]: the page's line. [short]: "Synced 2 min ago", "Syncing…", "Not synced", or null.
      */
-    data class Info(val installed: Boolean, val on: Boolean, val line: String, val problem: Boolean, val short: String? = null)
+    data class Info(
+        val installed: Boolean, val on: Boolean, val line: String, val problem: Boolean, val short: String? = null,
+        /** GitSync is not on the battery allowlist, so syncs can need a tap ([asleep]). */
+        val asleep: Boolean = false,
+    )
 
     fun info(c: Context, s: AppSettings): Info {
         val installed = installedPackage(c) != null
@@ -527,7 +604,7 @@ object GitSync {
         // GitSync synced since (opened by hand, or on its own): the old "did not answer" is over.
         if (GitSyncPlan.problemCleared(problem, last, fetchAt)) { p.edit().remove(PROBLEM).apply(); problem = null }
         val short = if (on) GitSyncPlan.shortLine(problem != null, last, fetchAt, now) else null
-        return Info(installed, on, GitSyncPlan.status(on, repo, last, fetchAt, problem, now), problem != null, short)
+        return Info(installed, on, GitSyncPlan.status(on, repo, last, fetchAt, problem, now), problem != null, short, installed && asleep(c))
     }
 }
 

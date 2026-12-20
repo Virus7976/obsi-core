@@ -156,6 +156,42 @@ object GitSyncPlan {
         Answer.NoAnswer -> Notice.NotSynced
     }
 
+    /**
+     * The two lines of "Not synced". [asleep]: GitSync is not on the phone's battery allowlist (battery
+     * "Optimized"), so Android stops it and only a tap wakes it. Then the notice says how to stop that.
+     */
+    fun notSyncedLines(asleep: Boolean): Pair<String, String> =
+        if (asleep) "GitSync is asleep. Tap to sync" to "Set GitSync's battery to Unrestricted to stop this."
+        else Notice.NotSynced.text to "GitSync did not answer."
+
+    // ---------- one sync notice across the Obsi apps ----------
+
+    /** The share door's call() method by which an Obsi app tells the others to take their sync notice away. Nothing else is sent. */
+    const val CANCEL_METHOD = "syncNoticeCancel"
+
+    /**
+     * Whether this app tells the other Obsi apps to take their sync notice away, so the phone shows one at most.
+     * [posted]: this app just showed [answer]. [requestedAt]: the request it answers, 0 when it is not a watched
+     * request. [toldOthersFor]: the request this app last told the others for. [toldAt]: when another app last
+     * told this one, 0 for never.
+     *
+     * A new "Syncing…" always tells. An answer tells again only when the others were not told for this request,
+     * or one of them posted since. "Synced" tells even when this app shows nothing: their "Not synced" is over.
+     */
+    fun tellOthers(answer: Answer, posted: Boolean, requestedAt: Long, toldOthersFor: Long, toldAt: Long): Boolean {
+        if (answer != Answer.Synced && !posted) return false
+        if (answer == Answer.Waiting || requestedAt <= 0L) return true
+        return toldOthersFor != requestedAt || toldAt >= requestedAt
+    }
+
+    /**
+     * Whether the answer to a request made at [requestedAt] is still shown after another app took the notice
+     * over at [toldAt] (0 for never). That app's newer request covers this one, so only "Synced" still shows:
+     * it is good news for both.
+     */
+    fun showAfterTold(answer: Answer, requestedAt: Long, toldAt: Long): Boolean =
+        answer == Answer.Synced || requestedAt <= 0L || toldAt < requestedAt
+
     /** "Synced" goes away by itself after this long. */
     const val SYNCED_TIMEOUT_MS = 4_000L
 

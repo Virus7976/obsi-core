@@ -3,6 +3,7 @@ package app.obsi.core.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -55,6 +56,15 @@ fun GitSyncSection(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) 
     var modeMenu by remember { mutableStateOf(false) }
     var pushMenu by remember { mutableStateOf(false) }
     val syncNow: () -> Unit = { scope.launch { withContext(Dispatchers.IO) { GitSync.request(ctx) } } }
+    // Read again on each return to the page, so the row goes once GitSync's battery is set to Unrestricted.
+    var resumed by remember { mutableIntStateOf(0) }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(owner) {
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumed++ }
+        owner.lifecycle.addObserver(o)
+        onDispose { owner.lifecycle.removeObserver(o) }
+    }
+    val asleep by produceState(i.asleep, i, resumed) { value = withContext(Dispatchers.IO) { GitSync.asleep(ctx) } }
 
     Section("GitSync") {
         if (!i.installed) {
@@ -92,6 +102,13 @@ fun GitSyncSection(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) 
                 "Open GitSync", "Wakes GitSync and syncs. Use it when a sync did not go.",
                 onClick = { GitSync.openAndSync(ctx) },
             )
+            if (asleep) {
+                ListRow(
+                    "Let GitSync sync on its own", "Set GitSync's battery to Unrestricted. Then syncs never need a tap.",
+                    icon = Icons.Rounded.BatteryChargingFull,
+                    onClick = { GitSync.openBatterySettings(ctx) },
+                )
+            }
         }
     }
     if (!i.installed) return

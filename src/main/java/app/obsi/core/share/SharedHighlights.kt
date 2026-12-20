@@ -130,6 +130,8 @@ class SharedHighlightsProvider : ContentProvider() {
         if (app.obsi.core.time.TimeShare.call(method, arg)) return null
         // Another app's Review number changed: kept, so this app's widgets never have to ask.
         if (method == app.obsi.core.OthersDue.METHOD) app.obsi.core.OthersDue.told(ctx, arg, extras?.getInt("count") ?: 0)
+        // Another app posted its sync notice, or synced: take this app's away, so the phone shows one at most.
+        if (method == app.obsi.core.obsidian.GitSyncPlan.CANCEL_METHOD) app.obsi.core.obsidian.GitSync.told(ctx)
         return null
     }
 

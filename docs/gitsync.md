@@ -122,6 +122,15 @@ All in core, so ObsiTube, ObsiRead, ObsiLearn and ObsiTime share it.
   (channel "Sync", low importance) says "Syncing with GitSync…", then "Synced" (gone after 4 s) or "Not synced.
   Tap to sync". The tap opens `GitSyncOpenActivity` (invisible), which opens GitSync and asks again 2 s later,
   as the page's Open GitSync does. Off in Settings › Sync, or by the notification permission.
+- **One sync notice across the apps:** an app that posts "Syncing…" (or an answer, when another app posted since)
+  calls `syncNoticeCancel` on each other app's share door, which takes theirs away. "Synced" calls it even with
+  notices off. A request whose "did not answer" comes after another app took over stays quiet: the newer request
+  covers it. Only the method name crosses; the share door checks the Obsi permission as for every call.
+- **GitSync asleep:** with GitSync's battery on "Optimized" (not on the allowlist), Android refuses other apps'
+  `startService` while GitSync is idle. On "Unrestricted" (`PowerManager.isIgnoringBatteryOptimizations(gitsync)`
+  is true) the background-start limits do not apply to it. Settings › Sync then shows "Let GitSync sync on its own",
+  and "Not synced" reads "GitSync is asleep. Tap to sync" with a "Battery setting" button; both open GitSync's app
+  page in the phone's settings.
 - **The page's line** reads FETCH_HEAD: "Synced 2 min ago", "Syncing…", or what went wrong. A "did not answer"
   clears itself once GitSync fetched later (opened by hand). ObsiTime's time log shows the short form in one line.
 
