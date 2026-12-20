@@ -108,6 +108,8 @@ fun DrawerMenu(
     offset: DpOffset = DpOffset(0.dp, 0.dp),
     shape: Shape = RoundedCornerShape(20.dp),
     containerColor: Color = Color.Unspecified,
+    /** True keeps the focus where it is, so an open keyboard stays up while the menu shows (a menu over a note box). */
+    keepFocus: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val state = remember { MutableTransitionState(false) }
@@ -119,7 +121,7 @@ fun DrawerMenu(
         with(density) { DrawerPosition(4.dp.roundToPx(), IntOffset(offset.x.roundToPx(), offset.y.roundToPx())) { above = it } }
     }
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.6f).dp
-    Popup(popupPositionProvider = provider, onDismissRequest = onDismissRequest, properties = PopupProperties(focusable = true)) {
+    Popup(popupPositionProvider = provider, onDismissRequest = onDismissRequest, properties = PopupProperties(focusable = !keepFocus)) {
         val from = if (above) Alignment.Bottom else Alignment.Top
         AnimatedVisibility(
             visibleState = state,

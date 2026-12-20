@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -27,7 +28,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Style as StyleOutlined
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
@@ -66,8 +69,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.obsi.core.data.Highlight
 import app.obsi.core.data.HighlightColors
@@ -78,8 +85,9 @@ import kotlinx.coroutines.launch
 
 /**
  * Note editor for one highlight, the same in every Obsi app. It sits on the keyboard and pushes the text up,
- * so the words you marked stay in view. One slim field, then one row of buttons. The colours open only when you ask.
- * [reviews] shows the Memorize chip: only highlights you pick come up in Review. Null hides it.
+ * so the words you marked stay in view. One slim field, then one row of same-size round buttons. The colours open only
+ * when you ask. No button in the row takes the keyboard away from the note box (the More menu keeps the focus too).
+ * [reviews] shows the Memorize button: only highlights you pick come up in Review. Null hides it.
  * [emptyLabel] stands in for the words of a note with no words, like "Note at 3:12". Null [onPlay] hides Play.
  */
 @Composable
@@ -114,6 +122,9 @@ fun HighlightNoteBar(
     var noteFocus by remember(h.id) { mutableStateOf(false) }
     var finding by remember(h.id) { mutableStateOf(false) }
     var more by remember(h.id) { mutableStateOf(false) }
+    // The menu keeps the focus, so a tap on ⋮ while it is open closes it first (a tap outside) and would open it again.
+    var moreShut by remember(h.id) { mutableStateOf(0L) }
+    var tagFocus by remember(h.id) { mutableStateOf(false) }
     // Playback stays paused for the whole note: the box, the tag entry and the link picker. Only leaving all of them lets it go on.
     LaunchedEffect(noteFocus, tagMode, linking) { onTyping(noteFocus || tagMode || linking) }
     // True when the picker was opened by typing [[, so the typed brackets are replaced and not doubled.
@@ -134,6 +145,8 @@ fun HighlightNoteBar(
     val screenDp = LocalConfiguration.current.screenHeightDp
     val imeUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val fieldMax = (screenDp * (if (imeUp) 0.2f else 0.36f)).dp
+    val noteFocusReq = remember(h.id) { FocusRequester() }
+    val tagFocusReq = remember(h.id) { FocusRequester() }
 
     Column(
         Modifier.fillMaxWidth().background(scheme.surfaceContainer)
@@ -154,7 +167,6 @@ fun HighlightNoteBar(
             }
             HighlightAbout(itemId, h)
             QuoteSourceLine(h, Modifier.padding(horizontal = 4.dp))
-            val noteFocusReq = remember(h.id) { FocusRequester() }
             val keys = LocalSoftwareKeyboardController.current
             // A new highlight with "Write a note right away" on: the note box takes the keyboard, so the keyboard's mic is one tap away.
             LaunchedEffect(h.id, focusNow) {
@@ -170,10 +182,11 @@ fun HighlightNoteBar(
                 modifier = Modifier.fillMaxWidth().heightIn(max = fieldMax).focusRequester(noteFocusReq).onFocusChanged { noteFocus = it.isFocused },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
                 cursorBrush = SolidColor(scheme.primary),
-                minLines = 3,
+                // Two lines while the keyboard is up, so more of the video stays in view; it still grows as you type.
+                minLines = if (imeUp) 2 else 3,
                 maxLines = 12,
                 decorationBox = { inner ->
-                    Box(Modifier.fillMaxWidth().background(scheme.surfaceContainerHighest, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Box(Modifier.fillMaxWidth().background(scheme.surfaceContainerHighest, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = if (imeUp) 10.dp else 12.dp)) {
                         if (text.isEmpty()) Text(
                             if (vault != null) "Add a note. Type [[ to link" else "Add a note",
                             style = MaterialTheme.typography.bodyLarge, color = scheme.outline,
@@ -193,8 +206,11 @@ fun HighlightNoteBar(
                 }
             }
             if (tagMode) {
+                // Opening Tags puts the cursor in the tag box, so you can type the tag straight away.
+                LaunchedEffect(Unit) { delay(60); runCatching { tagFocusReq.requestFocus() } }
                 TagField(
                     newTag, { newTag = it }, "Add a tag", onDone = { addTag(newTag) },
+                    modifier = Modifier.focusRequester(tagFocusReq).onFocusChanged { tagFocus = it.isFocused },
                     trailing = { if (newTag.isNotBlank()) IconButton(onClick = { addTag(newTag) }) { Icon(Icons.Rounded.Check, "Add tag") } },
                 )
                 // Fuzzy, like the quick switcher: "mtl" finds #mental-models.
@@ -217,42 +233,55 @@ fun HighlightNoteBar(
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(40.dp).clip(circle).clickable(onClickLabel = "Change the colour") { colorOpen = !colorOpen },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(22.dp).clip(circle).background(tone).border(2.dp, scheme.onSurface.copy(alpha = if (colorOpen) 0.9f else 0.35f), circle))
-                }
-                IconButton(onClick = { tagMode = !tagMode }, Modifier.size(40.dp)) {
-                    Icon(Icons.Rounded.Sell, "Tags", tint = if (tagMode || tags.isNotEmpty()) scheme.primary else scheme.onSurfaceVariant)
-                }
-                if (vault != null) IconButton(onClick = { linkTyped = false; linking = true }, Modifier.size(40.dp)) {
-                    Icon(Icons.Rounded.Link, "Link a note", tint = scheme.onSurfaceVariant)
-                }
-                // Share as a card, Share as text or Copy.
-                if (h.text.isNotBlank() || h.note.isNotBlank()) IconButton(onClick = {
-                    shareScope.launch { sharer.menu(share ?: QuoteShares.ofHighlight(itemId, h)) }
-                }, Modifier.size(40.dp)) { Icon(Icons.Rounded.IosShare, "Share", tint = scheme.onSurfaceVariant) }
-                Spacer(Modifier.weight(1f))
-                // Only highlights you pick come up in Review.
-                if (reviews != null) MemorizeChip(reviews, h.id)
-                if (onPlay != null) IconButton(onClick = onPlay, Modifier.size(40.dp)) { Icon(Icons.Rounded.PlayArrow, "Play from here", tint = scheme.onSurfaceVariant) }
-                // The rarer actions sit in one menu, so the row fits a phone without cutting off the last button.
-                Box {
-                    IconButton(onClick = { more = true }, Modifier.size(40.dp)) { Icon(Icons.Rounded.MoreVert, "More", tint = scheme.onSurfaceVariant) }
-                    DrawerMenu(expanded = more, onDismissRequest = { more = false }) {
-                        // Who first said it: the person, show or film, not the mix it was heard in.
-                        if (h.text.isNotBlank() && itemId.isNotBlank() && app.obsi.core.source.SourceFinder.host != null) MenuItem(
-                            text = { Text(if (h.source != null) "Source" else "Find the source") },
-                            onClick = { more = false; finding = true },
-                            leadingIcon = { Icon(Icons.Rounded.TravelExplore, null) },
-                        )
-                        MenuItem(
-                            text = { Text("Remove highlight") },
-                            onClick = { more = false; onDelete() },
-                            leadingIcon = { Icon(Icons.Rounded.Delete, null) },
-                        )
+            // One row of round buttons, all the same size: 48dp, or smaller only when a narrow phone has no room for them all.
+            val canShare = h.text.isNotBlank() || h.note.isNotBlank()
+            val canFind = h.text.isNotBlank() && itemId.isNotBlank() && app.obsi.core.source.SourceFinder.host != null
+            val count = NoteBarLayout.buttons(link = vault != null, share = canShare, memorize = reviews != null, play = onPlay != null)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val btn = NoteBarLayout.buttonDp(maxWidth.value, count).dp
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    BarButton(btn, "Change the colour", { colorOpen = !colorOpen }) {
+                        Box(Modifier.size(22.dp).clip(circle).background(tone).border(2.dp, scheme.onSurface.copy(alpha = if (colorOpen) 0.9f else 0.35f), circle))
+                    }
+                    BarButton(btn, "Tags", {
+                        // Closing Tags while typing a tag hands the cursor back to the note, so the keyboard stays up.
+                        if (tagMode && tagFocus) runCatching { noteFocusReq.requestFocus() }
+                        tagMode = !tagMode
+                    }) {
+                        Icon(Icons.Rounded.Sell, null, tint = if (tagMode || tags.isNotEmpty()) scheme.primary else scheme.onSurfaceVariant)
+                    }
+                    if (vault != null) BarButton(btn, "Link a note", { linkTyped = false; linking = true }) {
+                        Icon(Icons.Rounded.Link, null, tint = scheme.onSurfaceVariant)
+                    }
+                    // Share as a card, Share as text or Copy.
+                    if (canShare) BarButton(btn, "Share", { shareScope.launch { sharer.menu(share ?: QuoteShares.ofHighlight(itemId, h)) } }) {
+                        Icon(Icons.Rounded.IosShare, null, tint = scheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    // Only highlights you pick come up in Review.
+                    if (reviews != null) MemorizeButton(reviews, h.id, btn)
+                    if (onPlay != null) BarButton(btn, "Play from here", onPlay) {
+                        Icon(Icons.Rounded.PlayArrow, null, tint = scheme.onSurfaceVariant)
+                    }
+                    // The rare ones (Find the source, Remove highlight) sit in one menu that unrolls out of ⋮.
+                    // It keeps the focus, so the keyboard stays up under it.
+                    Box {
+                        BarButton(btn, "More", { if (System.currentTimeMillis() - moreShut > 300) more = !more }) {
+                            Icon(Icons.Rounded.MoreVert, null, tint = scheme.onSurfaceVariant)
+                        }
+                        DrawerMenu(expanded = more, onDismissRequest = { more = false; moreShut = System.currentTimeMillis() }, keepFocus = true) {
+                            // Who first said it: the person, show or film, not the mix it was heard in.
+                            if (canFind) MenuItem(
+                                text = { Text(if (h.source != null) "Source" else "Find the source") },
+                                onClick = { more = false; finding = true },
+                                leadingIcon = { Icon(Icons.Rounded.TravelExplore, null) },
+                            )
+                            MenuItem(
+                                text = { Text("Remove highlight") },
+                                onClick = { more = false; onDelete() },
+                                leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+                            )
+                        }
                     }
                 }
             }
@@ -284,6 +313,47 @@ fun MemorizeChip(reviews: ReviewCards, id: String) {
     )
 }
 
+/** Memorize as a round button the size of the others: filled and tinted when this highlight is picked for Review. */
+@Composable
+private fun MemorizeButton(reviews: ReviewCards, id: String, size: Dp) {
+    val scheme = MaterialTheme.colorScheme
+    val picked = reviews.cards.collectAsState().value[id]?.let { it.chosen && !it.dropped } == true
+    BarButton(size, "Memorize", { reviews.choose(id, !picked) }, checked = picked) {
+        Icon(if (picked) Icons.Rounded.Style else Icons.Outlined.StyleOutlined, null, tint = if (picked) scheme.primary else scheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * One round button of the note bar. A plain clickable never takes the focus on a tap, so the keyboard stays up.
+ * [checked] makes it an on/off switch (read out as checked or not); on, it gets a soft tinted circle.
+ */
+@Composable
+private fun BarButton(size: Dp, label: String, onClick: () -> Unit, checked: Boolean? = null, content: @Composable () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val act = if (checked != null) Modifier.toggleable(value = checked, role = Role.Checkbox, onValueChange = { onClick() })
+    else Modifier.clickable(role = Role.Button, onClick = onClick)
+    Box(
+        Modifier.size(size).clip(CircleShape).then(act).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(minOf(size, 40.dp)).clip(CircleShape)
+                .then(if (checked == true) Modifier.background(scheme.primary.copy(alpha = 0.16f)) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) { content() }
+    }
+}
+
+/** Pure sizes for the note bar's button row, kept apart so they can be tested. */
+internal object NoteBarLayout {
+    /** Colour, Tags and More are always there; the rest only when the screen has them. */
+    fun buttons(link: Boolean, share: Boolean, memorize: Boolean, play: Boolean): Int =
+        3 + listOf(link, share, memorize, play).count { it }
+
+    /** Each button's size in dp: a full 48dp touch target, shrunk evenly only when [widthDp] cannot hold [count] of them. */
+    fun buttonDp(widthDp: Float, count: Int): Float = if (count <= 0) 48f else minOf(48f, widthDp / count).coerceAtLeast(0f)
+}
+
 /** Saves typed text shortly after typing stops, and once more when the box goes away. */
 @Composable
 private fun NoteSaveWhenIdle(text: String, saved: String, onSave: (String) -> Unit) {
@@ -301,6 +371,7 @@ private fun TagField(
     onChange: (String) -> Unit,
     placeholder: String,
     onDone: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -310,7 +381,7 @@ private fun TagField(
         cursorBrush = SolidColor(scheme.primary),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         decorationBox = { inner ->
             Row(
                 Modifier.fillMaxWidth().height(44.dp).background(scheme.surfaceContainerHighest, RoundedCornerShape(14.dp)).padding(start = 14.dp, end = 4.dp),
