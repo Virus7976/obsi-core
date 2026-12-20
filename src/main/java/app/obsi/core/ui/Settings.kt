@@ -219,6 +219,7 @@ fun SettingsScreen(
         SettingsEntry("review", "Review", "Memorize the quotes you pick", androidx.compose.material.icons.Icons.Rounded.Notifications),
         SettingsEntry("playback", "Playback and captions", "Autoplay, background, muting", Icons.Rounded.PlayCircle),
         SettingsEntry("lock", "Lock screen", "The player when the screen is off", Icons.Rounded.Lock),
+        SettingsEntry("gitsync", "Sync", "GitSync: pull and push your vault", Icons.Rounded.Sync),
         SettingsEntry("sync", "Sync settings", "The same settings in every Obsi app", Icons.Rounded.Sync),
         SettingsEntry("backup", "Backup", "Save every Obsi app to one file", androidx.compose.material.icons.Icons.Rounded.Backup),
         SettingsEntry("private", "Private", "Things only you can open, with a PIN", Icons.Rounded.Lock),
@@ -227,6 +228,7 @@ fun SettingsScreen(
         SettingsEntry("updates", "Updates", "Check for and install new versions", Icons.Rounded.SystemUpdate),
         SettingsEntry("whatsnew", "What's new", "What changed in each version", Icons.Rounded.NewReleases),
         SettingsEntry("advanced", "Advanced", "Caption client versions", Icons.Rounded.Tune),
+        SettingsEntry("obsiapps", "Obsi apps and plugins", "ObsiTube, ObsiRead, ObsiLearn, ObsiTime, Hours…", androidx.compose.material.icons.Icons.Rounded.Apps),
     ).filter { (isTube || it.id !in tubeOnly) && (isYouTube || it.id != "advanced") && (clips || it.id !in clipOnly) }
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -300,6 +302,7 @@ fun SettingsScreen(
                 if (page == null) SearchField(query, { query = it }, "Search settings")
                 if (query.isNotBlank() && !listOf(
                         SettingsKeys.look, SettingsKeys.updates, SettingsKeys.obsidian, SettingsKeys.sync, SettingsKeys.backup, SettingsKeys.ai,
+                        SettingsKeys.gitsync, SettingsKeys.obsiApps,
                         *(if (clips) arrayOf(SettingsKeys.reading, SettingsKeys.highlights, SettingsKeys.review, SettingsKeys.vocabulary, PRIVATE_WORDS) else emptyArray()),
                         *(if (isTube) arrayOf(SettingsKeys.lock, SettingsKeys.playback, *(if (isYouTube) arrayOf(SettingsKeys.advanced) else emptyArray())) else emptyArray()),
                     ).any { hit(it) }
@@ -316,7 +319,7 @@ fun SettingsScreen(
             if (clips && query.isNotBlank() && hit(SettingsKeys.vocabulary)) item("vocab-hit") {
                 Section("Vocabulary") { ListRow("Your words", "Words you saved, in every Obsi app", icon = Icons.Rounded.School, onClick = { query = ""; page = "vocabulary" }) }
             }
-            if (query.isBlank() && page == null) item("obsi-apps") { ObsiAppsSection() }
+            // The other Obsi apps and the Obsidian plugins sit behind one row near the end (About), not on top.
 
             // ---------- the menu ----------
             // Grouped like a phone's own settings: what you keep, how it looks, where it goes, the app.
@@ -327,8 +330,9 @@ fun SettingsScreen(
                     "" to appPages.map { it.id },
                     "Your notes" to listOf("obsidian", "highlights", "vocabulary", "review", "weekly"),
                     "Look and reading" to listOf("look", "reading", "playback", "lock"),
-                    "Your data" to listOf("sync", "backup", "private", "ai"),
+                    "Your data" to listOf("gitsync", "sync", "backup", "private", "ai"),
                     "App" to listOf("updates", "whatsnew", "permissions", "advanced"),
+                    "About" to listOf("obsiapps"),
                 ).map { (label, ids) -> label to ids.mapNotNull { byId[it] } }.filter { it.second.isNotEmpty() }
                 // Every entry shows once, in its group, or at the end if no group names it.
                 val placed = groups.flatMap { g -> g.second.map { it.id } }.toSet()
@@ -347,6 +351,16 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // ---------- sync with GitSync: first among pages, so a search for "sync" lands on it ----------
+            if (show("gitsync", SettingsKeys.gitsync)) item("gitsync") {
+                Column {
+                    if (query.isNotBlank()) Text("Sync", Modifier.padding(start = 22.dp, top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.titleLarge)
+                    GitSyncSection(s, ::set)
+                }
+            }
+            // ---------- Obsi apps and plugins ----------
+            if (show("obsiapps", SettingsKeys.obsiApps)) item("obsiapps") { ObsiAppsSection() }
 
             // ---------- look ----------
             if (show("look", SettingsKeys.look)) item { Group("Look") {
@@ -722,8 +736,7 @@ fun SettingsScreen(
                     help = "Type the name Obsidian shows for it.",
                 )
 
-                // ----- Git: GitSync pulls before the apps write and pushes after. Only when GitSync is on the phone. -----
-                GitSyncSection(s, ::set)
+                // Git: GitSync has its own page now, Settings › Sync.
 
                 // ----- Clip -----
                 var clipMenu by remember { mutableStateOf(false) }
@@ -1036,7 +1049,7 @@ private object SettingsKeys {
     const val reading = "reading font serif sans system custom own text size line height width length short medium long pin player mark current line follow along scroll timestamps"
     const val highlights = "highlights highlight highlighter always show replace content holding word selects sentence paragraph in the note obsidian plain text syntax layout each quote callout bullet inline"
     const val updates = "updates update version install installer android shizuku wireless adb pair pairing code port check on its own sources github repo token mirror skip release"
-    const val obsidian = "obsidian obsi folder root where when i tap clip open save file copy share vaults vault folder reindex index tags notes search fill prefill existing already saved always every automatic auto properties property templates template new import export presets clipper settings reset git gitsync github sync push pull merge conflict quick note idea capture daily heading time"
+    const val obsidian = "obsidian obsi folder root where when i tap clip open save file copy share vaults vault folder reindex index tags notes search fill prefill existing already saved always every automatic auto properties property templates template new import export presets clipper settings reset quick note idea capture daily heading time"
     const val lock = "lock screen lockscreen player cover minimal words background blurred theme colour black clock date transcript spoken highlight button display over other apps overlay permission"
     const val sync = "sync share same settings every all obsi apps one file copy other apps together link"
     const val backup = "backup restore save file new phone export import move automatic daily sync device tablet same library"
@@ -1044,6 +1057,8 @@ private object SettingsKeys {
     const val review = "review round cards limit how many reminder daily notification highlight again remember spaced old quote remind morning evening time"
     const val playback = "playback pause type typing note captions start playing open a video background audio screen off notification keep screen on"
     const val advanced = "advanced client version android ios vr youtube innertube"
+    const val gitsync = "sync synced syncing git gitsync github push pull merge conflict now notification notifications leave open saving computer desktop repo"
+    const val obsiApps = "obsi apps app plugins plugin hours clips reel spaced writing obsitube obsiread obsilearn obsitime switch other install get"
 }
 
 // ---------- sync settings ----------
@@ -1307,6 +1322,8 @@ private fun MenuRow(e: SettingsEntry, s: AppSettings, onClick: () -> Unit) {
     val ctx = LocalContext.current
     val host = ctx.applicationContext as ObsiHost
     val onOff = { on: Boolean -> if (on) "On" else "Off" }
+    // Sync's state at a glance, "Synced 2 min ago". Looked up only for that row.
+    val gitSyncValue = if (e.id == "gitsync") rememberGitSyncInfo(s)?.let { it.short ?: onOff(it.on) } else null
     when (e.id) {
         "review" -> {
             // The ring fills as you get through today's cards; the number is what is left.
@@ -1339,6 +1356,7 @@ private fun MenuRow(e: SettingsEntry, s: AppSettings, onClick: () -> Unit) {
             "reading" -> when (s.readerFont) { "sans" -> "Sans"; "system" -> "System"; "custom" -> s.customFontName.ifBlank { "Your font" }; else -> "Serif" }
             "lock" -> onOff(s.lockScreen)
             "sync" -> onOff(s.syncSettings)
+            "gitsync" -> gitSyncValue
             "backup" -> if (s.autoBackup) "Auto" else "Off"
             "private" -> app.obsi.core.lock.PrivateMarks.count().let { n -> if (!app.obsi.core.lock.PrivateLock.setup.value.isSet) "Off" else if (n == 0) "On" else n.toString() }
             "ai" -> app.obsi.core.ai.AiAuto.menuValue(app.obsi.core.ai.AiAuto.flag(ctx), app.obsi.core.ai.Ai.readyNow, worksWithoutAi = !Brand.app.clips)

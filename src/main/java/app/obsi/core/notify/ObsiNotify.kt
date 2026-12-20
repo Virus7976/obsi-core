@@ -171,6 +171,8 @@ object NoticeIds {
     const val DONE = 7450
     /** A highlight made from the lock screen or the shade, with a place for a note: one per highlight (tag). */
     const val MARKED = 7460
+    /** Sync with GitSync: "Syncing with GitSync…", then "Synced" or "Not synced. Tap to sync". One for all. */
+    const val SYNC = 7470
 }
 
 /** The rules behind the notifications, with no Android in them so they can be tested. */

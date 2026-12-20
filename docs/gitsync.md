@@ -94,23 +94,36 @@ callback).
 
 All in core, so ObsiTube, ObsiRead, ObsiLearn and ObsiTime share it.
 
-- **Setting:** Settings › Obsidian › Git › "Sync with GitSync". Shown when GitSync is installed. Automatic
-  (`AppSettings.gitSync = ""`) means on when GitSync is installed and the vault folder has a `.git` folder at its
-  top. The switch sets "on" or "off" for good. One choice for every Obsi app (it is a shared setting). The line
-  under it: "Last sync request 2 min ago", or what went wrong. "Sync now" asks at once.
+- **Settings › Sync** (its own page, group "Your data"; search "sync", "git", "push", "pull" finds it). One choice
+  for every Obsi app (shared settings): Sync with GitSync (Automatic / On / Off; Automatic = on when GitSync is
+  installed and the vault folder has a `.git` folder at its top), Sync now with the last result, Open GitSync,
+  Pull before saving, Push after saving (Right away = 3 s / After 30 s / After 2 min / Off), Sync when you leave
+  the app, Sync when you open the app, Show sync in notifications. Fields: `AppSettings.gitSync`, `syncNotice`,
+  `syncPullFirst`, `syncPushAfter`, `syncPushDelay`, `syncOnLeave`, `syncOnOpen`.
 - **Pull when the app comes to the front**, if no Obsi app asked in the last 10 minutes. Never waits.
 - **Pull before writing after a gap:** `GitSync.beforeWrite` in `Sender.update`, `SafTimeIo.process/create`
   (ObsiTime) and ObsiLearn's progress notes. After 10 minutes with no request, it asks and waits for a fetch to
   land (FETCH_HEAD newer than the request, no index.lock), at most 6 s, never on the main thread. The writer then
   reads the note fresh, as it always does, so a pull that is slower than 6 s still loses nothing.
-- **Push after writing:** each vault write calls `GitSync.wrote` (a saved time and one inexact alarm, so it runs
-  with the app closed). When all four apps have been quiet for 25 s, one request goes out. The apps read each
-  other's last write and request through the share door (`content://<app>.obsi/gitsync`): a request made after
-  the newest write covers it, so four apps make one request.
+- **Push after writing:** each vault write calls `GitSync.wrote`. When all four apps have been quiet for the
+  "Push after saving" time, one request goes out. While the app is on screen a main-thread timer runs that check
+  on time; an inexact `setAndAllowWhileIdle` alarm (no permission) is the back-up for a closed app and gets
+  through Doze. The apps read each other's last write and request through the share door
+  (`content://<app>.obsi/gitsync`): a request made after the newest write covers it, so four apps make one request.
 - **Push when the app leaves the screen** with writes not yet sent.
-- **On failure only:** the row turns red ("GitSync is not installed.", "GitSync is turned off in the phone's
-  settings.", "GitSync did not start. Open it once, then tap Sync now.") and a toast says it once a day, only
-  while the app is on screen.
+- **Waking an idle GitSync (inferred from Android's rules, not tested on every version):** `startService` first.
+  When Android refuses it (GitSync idle) and this app is on screen, the app binds to `GitSyncService`
+  (`BIND_AUTO_CREATE`). GitSyncService's `onBind` returns null (read in its source), but the binding still holds
+  GitSync's process at the client's standing, which takes GitSync's uid out of idle, so a retried `startService`
+  (every 250 ms, up to 3 s) is allowed. The binding is let go when the answer check ends. With the app in the
+  background, the bind cannot help (GitSync would inherit a background standing), so the widget broadcast goes
+  out, now with `FLAG_RECEIVER_FOREGROUND`. That path goes through home_widget's job queue, which Android may hold.
+- **Every request is watched and shown:** the app looks at FETCH_HEAD every 1.5 s for 30 s. A quiet notification
+  (channel "Sync", low importance) says "Syncing with GitSync…", then "Synced" (gone after 4 s) or "Not synced.
+  Tap to sync". The tap opens `GitSyncOpenActivity` (invisible), which opens GitSync and asks again 2 s later,
+  as the page's Open GitSync does. Off in Settings › Sync, or by the notification permission.
+- **The page's line** reads FETCH_HEAD: "Synced 2 min ago", "Syncing…", or what went wrong. A "did not answer"
+  clears itself once GitSync fetched later (opened by hand). ObsiTime's time log shows the short form in one line.
 
 ## Set-up for the person
 

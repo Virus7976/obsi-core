@@ -3,7 +3,13 @@ package app.obsi.core.obsidian
 import android.app.AlarmManager
 import android.app.Application
 import android.app.PendingIntent
+import android.app.Activity
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.ServiceConnection
+import android.os.Bundle
+import android.os.IBinder
 import android.content.Context
 import android.content.Intent
 import android.database.Cursor
@@ -17,7 +23,12 @@ import androidx.documentfile.provider.DocumentFile
 import app.obsi.core.Brand
 import app.obsi.core.ObsiHost
 import app.obsi.core.data.AppSettings
+import app.obsi.core.notify.NoticeIds
+import app.obsi.core.notify.ObsiNotify
 import app.obsi.core.share.SharedHighlights
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,8 +47,12 @@ import kotlinx.coroutines.launch
  *   The apps read each other's times through the share door (path [PATH]), so they make one request between them.
  *
  * GitSync is asked through its documented service intent (INTENT_SYNC to GitSyncService). Android refuses to
- * start a service of an app that sits idle in the background; then the request goes the way GitSync's own
- * "Sync now" shortcut and widget go, a broadcast to its widget receiver, which Android lets through.
+ * start a service of an app that sits idle in the background. While this app is on screen it first binds to
+ * GitSyncService, which wakes GitSync with this app's standing, then starts it. Otherwise the request goes the
+ * way GitSync's own "Sync now" shortcut and widget go, a broadcast to its widget receiver.
+ *
+ * Every request is then watched in the repo (.git/FETCH_HEAD) and shown: a quiet notification "Syncing with
+ * GitSync…", then "Synced" or "Not synced. Tap to sync" (Settings › Sync › Show sync in notifications).
  */
 object GitSync {
     /** The share door path where each app tells the others when it last wrote and asked. */
@@ -57,6 +72,21 @@ object GitSync {
     private const val REQUEST = "request"
     private const val PROBLEM = "problem"
     private const val PROBLEM_TOLD = "problemTold"
+
+    /** The notification channel for sync, quiet: no sound, no badge. */
+    private const val CHANNEL = "sync"
+
+    /** How long a request waits for a bound GitSync to accept the start. */
+    private const val WAKE_MS = 3_000L
+
+    /** Whether this app is on screen. Set from the app's lifecycle in [start]. */
+    @Volatile private var inFront = false
+
+    private val _changes = MutableStateFlow(0L)
+
+    /** Moves on each request and each answer, so a screen showing the sync state can look again. */
+    val changes: StateFlow<Long> = _changes
+    private fun bump() { _changes.value = System.currentTimeMillis() }
 
     private fun settings(c: Context): AppSettings? = runCatching { (c.applicationContext as? ObsiHost)?.settings?.value }.getOrNull()
     private fun tree(s: AppSettings): Uri? = s.linkedVault(s.vault)?.let { s.vaultFolders[it] }?.let { runCatching { Uri.parse(it) }.getOrNull() }
@@ -130,72 +160,180 @@ object GitSync {
 
     /**
      * Asks GitSync to sync now: pull, commit, push. True when the request was handed over. GitSync sends
-     * nothing back; [pullDone] reads the repo to see a pull land.
+     * nothing back; a watch reads the repo to see it answer, and the notification says how it went.
      */
     fun request(c: Context): Boolean {
         val ctx = c.applicationContext
         val now = System.currentTimeMillis()
         val pkg = installedPackage(ctx)
+        val off = pkg != null && turnedOff(ctx, pkg)
         val problem = when {
             pkg == null -> "GitSync is not installed."
-            turnedOff(ctx, pkg) -> "GitSync is turned off in the phone's settings."
+            off -> "GitSync is turned off in the phone's settings."
             send(ctx, pkg) -> null
             else -> "GitSync did not start. Open it once, then tap Sync now."
         }
         val p = prefs(ctx).edit()
         if (problem == null) p.putLong(REQUEST, now).remove(PROBLEM) else p.putString(PROBLEM, problem)
         p.apply()
-        if (problem != null) tell(ctx, problem, now)
-        else Thread { runCatching { Thread.sleep(GitSyncPlan.ANSWER_MS); checkAnswer(ctx, now) } }.start()
+        bump()
+        if (problem != null) {
+            unbind(ctx)
+            // Not installed or turned off: the Sync page says so. A GitSync that would not start: tap to wake it.
+            val shown = pkg != null && !off && showNotice(ctx, GitSyncPlan.Answer.NoAnswer)
+            if (!shown) tell(ctx, problem, now)
+        } else {
+            showNotice(ctx, GitSyncPlan.Answer.Waiting)
+            Thread { runCatching { watch(ctx, now) } }.start()
+        }
         return problem == null
     }
 
     /**
      * Handing the request over is not the same as GitSync syncing: when Android has stopped GitSync, the request
-     * wakes it but its sync never starts. So look in the repo a little later, and say so when no fetch came.
+     * wakes it but its sync never starts. So look in the repo every [GitSyncPlan.POLL_MS] until a fetch after the
+     * request lands, or [GitSyncPlan.ANSWER_MS] passes, and say which.
      */
-    private fun checkAnswer(c: Context, requestedAt: Long) {
+    private fun watch(c: Context, requestedAt: Long) {
         val p = prefs(c)
-        if (p.getLong(REQUEST, 0L) != requestedAt) return // a newer request checks for itself
-        val fetchAt = fetchHeadAt(c) ?: return
-        if (GitSyncPlan.answered(requestedAt, fetchAt)) {
-            if (p.getString(PROBLEM, null) == GitSyncPlan.NO_ANSWER) p.edit().remove(PROBLEM).apply()
-        } else {
-            p.edit().putString(PROBLEM, GitSyncPlan.NO_ANSWER).apply()
-            tell(c, GitSyncPlan.NO_ANSWER, System.currentTimeMillis())
+        try {
+            while (true) {
+                Thread.sleep(GitSyncPlan.POLL_MS)
+                if (p.getLong(REQUEST, 0L) != requestedAt) return // a newer request watches for itself
+                val state = repoStateNow(c)
+                if (state == null) { cancelNotice(c); return } // the .git folder cannot be read: nothing to tell
+                val waited = System.currentTimeMillis() - requestedAt
+                when (GitSyncPlan.answer(requestedAt, state.first, state.second, waited)) {
+                    GitSyncPlan.Answer.Waiting -> continue
+                    GitSyncPlan.Answer.Synced -> {
+                        if (p.getString(PROBLEM, null) == GitSyncPlan.NO_ANSWER) p.edit().remove(PROBLEM).apply()
+                        showNotice(c, GitSyncPlan.Answer.Synced)
+                        bump()
+                        return
+                    }
+                    GitSyncPlan.Answer.NoAnswer -> {
+                        p.edit().putString(PROBLEM, GitSyncPlan.NO_ANSWER).apply()
+                        if (!showNotice(c, GitSyncPlan.Answer.NoAnswer)) tell(c, GitSyncPlan.NO_ANSWER, System.currentTimeMillis())
+                        bump()
+                        return
+                    }
+                }
+            }
+        } finally {
+            if (p.getLong(REQUEST, 0L) == requestedAt) unbind(c)
         }
     }
 
-    /** When .git/FETCH_HEAD last changed, or null when the vault or its .git folder cannot be read. */
-    private fun fetchHeadAt(c: Context): Long? {
+    /** FETCH_HEAD's time and whether index.lock is there, or null when the vault or its .git folder cannot be read. */
+    private fun repoStateNow(c: Context): Pair<Long, Boolean>? {
         val s = settings(c) ?: return null
         val t = tree(s) ?: return null
         val git = gitDir(c, t) ?: return null
         val gitId = runCatching { DocumentsContract.getDocumentId(git.uri) }.getOrNull() ?: return null
-        return repoState(c, t, gitId).first
+        return repoState(c, t, gitId)
     }
+
+    /** Opens GitSync, which wakes it, then asks again a moment later: the one tap that fixes "did not answer". */
+    fun openAndSync(c: Context) {
+        val ctx = c.applicationContext
+        val pkg = installedPackage(ctx) ?: return
+        val launch = ctx.packageManager.getLaunchIntentForPackage(pkg) ?: return
+        runCatching { c.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        Thread { runCatching { Thread.sleep(2_000L); request(ctx) } }.start()
+    }
+
+    // ---------- the notification ----------
+
+    /**
+     * Shows where a request stands in a quiet notification, when the person wants it and the app may post.
+     * True when it was posted.
+     */
+    private fun showNotice(c: Context, answer: GitSyncPlan.Answer): Boolean {
+        val show = settings(c)?.syncNotice ?: true
+        val n = GitSyncPlan.notice(show, answer) ?: return false
+        if (!ObsiNotify.canPost(c)) return false
+        val nm = ObsiNotify.ensure(c, CHANNEL, "Sync", NotificationManager.IMPORTANCE_LOW, "While GitSync syncs your vault, then whether it worked.")
+            ?: return false
+        val b = ObsiNotify.builder(c, CHANNEL).setContentTitle(n.text).setSilent(true).setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+        when (n) {
+            GitSyncPlan.Notice.Syncing -> b.setProgress(0, 0, true).setTimeoutAfter(GitSyncPlan.SYNCING_TIMEOUT_MS)
+            GitSyncPlan.Notice.Synced -> b.setAutoCancel(true).setTimeoutAfter(GitSyncPlan.SYNCED_TIMEOUT_MS)
+            GitSyncPlan.Notice.NotSynced -> b.setAutoCancel(true).setContentText("GitSync did not answer.")
+                .setContentIntent(
+                    PendingIntent.getActivity(
+                        c, NoticeIds.SYNC, Intent(c, GitSyncOpenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    ),
+                )
+        }
+        return runCatching { nm.notify(NoticeIds.SYNC, b.build()); true }.getOrDefault(false)
+    }
+
+    private fun cancelNotice(c: Context) {
+        runCatching { c.getSystemService(NotificationManager::class.java)?.cancel(NoticeIds.SYNC) }
+    }
+
+    /** When .git/FETCH_HEAD last changed, or null when the vault or its .git folder cannot be read. */
+    private fun fetchHeadAt(c: Context): Long? = repoStateNow(c)?.first
 
     private fun send(c: Context, pkg: String): Boolean {
         // The documented way: GitSync's exported service, action INTENT_SYNC. No extras: GitSync syncs the repo it
         // has selected, with its own commit message.
-        val started = try {
-            c.startService(Intent(ACTION).setClassName(pkg, SERVICE)) != null
-        } catch (e: IllegalStateException) {
-            false // GitSync is idle in the background: Android does not let anyone start its services now
-        } catch (e: SecurityException) {
-            false
+        if (startSync(c, pkg)) return true
+        // GitSync is idle. While this app is on screen, binding to GitSyncService lifts GitSync out of idle (a
+        // bound app takes its client's standing), and then the start is allowed. Not on the main thread: it waits.
+        if (inFront && Looper.myLooper() != Looper.getMainLooper() && bind(c, pkg)) {
+            val until = System.currentTimeMillis() + WAKE_MS
+            while (System.currentTimeMillis() < until) {
+                Thread.sleep(250)
+                if (startSync(c, pkg)) return true // the binding stays until the watch ends
+            }
+            unbind(c)
         }
-        if (started) return true
-        // GitSync's own "Sync now" shortcut path, a broadcast to its widget receiver: Android delivers it even when
-        // GitSync is idle. It needs GitSync to have been opened once (that is when it registers the callback).
+        // GitSync's own "Sync now" shortcut path, a broadcast to its widget receiver. It needs GitSync to have been
+        // opened once (that is when it registers the callback). Foreground: delivered without the queue's wait.
         return runCatching {
             c.sendBroadcast(
                 Intent(WIDGET_ACTION).setClassName(pkg, WIDGET_RECEIVER)
                     .setData(Uri.parse("gitsync://sync-now"))
-                    .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES),
+                    .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES or Intent.FLAG_RECEIVER_FOREGROUND),
             )
             true
         }.getOrDefault(false)
+    }
+
+    private fun startSync(c: Context, pkg: String): Boolean = try {
+        c.startService(Intent(ACTION).setClassName(pkg, SERVICE)) != null
+    } catch (e: IllegalStateException) {
+        false // GitSync is idle in the background: Android does not let anyone start its services now
+    } catch (e: SecurityException) {
+        false
+    }
+
+    // GitSyncService answers a bind with no binder (onBind returns null). The binding still holds GitSync's
+    // process up at this app's standing until it is let go.
+    private val bindLock = Any()
+    private var binding: ServiceConnection? = null
+
+    private fun bind(c: Context, pkg: String): Boolean = synchronized(bindLock) {
+        if (binding != null) return@synchronized true
+        val conn = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {}
+            override fun onServiceDisconnected(name: ComponentName?) {}
+        }
+        val ok = runCatching {
+            c.applicationContext.bindService(Intent().setClassName(pkg, SERVICE), conn, Context.BIND_AUTO_CREATE)
+        }.getOrDefault(false)
+        if (ok) binding = conn else runCatching { c.applicationContext.unbindService(conn) }
+        ok
+    }
+
+    private fun unbind(c: Context) {
+        synchronized(bindLock) {
+            binding?.let { runCatching { c.applicationContext.unbindService(it) } }
+            binding = null
+        }
     }
 
     /** A failed request says so once a day, and only while the app is on screen. */
@@ -221,7 +359,7 @@ object GitSync {
 
     /** When the app comes to the front: pull, if nobody asked lately. Never waits. */
     private fun pullNow(c: Context) {
-        if (!enabled(c)) return
+        if (!enabled(c) || settings(c)?.syncOnOpen == false) return
         val now = System.currentTimeMillis()
         if (GitSyncPlan.pullDue(lastRequestAny(c, now), now)) request(c)
     }
@@ -232,7 +370,7 @@ object GitSync {
      * look at a saved time when a sync was asked lately.
      */
     fun beforeWrite(c: Context) {
-        if (!enabled(c)) return
+        if (!enabled(c) || settings(c)?.syncPullFirst == false) return
         val now = System.currentTimeMillis()
         if (!GitSyncPlan.pullDue(lastRequestAny(c, now), now)) return
         if (!request(c)) return
@@ -267,12 +405,28 @@ object GitSync {
 
     // ---------- push after write ----------
 
-    /** Call after any write to the vault. Costs a saved time and an alarm. */
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+    private val frontCheck = Runnable { scope.launch { runCatching { appRef?.let { check(it, leaving = false) } } } }
+    @Volatile private var appRef: Context? = null
+
+    /**
+     * Call after any write to the vault. Costs a saved time and an alarm. The push goes out once saving has
+     * stopped for the Sync page's "Push after saving" time; while the app is on screen a timer runs it on time
+     * (an alarm can wait), with the alarm kept as a back-up for an app that is closed.
+     */
     fun wrote(c: Context) {
         if (!runCatching { enabled(c) }.getOrDefault(false)) return
+        val s = settings(c) ?: return
         val now = System.currentTimeMillis()
+        val quiet = GitSyncPlan.quietMs(s.syncPushDelay)
         prefs(c).edit().putLong(WRITE, now).apply()
-        schedule(c, now + GitSyncPlan.QUIET_MS)
+        if (!s.syncPushAfter) return
+        if (inFront) {
+            appRef = c.applicationContext
+            main.removeCallbacks(frontCheck)
+            main.postDelayed(frontCheck, quiet + 250L) // a hair late, so the quiet has surely passed
+            schedule(c, now + quiet + GitSyncPlan.QUIET_MS)
+        } else schedule(c, now + quiet)
     }
 
     private fun alarm(c: Context): PendingIntent = PendingIntent.getBroadcast(
@@ -280,21 +434,27 @@ object GitSync {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    /** One alarm per app: a new write moves it. Inexact, so it needs no permission; it still runs with the app closed. */
+    /**
+     * One alarm per app: a new write moves it. Inexact, so it needs no permission; it still runs with the app
+     * closed, and "while idle" lets it through a dozing phone (Android spaces those out).
+     */
     private fun schedule(c: Context, at: Long) {
-        runCatching { c.getSystemService(AlarmManager::class.java)?.set(AlarmManager.RTC_WAKEUP, at, alarm(c)) }
+        runCatching { c.getSystemService(AlarmManager::class.java)?.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm(c)) }
     }
 
     /** Sends the push request when it is due. [leaving]: the app just left the screen. */
     internal fun check(c: Context, leaving: Boolean) {
         if (!enabled(c)) return
+        val s = settings(c) ?: return
+        if (!GitSyncPlan.pushWanted(leaving, s.syncPushAfter, s.syncOnLeave)) return
         val p = prefs(c)
         val myWrite = p.getLong(WRITE, 0L)
         val myRequest = p.getLong(REQUEST, 0L)
         if (myWrite <= 0L || myRequest > myWrite) return
         val (theirWrite, theirRequest) = others(c)
         val now = System.currentTimeMillis()
-        when (val d = GitSyncPlan.push(GitSyncPlan.newest(myWrite, theirWrite), GitSyncPlan.newest(myRequest, theirRequest), now, leaving)) {
+        val quiet = GitSyncPlan.quietMs(s.syncPushDelay)
+        when (val d = GitSyncPlan.push(GitSyncPlan.newest(myWrite, theirWrite), GitSyncPlan.newest(myRequest, theirRequest), now, leaving, quiet)) {
             GitSyncPlan.Push.None -> {}
             is GitSyncPlan.Push.Wait -> schedule(c, now + d.ms)
             GitSyncPlan.Push.Send -> request(c)
@@ -309,6 +469,7 @@ object GitSync {
             val life = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle
             life.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
                 override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
+                    inFront = true
                     scope.launch {
                         runCatching {
                             // The vault may have become a repo (or stopped being one) while the app was away. Looked
@@ -321,14 +482,19 @@ object GitSync {
                 }
 
                 override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
+                    inFront = false
+                    main.removeCallbacks(frontCheck)
                     scope.launch { runCatching { check(app, leaving = true) } }
                 }
             })
         }
     }
 
-    /** What the setting row shows. Off the main thread: it may look in the vault and ask the other apps. */
-    data class Info(val installed: Boolean, val on: Boolean, val line: String, val problem: Boolean)
+    /**
+     * What the Sync page and a status line show. Off the main thread: it may look in the vault and ask the other
+     * apps. [line]: the page's line. [short]: "Synced 2 min ago", "Syncing…", "Not synced", or null.
+     */
+    data class Info(val installed: Boolean, val on: Boolean, val line: String, val problem: Boolean, val short: String? = null)
 
     fun info(c: Context, s: AppSettings): Info {
         val installed = installedPackage(c) != null
@@ -336,13 +502,29 @@ object GitSync {
         val on = GitSyncPlan.on(s.gitSync, installed, repo)
         val now = System.currentTimeMillis()
         val p = prefs(c)
-        val problem = when {
+        val last = if (on) maxOf(p.getLong(REQUEST, 0L), others(c).second) else 0L
+        val fetchAt = if (on) fetchHeadAt(c) ?: 0L else 0L
+        var problem = when {
             !installed && s.gitSync == "on" -> "GitSync is not installed."
             on -> p.getString(PROBLEM, null)
             else -> null
         }
-        val last = if (on) maxOf(p.getLong(REQUEST, 0L), others(c).second) else 0L
-        return Info(installed, on, GitSyncPlan.status(on, repo, last, problem, now), problem != null)
+        // GitSync synced since (opened by hand, or on its own): the old "did not answer" is over.
+        if (GitSyncPlan.problemCleared(problem, last, fetchAt)) { p.edit().remove(PROBLEM).apply(); problem = null }
+        val short = if (on) GitSyncPlan.shortLine(problem != null, last, fetchAt, now) else null
+        return Info(installed, on, GitSyncPlan.status(on, repo, last, fetchAt, problem, now), problem != null, short)
+    }
+}
+
+/**
+ * The tap on "Not synced. Tap to sync": opens GitSync (a notification may open an activity, not start a
+ * service) and asks again once it is awake. Shows nothing of its own.
+ */
+class GitSyncOpenActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        GitSync.openAndSync(this)
+        finish()
     }
 }
 

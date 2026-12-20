@@ -63,6 +63,15 @@
             android:name="app.obsi.core.obsidian.GitSyncReceiver"
             android:exported="false" />
 
+        <!-- Sync with GitSync: the tap on "Not synced. Tap to sync" opens GitSync and asks again. Shows nothing. -->
+        <activity
+            android:name="app.obsi.core.obsidian.GitSyncOpenActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!--
         The AI model bridge: answers apps the person linked, on 127.0.0.1 only. Not exported, so no
         other app can start or stop it.

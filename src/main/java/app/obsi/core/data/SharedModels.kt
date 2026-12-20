@@ -290,6 +290,18 @@ data class AppSettings(
     val deviceSync: Boolean = true,
     /** Sync with GitSync (obsidian/GitSync.kt): "on", "off", or "" for on when GitSync is installed and the vault is a git repo. */
     val gitSync: String = "",
+    /** Settings › Sync: a quiet notification while GitSync syncs, then Synced or Not synced. */
+    val syncNotice: Boolean = true,
+    /** Settings › Sync: after a long gap, ask GitSync to pull before the app saves to a note. */
+    val syncPullFirst: Boolean = true,
+    /** Settings › Sync: ask GitSync to push once saving stops for [syncPushDelay] seconds. */
+    val syncPushAfter: Boolean = true,
+    /** Settings › Sync: seconds of quiet after a save before the push request (GitSyncPlan.PUSH_DELAYS). */
+    val syncPushDelay: Int = 3,
+    /** Settings › Sync: push unsent saves when the app leaves the screen. */
+    val syncOnLeave: Boolean = true,
+    /** Settings › Sync: pull when the app comes to the front, if no Obsi app asked lately. */
+    val syncOnOpen: Boolean = true,
     /** Quick note (quick/QuickNote.kt): the heading in today's daily note it goes under; "" for the end of the note. */
     val quickNoteHeading: String = "Notes",
     /** Quick note: each note starts with the time, like "- 14:05 the idea". */

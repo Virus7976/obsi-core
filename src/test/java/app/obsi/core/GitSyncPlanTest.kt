@@ -87,12 +87,103 @@ class GitSyncPlanTest {
         assertFalse(GitSyncPlan.answered(t0, 0L))
     }
 
-    @Test fun theRowSaysWhatHappened() {
-        assertEquals("Last sync request 2 min ago", GitSyncPlan.status(true, true, t0 - 2 * min, null, t0))
-        assertEquals("Last sync request just now", GitSyncPlan.status(true, true, t0 - 10_000L, null, t0))
-        assertEquals("GitSync is not installed.", GitSyncPlan.status(true, true, t0, "GitSync is not installed.", t0))
-        assertEquals("Your vault folder is not a git repo.", GitSyncPlan.status(false, false, 0L, null, t0))
+    @Test fun theRowSaysWhenItLastSyncedAndWhetherItWorked() {
+        // FETCH_HEAD is the truth: every GitSync sync starts with a fetch.
+        assertEquals("Synced 2 min ago", GitSyncPlan.status(true, true, t0 - 3 * min, t0 - 2 * min, null, t0))
+        assertEquals("Synced just now", GitSyncPlan.status(true, true, t0 - 50_000L, t0 - 40_000L, null, t0))
+        // Asked a moment ago, no fetch yet.
+        assertEquals("Syncing…", GitSyncPlan.status(true, true, t0 - 5_000L, t0 - 60 * min, null, t0))
+        // Asked long ago and the repo cannot be read: the request time is all there is.
+        assertEquals("Last sync request 2 min ago", GitSyncPlan.status(true, true, t0 - 2 * min, 0L, null, t0))
+        assertEquals("GitSync is not installed.", GitSyncPlan.status(true, true, t0, t0, "GitSync is not installed.", t0))
+        assertEquals(GitSyncPlan.NO_ANSWER, GitSyncPlan.status(true, true, t0 - min, 0L, GitSyncPlan.NO_ANSWER, t0))
+        assertEquals("Your vault folder is not a git repo.", GitSyncPlan.status(false, false, 0L, 0L, null, t0))
         assertEquals("3 h ago", GitSyncPlan.ago(3 * 60 * min))
         assertEquals("2 days ago", GitSyncPlan.ago(50 * 60 * min))
+    }
+
+    @Test fun theShortLineForTheTimeLog() {
+        assertEquals("Not synced", GitSyncPlan.shortLine(true, t0 - min, t0 - 2 * min, t0))
+        assertEquals("Syncing…", GitSyncPlan.shortLine(false, t0 - 2_000L, t0 - 10 * min, t0))
+        assertEquals("Synced 4 min ago", GitSyncPlan.shortLine(false, t0 - 5 * min, t0 - 4 * min, t0))
+        assertEquals(null, GitSyncPlan.shortLine(false, 0L, 0L, t0))
+    }
+
+    @Test fun pendingEndsWithAFetchOrTheAnswerTime() {
+        assertTrue(GitSyncPlan.pending(t0 - 1_000L, 0L, t0))
+        assertFalse(GitSyncPlan.pending(t0 - 1_000L, t0, t0))
+        assertFalse(GitSyncPlan.pending(t0 - GitSyncPlan.ANSWER_MS, 0L, t0))
+        assertFalse(GitSyncPlan.pending(0L, 0L, t0))
+    }
+
+    @Test fun aLaterFetchClearsDidNotAnswer() {
+        // Jake opened GitSync by hand and it synced everything: the red line goes.
+        assertTrue(GitSyncPlan.problemCleared(GitSyncPlan.NO_ANSWER, t0 - 5 * min, t0 - min))
+        assertFalse(GitSyncPlan.problemCleared(GitSyncPlan.NO_ANSWER, t0 - 5 * min, t0 - 10 * min))
+        // Other problems stay until fixed: a fetch does not install GitSync.
+        assertFalse(GitSyncPlan.problemCleared("GitSync is not installed.", t0 - 5 * min, t0 - min))
+        assertFalse(GitSyncPlan.problemCleared(null, t0 - 5 * min, t0 - min))
+    }
+
+    @Test fun aRequestEndsSyncedOrNotAnswered() {
+        val asked = t0
+        assertEquals(GitSyncPlan.Answer.Waiting, GitSyncPlan.answer(asked, 0L, false, 3_000L))
+        assertEquals(GitSyncPlan.Answer.Synced, GitSyncPlan.answer(asked, asked + 2_000L, false, 3_000L))
+        // Fetched but still pushing: wait for the lock to go, up to the answer time.
+        assertEquals(GitSyncPlan.Answer.Waiting, GitSyncPlan.answer(asked, asked + 2_000L, true, 3_000L))
+        assertEquals(GitSyncPlan.Answer.Synced, GitSyncPlan.answer(asked, asked + 2_000L, true, GitSyncPlan.ANSWER_MS))
+        // No fetch at all by the answer time: GitSync never started.
+        assertEquals(GitSyncPlan.Answer.NoAnswer, GitSyncPlan.answer(asked, asked - 60_000L, false, GitSyncPlan.ANSWER_MS))
+    }
+
+    @Test fun theNotificationFollowsTheAnswerAndCanBeTurnedOff() {
+        assertEquals(GitSyncPlan.Notice.Syncing, GitSyncPlan.notice(true, GitSyncPlan.Answer.Waiting))
+        assertEquals(GitSyncPlan.Notice.Synced, GitSyncPlan.notice(true, GitSyncPlan.Answer.Synced))
+        assertEquals(GitSyncPlan.Notice.NotSynced, GitSyncPlan.notice(true, GitSyncPlan.Answer.NoAnswer))
+        GitSyncPlan.Answer.entries.forEach { assertEquals(null, GitSyncPlan.notice(false, it)) }
+        assertEquals("Not synced. Tap to sync", GitSyncPlan.Notice.NotSynced.text)
+        // "Syncing…" never outlives the check by much, and "Synced" goes quickly.
+        assertTrue(GitSyncPlan.SYNCING_TIMEOUT_MS > GitSyncPlan.ANSWER_MS)
+        assertTrue(GitSyncPlan.SYNCED_TIMEOUT_MS <= 5_000L)
+    }
+
+    @Test fun rightAwayPushesSoonAfterSaving() {
+        // Start a timer, lock the phone: the push should not wait 25 s for an alarm Doze may hold.
+        val right = GitSyncPlan.PUSH_DELAYS.first()
+        assertEquals("Right away", right.second)
+        val quiet = GitSyncPlan.quietMs(right.first)
+        assertTrue(quiet <= 5_000L)
+        val w = t0 - quiet
+        assertEquals(Push.Send, GitSyncPlan.push(w, 0L, t0, quietMs = quiet))
+        assertEquals(Push.Wait(quiet - 1_000L), GitSyncPlan.push(t0 - 1_000L, 0L, t0, quietMs = quiet))
+        // The default setting is Right away.
+        assertEquals(right.first, app.obsi.core.data.AppSettings().syncPushDelay)
+    }
+
+    @Test fun pushDelayWordsAndBounds() {
+        assertEquals("After 30 s", GitSyncPlan.pushDelayLabel(30))
+        assertEquals("After 2 min", GitSyncPlan.pushDelayLabel(120))
+        assertEquals("After 45 s", GitSyncPlan.pushDelayLabel(45))
+        assertEquals(1_000L, GitSyncPlan.quietMs(0))
+        assertEquals(600_000L, GitSyncPlan.quietMs(99_999))
+    }
+
+    @Test fun theSwitchesDecideWhichPushesRun() {
+        assertTrue(GitSyncPlan.pushWanted(leaving = false, pushAfterSave = true, onLeave = false))
+        assertFalse(GitSyncPlan.pushWanted(leaving = false, pushAfterSave = false, onLeave = true))
+        assertTrue(GitSyncPlan.pushWanted(leaving = true, pushAfterSave = false, onLeave = true))
+        assertFalse(GitSyncPlan.pushWanted(leaving = true, pushAfterSave = true, onLeave = false))
+    }
+
+    @Test fun modeWords() {
+        assertEquals("Automatic", GitSyncPlan.modeLabel(""))
+        assertEquals("On", GitSyncPlan.modeLabel("on"))
+        assertEquals("Off", GitSyncPlan.modeLabel("off"))
+        assertEquals("Automatic", GitSyncPlan.modeLabel("weird"))
+    }
+
+    @Test fun newSyncSettingsDefaultOn() {
+        val s = app.obsi.core.data.AppSettings()
+        assertTrue(s.syncNotice && s.syncPullFirst && s.syncPushAfter && s.syncOnLeave && s.syncOnOpen)
     }
 }

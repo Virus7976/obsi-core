@@ -80,6 +80,7 @@ class NoticeKitTest {
         val ids = listOf(
             NoticeIds.WORK, NoticeIds.REVIEW, NoticeIds.LEARN_WORK, NoticeIds.SAVE_ASK,
             NoticeIds.AUDIO_SAVE, NoticeIds.MOVIE, NoticeIds.MOVIE_ASK, NoticeIds.MOVIE_RATE,
+            NoticeIds.DONE, NoticeIds.MARKED, NoticeIds.SYNC,
         )
         assertEquals(ids.size, ids.toSet().size)
         // The review nudge left the movie notification's slot.

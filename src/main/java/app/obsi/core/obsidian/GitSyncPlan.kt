@@ -17,7 +17,7 @@ object GitSyncPlan {
     /** A pull is due when no Obsi app asked for a sync this long ago. */
     const val IDLE_MS = 10L * 60_000L
 
-    /** Writes must stop for this long before the push request goes out. */
+    /** Writes must stop for this long before the push request goes out, unless the Sync page says otherwise. */
     const val QUIET_MS = 25_000L
 
     /** The longest a write waits for a pull it asked for. Under a broadcast's 10 s limit. */
@@ -87,14 +87,105 @@ object GitSyncPlan {
         else -> installed && vaultIsRepo
     }
 
-    /** The setting row's line: what went wrong, else "Last sync request 2 min ago". [problem]: why the last request failed. */
-    fun status(on: Boolean, vaultIsRepo: Boolean, lastRequestAny: Long, problem: String?, now: Long): String = when {
+    /**
+     * The Sync page's line: what went wrong, else when GitSync last synced. [fetchHeadAt]: when .git/FETCH_HEAD
+     * last changed (every GitSync sync starts with a fetch), 0 when unknown. [problem]: why the last request failed.
+     */
+    fun status(on: Boolean, vaultIsRepo: Boolean, lastRequestAny: Long, fetchHeadAt: Long, problem: String?, now: Long): String = when {
         problem != null -> problem
         !on && !vaultIsRepo -> "Your vault folder is not a git repo."
-        !on -> "Pulls before the app writes, pushes after."
-        lastRequestAny <= 0L -> "Pulls before the app writes, pushes after."
-        else -> "Last sync request " + ago(now - lastRequestAny)
+        !on -> "Pulls before the app saves, pushes after."
+        pending(lastRequestAny, fetchHeadAt, now) -> "Syncing…"
+        fetchHeadAt > 0L -> "Synced " + ago(now - fetchHeadAt)
+        lastRequestAny > 0L -> "Last sync request " + ago(now - lastRequestAny)
+        else -> "Pulls before the app saves, pushes after."
     }
+
+    /** True while a request waits for GitSync: asked less than [ANSWER_MS] ago and no fetch since. */
+    fun pending(lastRequestAny: Long, fetchHeadAt: Long, now: Long): Boolean =
+        lastRequestAny > 0L && now >= lastRequestAny && now - lastRequestAny < ANSWER_MS && !answered(lastRequestAny, fetchHeadAt)
+
+    /**
+     * The short line for a screen that is not Settings (ObsiTime's time log): "Synced 2 min ago", "Syncing…",
+     * "Not synced", or null when there is nothing to say yet.
+     */
+    fun shortLine(problem: Boolean, lastRequestAny: Long, fetchHeadAt: Long, now: Long): String? = when {
+        problem -> "Not synced"
+        pending(lastRequestAny, fetchHeadAt, now) -> "Syncing…"
+        fetchHeadAt > 0L -> "Synced " + ago(now - fetchHeadAt)
+        else -> null
+    }
+
+    /**
+     * A "did not answer" left from an earlier request no longer holds once GitSync fetched after it (opened by
+     * hand, or its own schedule): true when [problem] should be forgotten.
+     */
+    fun problemCleared(problem: String?, lastRequestAny: Long, fetchHeadAt: Long): Boolean =
+        problem == NO_ANSWER && lastRequestAny > 0L && answered(lastRequestAny, fetchHeadAt)
+
+    // ---------- what a request ends in ----------
+
+    /** Where a request stands, read from the repo. */
+    enum class Answer { Waiting, Synced, NoAnswer }
+
+    /**
+     * Where a request made at [requestedAt] stands after [waitedMs]. Synced once a fetch after it landed and
+     * .git/index.lock is gone (the push step holds it). At [maxMs] a fetch that landed still counts as synced
+     * (GitSync is busy pushing); no fetch is NoAnswer.
+     */
+    fun answer(requestedAt: Long, fetchHeadAt: Long, locked: Boolean, waitedMs: Long, maxMs: Long = ANSWER_MS): Answer {
+        val fetched = answered(requestedAt, fetchHeadAt)
+        return when {
+            fetched && !locked -> Answer.Synced
+            waitedMs < maxMs -> Answer.Waiting
+            fetched -> Answer.Synced
+            else -> Answer.NoAnswer
+        }
+    }
+
+    /** The notification for a request, or null for none. [show]: "Show sync in notifications". */
+    enum class Notice(val text: String) {
+        Syncing("Syncing with GitSync…"),
+        Synced("Synced"),
+        NotSynced("Not synced. Tap to sync"),
+    }
+
+    fun notice(show: Boolean, answer: Answer): Notice? = if (!show) null else when (answer) {
+        Answer.Waiting -> Notice.Syncing
+        Answer.Synced -> Notice.Synced
+        Answer.NoAnswer -> Notice.NotSynced
+    }
+
+    /** "Synced" goes away by itself after this long. */
+    const val SYNCED_TIMEOUT_MS = 4_000L
+
+    /** "Syncing…" never outlives the answer check by much, even when the check itself dies with the app. */
+    const val SYNCING_TIMEOUT_MS = ANSWER_MS + 10_000L
+
+    /** How often the answer check looks in the repo. */
+    const val POLL_MS = 1_500L
+
+    // ---------- the Sync page's knobs ----------
+
+    /** "Push after saving": how long the apps wait for saving to stop, in seconds, and the words for it. */
+    val PUSH_DELAYS = listOf(3 to "Right away", 30 to "After 30 s", 120 to "After 2 min")
+
+    /** The words for a push delay in seconds. */
+    fun pushDelayLabel(seconds: Int): String = PUSH_DELAYS.firstOrNull { it.first == seconds }?.second ?: "After $seconds s"
+
+    /** The quiet the push waits for, from the setting in seconds. Kept between 1 s and 10 min. */
+    fun quietMs(seconds: Int): Long = seconds.coerceIn(1, 600) * 1_000L
+
+    /**
+     * Whether a push check runs at all. [leaving]: the app just left the screen ("Sync when you leave the app");
+     * otherwise it is the alarm or timer after a save ("Push after saving").
+     */
+    fun pushWanted(leaving: Boolean, pushAfterSave: Boolean, onLeave: Boolean): Boolean = if (leaving) onLeave else pushAfterSave
+
+    /** The words for the on/off setting: "" automatic, "on", "off". */
+    val MODES = listOf("" to "Automatic", "on" to "On", "off" to "Off")
+
+    fun modeLabel(setting: String): String = MODES.firstOrNull { it.first == setting }?.second ?: "Automatic"
 
     /** "just now", "2 min ago", "3 h ago", "2 days ago". */
     fun ago(ms: Long): String {
