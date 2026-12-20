@@ -3,6 +3,7 @@ package app.obsi.core.ui
 import app.obsi.core.data.AppSettings
 import app.obsi.core.widget.ReviewWidget
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Key
@@ -228,7 +229,7 @@ fun SettingsScreen(
         SettingsEntry("updates", "Updates", "Check for and install new versions", Icons.Rounded.SystemUpdate),
         SettingsEntry("whatsnew", "What's new", "What changed in each version", Icons.Rounded.NewReleases),
         SettingsEntry("advanced", "Advanced", "Caption client versions", Icons.Rounded.Tune),
-        SettingsEntry("obsiapps", "Obsi apps and plugins", "ObsiTube, ObsiRead, ObsiLearn, ObsiTime, Hours…", androidx.compose.material.icons.Icons.Rounded.Apps),
+        SettingsEntry("obsiapps", "Obsi apps and plugins", "ObsiTube, ObsiRead, ObsiLearn, ObsiTime, Hours…", Icons.Rounded.Apps),
     ).filter { (isTube || it.id !in tubeOnly) && (isYouTube || it.id != "advanced") && (clips || it.id !in clipOnly) }
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
