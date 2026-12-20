@@ -61,7 +61,8 @@ data class ConflictCopy(val copy: String, val original: String)
  * Pure apart from the [TimeIo] it is given, so the whole thing runs in tests on an in-memory vault. (store.ts)
  *
  * Every write is a fresh read of the file and a line-level change inside our region (or our keys), done
- * through [TimeIo.process], so nothing else in the note changes, ever. Writes run one at a time.
+ * through [TimeIo.process], so nothing else in the note changes, ever. Each change is checked before it is
+ * written ([TimeSafety]): one that would drop or alter the person's text is refused. Writes run one at a time.
  */
 class TimeStore(private val env: StoreEnv) {
     @Volatile var shared: TimeSettings = TimeShared.DEFAULT
@@ -77,10 +78,22 @@ class TimeStore(private val env: StoreEnv) {
     /** Parsed Waiting and archive files, by path; good while the file's time and size stay the same. */
     private val files = java.util.concurrent.ConcurrentHashMap<String, FileIndex>()
 
-    /** The vault, through which every write also forgets that file's parse. */
+    /**
+     * The vault, through which every write also forgets that file's parse, and is checked: a change that would
+     * drop or alter a line that is not ours is not made ([TimeSafety.keepsTheirText]; the settings file is ours
+     * alone). Front matter keys count as ours only with our prefix.
+     */
     private val io = object : TimeIo {
         override fun read(path: String) = env.io.read(path)
-        override fun process(path: String, fn: (String) -> String) = try { env.io.process(path, fn) } finally { files.remove(path) }
+        override fun process(path: String, fn: (String) -> String) = try {
+            env.io.process(path) { t ->
+                val next = fn(t)
+                if (path != TimeShared.SHARED_PATH && !TimeSafety.keepsTheirText(t, next, ::ownKey)) {
+                    throw UnsafeWriteException("ObsiTime did not change $path: the change would have touched your own text.")
+                }
+                next
+            }
+        } finally { files.remove(path) }
         override fun create(path: String, text: String) = try { env.io.create(path, text) } finally { files.remove(path) }
         override fun list(folder: String) = env.io.list(folder)
         override fun mtime(path: String) = env.io.mtime(path)
@@ -104,6 +117,9 @@ class TimeStore(private val env: StoreEnv) {
     }
 
     val device: String get() = TimeDoc.cleanDevice(env.device())
+
+    /** A front matter key the totals may write: one with our prefix (any key when the prefix is empty). */
+    private fun ownKey(key: String): Boolean = shared.keyPrefix.isEmpty() || key.startsWith(shared.keyPrefix)
 
     fun now(): LocalDateTime = env.clock()
 
@@ -477,11 +493,26 @@ class TimeStore(private val env: StoreEnv) {
         return null
     }
 
-    private fun write(src: Source, date: String, device: String, e: Entry) {
-        io.process(src.path) { t ->
+    /**
+     * Puts an entry in [src]. When a daily note cannot be written safely (the change would touch the person's
+     * text, or the note kept changing under us), the entry goes to the Waiting file instead, so a tap is never
+     * lost; [flushWaiting] moves it in later. Returns where it went.
+     */
+    private fun write(src: Source, date: String, device: String, e: Entry): Source {
+        fun put(s: Source) = io.process(s.path) { t ->
             val l = Lines(t)
-            TimeDoc.putEntry(l, device, date, e, place(src.dayHeadings))
+            TimeDoc.putEntry(l, device, date, e, place(s.dayHeadings))
             l.toString()
+        }
+        try {
+            put(src)
+            return src
+        } catch (x: java.io.IOException) {
+            if (src.dayHeadings || src.path == WAITING_PATH || (x !is UnsafeWriteException && x !is ChangedWhileWritingException)) throw x
+            val w = Source(WAITING_PATH, true)
+            if (io.read(WAITING_PATH) == null) io.create(WAITING_PATH, "---\ntags: [hours-log]\n---\n")
+            put(w)
+            return w
         }
     }
 
@@ -643,7 +674,14 @@ class TimeStore(private val env: StoreEnv) {
         // Try first, so a note whose keys are already right is not written at all.
         val next = apply(text)
         if (!changed || next == text) return false
-        io.process(path, apply)
+        try {
+            io.process(path, apply)
+        } catch (x: java.io.IOException) {
+            // A key of ours the person uses for words (or a list), or a note that kept changing: the totals wait,
+            // the entry already saved stays saved.
+            if (x is UnsafeWriteException || x is ChangedWhileWritingException) return false
+            throw x
+        }
         return true
     }
 
@@ -659,10 +697,16 @@ class TimeStore(private val env: StoreEnv) {
             val path = dailyPathFor(date)
             if (io.read(path) == null) continue
             val list = mine.filter { it.date == date }
-            io.process(path) { t ->
-                val l = Lines(t)
-                for (e in list) TimeDoc.putEntry(l, device, date, e, place(false))
-                l.toString()
+            try {
+                io.process(path) { t ->
+                    val l = Lines(t)
+                    for (e in list) TimeDoc.putEntry(l, device, date, e, place(false))
+                    l.toString()
+                }
+            } catch (x: java.io.IOException) {
+                // This day's note cannot take them safely now: they stay waiting, the other days still move.
+                if (x is UnsafeWriteException || x is ChangedWhileWritingException) continue
+                throw x
             }
             val check = TimeDoc.parseDoc(io.read(path).orEmpty(), date).entries
             val ok = list.filter { e -> check.any { it.id == e.id && it.device == device } }
@@ -753,19 +797,26 @@ class TimeStore(private val env: StoreEnv) {
         var moved = 0
         var kept = 0
         for (f in files) {
+            // Counted per file and added after: a write may run its change again on a fresher read.
+            var fileMoved = 0
+            var fileKept = 0
             io.process(f.path) { t ->
                 val l = Lines(t)
+                fileMoved = 0
+                fileKept = 0
                 for (e in f.entries) {
                     if ("${e.device}|${e.date}|${e.id}" in there) {
                         TimeDoc.removeEntry(l, e.id, e.device, e.date.takeIf { f.dayHeadings })
-                        moved++
-                    } else kept++
+                        fileMoved++
+                    } else fileKept++
                 }
                 // Regions left empty go too.
                 val p = TimeDoc.parseDoc(l, "x")
                 for (r in p.regions) if (p.entries.none { it.device == r.device } && p.bad.none { it.device == r.device }) TimeDoc.removeRegion(l, r.device)
                 l.toString()
             }
+            moved += fileMoved
+            kept += fileKept
         }
         Moved(moved, kept)
     }
@@ -798,6 +849,7 @@ class TimeStore(private val env: StoreEnv) {
         var n = 0
         io.process(original) { t ->
             val l = Lines(t)
+            n = 0
             val mine = TimeDoc.parseDoc(l, date.orEmpty()).entries
             for (e in theirs) {
                 val m = mine.firstOrNull { it.id == e.id && it.device == e.device && it.date == e.date }

@@ -168,7 +168,7 @@ object TimeDoc {
             val o = openMarker(device, place.hidden)
             val c = closeMarker(device, place.hidden)
             if (l[r.open] != o) l[r.open] = o
-            if (r.close < 0) l.insert(r.end + 1, c)
+            if (r.close < 0) l.insert(closeAt(l, r), c)
             else if (l[r.close] != c) l[r.close] = c
             return findRegions(l).first { it.device == device }
         }
@@ -210,6 +210,21 @@ object TimeDoc {
         if (at < l.length && l[at].jsTrim() != "") add += ""
         l.insert(at, add)
         return findRegions(l).first { it.device == device }
+    }
+
+    /**
+     * Where the missing end marker of an unclosed region goes: right after its last line that is ours (an entry,
+     * a broken entry, a day heading), before the first line of the person's own text. So text typed under a
+     * region whose end marker was deleted is never pulled into it.
+     */
+    private fun closeAt(l: Lines, r: Region): Int {
+        var last = r.open
+        for (i in r.open + 1..r.end) {
+            val t = l[i]
+            if (t.jsTrim().isEmpty()) continue
+            if (TimeLine.parseLine(t) != null || TimeLine.looksLikeEntry(t) || DAY_HEADING.containsMatchIn(t)) last = i else break
+        }
+        return last + 1
     }
 
     /** Where an entry starting at [start] goes among the lines of one day inside a region. */

@@ -10,8 +10,9 @@ import java.io.IOException
 /**
  * [TimeIo] over the vault folder the person picked (Android's folder access, as every Obsi app writes to the
  * vault). Folder listings are kept for a short while, so finding today's note in a folder of a thousand notes
- * costs one listing, not one per read. Every write is read back, and a write that did not land is an error,
- * so a phone whose storage drops a write never loses an entry quietly.
+ * costs one listing, not one per read. Every write is read back, and a write that did not land is an error
+ * (with the note put back as it was), so a phone whose storage drops a write never loses an entry quietly.
+ * Every change goes through [process], which only ever writes ObsiTime's own lines (see there).
  */
 class SafTimeIo(private val context: Context, private val tree: () -> Uri?) : TimeIo {
     private val resolver get() = context.contentResolver
@@ -81,20 +82,58 @@ class SafTimeIo(private val context: Context, private val tree: () -> Uri?) : Ti
         }
     }
 
-    private fun writeText(uri: Uri, text: String) {
-        val bytes = text.toByteArray(Charsets.UTF_8)
+    private fun putBytes(uri: Uri, bytes: ByteArray) {
         val out = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull() ?: resolver.openOutputStream(uri, "rwt") ?: throw IOException("Could not write")
         out.use { it.write(bytes); it.flush() }
         val back = resolver.openInputStream(uri)?.use { it.readBytes() }
         if (back == null || !back.contentEquals(bytes)) throw IOException("The write did not land.")
     }
 
+    /**
+     * Writes [text]. When the write fails or does not read back the same, the [before] bytes are put back, so a
+     * write cut off half way never leaves half a note.
+     */
+    private fun writeText(uri: Uri, text: String, before: ByteArray? = null) {
+        try {
+            putBytes(uri, text.toByteArray(Charsets.UTF_8))
+        } catch (e: IOException) {
+            if (before != null) runCatching { putBytes(uri, before) }
+            throw e
+        } catch (e: RuntimeException) {
+            if (before != null) runCatching { putBytes(uri, before) }
+            throw e
+        }
+    }
+
+    private fun readBytes(uri: Uri, path: String): ByteArray =
+        resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IOException("Could not open $path")
+
+    /**
+     * Changes a note from a fresh read, safely:
+     * - a note that is not plain UTF-8 is never written (it would come back changed where we never meant to);
+     * - the change must keep every line that is not ObsiTime's ([TimeSafety.keepsTheirText]), else nothing is
+     *   written and [UnsafeWriteException] says so (the settings file, ours alone, is exempt);
+     * - the note is read again right before the write; when it changed meanwhile (Obsidian or sync saved it),
+     *   the change is made again on the new text, up to three times, then [ChangedWhileWritingException].
+     * [fn] may run more than once, so it must not count or log anything outside the text it returns.
+     */
     override fun process(path: String, fn: (String) -> String) {
         val (t, c) = find(path) ?: throw FileNotFoundException(path)
         val uri = uriOf(t, c.id)
-        val text = resolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: throw IOException("Could not open $path")
-        val next = fn(text)
-        if (next != text) writeText(uri, next)
+        repeat(3) {
+            val bytes = readBytes(uri, path)
+            if (!TimeSafety.roundTrips(bytes)) throw UnsafeWriteException("$path is not plain UTF-8 text, so ObsiTime left it as it was.")
+            val text = String(bytes, Charsets.UTF_8)
+            val next = fn(text)
+            if (next == text) return
+            if (path != TimeShared.SHARED_PATH && !TimeSafety.keepsTheirText(text, next)) {
+                throw UnsafeWriteException("ObsiTime did not change $path: the change would have touched your own text.")
+            }
+            if (!readBytes(uri, path).contentEquals(bytes)) return@repeat
+            writeText(uri, next, bytes)
+            return
+        }
+        throw ChangedWhileWritingException(path)
     }
 
     override fun create(path: String, text: String) {
@@ -110,10 +149,19 @@ class SafTimeIo(private val context: Context, private val tree: () -> Uri?) : Ti
             }
         }
         val name = parts.last()
+        // A truly fresh listing: a note Obsidian made a second ago must not get a twin ("2026-12-19 (1).md").
+        forget(id)
         if (children(t, id, true).containsKey(name)) throw IOException("$path is there already")
         val made = DocumentsContract.createDocument(resolver, uriOf(t, id), "application/octet-stream", name) ?: throw IOException("Could not make $path")
         forget(id)
-        writeText(made, text)
+        try {
+            writeText(made, text)
+        } catch (e: Exception) {
+            // A new file that did not fill is taken away again, so no half-made note is left behind.
+            runCatching { DocumentsContract.deleteDocument(resolver, made) }
+            forget(id)
+            throw e
+        }
     }
 
     override fun list(folder: String): List<String> {

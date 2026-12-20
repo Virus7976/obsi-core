@@ -171,7 +171,10 @@ object TimeFrontmatter {
         val k = if (PLAIN_KEY.matches(key)) key else yamlText(key)
         val r = fmRange(l)
         if (r == null) {
-            l.insert(0, "---", "$k: $valueText", "---")
+            // A byte order mark stays the first thing in the file, before the new front matter.
+            val bom = l.length > 0 && l[0].startsWith("\uFEFF")
+            if (bom) l[0] = l[0].substring(1)
+            l.insert(0, (if (bom) "\uFEFF" else "") + "---", "$k: $valueText", "---")
             return true
         }
         val f = find(l, r, key)
