@@ -145,6 +145,41 @@ object TimeActions {
     /** The short text for the Android 16 status chip: the last level when it fits in 7 characters, else none. */
     fun chipText(path: String): String? = TimePaths.leafOf(path).takeIf { it.isNotEmpty() && it.length <= 7 }
 
+    /**
+     * The Live Update chip's short text. Android shows that text in place of the time, so while a chronometer
+     * runs ([timing]) there is none and the chip ticks by itself; otherwise [chipText].
+     */
+    fun liveChip(path: String, timing: Boolean): String? = if (timing) null else chipText(path)
+
+    /**
+     * The running card's text: the entry's note (its #tags included) when it has one, so what you wrote is in
+     * view; else "Since 14:10 · Today 3h 20m tracked".
+     */
+    fun runningText(run: DayEntry, todayTotal: Int): String =
+        run.note.trim().replace(Regex("""\s+"""), " ").ifEmpty { runningLine(run, todayTotal) }
+
+    /**
+     * A path on a notification button: the whole path when it is short ("School/Math"), else the last level,
+     * else the last level cut. Buttons hold about 14 characters before the phone cuts them.
+     */
+    fun buttonLabel(path: String, max: Int = 14): String {
+        val p = TimePaths.cleanPath(path)
+        if (p.length <= max) return p
+        val leaf = TimePaths.leafOf(p).ifEmpty { p }
+        return if (leaf.length <= max) leaf else leaf.take(max - 1).trimEnd() + "…"
+    }
+
+    /** "Start Math": the label of a next-path button after a stop. */
+    fun startLabel(path: String): String = "Start " + buttonLabel(path, 12)
+
+    /**
+     * The paths to offer after [ended] stopped: the ranked next paths without the one that ended, at most [n].
+     */
+    fun nextAfter(ranked: List<String>, ended: String?, n: Int = 2): List<String> {
+        val skip = ended?.let { TimePaths.keyOf(it) }
+        return ranked.filter { TimePaths.keyOf(it) != skip }.distinctBy { TimePaths.keyOf(it) }.take(n)
+    }
+
     /** "Since 14:10 · Today 3h 20m tracked". */
     fun runningLine(run: DayEntry, todayTotal: Int): String {
         val since = "Since ${TimeDates.hhmm(run.start)}"

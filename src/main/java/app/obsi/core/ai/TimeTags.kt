@@ -43,6 +43,10 @@ object TimeTags {
     /** The #tags written in a note, lower case, in order. */
     fun tagsIn(note: String): List<String> = TAG.findAll(note).map { it.groupValues[1].lowercase() }.distinct().toList()
 
+    /** Tags for a note (faint chips, or "Add tags for me"): see [TimeTagIdeas.suggest]. */
+    suspend fun suggestTags(context: Context, note: String, knownTags: List<String>): List<String> =
+        TimeTagIdeas.suggest(context, note, knownTags)
+
     private fun words(s: String) = WORD.findAll(s.lowercase()).map { it.value }.toSet()
 
     /** A word of the note names this path's leaf, one of its keywords or one of its old names. */
@@ -137,6 +141,109 @@ object TimeTags {
             tags.isNotEmpty() -> TimeIdea(null, tags, apply = true)
             else -> fallback
         }
+    }
+}
+
+/**
+ * #tags for a note: the faint chips under a note, and "Add tags for me" in the background. With AI off (or
+ * failing) it matches the note's words against tags the person already uses; with AI set up it asks once per
+ * note (cached), and a new tag is allowed only when the AI says it is sure. Never more than [MAX] tags, never
+ * one the note already has.
+ */
+object TimeTagIdeas {
+    const val MAX = 3
+    private val WORD = Regex("""[\p{L}\p{N}]+""")
+    private val cache = object : LinkedHashMap<String, List<String>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?) = size > 64
+    }
+
+    /** Lower case, no "#", spaces as "-": how a tag is compared. */
+    fun norm(tag: String): String = tag.trim().removePrefix("#").lowercase().replace(Regex("""\s+"""), "-")
+
+    /** One word of a note names one word of a tag: the same, a plural, or a shared start of 5+ letters. */
+    internal fun sameWord(a: String, b: String): Boolean {
+        if (a == b) return true
+        if (a == b + "s" || b == a + "s" || a == b + "es" || b == a + "es") return true
+        val n = minOf(a.length, b.length)
+        return n >= 5 && a.take(n) == b.take(n) && Math.abs(a.length - b.length) <= 3
+    }
+
+    /**
+     * The plain match, no AI: each of [knownTags] (most used first) whose every word is in the note's own words
+     * (its #tags left out). In the order of [knownTags], at most [max], none the note has.
+     */
+    fun plain(note: String, knownTags: List<String>, max: Int = MAX): List<String> {
+        val have = TimeTags.tagsIn(note).toSet()
+        val text = note.replace(Regex("""(?:^|\s)#[\p{L}\p{N}_/-]+"""), " ")
+        val words = WORD.findAll(text.lowercase()).map { it.value }.filter { it.length >= 3 }.toList()
+        if (words.isEmpty()) return emptyList()
+        val out = ArrayList<String>()
+        for (raw in knownTags) {
+            val t = norm(raw)
+            if (t.isEmpty() || t in have || out.any { norm(it) == t }) continue
+            val parts = t.split('-', '_', '/').filter { it.length >= 3 }
+            if (parts.isEmpty()) continue
+            if (parts.all { p -> words.any { sameWord(it, p) } }) out += raw.trim().removePrefix("#")
+            if (out.size >= max) break
+        }
+        return out
+    }
+
+    /**
+     * Joins the AI's answer with the plain match: the person's own tags first, a new tag only when [sure],
+     * nothing the note has, at most [max]. Pure, so the rule is tested.
+     */
+    fun merge(note: String, knownTags: List<String>, ai: List<String>, sure: Boolean, max: Int = MAX): List<String> {
+        val have = TimeTags.tagsIn(note).toSet()
+        val mine = knownTags.associateBy { norm(it) }
+        val out = LinkedHashMap<String, String>()
+        for (raw in ai) {
+            val t = TagIdeas.clean(raw)
+            if (t.isEmpty() || t in have) continue
+            val own = mine[t]
+            if (own != null) out[t] = own.trim().removePrefix("#") else if (sure) out[t] = t
+        }
+        for (p in plain(note, knownTags, max)) out.putIfAbsent(norm(p), p)
+        return out.values.take(max)
+    }
+
+    /** The note with [tags] added at its end as #tags (skipping ones it has). */
+    fun appendTo(note: String, tags: List<String>): String {
+        val have = TimeTags.tagsIn(note).toSet()
+        val add = tags.map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() && norm(it) !in have }.distinctBy { norm(it) }
+        if (add.isEmpty()) return note
+        return (note.trimEnd() + " " + add.joinToString(" ") { "#$it" }).trim()
+    }
+
+    /**
+     * The tags to offer (or add) for [note]. The AI is asked only when it is set up, once per note; otherwise,
+     * or when it fails, [plain]. Empty when nothing fits.
+     */
+    suspend fun suggest(context: Context, note: String, knownTags: List<String>): List<String> = withContext(Dispatchers.IO) {
+        if (note.isBlank()) return@withContext emptyList()
+        val fallback = plain(note, knownTags)
+        if (!Ai.readyNow) return@withContext fallback
+        val key = note.trim().lowercase() + "\u0000" + knownTags.size
+        synchronized(cache) { cache[key] }?.let { return@withContext it }
+        val answer = runCatching {
+            Ai.jsonObject(
+                Ai.ask(
+                    context,
+                    "Pick #tags for one line of a person's time log. Prefer their own tags, copied exactly; use every one " +
+                        "that plainly fits. A new tag only for something the note clearly says that none of theirs covers. " +
+                        "At most 3. Tags are lower case, one word or words joined by \"-\", no \"#\". " +
+                        "Say sure: true only when the note leaves no doubt.\n" +
+                        "Reply with JSON only: {\"tags\": [\"...\"], \"sure\": true}.",
+                    "Their tags: " + knownTags.take(80).joinToString(", ").ifBlank { "(none)" } + "\nNote: " + note.trim().take(400),
+                    fast = true, jsonOut = true, maxTokens = 80,
+                ),
+            )
+        }.getOrNull() ?: return@withContext fallback
+        val tags = runCatching { answer["tags"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } }.getOrNull().orEmpty()
+        val sure = answer["sure"]?.jsonPrimitive?.booleanOrNull == true
+        val out = merge(note, knownTags, tags, sure)
+        synchronized(cache) { cache[key] = out }
+        out
     }
 }
 

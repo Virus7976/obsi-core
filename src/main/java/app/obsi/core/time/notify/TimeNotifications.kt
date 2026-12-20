@@ -59,7 +59,7 @@ data class RunningCard(
 
 /**
  * ObsiTime's notifications, exactly as design §5.2: Running (ongoing, chronometer, a Live Update on Android 16),
- * How was it (Bad · OK · Good, then Speak · Type), Not tracking, and the evening check. All standard styles, no
+ * How was it (Bad · OK · Good, then Note and the next paths), Not tracking, and the evening check. All standard styles, no
  * custom layouts (a Live Update rule), no foreground service: the chronometer ticks by itself and the app sleeps.
  */
 object TimeNotifications {
@@ -130,13 +130,14 @@ object TimeNotifications {
         val switchWear = broadcast(context, t, 9104, TimeActions.SWITCH_TYPED, mutable = true)
         val b = base(context, t, TimeChannels.RUNNING)
             .setContentTitle(e.shown)
-            .setContentText(TimeActions.runningLine(e, c.todayTotal))
+            .setContentText(TimeActions.runningText(e, c.todayTotal))
             .setSubText(null)
             .setWhen(c.startMs)
             .setShowWhen(true)
             .setUsesChronometer(true)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            // CATEGORY_STOPWATCH (Android 12+): watches, the Now Bar and Live Updates read it as a running timer.
             .setCategory(if (Build.VERSION.SDK_INT >= 31) "stopwatch" else Notification.CATEGORY_STATUS)
             .setVisibility(if (private) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
             .setContentIntent(open)
@@ -158,16 +159,27 @@ object TimeNotifications {
                     .addAction(action(android.R.drawable.ic_menu_rotate, "Switch", switchWear).addRemoteInput(typedSwitch).build())
                     .addAction(action(android.R.drawable.ic_menu_edit, "Note", notePi).addRemoteInput(note).build()),
             )
+        // Hidden paths: the lock screen shows "Tracking" and the time, and Stop and Switch still work without
+        // unlocking (the picker shows over the lock screen). Nothing names the path.
         if (private) b.setPublicVersion(
-            base(context, t, TimeChannels.RUNNING).setContentTitle("Tracking").setWhen(c.startMs).setShowWhen(true).setUsesChronometer(true).build(),
+            base(context, t, TimeChannels.RUNNING).setContentTitle("Tracking").setWhen(c.startMs).setShowWhen(true).setUsesChronometer(true)
+                .setOngoing(true)
+                .setCategory(if (Build.VERSION.SDK_INT >= 31) "stopwatch" else Notification.CATEGORY_STATUS)
+                .setContentIntent(open)
+                .addAction(action(android.R.drawable.ic_media_pause, "Stop", stop).build())
+                .addAction(action(android.R.drawable.ic_menu_rotate, "Switch", switch).build())
+                .addExtras(Bundle().apply { putBoolean(app.obsi.core.notify.NoticeRules.EXTRA_PROMOTE, true) })
+                .build(),
         )
         if (Build.VERSION.SDK_INT >= 29) b.setLocusId(LocusId("path:" + TimePaths.keyOf(e.shown)))
         b.setShortcutId("path:" + TimePaths.keyOf(e.shown))
-        // Android 16 Live Update: the status-bar chip with the ticking time, the top of the shade and lock screen.
-        // The shared kit sets the extras Android reads, so this builds on every SDK.
-        b.addExtras(android.os.Bundle().apply {
+        // Android 16 Live Update: the status-bar chip, the top of the shade and the lock screen (and Samsung's Now
+        // Bar where the phone promotes them). The extras are what setRequestPromotedOngoing writes, so this builds
+        // on every SDK. No short chip text on purpose: Android shows that text in place of the time, and a timer's
+        // chip should tick ("1:12:05") without a single update from the app. The path is one pull of the shade away.
+        b.addExtras(Bundle().apply {
             putBoolean(app.obsi.core.notify.NoticeRules.EXTRA_PROMOTE, true)
-            TimeActions.chipText(e.shown)?.let { putString(app.obsi.core.notify.NoticeRules.EXTRA_CHIP, it.take(app.obsi.core.notify.NoticeRules.CHIP_MAX)) }
+            TimeActions.liveChip(e.shown, timing = true)?.let { putString(app.obsi.core.notify.NoticeRules.EXTRA_CHIP, it.take(app.obsi.core.notify.NoticeRules.CHIP_MAX)) }
         })
         return runCatching { nm.notify(RUNNING_ID, b.build()); true }.getOrDefault(false)
     }
@@ -176,8 +188,13 @@ object TimeNotifications {
 
     // ------------------------------------------------------------ How was it
 
-    /** "School/Math · 58m · How was it?" with Bad · OK · Good. Silent, gone after 10 minutes. */
-    fun reflect(context: Context, t: TimeTargets, ended: DayEntry, private: Boolean) {
+    /**
+     * "School/Math · 58m · How was it?" with Bad · OK · Good. Silent, gone after 10 minutes. [next] are the
+     * likeliest next paths: a watch shows them as extra buttons here, and the card that follows the rating
+     * offers them on the phone (a phone shows only three buttons). With hidden paths the lock screen shows
+     * "How was it?" with the same three buttons, which work without unlocking.
+     */
+    fun reflect(context: Context, t: TimeTargets, ended: DayEntry, private: Boolean, next: List<String> = emptyList()) {
         TimeChannels.ensure(context)
         val nm = nm(context) ?: return
         val id = TimeActions.idFor(ended.date, ended.id)
@@ -198,37 +215,68 @@ object TimeNotifications {
             .addAction(action(0, "Bad", rate(1, TimeActions.BAD)).build())
             .addAction(action(0, "OK", rate(2, TimeActions.OK)).build())
             .addAction(action(0, "Good", rate(3, TimeActions.GOOD)).build())
+        val starts = TimeActions.nextAfter(next, ended.shown).mapIndexed { i, p -> action(0, TimeActions.startLabel(p), startPath(context, t, 9400 + i, p)).build() }
+        if (starts.isNotEmpty()) b.extend(
+            Notification.WearableExtender()
+                .addAction(action(0, "Bad", rate(1, TimeActions.BAD)).build())
+                .addAction(action(0, "OK", rate(2, TimeActions.OK)).build())
+                .addAction(action(0, "Good", rate(3, TimeActions.GOOD)).build())
+                .addActions(starts),
+        )
+        if (private) b.setPublicVersion(
+            base(context, t, TimeChannels.REFLECT).setContentTitle("How was it?")
+                .setCategory(Notification.CATEGORY_REMINDER)
+                .setTimeoutAfter(REFLECT_TIMEOUT)
+                .addAction(action(0, "Bad", rate(1, TimeActions.BAD)).build())
+                .addAction(action(0, "OK", rate(2, TimeActions.OK)).build())
+                .addAction(action(0, "Good", rate(3, TimeActions.GOOD)).build())
+                .build(),
+        )
         runCatching { nm.notify(id, b.build()) }
     }
 
-    /** In place of the reflection: "Saved ★5 · Say what you did?" with Speak · Type. Gone after 2 minutes. */
-    fun askNote(context: Context, t: TimeTargets, date: String, entryId: String, rating: Int?, private: Boolean) {
+    /** A button that starts [path] at once, from the shade or the lock screen. */
+    private fun startPath(context: Context, t: TimeTargets, code: Int, path: String) =
+        broadcast(context, t, code, TimeActions.START) {
+            putString(TimeActions.EXTRA_PATH, path)
+            putString(TimeActions.EXTRA_FROM, "notification")
+        }
+
+    /**
+     * In place of the reflection: "Saved ★5 · What did you do?" with **Note** (typed in the shade; the
+     * keyboard's mic dictates, so no speech of our own) and up to two **Start …** buttons for the likeliest next
+     * paths. Gone after 2 minutes, or 10 when it offers next paths.
+     */
+    fun askNote(context: Context, t: TimeTargets, date: String, entryId: String, rating: Int?, private: Boolean, next: List<String> = emptyList(), ended: String? = null) {
         TimeChannels.ensure(context)
         val nm = nm(context) ?: return
         val id = TimeActions.idFor(date, entryId)
-        val speak = activity(context, t.speak, id * 4 + 1) {
-            putString(TimeActions.EXTRA_DATE, date)
-            putString(TimeActions.EXTRA_ID, entryId)
-        }
         val type = broadcast(context, t, id * 4 + 2, TimeActions.NOTE, mutable = true) {
             putString(TimeActions.EXTRA_DATE, date)
             putString(TimeActions.EXTRA_ID, entryId)
         }
+        val note = action(android.R.drawable.ic_menu_edit, "Note", type)
+            .addRemoteInput(RemoteInput.Builder(TimeActions.KEY_TEXT).setLabel("What did you do?").build())
+            .setAllowGeneratedReplies(false)
+            .build()
+        val paths = TimeActions.nextAfter(next, ended)
+        val starts = paths.mapIndexed { i, p -> action(0, TimeActions.startLabel(p), startPath(context, t, 9410 + i, p)).build() }
         val b = base(context, t, TimeChannels.REFLECT)
-            .setContentTitle(if (rating != null) TimeActions.savedTitle(rating) else "Say what you did?")
+            .setContentTitle(if (rating != null) TimeActions.savedTitle(rating) else "What did you do?")
             .setCategory(Notification.CATEGORY_REMINDER)
             .setVisibility(if (private) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
-            .setTimeoutAfter(NOTE_TIMEOUT)
+            .setTimeoutAfter(if (starts.isEmpty()) NOTE_TIMEOUT else REFLECT_TIMEOUT)
             .setContentIntent(entryLink(context, t, date, entryId, id))
-            .addAction(action(android.R.drawable.ic_btn_speak_now, "Speak", speak).build())
-            .addAction(
-                action(android.R.drawable.ic_menu_edit, "Type", type)
-                    .addRemoteInput(RemoteInput.Builder(TimeActions.KEY_TEXT).setLabel("What did you do?").build())
-                    .setAllowGeneratedReplies(false)
-                    .build(),
-            )
+            .addAction(note)
+        starts.forEach { b.addAction(it) }
+        if (private) b.setPublicVersion(
+            base(context, t, TimeChannels.REFLECT).setContentTitle(if (rating != null) "Saved ★$rating" else "Saved")
+                .setCategory(Notification.CATEGORY_REMINDER)
+                .setTimeoutAfter(NOTE_TIMEOUT)
+                .build(),
+        )
         runCatching { nm.notify(id, b.build()) }
     }
 
@@ -257,23 +305,35 @@ object TimeNotifications {
 
     // ------------------------------------------------------------ Not tracking, evening
 
-    /** "Nothing tracked for 20m · What are you doing?" with the two likeliest paths and Pick…. */
-    fun nudge(context: Context, t: TimeTargets, minutes: Int, paths: List<String>) {
+    /**
+     * "Nothing tracked for 20m · What are you doing?" with the two likeliest paths (one tap starts, no app
+     * opens) and **Day off** (no more nudges today). A tap on the card opens the picker over anything.
+     */
+    fun nudge(context: Context, t: TimeTargets, minutes: Int, paths: List<String>, private: Boolean = false) {
         TimeChannels.ensure(context)
         val nm = nm(context) ?: return
         val b = base(context, t, TimeChannels.NUDGE)
             .setContentTitle("Nothing tracked for ${TimeDates.duration(minutes)}")
             .setContentText("What are you doing?")
             .setCategory(Notification.CATEGORY_REMINDER)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setVisibility(if (private) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setTimeoutAfter(NUDGE_TIMEOUT)
             .setContentIntent(activity(context, t.picker, 9200) { putString(TimeActions.EXTRA_FROM, "nudge") })
-        paths.take(2).forEachIndexed { i, p ->
-            b.addAction(action(0, TimePaths.leafOf(p).ifEmpty { p }, broadcast(context, t, 9201 + i, TimeActions.START) { putString(TimeActions.EXTRA_PATH, p) }).build())
+        paths.distinctBy { TimePaths.keyOf(it) }.take(2).forEachIndexed { i, p ->
+            b.addAction(action(0, TimeActions.buttonLabel(p), startPath(context, t, 9201 + i, p)).build())
         }
-        b.addAction(action(0, "Pick…", activity(context, t.picker, 9203) { putString(TimeActions.EXTRA_FROM, "nudge") }).build())
+        b.addAction(action(0, "Day off", broadcast(context, t, 9203, TimeActions.DAY_OFF)).build())
+        // Hidden paths: the lock screen asks without naming any path; Day off still works there.
+        if (private) b.setPublicVersion(
+            base(context, t, TimeChannels.NUDGE).setContentTitle("Nothing tracked for ${TimeDates.duration(minutes)}")
+                .setContentText("What are you doing?")
+                .setCategory(Notification.CATEGORY_REMINDER)
+                .setTimeoutAfter(NUDGE_TIMEOUT)
+                .addAction(action(0, "Day off", broadcast(context, t, 9203, TimeActions.DAY_OFF)).build())
+                .build(),
+        )
         runCatching { nm.notify(NUDGE_ID, b.build()) }
     }
 
