@@ -74,6 +74,8 @@ object MovieNotes {
             val watches = MovieNote.watchesOf(Movies.store(app).movies.value, movieId)
             if (watches.isEmpty() || watches.any { PrivateMovies.isPrivate(it) }) return@withLock null
             val s = host.settings.value
+            // Saved scenes go into the vault before the note that shows them (one saved with no vault, or offline).
+            runCatching { SceneSaver.toVault(app, s, watches) }
             AutoSave.run(app, s, host.vaults, Item(app, watches, s), onlyExisting)
         }
     }
@@ -148,10 +150,12 @@ object MovieNotes {
     fun contextItems(context: Context): List<HighlightContext.Item> =
         films(Movies.store(context).movies.value).mapNotNull { w ->
             val film = MovieNote.combine(w)
-            if (film.quotes.isEmpty()) return@mapNotNull null
+            // A scene with no line has no words to give context to.
+            val quotes = film.quotes.filterNot { it.picture }
+            if (quotes.isEmpty()) return@mapNotNull null
             val last = w.last()
             HighlightContext.Item(
-                MovieNote.itemId(film), film.label, "", if (film.show) "show" else "film", film.quotes,
+                MovieNote.itemId(film), film.label, "", if (film.show) "show" else "film", quotes,
                 done = !last.active, opened = if (last.endedAt > 0) last.endedAt else last.startedAt,
             )
         }

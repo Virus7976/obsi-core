@@ -549,6 +549,15 @@ object MovieMarker {
         return nm
     }
 
+    /** The quiet movie channel, made when missing: for a notification that must never make a sound. */
+    internal fun quietChannel(context: Context): String { channel(context); return CHANNEL }
+
+    /** Save scene from the notification: the see-through scene screen, which may ask Android for one screen grab. */
+    private fun sceneIntent(context: Context): PendingIntent = PendingIntent.getActivity(
+        context, 8, Intent(context, SceneActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
     private fun action(context: Context, what: String, code: Int): PendingIntent =
         PendingIntent.getBroadcast(context, code, Intent(context, MovieActions::class.java).setAction(what), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
@@ -585,6 +594,9 @@ object MovieMarker {
             .addAction(0, if (knowsLine(context, m)) "Save line" else "Mark quote", action(context, MARK, 1))
         if (m.mode != Movies.PHONE) {
             if (m.clockSince > 0) b.addAction(0, "Pause", action(context, PAUSE, 2)) else b.addAction(0, "Play", action(context, RESUME, 3))
+        } else if (SceneSaver.available(context)) {
+            // A player on this phone needs no Pause here, so its third button saves the scene.
+            b.addAction(0, "Save scene", sceneIntent(context))
         }
         b.addAction(0, "End", action(context, END, 4))
         return b.build()

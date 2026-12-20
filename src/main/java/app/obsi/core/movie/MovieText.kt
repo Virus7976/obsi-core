@@ -435,6 +435,8 @@ object MovieNote {
             place = if (timed) movieTime(h.startSec) else "",
             link = Links.movieLink(m.id, h.startSec),
             timedNote = timed,
+            // A saved scene that is a TMDB still, not the frame itself, says so under the picture.
+            pictureAlt = Scenes.altFor(h.pictures),
         )
     }
 

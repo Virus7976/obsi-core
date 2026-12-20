@@ -64,8 +64,11 @@ object ObsiFolder {
         val f = dir.findFile(fileName)?.takeIf { it.isFile } ?: return false
         val bin = VaultNotes.folder(context, s, ".trash", true) ?: return false
         if (bin.findFile(fileName) != null) {
-            val base = fileName.removeSuffix(".md")
-            val free = (1..999).map { "$base $it.md" }.firstOrNull { bin.findFile(it) == null } ?: return false
+            // "note 1.md", or "picture 1.webp" for a picture.
+            val dot = fileName.lastIndexOf('.').takeIf { it > 0 } ?: fileName.length
+            val base = fileName.substring(0, dot)
+            val ext = fileName.substring(dot)
+            val free = (1..999).map { "$base $it$ext" }.firstOrNull { bin.findFile(it) == null } ?: return false
             if (!f.renameTo(free)) return false
             val renamed = dir.findFile(free) ?: return false
             return move(context, renamed, dir, bin)

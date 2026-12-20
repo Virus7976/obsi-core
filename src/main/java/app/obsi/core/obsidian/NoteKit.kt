@@ -78,6 +78,7 @@ object NoteKit {
         pictures: List<String> = h.pictures,
         chapter: String? = null,
         timedNote: Boolean = true,
+        pictureAlt: String = "",
     ): String {
         fun named(body: String) = if (chapter == null) body else body.replaceFirst("[↗](", "[$chapter ↗](")
         val id = marker(h)
@@ -92,7 +93,7 @@ object NoteKit {
         // A picture alone: the picture stands where the quote's words go.
         val head = named(
             settings.highlightFormat
-                .replace("{text}", if (alone) Highlights.picturesMarkdown(h.pictures) else styled(h, settings))
+                .replace("{text}", if (alone) Highlights.picturesMarkdown(h.pictures, pictureAlt) else styled(h, settings))
                 .replace("{time}", place)
                 .replace("{link}", if (alone) pictureLink else link)
         ).trimEnd()
@@ -100,7 +101,7 @@ object NoteKit {
         // Tags with no note go on the quote's last line, never on a picture's line.
         parts += if (note.isEmpty()) head + tags else head
         // The pictures the highlight goes around, under the quote.
-        if (!alone && pictures.isNotEmpty()) parts += Highlights.picturesMarkdown(pictures)
+        if (!alone && pictures.isNotEmpty()) parts += Highlights.picturesMarkdown(pictures, pictureAlt)
         // Your note and tags right under the quote; the context after them, in its own callout,
         // so Clips and Obsidian search can tell your words from the AI's.
         if (note.isNotEmpty()) parts += note + tags

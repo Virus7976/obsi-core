@@ -104,6 +104,7 @@ import app.obsi.core.movie.MovieMarker
 import app.obsi.core.movie.MovieSync
 import app.obsi.core.movie.Movies
 import app.obsi.core.movie.QuoteFinder
+import app.obsi.core.movie.SceneSaver
 import app.obsi.core.movie.SyncListen
 import app.obsi.core.movie.movieTime
 import app.obsi.core.obsidian.Sender
@@ -276,6 +277,8 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
     fun editQuote(id: String, change: (Highlight) -> Highlight) = keep { list -> list.map { if (it.id == id) change(it) else it } }
     fun mark() { MovieMarker.mark(ctx)?.let(::say) }
     fun lineText(i: Int) = LiveWords.cleanLine(QuoteFinder.lineText(cues, i))
+    // A scene saved from here, the notification or the movie page: said with Undo.
+    SceneNews(m.id, snack)
 
     val share = rememberQuoteShare()
     if (lining) LineUpSheet(m.id, cues, onDismiss = { lining = false })
@@ -448,7 +451,9 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
                             }
                         }
                     }
-                    PillButton(if (saves) "Save line" else "Mark quote", onClick = { mark() }, modifier = Modifier.weight(1f))
+                    // Held, it saves the line and a picture of the scene together.
+                    HoldPill(if (saves) "Save line" else "Mark quote", onClick = { mark() }, onHold = { SceneSaver.start(ctx, quote = true) }, modifier = Modifier.weight(1f))
+                    SceneButton { SceneSaver.start(ctx, quote = false) }
                 }
             }
         }

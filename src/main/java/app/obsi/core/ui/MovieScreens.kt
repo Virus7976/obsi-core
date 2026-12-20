@@ -121,6 +121,7 @@ import app.obsi.core.movie.MovieNote
 import app.obsi.core.movie.MovieSync
 import app.obsi.core.movie.MovieTitle
 import app.obsi.core.movie.Movies
+import app.obsi.core.movie.SceneSaver
 import app.obsi.core.movie.OpenSubtitles
 import app.obsi.core.movie.QuoteFinder
 import app.obsi.core.movie.SubtitleSources
@@ -210,6 +211,8 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
         }
         return
     }
+    // A scene saved from the notification or this page: said with Undo.
+    SceneNews(m.id, snack)
     // Ending a movie only a few minutes in: ask, quietly, whether it counts. It does not, unless you say so.
     var askEnd by remember { mutableStateOf(false) }
     fun endMovie() {
@@ -252,7 +255,11 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                             Modifier.fillMaxWidth().padding(bottom = Space.m), style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = Tabular),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
-                        PillButton("Mark quote", onClick = { MovieMarker.mark(ctx)?.let(::say) })
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                            // Held, it saves the line and a picture of the scene together.
+                            HoldPill("Mark quote", onClick = { MovieMarker.mark(ctx)?.let(::say) }, onHold = { SceneSaver.start(ctx, quote = true) }, modifier = Modifier.weight(1f))
+                            SceneButton { SceneSaver.start(ctx, quote = false) }
+                        }
                         if (problem != app.obsi.core.movie.LiveWords.Problem.NONE) {
                             Spacer(Modifier.height(Space.m))
                             FollowProblemRow(problem, m, onLineUp = { lining = true }, modifier = Modifier)
@@ -324,8 +331,11 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                     }, onDrop = { st.editMark(m.id, k.id) { it.copy(done = true) } })
                 }
 
-                if (m.quotes.isNotEmpty()) item("quotes-label") { GroupLabel("Quotes", Modifier.padding(start = Space.gutter, end = Space.gutter, top = Space.m), trailing = "Hold one to share it") }
-                items(m.quotes.sortedBy { quoteOrder(it.startSec) }, key = { "q" + it.id }) { h ->
+                if (m.quotes.any { it.pictures.isNotEmpty() }) item("scenes") { SceneGrid(m, onSay = ::say) }
+                // A scene with no line is in Scenes only.
+                val lines = m.quotes.filterNot { it.picture }
+                if (lines.isNotEmpty()) item("quotes-label") { GroupLabel("Quotes", Modifier.padding(start = Space.gutter, end = Space.gutter, top = Space.m), trailing = "Hold one to share it") }
+                items(lines.sortedBy { quoteOrder(it.startSec) }, key = { "q" + it.id }) { h ->
                     QuoteRow(h, onNote = { note -> st.edit(m.id) { x -> x.copy(quotes = x.quotes.map { if (it.id == h.id) it.copy(note = note) else it }) } },
                         onShare = { share.card(QuoteShares.ofMovie(m, h)) }, onHold = { share.menu(QuoteShares.ofMovie(m, h), QuoteShares.movieActions(ctx, m.id, h)) }) {
                         st.edit(m.id) { x -> x.copy(quotes = x.quotes.filterNot { it.id == h.id }) }

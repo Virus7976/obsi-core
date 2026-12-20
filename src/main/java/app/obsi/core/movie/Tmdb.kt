@@ -95,6 +95,20 @@ class Tmdb(private val key: String, private val http: OkHttpClient = client) {
         People.parseTmdbSearch(get("$BASE/search/person".toHttpUrl().newBuilder().addQueryParameter("query", name.trim()).addQueryParameter("include_adult", "false")), name)
     }
 
+    /**
+     * Stills of a film for Save scene: a movie's backdrops, an episode's stills (else its series' backdrops).
+     * Only the ones with no words on them or English words. Empty when TMDB has none.
+     */
+    suspend fun stills(id: Int, tv: Boolean = false, season: Int = 0, episode: Int = 0): List<Scenes.Still> = withContext(Dispatchers.IO) {
+        if (key.isBlank()) throw OpenSubtitles.Problem("Add your TMDB key first.")
+        fun ask(path: String) = parseStills(get("$BASE/$path".toHttpUrl().newBuilder().addQueryParameter("include_image_language", "null,en")))
+        when {
+            !tv -> ask("movie/$id/images")
+            season > 0 && episode > 0 -> runCatching { ask("tv/$id/season/$season/episode/$episode/images") }.getOrDefault(emptyList()).ifEmpty { ask("tv/$id/images") }
+            else -> ask("tv/$id/images")
+        }
+    }
+
     private fun get(b: okhttp3.HttpUrl.Builder): String {
         // A long "read access token" goes in a header; the short v3 key goes in the address.
         val bearer = key.trim().startsWith("eyJ")
@@ -129,6 +143,19 @@ class Tmdb(private val key: String, private val http: OkHttpClient = client) {
         const val BASE = "https://api.themoviedb.org/3"
         const val KEY_PAGE = "https://www.themoviedb.org/settings/api"
         private val client by lazy { OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build() }
+
+        /** The stills in TMDB's answer to an images call: an episode's "stills", else the "backdrops". */
+        fun parseStills(text: String): List<Scenes.Still> {
+            val o = runCatching { Movies.json.parseToJsonElement(text) }.getOrNull() as? JsonObject ?: return emptyList()
+            val list = ((o["stills"] as? JsonArray)?.takeIf { it.isNotEmpty() } ?: (o["backdrops"] as? JsonArray)).orEmpty()
+            return list.mapNotNull { e ->
+                val x = e as? JsonObject ?: return@mapNotNull null
+                val path = (x["file_path"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.startsWith("/") } ?: return@mapNotNull null
+                val lang = (x["iso_639_1"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                val votes = (x["vote_average"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() ?: 0.0
+                Scenes.Still(path, lang, votes)
+            }
+        }
 
         /** A poster's address at TMDB, from its path. "" when there is none. */
         fun poster(path: String, size: String = "w342"): String = if (path.isBlank()) "" else "https://image.tmdb.org/t/p/$size$path"
