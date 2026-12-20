@@ -663,7 +663,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
             when (ev.actionMasked) {
                 // A finger on the page beats a glide that is still running.
                 android.view.MotionEvent.ACTION_DOWN -> {
-                    glide?.cancel()
+                    glide?.cancel(); stopFollow()
                     startHold(ev.x, ev.y)
                 }
                 android.view.MotionEvent.ACTION_MOVE ->
@@ -734,6 +734,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         onScreen = false
         cancelHold()
         stopAutoScroll()
+        stopFollow()
         viewTreeObserver.removeOnScrollChangedListener(menuScroll)
         removeCallbacks(revealMenu)
         selMenu?.dismiss()
@@ -1467,7 +1468,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
     private fun glideTo(target: Int) {
         glidingUntil = SystemClock.uptimeMillis() + 700
         // Only one glide at a time. Two running together pull the page in two directions.
-        glide?.cancel()
+        glide?.cancel(); stopFollow()
         glide = android.animation.ObjectAnimator.ofInt(this, "scrollY", scrollY, target).apply {
             duration = 480
             interpolator = android.view.animation.DecelerateInterpolator(1.7f)
@@ -1623,11 +1624,68 @@ class TranscriptView(context: Context) : ScrollView(context) {
         val line = layout.getLineForOffset(d.words[word].charStart)
         val y = layout.getLineTop(line) + tv.paddingTop
         if (paged) { followPage(y, layout.getLineBottom(line) + tv.paddingTop); return }
-        if (y < scrollY + height * 0.12f || y > scrollY + height * 0.62f) {
-            glidingUntil = SystemClock.uptimeMillis() + 900
-            smoothScrollTo(0, (y - height * 0.3f).toInt().coerceAtLeast(0))
+        if (height <= 0) return
+        // A glide back to now (Back to now, a tap on a search hit) lands first; the next word carries on from there.
+        if (glide?.isRunning == true) return
+        followTo(SmoothFollow.target(y, height, maxScroll()))
+    }
+
+    // ---------- the teleprompter glide (see SmoothFollow) ----------
+
+    private var followMotion: SmoothFollow.Motion? = null
+    private var followTarget = 0
+    private var followLastFrame = 0L
+
+    /**
+     * Eases the page to [target]. While it still moves, the same motion bends towards the new place, so
+     * the page never stops and starts at each line. A place pages away (a seek), or animations turned off
+     * in the phone's settings, is shown at once.
+     */
+    private fun followTo(target: Int) {
+        val moving = followMotion != null
+        if (!moving && target == scrollY) return
+        if (moving && target == followTarget) return
+        followTarget = target
+        if (!animationsOn() || SmoothFollow.far(scrollY, target, height)) {
+            stopFollow()
+            glidingUntil = SystemClock.uptimeMillis() + 300
+            scrollTo(0, target)
+            return
+        }
+        if (!moving) {
+            followMotion = SmoothFollow.Motion(scrollY.toDouble())
+            followLastFrame = 0L
+            postOnAnimation(followFrame)
         }
     }
+
+    private val followFrame = object : Runnable {
+        override fun run() {
+            val m = followMotion ?: return
+            val now = SystemClock.uptimeMillis()
+            // The first frame only notes the time: no jump from however long it took to start.
+            val dt = if (followLastFrame == 0L) 1.0 / 60 else (now - followLastFrame) / 1000.0
+            followLastFrame = now
+            val target = followTarget.coerceIn(0, maxScroll()).toDouble()
+            var next = SmoothFollow.step(m, target, dt)
+            if (SmoothFollow.settled(next, target)) next = SmoothFollow.Motion(target)
+            // Our own scrolling, not the reader's: it must not pause following.
+            glidingUntil = now + 200
+            scrollTo(0, Math.round(next.pos).toInt())
+            if (next.vel == 0.0 && next.pos == target) { followMotion = null; return }
+            followMotion = next
+            postOnAnimation(this)
+        }
+    }
+
+    /** Stops the teleprompter glide where it is: a finger, a jump or another glide takes over. */
+    private fun stopFollow() {
+        followMotion = null
+        removeCallbacks(followFrame)
+    }
+
+    /** False when the phone's settings turn animations off (remove animations): the page then moves at once. */
+    private fun animationsOn(): Boolean = android.animation.ValueAnimator.areAnimatorsEnabled()
 
     /** The first word at the top of the view: where the reader is. -1 before the text is laid out. */
     fun firstVisibleWord(): Int {
@@ -1683,6 +1741,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         showNear(d.words[word].charStart)
         val layout = tv.layout ?: return
         val y = layout.getLineTop(layout.getLineForOffset(d.words[word].charStart)) + tv.paddingTop
+        stopFollow()
         scrollTo(0, TopLine.scrollFor(y, dp(TopLine.ROOM_DP)))
     }
 
@@ -1741,7 +1800,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         val step = (height - line * 2 - dp(24)).coerceAtLeast(line)
         val target = (scrollY + if (forward) step else -step).coerceIn(0, maxScroll())
         glidingUntil = SystemClock.uptimeMillis() + 500
-        glide?.cancel()
+        glide?.cancel(); stopFollow()
         glide = android.animation.ObjectAnimator.ofInt(this, "scrollY", scrollY, target).apply {
             duration = 220
             interpolator = android.view.animation.DecelerateInterpolator(1.4f)
@@ -1800,7 +1859,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         if (target == scrollY) return
         onPageTurn()
         turning?.cancel()
-        glide?.cancel()
+        glide?.cancel(); stopFollow()
         val shift = dp(36).toFloat() * if (forward) -1 else 1
         glidingUntil = SystemClock.uptimeMillis() + 500
         val out = android.animation.ObjectAnimator.ofPropertyValuesHolder(
@@ -1839,7 +1898,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         val end = start + room
         if (lineTop >= start && lineBottom <= end) return
         if (lineTop >= start && lineTop < end + room) { turnPage(true); return }
-        glide?.cancel()
+        glide?.cancel(); stopFollow()
         glidingUntil = SystemClock.uptimeMillis() + 300
         scrollTo(0, (lineTop + loc[1] - pageTop).coerceIn(0, maxScroll()))
         onMoved()
@@ -1848,7 +1907,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** Jumps to a place from 0 (the start) to 1 (the end), at once. */
     fun jumpToFraction(f: Float) {
         stopAutoScroll()
-        glide?.cancel()
+        glide?.cancel(); stopFollow()
         glidingUntil = SystemClock.uptimeMillis() + 300
         if (fillersLeft > 0) doc?.let { d -> jumpToWord((d.words.size * f.coerceIn(0f, 1f)).toInt().coerceAtMost(d.words.size - 1)); onMoved(); return }
         scrollTo(0, (maxScroll() * f.coerceIn(0f, 1f)).toInt())
@@ -1953,7 +2012,12 @@ class TranscriptView(context: Context) : ScrollView(context) {
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> fingerDown = true
+            MotionEvent.ACTION_DOWN -> {
+                fingerDown = true
+                // A finger stops the follow glide, and a drag from here on is the reader's own.
+                if (followMotion != null) glidingUntil = 0L
+                stopFollow()
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 fingerDown = false
                 // The finger lifted after a scroll: the menu comes back once the page settles.
