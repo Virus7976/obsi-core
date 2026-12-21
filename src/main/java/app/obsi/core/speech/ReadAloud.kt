@@ -651,6 +651,9 @@ class ReadAloud private constructor(private val app: Context) {
     /** How long the whole article takes at normal speed, in ms. */
     fun wholeDurationMs(): Long = letterMs(lineStarts.last())
 
+    /** The address of the picture shown for what is read now (a file), or null when there is none. For the widget. */
+    fun coverUri(): String? = if (_ui.value.active) itemMeta.artworkUri?.toString() else null
+
     /** How far into the whole article the voice is, in ms at normal speed. */
     fun wholePositionMs(): Long {
         val s = lineStarts

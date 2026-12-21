@@ -17,9 +17,22 @@
     <!-- The corners: the launcher's own radius on Android 12 and newer (values-v31). -->
     <dimen name="obsi_now_radius">24dp</dimen>
     <dimen name="obsi_now_inner_radius">16dp</dimen>
+    <!-- The cover's corners, and the round bar's. -->
+    <dimen name="obsi_now_art_radius">10dp</dimen>
 
     <string name="obsi_now_sample_title">The one playing now</string>
     <string name="obsi_now_sample_source">ObsiTube · Where it is from</string>
     <string name="obsi_now_continue_title">Continue</string>
     <string name="obsi_now_continue_sample_line">ObsiRead · 40% · 12 min left</string>
+    <!-- The Now playing card (Material 3 media look): the big Play pill, the round skip buttons beside it, the
+         round Highlight button, the bar's track, and the letter on a cover with no picture. -->
+    <color name="obsi_now_card">#FFF6F4FA</color>
+    <color name="obsi_now_play">#FFD6E3FF</color>
+    <color name="obsi_now_on_play">#FF0D1B33</color>
+    <color name="obsi_now_side">#FFF2DAFF</color>
+    <color name="obsi_now_on_side">#FF2A1A3B</color>
+    <color name="obsi_now_tonal">#FFE1E2EC</color>
+    <color name="obsi_now_on_tonal">#FF1B1B21</color>
+    <color name="obsi_now_track">#FFE1E2EC</color>
+    <color name="obsi_now_on_dot">#FFFFFFFF</color>
 </resources>

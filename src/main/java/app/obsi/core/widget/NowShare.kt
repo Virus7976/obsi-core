@@ -74,6 +74,8 @@ object NowShare {
     private const val LIVE_KEY = "liveKey"
     private const val LIVE_AT = "liveAt"
     private const val KEY = "placed"
+    /** In each answer to [NOW_PUSH]: the address of the caller's cover this host has, so it is sent only once. */
+    private const val ART_HELD = "artHeld"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -185,13 +187,13 @@ object NowShare {
             PLACED -> placedAnswer(c, arg)
             NOW_PUSH -> {
                 if (from != null) takeNow(c, from, extras?.let { entryOf(it, from) })
-                placedAnswer(c, NOW)
+                placedAnswer(c, NOW).apply { if (from != null) putString(ART_HELD, NowArt.heldKey(c, from)) }
             }
             NOW_ASK -> {
                 // A host asks: it has a widget, so it is told again from now on.
                 from?.let { heard(NOW, it, null) }
                 val e = runBlocking { withTimeoutOrNull(4_000L) { ownNow(c) } }
-                Bundle().also { b -> e?.let { putNow(b, it) } }
+                Bundle().also { b -> e?.let { putNow(b, it, withArt = true) } }
             }
             CONTINUE_PUSH -> {
                 if (from != null && extras != null) takeRows(c, from, itemsOf(extras))
@@ -214,8 +216,11 @@ object NowShare {
         val next: PendingIntent?, val highlight: PendingIntent?, val open: PendingIntent?,
     )
 
-    /** What one app plays, and its buttons when this host has them. */
-    class NowEntry(val now: AppNow, val buttons: Buttons?)
+    /**
+     * What one app plays, and its buttons when this host has them. [art] is the cover as a small JPEG, when the
+     * app has it loaded (see [NowArt]); the host keeps it apart, by [AppNow.artKey].
+     */
+    class NowEntry(val now: AppNow, val buttons: Buttons?, val art: ByteArray? = null)
 
     /** When this app's player last changed (play, pause, a new item). Moves to [nowMs] when [n] differs from last time. */
     private fun liveAt(c: Context, n: NowPlaying, nowMs: Long): Long {
@@ -234,12 +239,20 @@ object NowShare {
         val p = PlayerWidget.playerOf(c) ?: return null
         // The player lives on the main thread. step and canHighlight are read after now(): a movie changes them.
         val got = withContext(Dispatchers.Main) {
-            runCatching { val n = p.now(); Triple(n, p.step == WidgetStep.SENTENCE, p.canHighlight) to p.openIntent(c) }.getOrNull()
+            runCatching {
+                val n = p.now()
+                val art = runCatching { p.artUri() }.getOrNull()?.takeIf { NowArtSize.usable(it) }.orEmpty()
+                Triple(n, p.step == WidgetStep.SENTENCE, p.canHighlight) to (p.openIntent(c) to art)
+            }.getOrNull()
         } ?: return null
-        val (t, openIntent) = got
+        val (t, rest) = got
+        val (openIntent, artUri) = rest
         val nowMs = System.currentTimeMillis()
-        val a = NowPick.fromPlayer(me, t.first, t.second, t.third, liveAt(c, t.first, nowMs), nowMs, SystemClock.elapsedRealtime()) ?: return null
-        return NowEntry(a, PlayerWidget.buttons(c, a, openIntent))
+        val a = NowPick.fromPlayer(me, t.first, t.second, t.third, liveAt(c, t.first, nowMs), nowMs, SystemClock.elapsedRealtime())
+            ?.copy(artKey = artUri) ?: return null
+        // A cover not loaded yet is loaded off this thread, and what plays is sent again once it is.
+        val art = NowArt.ownBytes(c, artUri) { publishNow(c) }
+        return NowEntry(a, PlayerWidget.buttons(c, a, openIntent), art)
     }
 
     private var nowJob: Job? = null
@@ -269,14 +282,25 @@ object NowShare {
         val hosts = hosts(c, NOW)
         if (hosts.isEmpty()) return
         val e = ownNow(c)
-        // An empty bundle tells the host this app has nothing to show any more.
-        val b = Bundle().also { b -> e?.let { putNow(b, it) } }
         for (h in hosts) {
             if (h == me) { takeNow(c, me, e); continue }
             if (skip(NOW, h)) continue
-            heard(NOW, h, ask(c, h, NOW_PUSH, null, b))
+            // The cover goes only to a host that does not have this one yet.
+            val withArt = e?.art != null && synchronized(artTold) { artTold[h] } != e.now.artKey
+            // An empty bundle tells the host this app has nothing to show any more.
+            val b = Bundle().also { b -> e?.let { putNow(b, it, withArt) } }
+            val answer = ask(c, h, NOW_PUSH, null, b)
+            heard(NOW, h, answer)
+            if (answer != null) synchronized(artTold) {
+                // An older host does not say: count it as told once it was sent.
+                val has = answer.getString(ART_HELD) ?: if (withArt) e?.now?.artKey else artTold[h]
+                if (has == null) artTold.remove(h) else artTold[h] = has
+            }
         }
     }
+
+    /** Which cover each host said it has from this app, by its address. Missing: not known, so it is sent. */
+    private val artTold = HashMap<ObsiApp, String>()
 
     // ---------------------------------------------------------------- Now playing: the host's side
 
@@ -300,12 +324,16 @@ object NowShare {
         return all.filter { it.now.app == self || it.now.app.installed(c) }
     }
 
-    private fun store(c: Context, from: ObsiApp, e: NowEntry?) = synchronized(nows) {
-        readNows(c)
-        if (e == null) nows.remove(from) else nows[from] = e
-        val ed = prefs(c).edit()
-        if (e == null) ed.remove("now.${from.name}") else ed.putString("now.${from.name}", nowToJson(e.now).toString())
-        ed.apply()
+    private fun store(c: Context, from: ObsiApp, e: NowEntry?) {
+        synchronized(nows) {
+            readNows(c)
+            // The cover's bytes are kept by NowArt, not here with the words.
+            if (e == null) nows.remove(from) else nows[from] = if (e.art == null) e else NowEntry(e.now, e.buttons)
+            val ed = prefs(c).edit()
+            if (e == null) ed.remove("now.${from.name}") else ed.putString("now.${from.name}", nowToJson(e.now).toString())
+            ed.apply()
+        }
+        runCatching { NowArt.take(c, from, e?.now?.artKey.orEmpty(), e?.art) }
     }
 
     private fun takeNow(c: Context, from: ObsiApp, e: NowEntry?) {
@@ -418,8 +446,11 @@ object NowShare {
 
     // ---------------------------------------------------------------- the words in a Bundle and on disk
 
-    private fun putNow(b: Bundle, e: NowEntry) {
+    /** [withArt]: the cover's bytes go too, when this app has them. */
+    private fun putNow(b: Bundle, e: NowEntry, withArt: Boolean) {
         val a = e.now
+        b.putString("artKey", a.artKey)
+        if (withArt) e.art?.let { b.putByteArray("art", it) }
         b.putString("kind", a.kind.name); b.putString("id", a.id); b.putString("title", a.title); b.putString("source", a.source)
         b.putBoolean("playing", a.playing); b.putBoolean("loading", a.loading)
         b.putDouble("pos", a.positionSec); b.putDouble("dur", a.durationSec); b.putString("error", a.error)
@@ -443,19 +474,22 @@ object NowShare {
             positionSec = b.getDouble("pos"), durationSec = b.getDouble("dur"), error = b.getString("error"),
             hasNext = b.getBoolean("hasNext"), canSkip = b.getBoolean("canSkip", true), canHighlight = b.getBoolean("canHighlight"),
             sentence = b.getBoolean("sentence"), at = b.getLong("at"), sentAt = b.getLong("sentAt"), clockAt = b.getLong("clockAt"),
+            // An older app sends no cover: "" draws the letter.
+            artKey = b.getString("artKey").orEmpty(),
         )
+        val art = runCatching { b.getByteArray("art") }.getOrNull()?.takeIf { it.size <= NowArtSize.MAX_BYTES }
         val play = pi(b, "bPlay")
         val open = pi(b, "bOpen")
         val k = if (play == null && open == null) null
         else Buttons(play, pi(b, "bBack"), pi(b, "bForward"), pi(b, "bNext"), pi(b, "bHighlight"), open)
-        return NowEntry(a, k)
+        return NowEntry(a, k, art)
     }
 
     private fun nowToJson(a: AppNow) = JSONObject().apply {
         put("kind", a.kind.name); put("id", a.id); put("title", a.title); put("source", a.source)
         put("playing", a.playing); put("pos", a.positionSec); put("dur", a.durationSec)
         put("hasNext", a.hasNext); put("canSkip", a.canSkip); put("canHighlight", a.canHighlight); put("sentence", a.sentence)
-        put("at", a.at); put("sentAt", a.sentAt); put("clockAt", a.clockAt)
+        put("at", a.at); put("sentAt", a.sentAt); put("clockAt", a.clockAt); put("artKey", a.artKey)
     }
 
     private fun nowFromJson(o: JSONObject, from: ObsiApp) = AppNow(
@@ -463,7 +497,7 @@ object NowShare {
         source = o.optString("source"), playing = o.optBoolean("playing"), positionSec = o.optDouble("pos", 0.0),
         durationSec = o.optDouble("dur", 0.0), hasNext = o.optBoolean("hasNext"), canSkip = o.optBoolean("canSkip", true),
         canHighlight = o.optBoolean("canHighlight"), sentence = o.optBoolean("sentence"), at = o.optLong("at"),
-        sentAt = o.optLong("sentAt"),
+        sentAt = o.optLong("sentAt"), artKey = o.optString("artKey"),
         // elapsedRealtime starts again at 0 when the phone restarts, so an old one could move the time wrongly.
         clockAt = 0L,
     )

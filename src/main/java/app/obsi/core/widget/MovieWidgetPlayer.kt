@@ -12,6 +12,7 @@ import app.obsi.core.movie.Movie
 import app.obsi.core.movie.MovieClock
 import app.obsi.core.movie.MovieMarker
 import app.obsi.core.movie.Movies
+import app.obsi.core.movie.Tmdb
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -146,6 +147,14 @@ class MovieWidgetPlayer(context: Context, private val inner: WidgetPlayer) : Wid
         // The same as Mark quote on the movie's notification: saves the line just said, or marks the moment.
         val said = runCatching { MovieMarker.mark(app) }.getOrNull() ?: "Nothing is playing."
         Toast.makeText(app, said, Toast.LENGTH_SHORT).show()
+    }
+
+    /** The movie's poster while it shows the movie (a small one: the widget's cover is tiny). */
+    override fun artUri(): String? {
+        if (!showingMovie) return inner.artUri()
+        val path = runCatching { Movies.store(app).active?.film?.poster }.getOrNull().orEmpty()
+        if (path.startsWith("http")) return path
+        return Tmdb.poster(path, "w185").ifBlank { null }
     }
 
     override fun openIntent(context: Context): Intent? {

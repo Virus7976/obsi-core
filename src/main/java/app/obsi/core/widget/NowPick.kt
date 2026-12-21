@@ -31,6 +31,8 @@ data class AppNow(
     val sentAt: Long = 0L,
     /** SystemClock.elapsedRealtime() when [positionSec] was read, so the time can move on while it plays. */
     val clockAt: Long = 0L,
+    /** Where the item's cover comes from (its address), "" for none. The host keeps one cover per app by it. */
+    val artKey: String = "",
 ) {
     enum class Kind { Live, Last }
 }
@@ -144,21 +146,41 @@ object NowText {
     }
 
     /**
-     * The time when it is not ticking: "3:10 / 42:00" paused, "Stopped at 3:10" for the last one played. Blank
-     * when there is nothing to show. While it plays, the widget ticks it instead ([clockFormat]).
+     * A time the way the widget's ticking clock writes it: Android's clock always gives the minutes two digits
+     * ("03:10") under an hour, and "1:02:09" past one. The time not ticking is written the same, so it does not
+     * change look when you press Play or Pause.
      */
-    fun timeLine(a: AppNow?, positionSec: Double): String = when {
+    fun clock(sec: Double): String {
+        val s = if (sec.isNaN() || sec < 0) 0L else sec.toLong()
+        val h = s / 3600
+        val m = (s % 3600) / 60
+        val r = s % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, r) else "%02d:%02d".format(m, r)
+    }
+
+    /**
+     * The time left of the bar when it is not ticking: where it is ("03:10"), or "Stopped at 3:10" for the last
+     * one played when its length is not known. Blank when there is nothing to show. While it plays, the widget
+     * ticks it instead ([clockFormat]).
+     */
+    fun startTime(a: AppNow?, positionSec: Double): String = when {
         a == null || a.error != null || a.loading -> ""
-        a.kind == AppNow.Kind.Last -> if (a.positionSec >= 1) "Stopped at " + PlayerWidgetText.time(a.positionSec) else ""
-        a.durationSec > 0 -> PlayerWidgetText.time(positionSec.coerceAtMost(a.durationSec)) + " / " + PlayerWidgetText.time(a.durationSec)
-        positionSec >= 1 -> PlayerWidgetText.time(positionSec)
+        a.kind == AppNow.Kind.Last -> when {
+            a.positionSec < 1 -> ""
+            a.durationSec > 0 -> clock(a.positionSec.coerceAtMost(a.durationSec))
+            else -> "Stopped at " + PlayerWidgetText.time(a.positionSec)
+        }
+        a.durationSec > 0 -> clock(positionSec.coerceIn(0.0, a.durationSec))
+        positionSec >= 1 -> clock(positionSec)
         else -> ""
     }
 
-    /** The ticking clock's format while it plays: "%s / 42:00", or "%s" with no length. Null: no clock. */
+    /** The length right of the bar ("42:00"), or blank when it is not known. */
+    fun endTime(a: AppNow?): String = if (a == null || a.error != null || a.durationSec <= 0) "" else clock(a.durationSec)
+
+    /** The ticking clock's format while it plays ("%s": the time alone). Null: no clock, the time is text. */
     fun clockFormat(a: AppNow?): String? = when {
         a == null || a.kind != AppNow.Kind.Live || !a.playing || a.loading || a.error != null -> null
-        a.durationSec > 0 -> "%s / " + PlayerWidgetText.time(a.durationSec)
         else -> "%s"
     }
 
@@ -169,22 +191,39 @@ object NowText {
         else -> ((positionSec.coerceAtLeast(0.0) / a.durationSec) * PlayerWidgetText.MAX).toInt().coerceIn(0, PlayerWidgetText.MAX)
     }
 
+    /** The word on the big Play button (and what it says to a screen reader). */
     fun playLabel(a: AppNow?): String = when {
-        a == null -> PICK
+        a == null -> "Open"
+        a.loading -> "Loading…"
         a.playing -> "Pause"
         else -> "Play"
     }
 
     /**
+     * The letter on the cover when there is no picture: the title's first letter or digit, else the app's own
+     * letter (T, R, L), else a note for nothing played yet.
+     */
+    fun artLetter(a: AppNow?): String {
+        val c = a?.title?.firstOrNull { it.isLetterOrDigit() }
+            ?: a?.app?.title?.removePrefix("Obsi")?.firstOrNull { it.isLetterOrDigit() }
+            ?: return "\u266A"
+        return c.uppercaseChar().toString()
+    }
+
+    /**
      * Which layout fits a widget [widthDp] by [heightDp], for Android 11 and older (12 and up pick it themselves):
-     * 0 one row with Play, 1 one row with Back, Play and Forward, 2 the full card. Not known (0): the full card.
+     * 0 one row with Play, 1 one row with Play and Forward, 2 the card with the cover and the buttons, 3 the
+     * tall card with the time below too. Not known (0): the tall card.
      */
     fun size(widthDp: Int, heightDp: Int): Int = when {
         heightDp in 1 until FULL_HEIGHT_DP -> if (widthDp >= ROW_WIDTH_DP) 1 else 0
         widthDp in 1 until FULL_WIDTH_DP -> 0
-        else -> 2
+        heightDp in 1 until TALL_HEIGHT_DP -> 2
+        else -> 3
     }
 
+    /** The tall card (cover row, buttons row, time row) needs about this much height. */
+    const val TALL_HEIGHT_DP = 150
     const val FULL_HEIGHT_DP = 100
     const val FULL_WIDTH_DP = 200
     const val ROW_WIDTH_DP = 240

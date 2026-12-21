@@ -10,4 +10,13 @@
     <color name="obsi_now_dot_tube">#FF9DB8F2</color>
     <color name="obsi_now_dot_read">#FF8FD3B6</color>
     <color name="obsi_now_dot_learn">#FFF0B48A</color>
+    <color name="obsi_now_card">#FF1D1F24</color>
+    <color name="obsi_now_play">#FFB0C6EE</color>
+    <color name="obsi_now_on_play">#FF0D1B33</color>
+    <color name="obsi_now_side">#FFE0CDF5</color>
+    <color name="obsi_now_on_side">#FF2A1A3B</color>
+    <color name="obsi_now_tonal">#FF3A4250</color>
+    <color name="obsi_now_on_tonal">#FFE3E2E9</color>
+    <color name="obsi_now_track">#FF3A4250</color>
+    <color name="obsi_now_on_dot">#FF1B1B21</color>
 </resources>

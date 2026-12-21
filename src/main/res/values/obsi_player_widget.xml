@@ -4,7 +4,8 @@
     <string name="obsi_player_widget_about">What plays in any Obsi app, with play, pause and skip. Play goes on with the last one.</string>
     <string name="obsi_player_widget_sample_title">The last one you played</string>
     <string name="obsi_player_widget_sample_source">Where it is from</string>
-    <string name="obsi_player_widget_sample_time">3:10 / 42:00</string>
+    <string name="obsi_player_widget_sample_start">01:24</string>
+    <string name="obsi_player_widget_sample_length">03:09</string>
     <string name="obsi_player_widget_back">Back 10 seconds</string>
     <string name="obsi_player_widget_play">Play</string>
     <string name="obsi_player_widget_forward">Forward 10 seconds</string>

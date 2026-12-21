@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A cover with no picture: the app's colour, with a letter on it. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/obsi_now_dot_tube" />
+    <corners android:radius="@dimen/obsi_now_art_radius" />
+</shape>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A cover with nothing played yet. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/obsi_now_tonal" />
+    <corners android:radius="@dimen/obsi_now_art_radius" />
+</shape>

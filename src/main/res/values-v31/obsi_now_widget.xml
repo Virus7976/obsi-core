@@ -15,4 +15,14 @@
 
     <dimen name="obsi_now_radius">@android:dimen/system_app_widget_background_radius</dimen>
     <dimen name="obsi_now_inner_radius">@android:dimen/system_app_widget_inner_radius</dimen>
+    <!-- The Now playing card, from the wallpaper. -->
+    <color name="obsi_now_card">@android:color/system_neutral1_50</color>
+    <color name="obsi_now_play">@android:color/system_accent1_100</color>
+    <color name="obsi_now_on_play">@android:color/system_accent1_900</color>
+    <color name="obsi_now_side">@android:color/system_accent3_100</color>
+    <color name="obsi_now_on_side">@android:color/system_accent3_900</color>
+    <color name="obsi_now_tonal">@android:color/system_neutral2_200</color>
+    <color name="obsi_now_on_tonal">@android:color/system_neutral1_900</color>
+    <color name="obsi_now_track">@android:color/system_neutral2_200</color>
+    <color name="obsi_now_on_dot">@android:color/system_neutral1_0</color>
 </resources>

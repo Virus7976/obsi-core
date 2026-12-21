@@ -34,9 +34,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * that app's player; the title opens that app at what plays.
  *
  * Only one app shows it in the widget list ([NowShare.settle]); every app sends that one what it plays
- * ([NowShare.publishNow]). Three sizes: one row with Play (2x1), one row with Back, Play and Forward (4x1),
- * and the full card with progress and every button (4x2). The look is ObsiTime's widgets: the phone's own
- * colours and font, round buttons, the app's coloured dot.
+ * ([NowShare.publishNow]). Four sizes: one row with Play (2x1), one row with Play and Forward (4x1), the card
+ * with the cover, Highlight, Back, a wide Play and Forward (a short 4x2), and the tall card with the time and a
+ * bar below too. The look is a Material 3 media card: the phone's own colours and font, the cover each app
+ * sends ([NowArt]), a big Play pill with its word, round buttons.
  *
  * Declare it in each app that plays something; the app's Application is a [WidgetPlayerApp], or a [PlayerApp].
  * No AI.
@@ -201,7 +202,16 @@ class PlayerWidget : AppWidgetProvider() {
             else -> R.drawable.obsi_now_dot_none
         }
 
-        private enum class Size { Small, Row, Full }
+        /** Each app's cover when it has no picture: its colour, under a letter. */
+        private fun artBgOf(app: ObsiApp?): Int = when (app) {
+            ObsiApp.Tube -> R.drawable.obsi_now_art_tube
+            ObsiApp.Read -> R.drawable.obsi_now_art_read
+            ObsiApp.Learn -> R.drawable.obsi_now_art_learn
+            else -> R.drawable.obsi_now_art_none
+        }
+
+        /** One row with Play (2x1); one row with Play and Forward (4x1); the card (short 4x2); the tall card. */
+        private enum class Size { Small, Row, Card, Tall }
 
         private fun draw(context: Context, manager: AppWidgetManager, ids: IntArray) {
             val nowMs = System.currentTimeMillis()
@@ -210,14 +220,26 @@ class PlayerWidget : AppWidgetProvider() {
             val e = picked?.let { p -> entries.firstOrNull { it.now === p } }
             // Words without buttons: the host was closed since that app sent them. Ask it again.
             if (e != null && e.buttons == null) NowShare.askSoon(context, e.now.app)
+            // One picture for every size: the widget sends it once for all of them.
+            val art = e?.let { runCatching { NowArt.bitmap(context, it.now.app, it.now.artKey) }.getOrNull() }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                // Android picks the biggest layout that fits the widget's size, and swaps it on resize.
+                // Android picks, of the layouts that fit, the one whose size is closest to the widget's, and swaps it
+                // on resize. Closest is not biggest: a 300x110 widget is closer to the one-row size (240x40) than to
+                // a 200x100 card. So each card size is listed at the row's width too, and the one that fits in both
+                // directions is always the closest.
+                val card = NowText.FULL_HEIGHT_DP.toFloat()
+                val tall = NowText.TALL_HEIGHT_DP.toFloat()
+                val narrow = NowText.FULL_WIDTH_DP.toFloat()
+                val wide = NowText.ROW_WIDTH_DP.toFloat()
                 val v = RemoteViews(
                     mapOf(
-                        SizeF(100f, 40f) to views(context, e, nowMs, Size.Small),
-                        SizeF(240f, 40f) to views(context, e, nowMs, Size.Row),
-                        // A 4x2 cell is about 110dp tall on most launchers: the full card must fit it.
-                        SizeF(200f, NowText.FULL_HEIGHT_DP.toFloat()) to views(context, e, nowMs, Size.Full),
+                        SizeF(100f, 40f) to views(context, e, art, nowMs, Size.Small),
+                        SizeF(wide, 40f) to views(context, e, art, nowMs, Size.Row),
+                        // A 4x2 cell is about 110dp tall on some launchers: the card without the time row fits it.
+                        SizeF(narrow, card) to views(context, e, art, nowMs, Size.Card),
+                        SizeF(wide, card) to views(context, e, art, nowMs, Size.Card),
+                        SizeF(narrow, tall) to views(context, e, art, nowMs, Size.Tall),
+                        SizeF(wide, tall) to views(context, e, art, nowMs, Size.Tall),
                     ),
                 )
                 runCatching { manager.updateAppWidget(ids, v) }
@@ -225,14 +247,20 @@ class PlayerWidget : AppWidgetProvider() {
                 val o = manager.getAppWidgetOptions(id)
                 val w = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
                 val h = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
-                val size = when (NowText.size(w, h)) { 0 -> Size.Small; 1 -> Size.Row; else -> Size.Full }
-                runCatching { manager.updateAppWidget(id, views(context, e, nowMs, size)) }
+                val size = when (NowText.size(w, h)) { 0 -> Size.Small; 1 -> Size.Row; 2 -> Size.Card; else -> Size.Tall }
+                runCatching { manager.updateAppWidget(id, views(context, e, art, nowMs, size)) }
             }
         }
 
-        private fun views(context: Context, e: NowShare.NowEntry?, nowMs: Long, size: Size): RemoteViews {
-            val full = size == Size.Full
-            val v = RemoteViews(context.packageName, if (full) R.layout.obsi_player_widget else R.layout.obsi_player_widget_small)
+        private fun views(context: Context, e: NowShare.NowEntry?, art: android.graphics.Bitmap?, nowMs: Long, size: Size): RemoteViews {
+            // The card sizes have the Play pill (an icon and a word in a row); the one-row sizes a round Play icon.
+            val card = size == Size.Card || size == Size.Tall
+            val layout = when (size) {
+                Size.Tall -> R.layout.obsi_player_widget
+                Size.Card -> R.layout.obsi_player_widget_mid
+                else -> R.layout.obsi_player_widget_small
+            }
+            val v = RemoteViews(context.packageName, layout)
             val a = e?.now?.let { NowPick.shown(it, nowMs) }
             val k = e?.buttons
             val open = k?.open ?: openApp(context, a)
@@ -240,24 +268,42 @@ class PlayerWidget : AppWidgetProvider() {
 
             v.setTextViewText(R.id.obsi_player_title, NowText.title(a))
             v.setTextViewText(R.id.obsi_player_source, NowText.source(a))
-            v.setImageViewResource(R.id.obsi_player_dot, dotOf(a?.app))
-            // The dot is bright while it plays.
-            v.setInt(R.id.obsi_player_dot, "setImageAlpha", if (a?.playing == true) 255 else 110)
             open?.let { v.setOnClickPendingIntent(R.id.obsi_player_title_box, it); v.setOnClickPendingIntent(android.R.id.background, it) }
 
-            v.setImageViewResource(R.id.obsi_player_play, if (a?.playing == true) androidx.media3.session.R.drawable.media3_icon_pause else androidx.media3.session.R.drawable.media3_icon_play)
+            // The cover: the picture the app sent, or its colour with a letter.
+            if (art != null) {
+                v.setImageViewBitmap(R.id.obsi_player_art, art)
+                v.setViewVisibility(R.id.obsi_player_art, View.VISIBLE)
+                v.setViewVisibility(R.id.obsi_player_letter, View.INVISIBLE)
+            } else {
+                v.setViewVisibility(R.id.obsi_player_art, View.GONE)
+                v.setViewVisibility(R.id.obsi_player_letter, View.VISIBLE)
+                v.setTextViewText(R.id.obsi_player_letter, NowText.artLetter(a))
+                v.setInt(R.id.obsi_player_letter, "setBackgroundResource", artBgOf(a?.app))
+            }
+            open?.let { v.setOnClickPendingIntent(R.id.obsi_player_cover, it) }
+
+            val playIcon = if (a?.playing == true) androidx.media3.session.R.drawable.media3_icon_pause else androidx.media3.session.R.drawable.media3_icon_play
+            if (card) {
+                v.setImageViewResource(R.id.obsi_player_play_icon, playIcon)
+                v.setTextViewText(R.id.obsi_player_play_text, NowText.playLabel(a))
+            } else {
+                v.setImageViewResource(R.id.obsi_player_play, playIcon)
+            }
             v.setContentDescription(R.id.obsi_player_play, NowText.playLabel(a))
             // Nothing to play, or no buttons yet: Play opens the app, like the rest of the widget.
             (k?.play ?: open)?.let { v.setOnClickPendingIntent(R.id.obsi_player_play, it) }
 
             // Back and Forward need something in the player, and one that can jump (a movie on a TV the phone
-            // cannot reach cannot). Shown only on a live one; dimmed when it cannot jump.
+            // cannot reach cannot). Shown only on a live one; dimmed when it cannot jump. The one-row sizes have
+            // no Back: Forward only, on the wider one.
             val skip = live && a?.canSkip == true && k?.back != null
-            val showSkip = live && size != Size.Small
             val sentence = a?.sentence == true
+            val shows = mapOf(R.id.obsi_player_back to (live && card), R.id.obsi_player_forward to (live && size != Size.Small))
             for ((id, pi) in listOf(R.id.obsi_player_back to k?.back, R.id.obsi_player_forward to k?.forward)) {
-                v.setViewVisibility(id, if (showSkip) View.VISIBLE else View.GONE)
-                if (!showSkip) continue
+                val show = shows[id] == true
+                v.setViewVisibility(id, if (show) View.VISIBLE else View.GONE)
+                if (!show) continue
                 v.setInt(id, "setImageAlpha", if (skip) 255 else 90)
                 (if (skip) pi else open)?.let { v.setOnClickPendingIntent(id, it) }
             }
@@ -266,7 +312,19 @@ class PlayerWidget : AppWidgetProvider() {
             v.setImageViewResource(R.id.obsi_player_forward, if (sentence) androidx.media3.session.R.drawable.media3_icon_skip_forward else androidx.media3.session.R.drawable.media3_icon_skip_forward_10)
             v.setContentDescription(R.id.obsi_player_back, PlayerWidgetText.backLabel(step))
             v.setContentDescription(R.id.obsi_player_forward, PlayerWidgetText.forwardLabel(step))
-            if (!full) return v
+            if (!card) return v
+
+            // Highlight sits where the reference card has its heart; gone when this item cannot be highlighted,
+            // and the title takes the room.
+            val showHighlight = live && a?.canHighlight == true
+            v.setViewVisibility(R.id.obsi_player_highlight, if (showHighlight) View.VISIBLE else View.GONE)
+            if (showHighlight) (k?.highlight ?: open)?.let { v.setOnClickPendingIntent(R.id.obsi_player_highlight, it) }
+            // Next shows only when something waits in the queue or course: at the end of the time row on the tall
+            // card, after Forward on the short one.
+            val next = live && a?.hasNext == true && k?.next != null
+            v.setViewVisibility(R.id.obsi_player_next, if (next) View.VISIBLE else View.GONE)
+            if (next) k?.next?.let { v.setOnClickPendingIntent(R.id.obsi_player_next, it) }
+            if (size != Size.Tall) return v
 
             val clockNow = SystemClock.elapsedRealtime()
             val pos = a?.let { NowPick.positionAt(it, clockNow) } ?: 0.0
@@ -276,26 +334,23 @@ class PlayerWidget : AppWidgetProvider() {
             // Playing: a clock ticks the time on the home screen with no redraw. Otherwise the time is plain text:
             // a stopped clock shown again later would count from when it was set.
             val format = NowText.clockFormat(a)
+            val start = if (format != null) "" else NowText.startTime(a, pos)
             if (format != null) {
                 v.setViewVisibility(R.id.obsi_player_time, View.GONE)
                 v.setViewVisibility(R.id.obsi_player_clock, View.VISIBLE)
                 v.setChronometer(R.id.obsi_player_clock, clockNow - (pos * 1000).toLong(), format, true)
             } else {
                 v.setViewVisibility(R.id.obsi_player_clock, View.GONE)
-                val time = NowText.timeLine(a, pos)
-                v.setTextViewText(R.id.obsi_player_time, time)
-                v.setViewVisibility(R.id.obsi_player_time, if (time.isEmpty()) View.GONE else View.VISIBLE)
+                v.setChronometer(R.id.obsi_player_clock, clockNow, null, false)
+                v.setTextViewText(R.id.obsi_player_time, start)
+                v.setViewVisibility(R.id.obsi_player_time, if (start.isEmpty()) View.GONE else View.VISIBLE)
             }
-
-            val showHighlight = live && a?.canHighlight == true
-            v.setViewVisibility(R.id.obsi_player_highlight, if (showHighlight) View.VISIBLE else View.GONE)
-            if (showHighlight) (k?.highlight ?: open)?.let { v.setOnClickPendingIntent(R.id.obsi_player_highlight, it) }
-            // Next shows only when something waits in the queue or course.
-            val next = live && a?.hasNext == true && k?.next != null
-            v.setViewVisibility(R.id.obsi_player_next, if (next) View.VISIBLE else View.GONE)
-            if (next) k?.next?.let { v.setOnClickPendingIntent(R.id.obsi_player_next, it) }
-            // Nothing in the player: no buttons, and the rest sits in the middle of the card (the root centres it).
-            v.setViewVisibility(R.id.obsi_player_buttons, if (live) View.VISIBLE else View.GONE)
+            val end = NowText.endTime(a)
+            v.setTextViewText(R.id.obsi_player_length, end)
+            v.setViewVisibility(R.id.obsi_player_length, if (end.isEmpty()) View.GONE else View.VISIBLE)
+            // Nothing to show in it: no time row, and the rest sits in the middle of the card (the root centres it).
+            val anyTime = format != null || start.isNotEmpty() || bar >= 0 || end.isNotEmpty() || next
+            v.setViewVisibility(R.id.obsi_player_time_row, if (anyTime) View.VISIBLE else View.GONE)
             return v
         }
     }

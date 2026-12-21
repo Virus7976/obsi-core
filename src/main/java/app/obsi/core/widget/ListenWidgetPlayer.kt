@@ -82,6 +82,9 @@ class ListenWidgetPlayer(
     override fun back() = engine.previous()
     override fun forward() = engine.next()
 
+    /** The picture the notification shows while it reads. None for the last one: the widget draws its letter. */
+    override fun artUri(): String? = runCatching { engine.coverUri() }.getOrNull()
+
     override fun openIntent(context: Context): Intent? {
         val i = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
         i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)

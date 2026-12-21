@@ -1,23 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Now playing, one row (2x1, and 4x1 with Back and Forward): the app's dot, the title and where it is from,
-     Play or Pause. The look of ObsiTime's Now and Quick note widgets. -->
+<!-- Now playing, one row (2x1, and 4x1 with Forward): the cover, the title and where it is from, a round Play,
+     and Forward on the wider one. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/obsi_now_bg"
+    android:background="@drawable/obsi_now_card"
     android:clipToOutline="true"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="16dp"
+    android:paddingStart="8dp"
     android:paddingEnd="8dp">
 
-    <ImageView
-        android:id="@+id/obsi_player_dot"
-        android:layout_width="10dp"
-        android:layout_height="10dp"
-        android:importantForAccessibility="no"
-        android:src="@drawable/obsi_now_dot_tube" />
+    <FrameLayout
+        android:id="@+id/obsi_player_cover"
+        android:layout_width="36dp"
+        android:layout_height="36dp">
+
+        <TextView
+            android:id="@+id/obsi_player_letter"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/obsi_now_art_tube"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:importantForAccessibility="no"
+            android:maxLines="1"
+            android:text="T"
+            android:textColor="@color/obsi_now_on_dot"
+            android:textSize="16sp" />
+
+        <ImageView
+            android:id="@+id/obsi_player_art"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
+    </FrameLayout>
 
     <LinearLayout
         android:id="@+id/obsi_player_title_box"
@@ -35,7 +55,8 @@
             android:maxLines="1"
             android:text="@string/obsi_now_sample_title"
             android:textColor="@color/obsi_now_text"
-            android:textSize="15sp" />
+            android:textSize="14sp"
+            android:textStyle="bold" />
 
         <TextView
             android:id="@+id/obsi_player_source"
@@ -45,41 +66,29 @@
             android:maxLines="1"
             android:text="@string/obsi_now_sample_source"
             android:textColor="@color/obsi_now_muted"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
     </LinearLayout>
-
-    <ImageView
-        android:id="@+id/obsi_player_back"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
-        android:layout_marginStart="8dp"
-        android:background="@drawable/obsi_now_pill"
-        android:contentDescription="@string/obsi_player_widget_back"
-        android:padding="10dp"
-        android:src="@drawable/media3_icon_skip_back_10"
-        android:tint="@color/obsi_now_text"
-        android:visibility="gone" />
 
     <ImageView
         android:id="@+id/obsi_player_play"
         android:layout_width="44dp"
         android:layout_height="44dp"
         android:layout_marginStart="8dp"
-        android:background="@drawable/obsi_now_accent_pill"
+        android:background="@drawable/obsi_now_play_circle"
         android:contentDescription="@string/obsi_player_widget_play"
-        android:padding="10dp"
+        android:padding="11dp"
         android:src="@drawable/media3_icon_play"
-        android:tint="@color/obsi_now_on_accent" />
+        android:tint="@color/obsi_now_on_play" />
 
     <ImageView
         android:id="@+id/obsi_player_forward"
         android:layout_width="44dp"
         android:layout_height="44dp"
         android:layout_marginStart="8dp"
-        android:background="@drawable/obsi_now_pill"
+        android:background="@drawable/obsi_now_side_circle"
         android:contentDescription="@string/obsi_player_widget_forward"
-        android:padding="10dp"
+        android:padding="11dp"
         android:src="@drawable/media3_icon_skip_forward_10"
-        android:tint="@color/obsi_now_text"
+        android:tint="@color/obsi_now_on_side"
         android:visibility="gone" />
 </LinearLayout>

@@ -10,4 +10,13 @@
     <color name="obsi_now_dot_tube">@android:color/system_accent1_200</color>
     <color name="obsi_now_dot_read">@android:color/system_accent2_200</color>
     <color name="obsi_now_dot_learn">@android:color/system_accent3_200</color>
+    <color name="obsi_now_card">@android:color/system_neutral1_900</color>
+    <color name="obsi_now_play">@android:color/system_accent1_200</color>
+    <color name="obsi_now_on_play">@android:color/system_accent1_900</color>
+    <color name="obsi_now_side">@android:color/system_accent3_100</color>
+    <color name="obsi_now_on_side">@android:color/system_accent3_900</color>
+    <color name="obsi_now_tonal">@android:color/system_neutral2_700</color>
+    <color name="obsi_now_on_tonal">@android:color/system_neutral1_100</color>
+    <color name="obsi_now_track">@android:color/system_neutral2_700</color>
+    <color name="obsi_now_on_dot">@android:color/system_neutral1_900</color>
 </resources>

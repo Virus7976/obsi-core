@@ -59,6 +59,12 @@ class MediaWidgetPlayer(private val app: PlayerApp) : WidgetPlayer {
         }
     }
 
+    /** The same picture the lock screen and the notification show: the video's thumbnail, the lesson's image. */
+    override fun artUri(): String? {
+        val id = app.player.state.value.videoId ?: runCatching { app.resumeItem()?.id }.getOrNull() ?: return null
+        return runCatching { app.player.artworkFor?.invoke(id) }.getOrNull()?.takeIf { NowArtSize.usable(it) }
+    }
+
     override fun openIntent(context: Context): Intent? =
         if (app.player.state.value.videoId != null) app.nowPlayingIntent(context) else null
 }

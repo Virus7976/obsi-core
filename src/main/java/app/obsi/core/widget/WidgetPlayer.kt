@@ -57,6 +57,12 @@ interface WidgetPlayer {
 
     /** Opens the app at what plays (or the last one). Null: the app's start screen. */
     fun openIntent(context: Context): Intent?
+
+    /**
+     * Where the picture for what [now] shows is: a web, file or content address, or null for none. Read right
+     * after [now], on the main thread, so keep it cheap: the picture itself is loaded elsewhere, off it.
+     */
+    fun artUri(): String? = null
 }
 
 /** An app with the "Now playing" widget. Its Application is one. */

@@ -1,39 +1,63 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Now playing, 4x2: the app's dot, title, where it is from and Play in a tinted block, then progress and time,
-     then Back, Forward, Next and Highlight as round buttons. The look of ObsiTime's Tasks widget. -->
+<!-- Now playing, the tall card (4x2 and up, when it is tall enough): a Material 3 media card.
+     Row 1: the cover, the title and where it is from, and Highlight in a round button.
+     Row 2: Back, a wide Play pill with its word, and Forward.
+     Row 3: the time, a thin round bar, the length, and Next when something waits after this one.
+     Nothing in the player: Back, Forward and Highlight are gone and the rest sits in the middle. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/obsi_now_bg"
+    android:background="@drawable/obsi_now_card"
     android:clipToOutline="true"
     android:gravity="center_vertical"
     android:orientation="vertical"
-    android:padding="10dp">
+    android:paddingStart="12dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="10dp">
 
     <LinearLayout
         android:id="@+id/obsi_player_head"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@drawable/obsi_now_inner"
         android:gravity="center_vertical"
-        android:minHeight="52dp"
-        android:orientation="horizontal"
-        android:paddingStart="14dp"
-        android:paddingEnd="6dp">
+        android:orientation="horizontal">
 
-        <ImageView
-            android:id="@+id/obsi_player_dot"
-            android:layout_width="10dp"
-            android:layout_height="10dp"
-            android:importantForAccessibility="no"
-            android:src="@drawable/obsi_now_dot_tube" />
+        <FrameLayout
+            android:id="@+id/obsi_player_cover"
+            android:layout_width="48dp"
+            android:layout_height="48dp">
+
+            <!-- No picture: the app's colour with a letter. -->
+            <TextView
+                android:id="@+id/obsi_player_letter"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/obsi_now_art_tube"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:importantForAccessibility="no"
+                android:maxLines="1"
+                android:text="T"
+                android:textColor="@color/obsi_now_on_dot"
+                android:textSize="20sp" />
+
+            <!-- The picture, its corners already rounded. -->
+            <ImageView
+                android:id="@+id/obsi_player_art"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:scaleType="centerCrop"
+                android:visibility="gone" />
+        </FrameLayout>
 
         <LinearLayout
             android:id="@+id/obsi_player_title_box"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
+            android:layout_marginStart="12dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
@@ -45,7 +69,8 @@
                 android:maxLines="1"
                 android:text="@string/obsi_now_sample_title"
                 android:textColor="@color/obsi_now_text"
-                android:textSize="15sp" />
+                android:textSize="16sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/obsi_player_source"
@@ -55,49 +80,105 @@
                 android:maxLines="1"
                 android:text="@string/obsi_now_sample_source"
                 android:textColor="@color/obsi_now_muted"
-                android:textSize="13sp" />
+                android:textSize="14sp" />
         </LinearLayout>
 
         <ImageView
-            android:id="@+id/obsi_player_play"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:id="@+id/obsi_player_highlight"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:layout_marginStart="8dp"
-            android:background="@drawable/obsi_now_accent_pill"
-            android:contentDescription="@string/obsi_player_widget_play"
-            android:padding="10dp"
-            android:src="@drawable/media3_icon_play"
-            android:tint="@color/obsi_now_on_accent" />
+            android:background="@drawable/obsi_now_tonal_circle"
+            android:contentDescription="@string/obsi_player_widget_highlight"
+            android:padding="13dp"
+            android:src="@drawable/obsi_ic_highlight"
+            android:tint="@color/obsi_now_on_tonal" />
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/obsi_player_buttons"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="4dp"
+        android:layout_height="48dp"
         android:layout_marginTop="8dp"
-        android:layout_marginEnd="4dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
-        <ProgressBar
-            android:id="@+id/obsi_player_progress"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="0dp"
-            android:layout_height="6dp"
-            android:layout_weight="1"
-            android:max="1000"
-            android:progress="300"
-            android:progressBackgroundTint="@color/obsi_now_pill"
-            android:progressTint="@color/obsi_now_accent" />
+        <ImageView
+            android:id="@+id/obsi_player_back"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/obsi_now_side_circle"
+            android:contentDescription="@string/obsi_player_widget_back"
+            android:padding="12dp"
+            android:src="@drawable/media3_icon_skip_back_10"
+            android:tint="@color/obsi_now_on_side" />
 
-        <!-- Paused or stopped: the time as text. Playing: the clock below ticks it with no redraw. -->
+        <!-- The whole pill is the button. -->
+        <LinearLayout
+            android:id="@+id/obsi_player_play"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/obsi_now_play_pill"
+            android:contentDescription="@string/obsi_player_widget_play"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp">
+
+            <ImageView
+                android:id="@+id/obsi_player_play_icon"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/media3_icon_play"
+                android:tint="@color/obsi_now_on_play" />
+
+            <TextView
+                android:id="@+id/obsi_player_play_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:importantForAccessibility="no"
+                android:maxLines="1"
+                android:text="@string/obsi_player_widget_play"
+                android:textColor="@color/obsi_now_on_play"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <ImageView
+            android:id="@+id/obsi_player_forward"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="10dp"
+            android:background="@drawable/obsi_now_side_circle"
+            android:contentDescription="@string/obsi_player_widget_forward"
+            android:padding="12dp"
+            android:src="@drawable/media3_icon_skip_forward_10"
+            android:tint="@color/obsi_now_on_side" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/obsi_player_time_row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:gravity="center_vertical"
+        android:minHeight="20dp"
+        android:orientation="horizontal"
+        android:paddingStart="4dp"
+        android:paddingEnd="4dp">
+
+        <!-- Paused or stopped: the time as text. Playing: the clock beside it ticks it with no redraw. -->
         <TextView
             android:id="@+id/obsi_player_time"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
             android:maxLines="1"
-            android:text="@string/obsi_player_widget_sample_time"
+            android:text="@string/obsi_player_widget_sample_start"
             android:textColor="@color/obsi_now_muted"
             android:textSize="13sp" />
 
@@ -105,67 +186,42 @@
             android:id="@+id/obsi_player_clock"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
+            android:maxLines="1"
             android:textColor="@color/obsi_now_muted"
             android:textSize="13sp"
             android:visibility="gone" />
-    </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/obsi_player_buttons"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:gravity="center"
-        android:orientation="horizontal">
+        <ProgressBar
+            android:id="@+id/obsi_player_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="0dp"
+            android:layout_height="4dp"
+            android:layout_marginStart="10dp"
+            android:layout_marginEnd="10dp"
+            android:layout_weight="1"
+            android:max="1000"
+            android:progress="300"
+            android:progressDrawable="@drawable/obsi_now_progress" />
 
-        <ImageView
-            android:id="@+id/obsi_player_back"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_marginStart="6dp"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/obsi_now_pill"
-            android:contentDescription="@string/obsi_player_widget_back"
-            android:padding="10dp"
-            android:src="@drawable/media3_icon_skip_back_10"
-            android:tint="@color/obsi_now_text" />
-
-        <ImageView
-            android:id="@+id/obsi_player_forward"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_marginStart="6dp"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/obsi_now_pill"
-            android:contentDescription="@string/obsi_player_widget_forward"
-            android:padding="10dp"
-            android:src="@drawable/media3_icon_skip_forward_10"
-            android:tint="@color/obsi_now_text" />
+        <TextView
+            android:id="@+id/obsi_player_length"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:maxLines="1"
+            android:text="@string/obsi_player_widget_sample_length"
+            android:textColor="@color/obsi_now_muted"
+            android:textSize="13sp" />
 
         <ImageView
             android:id="@+id/obsi_player_next"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_marginStart="6dp"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/obsi_now_pill"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/obsi_now_tonal_circle"
             android:contentDescription="@string/obsi_player_widget_next"
-            android:padding="10dp"
+            android:padding="4dp"
             android:src="@drawable/media3_icon_next"
-            android:tint="@color/obsi_now_text"
+            android:tint="@color/obsi_now_on_tonal"
             android:visibility="gone" />
-
-        <ImageView
-            android:id="@+id/obsi_player_highlight"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_marginStart="6dp"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/obsi_now_pill"
-            android:contentDescription="@string/obsi_player_widget_highlight"
-            android:padding="10dp"
-            android:src="@drawable/obsi_ic_highlight"
-            android:tint="@color/obsi_now_text" />
     </LinearLayout>
 </LinearLayout>
