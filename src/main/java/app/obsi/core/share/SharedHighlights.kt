@@ -125,6 +125,8 @@ class SharedHighlightsProvider : ContentProvider() {
         val ctx = context ?: return null
         // call() has no permission of its own, so check the same one the reads need.
         ctx.enforceCallingPermission(ctx.packageName + ".permission.OBSI_SHARE", "Only the Obsi apps may do this.")
+        // The shared Now playing and Continue widgets: what another app plays, or a host asking for it.
+        app.obsi.core.widget.NowShare.call(ctx, method, arg, extras, callingPackage)?.let { return it }
         if (method == "review" && arg != null) SharedReview.act?.invoke(arg, extras?.getString("action") ?: "later")
         // ObsiTime: "Track this" and Stop from the time chip in another app.
         if (app.obsi.core.time.TimeShare.call(method, arg)) return null

@@ -42,10 +42,11 @@ class ListenWidgetPlayer(
         if (u.active) return NowPlaying(
             title = u.title, source = u.source, playing = u.playing, loading = u.loading || starting, loaded = true,
             positionSec = e.wholePositionMs() / 1000.0, durationSec = e.wholeDurationMs() / 1000.0, error = u.error,
+            id = u.docId,
         )
         val (id, title, source) = e.prefs.lastDoc
         if (id.isBlank()) return NowPlaying()
-        return NowPlaying(title = title, source = source, resumable = true, loading = starting)
+        return NowPlaying(title = title, source = source, resumable = true, loading = starting, id = id)
     }
 
     private data class Key(val active: Boolean, val doc: String, val title: String, val playing: Boolean, val loading: Boolean, val error: String?)

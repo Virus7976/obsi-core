@@ -29,9 +29,11 @@ interface WidgetSource {
 
 /**
  * One row of the Continue widget. [progress] is 0 to 1, or null when it is not known. [subtitle] is the
- * short line under the title, like "40% · 12 min left". [id] opens it at your place in this app.
+ * short line under the title, like "40% · 12 min left". [id] opens it at your place in this app. [at] is when
+ * it was last played or read (wall clock, ms), so the shared widget can put every app's rows in one order;
+ * 0 when not known.
  */
-data class WidgetItem(val id: String, val title: String, val progress: Float?, val subtitle: String)
+data class WidgetItem(val id: String, val title: String, val progress: Float?, val subtitle: String, val at: Long = 0L)
 
 /** One highlight the Review widget can show. [id] is its review card id. */
 data class WidgetCard(val id: String, val text: String, val note: String, val source: String, val madeAt: Long)

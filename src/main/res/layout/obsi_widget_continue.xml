@@ -1,41 +1,64 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Continue widget: up to three things you opened last, then Add and Search. No list view, so every launcher shows it. -->
+<!-- Continue, shared by the Obsi apps: up to three things to go on with, newest first, from any of them. Each row
+     has its app's dot and opens in that app. The look of ObsiTime's Tasks widget. No list view, so every launcher
+     shows it. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/obsi_continue_root"
+    android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/obsi_widget_bg"
+    android:background="@drawable/obsi_now_bg"
+    android:clipToOutline="true"
     android:orientation="vertical"
-    android:paddingStart="20dp"
-    android:paddingTop="12dp"
-    android:paddingEnd="18dp"
-    android:paddingBottom="12dp">
+    android:padding="10dp">
 
-    <LinearLayout
-        android:id="@+id/obsi_continue_rows"
+    <TextView
+        android:id="@+id/obsi_continue_label"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="14dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="2dp"
+        android:maxLines="1"
+        android:text="@string/obsi_now_continue_title"
+        android:textColor="@color/obsi_now_muted"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/obsi_continue_empty"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:orientation="vertical">
+        android:gravity="center"
+        android:padding="12dp"
+        android:text="@string/obsi_widget_continue_empty"
+        android:textColor="@color/obsi_now_muted"
+        android:textSize="13sp"
+        android:visibility="gone" />
 
-        <TextView
-            android:id="@+id/obsi_continue_empty"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="@string/obsi_widget_continue_empty"
-            android:textColor="@color/obsi_widget_muted"
-            android:textSize="14sp"
-            android:visibility="gone" />
+    <LinearLayout
+        android:id="@+id/obsi_continue_row1"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:minHeight="48dp"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingEnd="12dp">
+
+        <ImageView
+            android:id="@+id/obsi_continue_dot1"
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/obsi_now_dot_read" />
 
         <LinearLayout
-            android:id="@+id/obsi_continue_row1"
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="0dp"
-            android:orientation="vertical"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp">
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
 
             <TextView
                 android:id="@+id/obsi_continue_title1"
@@ -44,48 +67,44 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="@string/obsi_widget_continue_sample_title"
-                android:textColor="@color/obsi_widget_text"
-                android:textSize="14sp" />
+                android:textColor="@color/obsi_now_text"
+                android:textSize="15sp" />
 
-            <LinearLayout
+            <TextView
+                android:id="@+id/obsi_continue_sub1"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <ProgressBar
-                    android:id="@+id/obsi_continue_bar1"
-                    style="?android:attr/progressBarStyleHorizontal"
-                    android:layout_width="0dp"
-                    android:layout_height="4dp"
-                    android:layout_marginEnd="10dp"
-                    android:layout_weight="1"
-                    android:importantForAccessibility="no"
-                    android:max="100"
-                    android:progress="40"
-                    android:progressDrawable="@drawable/obsi_widget_progress" />
-
-                <TextView
-                    android:id="@+id/obsi_continue_sub1"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="@string/obsi_widget_continue_sample_sub"
-                    android:textColor="@color/obsi_widget_muted"
-                    android:textSize="12sp" />
-            </LinearLayout>
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/obsi_now_continue_sample_line"
+                android:textColor="@color/obsi_now_muted"
+                android:textSize="13sp" />
         </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/obsi_continue_row2"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:minHeight="48dp"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingEnd="12dp">
+
+        <ImageView
+            android:id="@+id/obsi_continue_dot2"
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/obsi_now_dot_read" />
 
         <LinearLayout
-            android:id="@+id/obsi_continue_row2"
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:orientation="vertical"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp">
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
 
             <TextView
                 android:id="@+id/obsi_continue_title2"
@@ -94,48 +113,44 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="@string/obsi_widget_continue_sample_title"
-                android:textColor="@color/obsi_widget_text"
-                android:textSize="14sp" />
+                android:textColor="@color/obsi_now_text"
+                android:textSize="15sp" />
 
-            <LinearLayout
+            <TextView
+                android:id="@+id/obsi_continue_sub2"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <ProgressBar
-                    android:id="@+id/obsi_continue_bar2"
-                    style="?android:attr/progressBarStyleHorizontal"
-                    android:layout_width="0dp"
-                    android:layout_height="4dp"
-                    android:layout_marginEnd="10dp"
-                    android:layout_weight="1"
-                    android:importantForAccessibility="no"
-                    android:max="100"
-                    android:progress="40"
-                    android:progressDrawable="@drawable/obsi_widget_progress" />
-
-                <TextView
-                    android:id="@+id/obsi_continue_sub2"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="@string/obsi_widget_continue_sample_sub"
-                    android:textColor="@color/obsi_widget_muted"
-                    android:textSize="12sp" />
-            </LinearLayout>
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/obsi_now_continue_sample_line"
+                android:textColor="@color/obsi_now_muted"
+                android:textSize="13sp" />
         </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/obsi_continue_row3"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:minHeight="48dp"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingEnd="12dp">
+
+        <ImageView
+            android:id="@+id/obsi_continue_dot3"
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/obsi_now_dot_read" />
 
         <LinearLayout
-            android:id="@+id/obsi_continue_row3"
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:orientation="vertical"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp">
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
 
             <TextView
                 android:id="@+id/obsi_continue_title3"
@@ -144,88 +159,18 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="@string/obsi_widget_continue_sample_title"
-                android:textColor="@color/obsi_widget_text"
-                android:textSize="14sp" />
+                android:textColor="@color/obsi_now_text"
+                android:textSize="15sp" />
 
-            <LinearLayout
+            <TextView
+                android:id="@+id/obsi_continue_sub3"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <ProgressBar
-                    android:id="@+id/obsi_continue_bar3"
-                    style="?android:attr/progressBarStyleHorizontal"
-                    android:layout_width="0dp"
-                    android:layout_height="4dp"
-                    android:layout_marginEnd="10dp"
-                    android:layout_weight="1"
-                    android:importantForAccessibility="no"
-                    android:max="100"
-                    android:progress="40"
-                    android:progressDrawable="@drawable/obsi_widget_progress" />
-
-                <TextView
-                    android:id="@+id/obsi_continue_sub3"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="@string/obsi_widget_continue_sample_sub"
-                    android:textColor="@color/obsi_widget_muted"
-                    android:textSize="12sp" />
-            </LinearLayout>
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/obsi_now_continue_sample_line"
+                android:textColor="@color/obsi_now_muted"
+                android:textSize="13sp" />
         </LinearLayout>
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/obsi_continue_label"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="@string/obsi_widget_continue_name"
-            android:textColor="@color/obsi_widget_muted"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/obsi_continue_add"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="@drawable/obsi_widget_pill"
-            android:contentDescription="@string/obsi_widget_continue_add_about"
-            android:paddingStart="14dp"
-            android:paddingTop="6dp"
-            android:paddingEnd="14dp"
-            android:paddingBottom="6dp"
-            android:text="@string/obsi_widget_continue_add"
-            android:textColor="@color/obsi_widget_accent"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/obsi_continue_search"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/obsi_widget_pill"
-            android:contentDescription="@string/obsi_widget_continue_search_about"
-            android:paddingStart="14dp"
-            android:paddingTop="6dp"
-            android:paddingEnd="14dp"
-            android:paddingBottom="6dp"
-            android:text="@string/obsi_widget_continue_search"
-            android:textColor="@color/obsi_widget_accent"
-            android:textSize="13sp"
-            android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

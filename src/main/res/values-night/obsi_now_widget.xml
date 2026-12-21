@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="obsi_now_bg">#FF1B1B21</color>
+    <color name="obsi_now_text">#FFE5E1EC</color>
+    <color name="obsi_now_muted">#FFAAA7B5</color>
+    <color name="obsi_now_accent">#FF9DB8F2</color>
+    <color name="obsi_now_on_accent">#FF10213F</color>
+    <color name="obsi_now_pill">#FF2C2B34</color>
+    <color name="obsi_now_inner">#FF2A3550</color>
+    <color name="obsi_now_dot_tube">#FF9DB8F2</color>
+    <color name="obsi_now_dot_read">#FF8FD3B6</color>
+    <color name="obsi_now_dot_learn">#FFF0B48A</color>
+</resources>

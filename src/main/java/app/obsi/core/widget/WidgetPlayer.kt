@@ -21,6 +21,8 @@ data class NowPlaying(
     val hasNext: Boolean = false,
     /** False when Back and Forward cannot move it: a movie on a TV the phone cannot reach. They are dimmed then. */
     val canSkip: Boolean = true,
+    /** The item's id in this app, to open it there from another app's widget. Blank when not known. */
+    val id: String = "",
 ) {
     /** Nothing loaded and nothing to go on with: every tap opens the app. */
     val empty get() = !loaded && !resumable

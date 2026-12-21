@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The shared Now playing and Continue widgets: the same look as ObsiTime's Tasks and Quick note widgets.
+         These are the colours before Android 12; on 12 and newer they follow the wallpaper (values-v31). -->
+    <color name="obsi_now_bg">#FFF6F4FA</color>
+    <color name="obsi_now_text">#FF1B1B21</color>
+    <color name="obsi_now_muted">#FF5F5E6B</color>
+    <color name="obsi_now_accent">#FF4C7BD9</color>
+    <color name="obsi_now_on_accent">#FFFFFFFF</color>
+    <color name="obsi_now_pill">#FFE6E3EF</color>
+    <color name="obsi_now_inner">#FFDCE4F8</color>
+    <!-- Each app's dot. -->
+    <color name="obsi_now_dot_tube">#FF4C7BD9</color>
+    <color name="obsi_now_dot_read">#FF2E8B6A</color>
+    <color name="obsi_now_dot_learn">#FFC0703A</color>
+
+    <!-- The corners: the launcher's own radius on Android 12 and newer (values-v31). -->
+    <dimen name="obsi_now_radius">24dp</dimen>
+    <dimen name="obsi_now_inner_radius">16dp</dimen>
+
+    <string name="obsi_now_sample_title">The one playing now</string>
+    <string name="obsi_now_sample_source">ObsiTube · Where it is from</string>
+    <string name="obsi_now_continue_title">Continue</string>
+    <string name="obsi_now_continue_sample_line">ObsiRead · 40% · 12 min left</string>
+</resources>

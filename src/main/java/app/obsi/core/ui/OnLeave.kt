@@ -39,6 +39,8 @@ object OnLeave {
 
     /** When you open an app: the AI and weekly note setup made in another Obsi app comes here. */
     fun arrive(context: Context) {
+        // The shared Now playing and Continue widgets: listed by one app only (see NowShare.settle).
+        runCatching { app.obsi.core.widget.NowShare.settle(context) }
         scope.launch {
             runCatching { app.obsi.core.ai.Ai.pullFromOthers(context) }
             // What the phone can run may have changed: Gemini Nano arrived, or another app downloaded a model.
@@ -54,9 +56,9 @@ object OnLeave {
             runCatching { app.obsi.core.OthersDue.tell(context) }
             runCatching { app.obsi.core.widget.HighlightWidget.refresh(context) }
             runCatching { app.obsi.core.widget.ReviewWidget.refresh(context) }
-            runCatching { app.obsi.core.widget.ContinueWidget.refresh(context) }
-            // The player widget too, so a theme picked in the app reaches it. Cheap when there is none. Its player lives on the main thread.
-            android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { app.obsi.core.widget.PlayerWidget.refresh(context) } }
+            // The shared Continue and Now playing widgets get this app's latest, wherever they are.
+            runCatching { app.obsi.core.widget.NowShare.publishContinue(context) }
+            runCatching { app.obsi.core.widget.PlayerWidget.refresh(context) }
             // The app icon's Continue shortcut: what you opened last. Changed only when that changed.
             runCatching { app.obsi.core.widget.AppShortcuts.continueLast(context) }
         }

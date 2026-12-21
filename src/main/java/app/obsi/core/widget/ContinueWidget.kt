@@ -11,15 +11,14 @@ import android.os.Bundle
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
-import app.obsi.core.Brand
+import app.obsi.core.ObsiApp
 import app.obsi.core.R
 import app.obsi.core.link.Links
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The lines the Continue widget shows, with no Android in them so they can be tested. Apps build their
@@ -38,90 +37,78 @@ object ContinueText {
         return parts.joinToString(" · ")
     }
 
-    /** A video or lesson at [atSec] of [totalSec]. */
-    fun timed(id: String, title: String, atSec: Double, totalSec: Double, extra: String = ""): WidgetItem {
+    /** A video or lesson at [atSec] of [totalSec]. [lastAt]: when it was last played (ms), for the shared widget's order. */
+    fun timed(id: String, title: String, atSec: Double, totalSec: Double, extra: String = "", lastAt: Long = 0L): WidgetItem {
         val p = if (totalSec > 0) (atSec / totalSec).toFloat().coerceIn(0f, 1f) else null
         val left = if (totalSec > 0) Math.ceil((totalSec - atSec).coerceAtLeast(0.0) / 60).toInt().coerceAtLeast(1) else null
-        return WidgetItem(id, title, p, line(p, left, extra))
+        return WidgetItem(id, title, p, line(p, left, extra), lastAt)
     }
 
-    /** An article or book at word [at] of [words]. */
-    fun read(id: String, title: String, at: Int, words: Int, extra: String = ""): WidgetItem {
+    /** An article or book at word [at] of [words]. [lastAt]: when it was last read (ms). */
+    fun read(id: String, title: String, at: Int, words: Int, extra: String = "", lastAt: Long = 0L): WidgetItem {
         val p = if (words > 0) (at.toFloat() / words).coerceIn(0f, 1f) else null
         val left = if (words > 0) ((words - at).coerceAtLeast(0) + WORDS_PER_MINUTE - 1) / WORDS_PER_MINUTE else null
-        return WidgetItem(id, title, p, line(p, left, extra))
+        return WidgetItem(id, title, p, line(p, left, extra), lastAt)
     }
 
-    /** How many rows fit: two in a 4x2 widget, three when it is taller. */
-    fun rows(heightDp: Int): Int = if (heightDp >= TALL_DP) 3 else 2
-
-    /** A widget at least this tall shows three rows. */
-    const val TALL_DP = 220
+    /**
+     * How many rows fit in a widget [heightDp] tall: the "Continue" line takes about 42dp with the padding, each
+     * row 48dp. One to three; two when the height is not known.
+     */
+    fun rows(heightDp: Int): Int = if (heightDp <= 0) 2 else ((heightDp - 42) / 48).coerceIn(1, 3)
 }
 
 /**
- * The Continue widget: up to three of this app's things you opened last, each with how far you are. Tap
- * one to open it at your place. Add and Search open those in the app. No AI.
+ * The Continue widget, one for all the Obsi player apps: up to three things to go on with, newest first, from
+ * ObsiTube, ObsiRead and ObsiLearn together. Each row has its app's dot and opens in that app, at your place.
+ *
+ * Only one app shows it in the widget list ([NowShare.settle]); every app sends that one its things when you
+ * leave it ([NowShare.publishContinue]), and it asks them all when it draws from scratch. No AI.
  */
 class ContinueWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val done = goAsync()
-        scope.launch { try { draw(context, manager, ids) } finally { done.finish() } }
+        scope.launch {
+            try {
+                // Drawn first from what it knows, then again once every app has answered.
+                draw(context, manager, ids)
+                withTimeoutOrNull(8_000L) { NowShare.pullContinue(context) }
+                draw(context, manager, ids)
+            } finally { done.finish() }
+        }
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
-        onUpdate(context, manager, intArrayOf(id))
+        scope.launch { draw(context, manager, intArrayOf(id)) }
     }
 
     companion object {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        private var soonJob: Job? = null
 
         private val ROW = intArrayOf(R.id.obsi_continue_row1, R.id.obsi_continue_row2, R.id.obsi_continue_row3)
+        private val DOT = intArrayOf(R.id.obsi_continue_dot1, R.id.obsi_continue_dot2, R.id.obsi_continue_dot3)
         private val TITLE = intArrayOf(R.id.obsi_continue_title1, R.id.obsi_continue_title2, R.id.obsi_continue_title3)
-        private val BAR = intArrayOf(R.id.obsi_continue_bar1, R.id.obsi_continue_bar2, R.id.obsi_continue_bar3)
         private val SUB = intArrayOf(R.id.obsi_continue_sub1, R.id.obsi_continue_sub2, R.id.obsi_continue_sub3)
-
-        /** Which view wears which part of the app's theme. */
-        private val LOOK: List<Pair<Int, WidgetLook.Part>> = listOf(
-            R.id.obsi_continue_root to WidgetLook.Part.Surface,
-            R.id.obsi_continue_empty to WidgetLook.Part.Muted,
-            R.id.obsi_continue_label to WidgetLook.Part.Muted,
-            R.id.obsi_continue_add to WidgetLook.Part.Pill,
-            R.id.obsi_continue_search to WidgetLook.Part.Pill,
-        ) + TITLE.map { it to WidgetLook.Part.Text } + BAR.map { it to WidgetLook.Part.Bar } + SUB.map { it to WidgetLook.Part.Muted }
 
         private fun ids(context: Context): IntArray =
             runCatching { AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, ContinueWidget::class.java)) }.getOrNull() ?: IntArray(0)
 
-        /** Draws every Continue widget of this app again. Cheap when there are none. */
-        suspend fun refresh(context: Context) {
+        /** Draws every Continue widget of this app again from what it knows. Cheap when there are none. */
+        fun refresh(context: Context) {
             val ids = ids(context)
             if (ids.isNotEmpty()) draw(context, AppWidgetManager.getInstance(context), ids)
         }
 
-        /** Redraws a moment after the last of many quick changes. Does nothing when there is no widget. */
-        fun soon(context: Context) {
-            val app = context.applicationContext ?: return
-            synchronized(this) {
-                soonJob?.cancel()
-                soonJob = scope.launch {
-                    delay(1500)
-                    if (ids(app).isNotEmpty()) runCatching { refresh(app) }
-                }
-            }
-        }
-
-        private suspend fun draw(context: Context, manager: AppWidgetManager, ids: IntArray) {
-            val source = context.applicationContext as? WidgetSource
-            val items = source?.let { s -> runCatching { s.recent(context, 3) }.getOrNull() }.orEmpty().take(3)
+        private fun draw(context: Context, manager: AppWidgetManager, ids: IntArray) {
+            val rows = NowShare.continueRows(context, NowShare.ROWS)
             for (wid in ids) {
                 val views = if (Build.VERSION.SDK_INT >= 31) RemoteViews(
                     mapOf(
-                        SizeF(180f, 110f) to build(context, wid, items, 2),
-                        SizeF(180f, ContinueText.TALL_DP.toFloat()) to build(context, wid, items, 3),
+                        SizeF(110f, 90f) to build(context, wid, rows, 1),
+                        SizeF(110f, 138f) to build(context, wid, rows, 2),
+                        SizeF(110f, 186f) to build(context, wid, rows, 3),
                     ),
-                ) else build(context, wid, items, ContinueText.rows(height(manager, wid)))
+                ) else build(context, wid, rows, ContinueText.rows(height(manager, wid)))
                 runCatching { manager.updateAppWidget(wid, views) }
             }
         }
@@ -130,38 +117,36 @@ class ContinueWidget : AppWidgetProvider() {
         private fun height(manager: AppWidgetManager, wid: Int): Int =
             runCatching { manager.getAppWidgetOptions(wid).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0) }.getOrDefault(0)
 
-        private fun build(context: Context, wid: Int, items: List<WidgetItem>, rows: Int): RemoteViews {
+        private fun build(context: Context, wid: Int, rows: List<ContinueRow>, n: Int): RemoteViews {
             val v = RemoteViews(context.packageName, R.layout.obsi_widget_continue)
-            v.setViewVisibility(R.id.obsi_continue_empty, if (items.isEmpty()) View.VISIBLE else View.GONE)
+            v.setViewVisibility(R.id.obsi_continue_empty, if (rows.isEmpty()) View.VISIBLE else View.GONE)
             for (i in 0 until 3) {
-                val item = items.getOrNull(i)?.takeIf { i < rows }
-                if (item == null) { v.setViewVisibility(ROW[i], View.GONE); continue }
+                val r = rows.getOrNull(i)?.takeIf { i < n }
+                if (r == null) { v.setViewVisibility(ROW[i], View.GONE); continue }
                 v.setViewVisibility(ROW[i], View.VISIBLE)
-                v.setTextViewText(TITLE[i], item.title.ifBlank { "Untitled" })
-                if (item.progress != null) {
-                    v.setViewVisibility(BAR[i], View.VISIBLE)
-                    v.setProgressBar(BAR[i], 100, (item.progress * 100).toInt().coerceIn(0, 100), false)
-                } else v.setViewVisibility(BAR[i], View.GONE)
-                if (item.subtitle.isBlank()) v.setViewVisibility(SUB[i], View.GONE)
-                else { v.setViewVisibility(SUB[i], View.VISIBLE); v.setTextViewText(SUB[i], item.subtitle) }
-                v.setContentDescription(ROW[i], listOf("Open ${item.title}", item.subtitle).filter { it.isNotBlank() }.joinToString(", "))
-                launch(context, 40_000 + wid * 8 + i) { it.putExtra(Links.EXTRA_OPEN_ID, item.id) }?.let { v.setOnClickPendingIntent(ROW[i], it) }
+                v.setImageViewResource(DOT[i], PlayerWidget.dotOf(r.app))
+                v.setTextViewText(TITLE[i], r.item.title.ifBlank { "Untitled" })
+                val line = ContinuePick.line(r)
+                v.setTextViewText(SUB[i], line)
+                v.setContentDescription(ROW[i], listOf("Open ${r.item.title}", line).filter { it.isNotBlank() }.joinToString(", "))
+                open(context, 40_000 + wid * 8 + i, r.app, r.item.id)?.let { v.setOnClickPendingIntent(ROW[i], it) }
             }
-            v.setTextViewText(R.id.obsi_continue_label, "Continue in ${Brand.app.title}")
-            launch(context, 40_000 + wid * 8 + 5) { it.putExtra(WidgetActions.EXTRA, WidgetActions.ADD) }?.let { v.setOnClickPendingIntent(R.id.obsi_continue_add, it) }
-            launch(context, 40_000 + wid * 8 + 6) { it.putExtra(WidgetActions.EXTRA, WidgetActions.SEARCH) }?.let { v.setOnClickPendingIntent(R.id.obsi_continue_search, it) }
-            launch(context, 40_000 + wid * 8 + 7) { }?.let { v.setOnClickPendingIntent(R.id.obsi_continue_root, it) }
-            WidgetLook.paint(context, v, LOOK)
+            // The card itself opens this app.
+            open(context, 40_000 + wid * 8 + 7, null, null)?.let { v.setOnClickPendingIntent(android.R.id.background, it) }
             return v
         }
 
         private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
-        /** Opens this app with [extras]. Each widget and button has its own request code, so none overwrites another. */
-        private fun launch(context: Context, code: Int, extras: (Intent) -> Unit): PendingIntent? {
-            val i = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
+        /**
+         * Opens [app] (this app when null) at item [id]. Each widget and row has its own request code, so none
+         * overwrites another. Opening another app's start screen from a widget needs nothing from that app.
+         */
+        private fun open(context: Context, code: Int, app: ObsiApp?, id: String?): PendingIntent? {
+            val pkg = app?.pkg ?: context.packageName
+            val i = context.packageManager.getLaunchIntentForPackage(pkg) ?: return null
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            extras(i)
+            if (!id.isNullOrBlank()) i.putExtra(Links.EXTRA_OPEN_ID, id)
             return PendingIntent.getActivity(context, code, i, FLAGS)
         }
     }

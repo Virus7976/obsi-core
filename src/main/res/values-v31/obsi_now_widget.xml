@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material You: the phone's own wallpaper colours, as ObsiTime's widgets use them. Each app's dot takes
+         one of the wallpaper's three accents. -->
+    <color name="obsi_now_bg">@android:color/system_neutral1_50</color>
+    <color name="obsi_now_text">@android:color/system_neutral1_900</color>
+    <color name="obsi_now_muted">@android:color/system_neutral2_700</color>
+    <color name="obsi_now_accent">@android:color/system_accent1_600</color>
+    <color name="obsi_now_on_accent">@android:color/system_accent1_0</color>
+    <color name="obsi_now_pill">@android:color/system_neutral2_100</color>
+    <color name="obsi_now_inner">@android:color/system_accent1_100</color>
+    <color name="obsi_now_dot_tube">@android:color/system_accent1_600</color>
+    <color name="obsi_now_dot_read">@android:color/system_accent2_600</color>
+    <color name="obsi_now_dot_learn">@android:color/system_accent3_600</color>
+
+    <dimen name="obsi_now_radius">@android:dimen/system_app_widget_background_radius</dimen>
+    <dimen name="obsi_now_inner_radius">@android:dimen/system_app_widget_inner_radius</dimen>
+</resources>

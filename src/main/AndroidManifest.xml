@@ -175,7 +175,14 @@
                 android:resource="@xml/obsi_widget_review_info" />
         </receiver>
 
-        <!-- The Continue widget: what you opened last, with Add and Search. -->
+        <!-- The Now playing widget's buttons. Always on, also in an app whose widget is off: the shared widget's
+             buttons come here, in the app that plays (see NowShare). Not exported. -->
+        <receiver
+            android:name="app.obsi.core.widget.PlayerButtons"
+            android:exported="false" />
+
+        <!-- The Continue widget, one for all the player apps: listed by one of them only (see NowShare.settle).
+             On here: each app turns its own off at run time. -->
         <receiver
             android:name="app.obsi.core.widget.ContinueWidget"
             android:exported="false"

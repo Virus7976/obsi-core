@@ -24,10 +24,10 @@ class MediaWidgetPlayer(private val app: PlayerApp) : WidgetPlayer {
         if (s.videoId != null) return NowPlaying(
             title = s.title, source = s.author, playing = s.playing, loading = s.loading, loaded = true,
             positionSec = s.positionSec, durationSec = s.durationSec, error = s.error,
-            hasNext = runCatching { app.player.hasNext() }.getOrDefault(false),
+            hasNext = runCatching { app.player.hasNext() }.getOrDefault(false), id = s.videoId.orEmpty(),
         )
         val last = runCatching { app.resumeItem() }.getOrNull() ?: return NowPlaying()
-        return NowPlaying(title = last.title, source = last.author, resumable = true, positionSec = last.startSec)
+        return NowPlaying(title = last.title, source = last.author, resumable = true, positionSec = last.startSec, id = last.id)
     }
 
     private data class Key(val id: String?, val title: String, val author: String, val playing: Boolean, val loading: Boolean, val error: String?)

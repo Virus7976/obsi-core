@@ -26,12 +26,7 @@
     <string name="obsi_widget_review_good">Got it</string>
     <string name="obsi_widget_review_good_about">Got it: show this card later</string>
     <string name="obsi_widget_continue_name">Continue</string>
-    <string name="obsi_widget_continue_about">What you opened last, at your place, with Add and Search.</string>
+    <string name="obsi_widget_continue_about">What you were watching, reading or learning in any Obsi app, at your place.</string>
     <string name="obsi_widget_continue_sample_title">The thing you opened last</string>
-    <string name="obsi_widget_continue_sample_sub">40% · 12 min left</string>
-    <string name="obsi_widget_continue_empty">Nothing opened yet</string>
-    <string name="obsi_widget_continue_add">Add</string>
-    <string name="obsi_widget_continue_add_about">Add something new</string>
-    <string name="obsi_widget_continue_search">Search</string>
-    <string name="obsi_widget_continue_search_about">Search everything</string>
+    <string name="obsi_widget_continue_empty">Nothing to continue yet</string>
 </resources>
