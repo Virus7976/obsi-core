@@ -39,6 +39,9 @@ object TagIdeas {
     fun markUndone(context: Context, text: String, tags: Collection<String>) =
         autoPrefs(context).edit().putStringSet("u" + key(text, ""), undone(context, text) + tags.map { it.lowercase() }).apply()
 
+    /** How much of [suggest]'s about is sent: enough to tell the topic, cheap on a fast model. */
+    const val ABOUT_CHARS = 1500
+
     /** A tag as people type it in Obsidian: lower case, words joined by "-", no "#". */
     fun clean(t: String): String = t.trim().removePrefix("#").lowercase().replace(Regex("""[\s_]+"""), "-").replace(Regex("""[^\p{L}\p{N}/-]"""), "").trim('-')
 
@@ -72,13 +75,20 @@ object TagIdeas {
         return !tag.contains('-') && !tag.contains('/')
     }
 
-    suspend fun suggest(context: Context, text: String, known: List<String>, note: String = ""): List<String> = withContext(Dispatchers.IO) {
+    /**
+     * [about] is more about a saved item than its title (its description, the start of its text), cut to
+     * [ABOUT_CHARS]. It helps AI pick the topic but is not part of the kept answer's key, so the item's Edit
+     * sheet, which asks with the title only, finds the same ideas without asking again.
+     */
+    suspend fun suggest(context: Context, text: String, known: List<String>, note: String = "", about: String = ""): List<String> = withContext(Dispatchers.IO) {
         cached(context, text, note)?.let { return@withContext it }
         val mine = known.map { clean(it) }.filter { it.isNotBlank() }.distinct().take(150)
         // Short on purpose: the quote and the note are cut, so a long passage costs the same as a short one.
         val body = buildString {
             append("Text: ").append(squash(text).take(if (note.isBlank()) 500 else 350))
             if (note.isNotBlank()) append("\n\nTheir note: ").append(squash(note).take(350))
+            val more = squash(about).take(ABOUT_CHARS)
+            if (more.isNotBlank()) append("\n\nWhat it is about (the start of it): ").append(more)
         }
         val out = Ai.jsonObject(
             Ai.ask(

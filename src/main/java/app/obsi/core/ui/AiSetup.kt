@@ -272,6 +272,8 @@ fun AiPanel() {
                     )
                 }
             }
+            // Tags for the library's untagged items, in the background.
+            AutoTagsRows()
             }
         }
 

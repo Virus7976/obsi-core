@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.obsi.core.ai.Ai
 import app.obsi.core.ai.AiAuto
+import app.obsi.core.ai.AutoTags
 import app.obsi.core.ai.TagIdeas
 import kotlinx.coroutines.launch
 
@@ -47,6 +48,11 @@ fun TagIdeasRow(
     /** Adds several tags in one change. Given together with [onUndo], Auto adds the ideas by itself. */
     onAutoAdd: ((List<String>) -> Unit)? = null,
     onUndo: ((List<String>) -> Unit)? = null,
+    /**
+     * The library item this sheet edits, when it is one. Tags [app.obsi.core.ai.AutoTags] added to it in the
+     * background show here once, as "Added #a #b · Undo", the same as tags Auto adds while the sheet is open.
+     */
+    itemId: String? = null,
 ) {
     val ctx = LocalContext.current
     val ai by remember { Ai.store(ctx) }.state.collectAsState()
@@ -55,7 +61,14 @@ fun TagIdeasRow(
     val adds = AiAuto.tagsAdded(ai) && onAutoAdd != null && onUndo != null
     val auto = AiAuto.tagsBySelf(ai)
     // What Auto added here, shown under the tags with Undo until the sheet closes.
-    var added by remember(text) { mutableStateOf<List<String>>(emptyList()) }
+    // Tags added in the background (AutoTags) start it off, once: the next time the sheet opens they are just tags.
+    var added by remember(text, itemId) {
+        mutableStateOf(
+            itemId?.takeUnless { AutoTags.shown(ctx, it) }
+                ?.let { id -> AutoTags.addedTo(ctx, id).filter { t -> current.any { it.equals(t, true) } } }.orEmpty(),
+        )
+    }
+    LaunchedEffect(itemId) { if (itemId != null && added.isNotEmpty()) AutoTags.markShown(ctx, itemId) }
     val scheme = MaterialTheme.colorScheme
     val addedLine: @Composable () -> Unit = {
         Row(modifier, verticalAlignment = Alignment.CenterVertically) {
@@ -67,6 +80,7 @@ fun TagIdeasRow(
                 val back = added
                 added = emptyList()
                 TagIdeas.markUndone(ctx, text, back)
+                itemId?.let { AutoTags.forget(ctx, it) }
                 onUndo?.invoke(back)
             }) { Text("Undo") }
         }
@@ -104,7 +118,8 @@ fun TagIdeasRow(
         put?.invoke(list)
         added = (added + list).distinctBy { it.lowercase() }
     }
-    if (adds && added.isNotEmpty()) { addedLine(); return }
+    // Only Auto or the background fill [added], so this is the Auto line, whichever added them.
+    if (added.isNotEmpty()) { addedLine(); return }
     val left = ideas?.filter { i -> current.none { it.equals(i, true) } }
     if (auto && left != null && left.isEmpty()) return
     // By themselves and nothing came back (no internet, no model on the phone): show nothing. Settings › AI says why.
