@@ -2,6 +2,8 @@ package app.obsi.core.widget
 
 import android.content.Context
 import android.content.Intent
+import app.obsi.core.Brand
+import app.obsi.core.time.Seen
 import kotlinx.coroutines.flow.Flow
 
 /** What the "Now playing" widget shows. Plain data, so the words can be tested. */
@@ -63,6 +65,23 @@ interface WidgetPlayer {
      * after [now], on the main thread, so keep it cheap: the picture itself is loaded elsewhere, off it.
      */
     fun artUri(): String? = null
+
+    /**
+     * What plays now, for Auto track in ObsiTime: sent on play, pause and a new item, never on a tick. Null sends
+     * nothing. By default an article made from [now].
+     */
+    fun seen(): Seen? = WidgetPlayer.seenOf(now(), Seen.Kind.Article)
+
+    companion object {
+        /** [n] as a [Seen] of [kind] in this app, or null when nothing is in it. Active while it plays. */
+        fun seenOf(n: NowPlaying, kind: Seen.Kind, nowMs: Long = System.currentTimeMillis()): Seen? {
+            if (n.empty || n.id.isBlank()) return null
+            return Seen(
+                app = Brand.app, kind = kind, id = n.id, title = n.title, source = n.source,
+                active = n.loaded && n.playing, at = nowMs,
+            )
+        }
+    }
 }
 
 /** An app with the "Now playing" widget. Its Application is one. */

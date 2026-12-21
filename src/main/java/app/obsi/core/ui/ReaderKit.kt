@@ -814,21 +814,43 @@ fun VolumePageTurns(enabled: Boolean, onTurn: (forward: Boolean) -> Unit) {
 /**
  * Counts the time you spend reading: [onAdd] gets the milliseconds every 15 seconds while the screen is
  * open and you moved in the last 3 minutes. A phone left open on a page does not count.
+ *
+ * With [seen] (what is read, for Auto track in ObsiTime), ObsiTime hears "reading" on the first counted tick and
+ * "stopped" when you go idle or leave the screen. Only on those edges: the ticks in between send nothing.
  */
 @Composable
-fun ReadTimer(lastMoveAt: () -> Long, onAdd: (Long) -> Unit) {
+fun ReadTimer(lastMoveAt: () -> Long, seen: app.obsi.core.time.Seen? = null, onAdd: (Long) -> Unit) {
     val move by rememberUpdatedState(lastMoveAt)
     val add by rememberUpdatedState(onAdd)
+    val item by rememberUpdatedState(seen)
+    val ctx = LocalContext.current
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     // Ticks only while the screen is in front: nothing wakes up for a reader left behind another app.
     LaunchedEffect(owner) {
         owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-            var last = System.currentTimeMillis()
-            while (true) {
-                delay(15_000)
-                val now = System.currentTimeMillis()
-                if (now - move() < 180_000) add((now - last).coerceAtMost(30_000))
-                last = now
+            // The item ObsiTime was told is being read, or null when it was told nothing (or "stopped").
+            var told: app.obsi.core.time.Seen? = null
+            fun tell(s: app.obsi.core.time.Seen, active: Boolean) =
+                app.obsi.core.time.TimeClient.seen(ctx, s.copy(active = active, at = System.currentTimeMillis()))
+            try {
+                var last = System.currentTimeMillis()
+                while (true) {
+                    delay(15_000)
+                    val now = System.currentTimeMillis()
+                    if (now - move() < 180_000) {
+                        add((now - last).coerceAtMost(30_000))
+                        val s = item
+                        if (s != null && (told?.id != s.id)) {
+                            told?.let { tell(it, false) }
+                            tell(s, true)
+                            told = s
+                        }
+                    } else told?.let { tell(it, false); told = null }
+                    last = now
+                }
+            } finally {
+                // Leaving the screen (or the app going behind another) stops it.
+                told?.let { tell(it, false) }
             }
         }
     }

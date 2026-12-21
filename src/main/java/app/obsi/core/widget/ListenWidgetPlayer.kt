@@ -7,6 +7,7 @@ import app.obsi.core.link.Links
 import app.obsi.core.speech.ListenDoc
 import app.obsi.core.speech.ReadAloud
 import app.obsi.core.speech.ReadAloudService
+import app.obsi.core.time.Seen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,9 +24,14 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * [resume] gives the document with [id] to read again, and the paragraph to start at, or null when it
  * is gone. Play uses it when nothing is being read: the last document goes on where you stopped.
+ *
+ * [describe] gives the document with [id] as Auto track should hear it (its site, its book, its title and
+ * author), or null for one made from what the widget shows. Called on the main thread on play, pause and a new document: keep it
+ * to what is already in memory.
  */
 class ListenWidgetPlayer(
     context: Context,
+    private val describe: ((id: String) -> Seen?)? = null,
     private val resume: suspend (id: String) -> Pair<ListenDoc, Int>?,
 ) : WidgetPlayer {
     private val app = context.applicationContext
@@ -77,6 +83,17 @@ class ListenWidgetPlayer(
                 starting = false
             }
         }
+    }
+
+    /**
+     * Always of kind Listen, whatever [describe] says: reading a page and hearing it read aloud are two things to
+     * Auto track, each with its own play and pause (see [Seen.same]).
+     */
+    override fun seen(): Seen? {
+        val n = now()
+        val plain = WidgetPlayer.seenOf(n, Seen.Kind.Listen) ?: return null
+        val d = describe?.let { f -> runCatching { f(n.id) }.getOrNull() } ?: return plain
+        return d.copy(app = plain.app, kind = Seen.Kind.Listen, id = plain.id, active = plain.active, at = plain.at)
     }
 
     override fun back() = engine.previous()

@@ -62,6 +62,8 @@ class TimePeekState {
     internal var running by mutableStateOf(false)
     internal var offer by mutableStateOf<String?>(null)
     internal var menu by mutableStateOf(false)
+    /** What plays or is read here, for "Always track this as…" in the peek's menu. */
+    internal var track by mutableStateOf<app.obsi.core.time.Seen?>(null)
 }
 
 /**
@@ -71,8 +73,9 @@ class TimePeekState {
  * ObsiTime on the phone, or with Settings › Look › "Show the running timer now and then" off.
  */
 @Composable
-fun rememberTimePeek(suggest: String? = null, busy: Boolean = false): TimePeekState {
+fun rememberTimePeek(suggest: String? = null, busy: Boolean = false, trackThis: app.obsi.core.time.Seen? = null): TimePeekState {
     val state = remember { TimePeekState() }
+    androidx.compose.runtime.SideEffect { state.track = trackThis }
     val context = LocalContext.current
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val now by TimeClient.now.collectAsState()
@@ -133,8 +136,9 @@ private fun reduceMotion(): Boolean {
 /**
  * A ⋮ button (or the top-right control of a bar) with the peek growing out of it to the left: "● School · 19m".
  * While out it takes room from the title beside it, then gives it back. A tap on it: Stop, Switch, Open ObsiTime
- * (or, for an offer, starts tracking it). [onPicture] draws it dark, for over a video. [active] false hides it
- * here, for the twin of a screen's two ⋮ buttons that is out of sight.
+ * (or, for an offer, starts tracking it), and "Always track this as…" when the screen said what it shows.
+ * [onPicture] draws it dark, for over a video. [active] false hides it here, for the twin of a screen's two ⋮
+ * buttons that is out of sight.
  */
 @Composable
 fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPicture: Boolean = false, active: Boolean = true, content: @Composable () -> Unit) {
@@ -173,6 +177,9 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
                     if (state.running) DropdownMenuItem(text = { Text("Stop") }, onClick = { close(); TimeClient.stop(context) })
                     DropdownMenuItem(text = { Text("Switch…") }, onClick = { close(); TimeClient.openPicker(context) })
                     DropdownMenuItem(text = { Text("Open ObsiTime") }, onClick = { close(); TimeClient.open(context) })
+                    state.track?.let { t ->
+                        DropdownMenuItem(text = { Text("Always track this as…") }, onClick = { close(); TimeClient.trackAs(context, t) })
+                    }
                 }
             }
         }

@@ -148,6 +148,8 @@ class PlayerWidget : AppWidgetProvider() {
             watchScreen(app)
             watching = scope.launch {
                 p.changes().collectLatest {
+                    // Auto track in ObsiTime hears play, pause and a new item from here. Never from the ticks below.
+                    runCatching { p.seen() }.getOrNull()?.let { s -> app.obsi.core.time.TimeClient.seen(app, s) }
                     NowShare.publishNow(app)
                     while (p.now().playing) {
                         delay(TICK_MS)

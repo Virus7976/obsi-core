@@ -129,7 +129,8 @@ class SharedHighlightsProvider : ContentProvider() {
         app.obsi.core.widget.NowShare.call(ctx, method, arg, extras, callingPackage)?.let { return it }
         if (method == "review" && arg != null) SharedReview.act?.invoke(arg, extras?.getString("action") ?: "later")
         // ObsiTime: "Track this" and Stop from the time chip in another app.
-        if (app.obsi.core.time.TimeShare.call(method, arg)) return null
+        // Also Auto track: what another app shows now. The caller's package says which app it is.
+        if (app.obsi.core.time.TimeShare.call(method, arg, extras, callingPackage)) return null
         // Another app's Review number changed: kept, so this app's widgets never have to ask.
         if (method == app.obsi.core.OthersDue.METHOD) app.obsi.core.OthersDue.told(ctx, arg, extras?.getInt("count") ?: 0)
         // Another app posted its sync notice, or synced: take this app's away, so the phone shows one at most.

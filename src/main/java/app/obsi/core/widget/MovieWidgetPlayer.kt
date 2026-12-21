@@ -105,6 +105,9 @@ class MovieWidgetPlayer(context: Context, private val inner: WidgetPlayer) : Wid
         return merge(inner.changes(), movie)
     }
 
+    /** Auto track hears the app's own player only: a movie on the TV is not this app's item. */
+    override fun seen(): app.obsi.core.time.Seen? = inner.seen()
+
     override fun toggle(context: Context) {
         val s = shown() ?: return inner.toggle(context)
         val playing = s.playing

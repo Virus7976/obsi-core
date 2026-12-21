@@ -5,7 +5,10 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import app.obsi.core.Brand
+import app.obsi.core.ObsiApp
 import app.obsi.core.player.PlayerApp
+import app.obsi.core.time.Seen
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -14,8 +17,12 @@ import kotlinx.coroutines.launch
 /**
  * The "Now playing" widget on the shared video and sound player ([PlayerApp]): ObsiTube and ObsiLearn.
  * Back and Forward jump 10 seconds; Highlight marks the sentence heard now, like the notification's button.
+ * [kind] is what Auto track hears it as: a lesson in ObsiLearn, a video anywhere else.
  */
-class MediaWidgetPlayer(private val app: PlayerApp) : WidgetPlayer {
+class MediaWidgetPlayer(
+    private val app: PlayerApp,
+    private val kind: Seen.Kind = if (Brand.app == ObsiApp.Learn) Seen.Kind.Lesson else Seen.Kind.Video,
+) : WidgetPlayer {
     override val step = WidgetStep.TEN_SECONDS
     override val canHighlight = true
 
@@ -64,6 +71,8 @@ class MediaWidgetPlayer(private val app: PlayerApp) : WidgetPlayer {
         val id = app.player.state.value.videoId ?: runCatching { app.resumeItem()?.id }.getOrNull() ?: return null
         return runCatching { app.player.artworkFor?.invoke(id) }.getOrNull()?.takeIf { NowArtSize.usable(it) }
     }
+
+    override fun seen(): Seen? = WidgetPlayer.seenOf(now(), kind)
 
     override fun openIntent(context: Context): Intent? =
         if (app.player.state.value.videoId != null) app.nowPlayingIntent(context) else null

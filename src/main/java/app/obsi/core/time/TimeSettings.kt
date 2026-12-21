@@ -193,7 +193,8 @@ object TimeShared {
     private val TABLE_HEAD = listOf("Path", "Colour", "Goal", "Keywords", "Old names")
     private val COLS = mapOf("path" to "path", "colour" to "colour", "color" to "colour", "goal" to "goal", "keywords" to "keywords", "old names" to "aliases", "archived" to "archived")
 
-    private fun cells(line: String): List<String> {
+    /** A table row's cells, trimmed, with "\\|" read as "|". Auto track's table reads its rows with it too. */
+    internal fun cells(line: String): List<String> {
         var t = line.jsTrim()
         if (t.startsWith("|")) t = t.substring(1)
         if (t.endsWith("|") && !t.endsWith("\\|")) t = t.substring(0, t.length - 1)

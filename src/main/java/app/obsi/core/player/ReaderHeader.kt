@@ -155,6 +155,8 @@ fun ReaderHeader(
     timeSuggest: String? = null,
     /** True while the screen has something open over it (a sheet, find): the peek waits. */
     peekBusy: Boolean = false,
+    /** What plays, for Auto track: adds "Track this as…" to ⋮ (with ObsiTime on the phone). Null adds nothing. */
+    trackThis: app.obsi.core.time.Seen? = null,
     menuItems: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -187,7 +189,13 @@ fun ReaderHeader(
     val peek = app.obsi.core.ui.rememberTimePeek(
         timeSuggest,
         busy = peekBusy || menuOpen || controlsOpen || (picture && !collapsed && shown && playing),
+        trackThis = trackThis,
     )
+    // The app's own items, then "Track this as…" at the end.
+    val items: @Composable ColumnScope.() -> Unit = {
+        menuItems()
+        if (trackThis != null) app.obsi.core.ui.TrackThisMenuItem(trackThis, onDone = { onMenu(false) })
+    }
     // One tap on the small bar does the one thing it can: show the picture's player, or open the listening controls.
     fun tapBar() {
         if (picture) onExpand()
@@ -239,7 +247,7 @@ fun ReaderHeader(
                 app.obsi.core.ui.TimePeekAnchor(peek, active = !picture || t >= 0.5f) {
                     Box {
                         IconButton(onClick = { onMenu(true) }) { Icon(Icons.Rounded.MoreVert, "More") }
-                        ReaderMenu(menuOpen, onMenu, menuItems)
+                        ReaderMenu(menuOpen, onMenu, items)
                     }
                 }
             }
@@ -288,7 +296,7 @@ fun ReaderHeader(
                         AnimatedVisibility(visible = on, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) {
                             Box(Modifier.fillMaxSize().background(Color(0x55000000)))
                         }
-                        PictureTopButtons(ps, host, onBack, on, full, pinned, onPin, menuOpen, onMenu, menuItems, peek, onPoke = { pokes++ })
+                        PictureTopButtons(ps, host, onBack, on, full, pinned, onPin, menuOpen, onMenu, items, peek, onPoke = { pokes++ })
                         AnimatedVisibility(visible = on, enter = fadeIn(tween(200)), exit = fadeOut(tween(300)), modifier = Modifier.fillMaxSize()) {
                             PictureCentre(ps, host, chapters, onJump, full, onFull, onPoke = { pokes++ })
                         }

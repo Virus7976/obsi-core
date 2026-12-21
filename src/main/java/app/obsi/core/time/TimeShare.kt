@@ -43,6 +43,10 @@ object TimeShare {
     const val PATH = "time"
     const val START = "time.start"
     const val STOP = "time.stop"
+    /** Auto track: another app tells ObsiTime what it shows now ([Seen]). One call per play, pause or new item. */
+    const val SEEN = "time.seen"
+    /** Opens ObsiTime's "Track this as…" screen for a [Seen] in the extras. */
+    const val ACTION_TRACK_AS = "app.obsitime.TRACK_AS"
     /** The permission ObsiTime defines (core manifest): only apps with an Obsi key hold it. */
     val PERMISSION = ObsiApp.Time.pkg + ".permission.OBSI_SHARE"
     private val columns = arrayOf("path", "colour", "start")
@@ -51,6 +55,8 @@ object TimeShare {
     @Volatile var source: (() -> TimeNow?)? = null
     /** ObsiTime only: starts ([START], with a path) or stops ([STOP]) for another app. */
     @Volatile var act: ((method: String, path: String?) -> Unit)? = null
+    /** ObsiTime only: Auto track hears what another app shows now. Its app is the caller's, never what it says. */
+    @Volatile var onSeen: ((Seen) -> Unit)? = null
 
     /** "25 min", "1 h 5 min". */
     fun minutesText(min: Int): String {
@@ -62,12 +68,81 @@ object TimeShare {
         runCatching { source?.invoke() }.getOrNull()?.let { addRow(arrayOf<Any>(it.path, it.colour, it.startMs)) }
     }
 
-    /** Handles a share-provider call. True when it was one of ours. */
-    internal fun call(method: String, arg: String?): Boolean {
+    /**
+     * Handles a share-provider call. True when it was one of ours. [caller] is the calling package: a [SEEN]
+     * from a package that is not an Obsi app is dropped.
+     */
+    internal fun call(method: String, arg: String?, extras: Bundle? = null, caller: String? = null): Boolean {
+        if (method == SEEN) {
+            val from = caller?.let { ObsiApp.ofPackage(it) } ?: return true
+            val seen = extras?.let { seenOf(it, from) } ?: return true
+            runCatching { onSeen?.invoke(seen) }
+            return true
+        }
         if (method != START && method != STOP) return false
         runCatching { act?.invoke(method, arg) }
         return true
     }
+
+    // ---------------------------------------------------------------- Auto track: what an app shows now
+
+    /** [seen] as plain values, the form [seenBundle] carries. No Android here, so it is unit tested. */
+    fun seenValues(seen: Seen): Map<String, Any> = linkedMapOf(
+        "app" to seen.app.name,
+        "kind" to seen.kind.name,
+        "id" to seen.id,
+        "title" to seen.title,
+        "source" to seen.source,
+        "domain" to seen.domain,
+        "book" to seen.book,
+        "tags" to seen.tags.joinToString("\u001f"),
+        "active" to seen.active,
+        "at" to seen.at,
+    )
+
+    /**
+     * A [Seen] from values [get] reads (a Bundle's, or a map's in tests). Its app is [from], the caller: the
+     * "app" value is never trusted. Null when the kind or the id is missing.
+     */
+    fun seenFrom(get: (String) -> Any?, from: ObsiApp): Seen? {
+        val kind = runCatching { Seen.Kind.valueOf(get("kind") as? String ?: return null) }.getOrNull() ?: return null
+        val id = (get("id") as? String).orEmpty()
+        if (id.isBlank()) return null
+        return Seen(
+            app = from, kind = kind, id = id,
+            title = (get("title") as? String).orEmpty(),
+            source = (get("source") as? String).orEmpty(),
+            domain = (get("domain") as? String).orEmpty(),
+            book = (get("book") as? String).orEmpty(),
+            tags = (get("tags") as? String).orEmpty().split('\u001f').filter { it.isNotBlank() },
+            active = get("active") as? Boolean ?: false,
+            at = (get("at") as? Long) ?: 0L,
+        )
+    }
+
+    fun seenBundle(seen: Seen): Bundle = Bundle().apply {
+        for ((k, v) in seenValues(seen)) when (v) {
+            is String -> putString(k, v)
+            is Boolean -> putBoolean(k, v)
+            is Long -> putLong(k, v)
+        }
+    }
+
+    /** The [Seen] in [b], from [caller] (the package that sent it, mapped to its app). */
+    @Suppress("DEPRECATION")
+    fun seenOf(b: Bundle, caller: ObsiApp): Seen? = seenFrom({ b.get(it) }, caller)
+
+    /**
+     * The app a "Track this as…" screen was opened from, as the opener says. An activity cannot see its caller,
+     * so this is not proof: use it only to fill in a form you confirm, never to act on its own.
+     */
+    fun claimedApp(b: Bundle?): ObsiApp? = b?.getString("app")?.let { n -> ObsiApp.entries.firstOrNull { it.name == n } }
+
+    /** What makes a [Seen] worth sending again: a new item, or play turned into pause or back. */
+    fun seenKey(seen: Seen): String = seen.kind.name + "\u001f" + seen.id + "\u001f" + seen.active
+
+    /** True when [seen] should go to ObsiTime, after [last] (the key of the last one sent for its kind, or null). */
+    fun shouldSend(last: String?, seen: Seen): Boolean = seen.id.isNotBlank() && seenKey(seen) != last
 
     /** ObsiTime only: tells every other Obsi app on the phone what runs now. One broadcast each, no reply. */
     fun tell(context: Context, now: TimeNow?) {
@@ -153,6 +228,38 @@ object TimeClient {
     fun start(context: Context, path: String) = call(context, TimeShare.START, path)
 
     fun stop(context: Context) = call(context, TimeShare.STOP, null)
+
+    /** The last [Seen] sent, per kind, so a title change or a progress tick sends nothing. */
+    private val lastSeen = java.util.concurrent.ConcurrentHashMap<Seen.Kind, String>()
+
+    /**
+     * Auto track: tells ObsiTime what this app shows now. Sends only when the item or play/pause changed since the
+     * last one of its kind. Nothing when ObsiTime is not on the phone. Never throws; safe from any thread.
+     */
+    fun seen(context: Context, seen: Seen) {
+        if (Brand.app == ObsiApp.Time) return
+        val key = TimeShare.seenKey(seen)
+        if (!TimeShare.shouldSend(lastSeen[seen.kind], seen)) return
+        lastSeen[seen.kind] = key
+        val ctx = context.applicationContext
+        scope.launch {
+            runCatching {
+                if (!ObsiApp.Time.installed(ctx)) return@runCatching
+                ctx.contentResolver.call(uri(), TimeShare.SEEN, seen.id, TimeShare.seenBundle(seen))
+            }
+        }
+    }
+
+    /**
+     * Opens ObsiTime's "Track this as…" screen for [seen], to make an Auto track rule for it. False (and nothing
+     * opens) when ObsiTime is not on the phone.
+     */
+    fun trackAs(context: Context, seen: Seen): Boolean {
+        if (!ObsiApp.Time.installed(context)) return false
+        val i = Intent(TimeShare.ACTION_TRACK_AS).setPackage(ObsiApp.Time.pkg)
+            .putExtras(TimeShare.seenBundle(seen)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { context.startActivity(i) }.isSuccess
+    }
 
     private fun call(context: Context, method: String, arg: String?) {
         val ctx = context.applicationContext
