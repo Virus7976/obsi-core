@@ -95,4 +95,10 @@ class UpdateAllPlanTest {
         assertTrue(UpdateAllPlan.due(lastCheck = 0L, now = UpdateAllPlan.RECHECK_MS + 1))
         assertFalse(UpdateAllPlan.due(lastCheck = 1_000L, now = 1_000L + 60_000L))
     }
+
+    @Test fun installFailuresInWords() {
+        val t = UpdateAllPlan.failText(android.content.pm.PackageInstaller.STATUS_FAILURE_CONFLICT, "ObsiTime")
+        org.junit.Assert.assertEquals("This ObsiTime was installed from somewhere else. Uninstall it, then install it from GitHub once.", t)
+        org.junit.Assert.assertFalse(UpdateAllPlan.failText(-99, "ObsiTime").contains("INSTALL_"))
+    }
 }

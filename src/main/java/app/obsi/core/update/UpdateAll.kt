@@ -60,6 +60,16 @@ data class ObsiAppUpdate(
 
 /** The choices behind "Update all Obsi apps", kept apart from Android so they are tested. */
 object UpdateAllPlan {
+    /** Android's install failure, in words. Its own message is code ("INSTALL_FAILED_..."), never shown. */
+    fun failText(status: Int, title: String): String = when (status) {
+        PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
+            "This $title was installed from somewhere else. Uninstall it, then install it from GitHub once."
+        PackageInstaller.STATUS_FAILURE_STORAGE -> "Not enough space on the phone."
+        PackageInstaller.STATUS_FAILURE_BLOCKED -> "Android blocked the install."
+        PackageInstaller.STATUS_FAILURE_INVALID -> "The download was damaged. Try again."
+        else -> "The install did not finish. Try again."
+    }
+
     /** Out of date: a newer version is out than the one on the phone. */
     fun isBehind(u: ObsiAppUpdate): Boolean = u.newest != null && u.info != null && SelfUpdate.newer(u.newest, u.installed)
 
@@ -326,7 +336,7 @@ class UpdateAll private constructor(private val context: Context) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> confirm?.let { showOrHold(app, it) }
             PackageInstaller.STATUS_SUCCESS -> pending[pkg]?.complete(null)
             PackageInstaller.STATUS_FAILURE_ABORTED -> pending[pkg]?.complete("Not installed.")
-            else -> pending[pkg]?.complete(message?.takeIf { it.isNotBlank() } ?: "The install did not finish.")
+            else -> pending[pkg]?.complete(UpdateAllPlan.failText(status, app.title))
         }
     }
 
