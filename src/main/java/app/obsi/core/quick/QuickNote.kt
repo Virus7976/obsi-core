@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import app.obsi.core.ObsiHost
+import app.obsi.core.obsidian.GitSync
 import app.obsi.core.time.DailyFiles
 import app.obsi.core.time.DailyNote
 import app.obsi.core.time.PlainFormatter
@@ -115,6 +116,9 @@ object QuickNote {
             ?: return Flushed(0, items.size, NO_VAULT)
         val io = SafTimeIo(c) { tree }
         val store = try { store(io) } catch (e: Exception) { return Flushed(0, items.size, e.message ?: NOT_REACHED) }
+        // After a long gap with no sync, GitSync pulls first, so this write lands on the computer's latest note
+        // instead of making a git conflict in it.
+        runCatching { GitSync.beforeWrite(c) }
         var written = 0
         var why: String? = null
         for (w in items) {
@@ -129,6 +133,7 @@ object QuickNote {
             // Taken off a fresh read, so a note saved while this one was being written stays on the list.
             synchronized(lock) { val now = read(c).toMutableList(); now.remove(w); write(c, now) }
         }
+        if (written > 0) runCatching { GitSync.wrote(c) }
         return Flushed(written, waiting(c).size, why)
     }
 
@@ -139,6 +144,8 @@ object QuickNote {
         if (line.isEmpty()) return
         store.makeDaily(date)
         val path = store.dailyPathFor(date)
+        // A git conflict in the time lines is merged first, so this write does not keep its markers.
+        runCatching { store.resolveFile(path) }
         io.process(path) { QuickNoteText.add(it, line, heading) }
     }
 
