@@ -1207,6 +1207,9 @@ private fun UpdateGroup(s: app.obsi.core.data.AppSettings, set: ((app.obsi.core.
             else -> {}
         }
 
+        // The other Obsi apps on this phone: their versions, and one button that updates them all.
+        ObsiAppsUpdates()
+
         // The last crash, when there was one, so it can be sent and fixed.
         val crashCtx = androidx.compose.ui.platform.LocalContext.current
         var crashAt by remember { mutableStateOf(CrashLog.at(crashCtx)) }
@@ -1312,6 +1315,73 @@ private fun UpdateGroup(s: app.obsi.core.data.AppSettings, set: ((app.obsi.core.
                 else -> TextStep("Mirror link", s.updateMirror, placeholder = "https://…", onBack = { editing = null }) { v -> set { it.copy(updateMirror = v.trim()) }; editing = null }
             }
         }
+    }
+}
+
+/**
+ * "Obsi apps" on the Updates page: each Obsi app on this phone with its version and the newest one, and
+ * "Update all Obsi apps", which installs the ones that are behind one after the other. Hidden when no other
+ * Obsi app is installed: it never offers an app you do not have.
+ */
+@Composable
+private fun ObsiAppsUpdates() {
+    val ctx = LocalContext.current
+    // No other Obsi app on the phone: nothing to show, and nothing is checked.
+    val anyOther = remember { Brand.others.any { it.installed(ctx) } }
+    if (!anyOther) return
+    val all = remember { app.obsi.core.update.UpdateAll.get(ctx) }
+    val rows by all.rows.collectAsState()
+    val checking by all.checking.collectAsState()
+    val running by all.running.collectAsState()
+    val scheme = MaterialTheme.colorScheme
+    androidx.compose.runtime.LaunchedEffect(Unit) { all.checkIfDue() }
+    val plan = app.obsi.core.update.UpdateAllPlan
+    if (rows.isNotEmpty() && !plan.worthShowing(rows, Brand.app)) return
+    // The button shows only when another app is behind: for this app alone, its own Install button above does it.
+    val summary = plan.summary(rows, Brand.app)
+    val offer = summary != null && !running && plan.order(rows, Brand.app).isNotEmpty()
+    Section("Obsi apps", footer = if (!offer) null else "Android asks you to approve each one." +
+        (if (rows.any { it.app == Brand.app && plan.isBehind(it) }) " ${Brand.name} goes last." else "")) {
+        if (checking) ListRow("Checking the Obsi apps…") { androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
+        else ListRow(
+            summary ?: "All Obsi apps are up to date",
+            titleColor = if (summary != null) scheme.primary else Color.Unspecified,
+        ) { if (!running) RowAction("Check all", { all.checkAll() }) else RowAction("Stop", { all.stop() }) }
+        rows.forEach { r ->
+            val step = r.step
+            val sub: String? = when (step) {
+                is app.obsi.core.update.AllStep.Waiting -> "Waiting"
+                is app.obsi.core.update.AllStep.Downloading ->
+                    "Downloading, ${step.done / 1_000_000} of ${if (step.total > 0) "${step.total / 1_000_000}" else "?"} MB"
+                is app.obsi.core.update.AllStep.Installing -> "Installing. Approve the prompt if Android shows one."
+                is app.obsi.core.update.AllStep.NeedsTap -> "Android needs you to approve it."
+                is app.obsi.core.update.AllStep.Done -> "Updated"
+                is app.obsi.core.update.AllStep.HandedToSelf -> "Updating, see above"
+                is app.obsi.core.update.AllStep.Failed -> step.message
+                is app.obsi.core.update.AllStep.OwnAppOnly -> "Open ${r.app.title} to update it."
+                is app.obsi.core.update.AllStep.Idle -> when {
+                    plan.isBehind(r) -> null
+                    r.newest != null -> "Up to date"
+                    else -> null
+                }
+            }
+            ListRow(
+                plan.label(r), sub,
+                titleColor = if (plan.isBehind(r) && step !is app.obsi.core.update.AllStep.Done) scheme.primary else Color.Unspecified,
+                subtitleColor = if (step is app.obsi.core.update.AllStep.Failed) scheme.error else Color.Unspecified,
+            ) {
+                when (step) {
+                    is app.obsi.core.update.AllStep.NeedsTap -> RowAction("Install", { all.confirm(r.app) })
+                    is app.obsi.core.update.AllStep.OwnAppOnly -> if (r.app != Brand.app) RowAction("Open", { all.open(r.app) })
+                    is app.obsi.core.update.AllStep.Installing, is app.obsi.core.update.AllStep.HandedToSelf ->
+                        androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    else -> {}
+                }
+            }
+        }
+    }
+    if (offer) {
+        PillButton("Update all Obsi apps", { all.updateAll() }, Modifier.padding(horizontal = Space.gutter, vertical = Space.s))
     }
 }
 

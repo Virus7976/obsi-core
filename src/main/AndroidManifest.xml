@@ -51,7 +51,17 @@
          Live Update, a chip in the status bar with how far it is. A normal permission: nothing is asked. -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
+    <!-- Updates: each app installs its own update, and "Update all Obsi apps" installs the others' updates.
+         Android still shows its Install prompt for each one. Here so every app that uses core has it. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <application>
+        <!-- "Update all Obsi apps": Android's answer for each install it started. Not exported: only the
+             installer's PendingIntent reaches it. -->
+        <receiver
+            android:name="app.obsi.core.update.UpdateAllReceiver"
+            android:exported="false" />
+
         <!-- The buttons and typed notes of the apps' own notices (Add a note, Next lesson). Not exported: only this
              app's notifications reach it. -->
         <receiver

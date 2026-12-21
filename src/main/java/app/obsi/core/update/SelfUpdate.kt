@@ -115,10 +115,7 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
             val errors = ArrayList<String>()
             var found: UpdateInfo? = null
             var reached = false
-            val sources = listOfNotNull(
-                s.updateMirror.takeIf { it.isNotBlank() },
-                s.updateRepo.takeIf { it.isNotBlank() }?.let { "https://api.github.com/repos/$it/releases/latest" },
-            )
+            val sources = sources(s.updateMirror, s.updateRepo)
             for (src in sources) {
                 runCatching { fetch(src, s.updateToken) }
                     .onSuccess { reached = true; if (found == null) found = it }
@@ -135,18 +132,33 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
         }
     }
 
-    private fun fetch(url: String, token: String): UpdateInfo? {
-        val req = Request.Builder().url(url).header("Accept", "application/vnd.github+json")
-            .apply { if (token.isNotBlank() && url.contains("api.github.com")) header("Authorization", "Bearer $token") }.build()
-        client.newCall(req).execute().use { r ->
-            if (r.code == 404 && token.isBlank()) error("Not found. If the repo is private, add an access token.")
-            if (!r.isSuccessful) error("Update source answered ${r.code}.")
-            return parse(json.parseToJsonElement(r.body!!.string()).jsonObject, token.isNotBlank())
-        }
-    }
+    private fun fetch(url: String, token: String): UpdateInfo? = fetchRelease(client, json, url, token)
+
+    /** A 404 with no token: the repo is private, or gone. "Update all Obsi apps" tells this apart. */
+    class NotFound(message: String) : Exception(message)
 
     companion object {
         private fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
+
+        /**
+         * Reads one update source: a GitHub "latest release" API link or a mirror JSON. Null when it has no APK for
+         * this phone. Used for this app's own update and, with another app's repo, by [UpdateAll].
+         */
+        internal fun fetchRelease(client: OkHttpClient, json: Json, url: String, token: String): UpdateInfo? {
+            val req = Request.Builder().url(url).header("Accept", "application/vnd.github+json")
+                .apply { if (token.isNotBlank() && url.contains("api.github.com")) header("Authorization", "Bearer $token") }.build()
+            client.newCall(req).execute().use { r ->
+                if (r.code == 404 && token.isBlank()) throw NotFound("Not found. If the repo is private, add an access token.")
+                if (!r.isSuccessful) error("Update source answered ${r.code}.")
+                return parse(json.parseToJsonElement(r.body!!.string()).jsonObject, token.isNotBlank())
+            }
+        }
+
+        /** Where an app looks for its update, first to last: the mirror, then the GitHub repo. */
+        fun sources(mirror: String, repo: String): List<String> = listOfNotNull(
+            mirror.takeIf { it.isNotBlank() },
+            repo.takeIf { it.isNotBlank() }?.let { "https://api.github.com/repos/$it/releases/latest" },
+        )
 
         /** Reads either a GitHub release or the small mirror shape {version, notes, url, size}. */
         fun parse(o: JsonObject, hasToken: Boolean, abis: List<String> = Build.SUPPORTED_ABIS.toList()): UpdateInfo? {
