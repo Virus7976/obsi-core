@@ -216,7 +216,8 @@ class PlayerWidget : AppWidgetProvider() {
                     mapOf(
                         SizeF(100f, 40f) to views(context, e, nowMs, Size.Small),
                         SizeF(240f, 40f) to views(context, e, nowMs, Size.Row),
-                        SizeF(200f, 140f) to views(context, e, nowMs, Size.Full),
+                        // A 4x2 cell is about 110dp tall on most launchers: the full card must fit it.
+                        SizeF(200f, NowText.FULL_HEIGHT_DP.toFloat()) to views(context, e, nowMs, Size.Full),
                     ),
                 )
                 runCatching { manager.updateAppWidget(ids, v) }
@@ -293,7 +294,8 @@ class PlayerWidget : AppWidgetProvider() {
             val next = live && a?.hasNext == true && k?.next != null
             v.setViewVisibility(R.id.obsi_player_next, if (next) View.VISIBLE else View.GONE)
             if (next) k?.next?.let { v.setOnClickPendingIntent(R.id.obsi_player_next, it) }
-            v.setViewVisibility(R.id.obsi_player_buttons, if (live) View.VISIBLE else View.INVISIBLE)
+            // Nothing in the player: no buttons, and the rest sits in the middle of the card (the root centres it).
+            v.setViewVisibility(R.id.obsi_player_buttons, if (live) View.VISIBLE else View.GONE)
             return v
         }
     }

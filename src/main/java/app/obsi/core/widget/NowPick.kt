@@ -164,7 +164,8 @@ object NowText {
 
     /** Progress out of [PlayerWidgetText.MAX], or -1 for no bar. */
     fun progress(a: AppNow?, positionSec: Double): Int = when {
-        a == null || a.kind != AppNow.Kind.Live || a.durationSec <= 0 -> -1
+        // The last one played shows where you stopped too, when its length is known.
+        a == null || a.durationSec <= 0 -> -1
         else -> ((positionSec.coerceAtLeast(0.0) / a.durationSec) * PlayerWidgetText.MAX).toInt().coerceIn(0, PlayerWidgetText.MAX)
     }
 
@@ -184,7 +185,7 @@ object NowText {
         else -> 2
     }
 
-    const val FULL_HEIGHT_DP = 140
+    const val FULL_HEIGHT_DP = 100
     const val FULL_WIDTH_DP = 200
     const val ROW_WIDTH_DP = 240
 }

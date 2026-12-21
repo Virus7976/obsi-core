@@ -182,6 +182,8 @@ class NowPickTest {
         assertEquals("Stopped at 3:10", NowText.timeLine(a, 190.0))
         assertEquals("", NowText.timeLine(a.copy(positionSec = 0.0), 0.0))
         assertEquals(-1, NowText.progress(a, 190.0))
+        // Its length known: the bar shows where you stopped.
+        assertEquals(500, NowText.progress(a.copy(durationSec = 380.0), 190.0))
         assertNull(NowText.clockFormat(a))
     }
 
@@ -189,6 +191,8 @@ class NowPickTest {
         assertEquals(2, NowText.size(0, 0))
         assertEquals(2, NowText.size(300, 180))
         assertEquals(1, NowText.size(300, 80))
+        // A default 4x2 widget (about 110dp tall) gets the full card.
+        assertEquals(2, NowText.size(300, 110))
         assertEquals(0, NowText.size(150, 80))
         assertEquals(0, NowText.size(150, 200))
     }
