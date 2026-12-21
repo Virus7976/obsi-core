@@ -115,7 +115,7 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
             val errors = ArrayList<String>()
             var found: UpdateInfo? = null
             var reached = false
-            val sources = sources(s.updateMirror, s.updateRepo)
+            val sources = SelfUpdate.sources(s.updateMirror, s.updateRepo)
             for (src in sources) {
                 runCatching { fetch(src, s.updateToken) }
                     .onSuccess { reached = true; if (found == null) found = it }
