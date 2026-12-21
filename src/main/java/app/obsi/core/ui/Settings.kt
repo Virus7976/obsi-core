@@ -1302,7 +1302,7 @@ private fun UpdateGroup(s: app.obsi.core.data.AppSettings, set: ((app.obsi.core.
                 MarkdownText(u.info.notes.trim().ifBlank { "No notes for this version." })
                 Spacer(Modifier.height(Space.l))
                 PillButton("Install", { notesOf = null; up.installFlow(u.info) })
-                Caption(listOfNotNull(remember(u.info) { up.dataNote(u.info) }, "Android asks for your OK, the download runs in the app, and the install follows.").joinToString(" "))
+                Caption(listOfNotNull(remember(u.info) { up.dataNote(u.info) }, "The first update asks for your OK. After that, updates install by themselves.").joinToString(" "))
             }
         }
     }
@@ -1340,7 +1340,7 @@ private fun ObsiAppsUpdates() {
     // The button shows only when another app is behind: for this app alone, its own Install button above does it.
     val summary = plan.summary(rows, Brand.app)
     val offer = summary != null && !running && plan.order(rows, Brand.app).isNotEmpty()
-    Section("Obsi apps", footer = if (!offer) null else "Android asks you to approve each one." +
+    Section("Obsi apps", footer = if (!offer) null else "The first update of each app asks once. After that, updates install by themselves." +
         (if (rows.any { it.app == Brand.app && plan.isBehind(it) }) " ${Brand.name} goes last." else "")) {
         if (checking) ListRow("Checking the Obsi apps…") { androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
         else ListRow(

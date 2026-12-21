@@ -85,6 +85,12 @@ class UpdateAllPlanTest {
         assertTrue(SelfUpdate.sources("", "").isEmpty())
     }
 
+    @Test fun upFrontApprovalOnlyWhenTheUpdateCannotBeSilent() {
+        assertTrue("Android 14, installed from the browser: ask once", SelfUpdate.needsPreapproval(34, ownInstaller = false))
+        assertFalse("Android 14, this app installed itself: no dialog", SelfUpdate.needsPreapproval(34, ownInstaller = true))
+        assertFalse("Android 13 has no up-front approval", SelfUpdate.needsPreapproval(33, ownInstaller = false))
+    }
+
     @Test fun anOldCheckRunsAgain() {
         assertTrue(UpdateAllPlan.due(lastCheck = 0L, now = UpdateAllPlan.RECHECK_MS + 1))
         assertFalse(UpdateAllPlan.due(lastCheck = 1_000L, now = 1_000L + 60_000L))

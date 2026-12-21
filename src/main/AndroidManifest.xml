@@ -54,6 +54,9 @@
     <!-- Updates: each app installs its own update, and "Update all Obsi apps" installs the others' updates.
          Android still shows its Install prompt for each one. Here so every app that uses core has it. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Android 12 and up: an update this app installed before (it is the installer of record) installs with no
+         prompt, like F-Droid. A normal permission: nothing is asked. The first update still asks once. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <application>
         <!-- "Update all Obsi apps": Android's answer for each install it started. Not exported: only the

@@ -196,6 +196,12 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
         /** True when a file already on the phone is the whole update, so it needs no second download. */
         fun alreadyDownloaded(fileLength: Long, size: Long): Boolean = size > 0 && fileLength == size
 
+        /**
+         * Whether to ask Android's up-front approval (Android 14 and up). Not when this app is its own installer of
+         * record: then the update installs with no prompt, and the approval would add one.
+         */
+        fun needsPreapproval(sdk: Int, ownInstaller: Boolean): Boolean = sdk >= 34 && !ownInstaller
+
         fun newer(a: String, b: String): Boolean {
             fun parts(v: String) = v.removePrefix("v").split('.', '-').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
             val x = parts(a)
@@ -344,6 +350,9 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
     /** Shows the waiting install prompt, for a "Tap to install" row. */
     fun confirmInstall() { pendingConfirm?.let { pendingConfirm = null; _needsTap.value = false; showConfirm(it) } }
 
+    /** True when this app installed itself last time, so Android 12 and up updates it with no prompt. */
+    private fun ownInstaller(): Boolean = installerOf(context, context.packageName) == context.packageName
+
     /** The Install button. Approval first, then download, then install. */
     fun installFlow(info: UpdateInfo) {
         val method = settings.value.installMethod
@@ -351,7 +360,9 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
         waitingFor = null
         _notice.value = null
         sessionId = -1; approved = false; downloaded = null; installWhenDone = true
-        if (method == "system" && Build.VERSION.SDK_INT >= 34) {
+        // Android 14 up-front approval always shows a dialog. When this app installed itself last time, Android 12
+        // and up installs the update with no prompt at all (like F-Droid), so the dialog is skipped then.
+        if (method == "system" && needsPreapproval(Build.VERSION.SDK_INT, ownInstaller())) {
             runCatching {
                 val id = newSession()
                 val pi = context.packageManager.packageInstaller
@@ -484,6 +495,13 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
         }
     }
 }
+
+/** The app that installed [pkg] last (its installer of record), or null when unknown. */
+@Suppress("DEPRECATION")
+fun installerOf(context: Context, pkg: String): String? = runCatching {
+    if (Build.VERSION.SDK_INT >= 30) context.packageManager.getInstallSourceInfo(pkg).installingPackageName
+    else context.packageManager.getInstallerPackageName(pkg)
+}.getOrNull()
 
 class InstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
