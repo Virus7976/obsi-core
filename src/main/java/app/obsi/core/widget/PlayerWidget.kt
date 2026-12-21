@@ -18,6 +18,7 @@ import app.obsi.core.ObsiApp
 import app.obsi.core.R
 import app.obsi.core.link.Links
 import app.obsi.core.player.PlayerApp
+import app.obsi.core.time.TimeClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -149,7 +150,7 @@ class PlayerWidget : AppWidgetProvider() {
             watching = scope.launch {
                 p.changes().collectLatest {
                     // Auto track in ObsiTime hears play, pause and a new item from here. Never from the ticks below.
-                    runCatching { p.seen() }.getOrNull()?.let { s -> app.obsi.core.time.TimeClient.seen(app, s) }
+                    runCatching { p.seen() }.getOrNull()?.let { s -> TimeClient.seen(app, s) }
                     NowShare.publishNow(app)
                     while (p.now().playing) {
                         delay(TICK_MS)
