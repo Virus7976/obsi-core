@@ -16,7 +16,8 @@ class ChangedWhileWritingException(path: String) : IOException("$path changed wh
  * the lines of its regions that it can read (markers, entry lines, day headings) and front matter keys holding a
  * plain number (or nothing), which is what totals look like. Everything else in the old text (the person's
  * writing, other plugins' blocks, keys with words or lists, lines in a region it cannot read) must still be in
- * the new text, in the same order. Blank lines may come and go (a region brings one with it).
+ * the new text, in the same order. Blank lines may come and go (a region brings one with it). A git conflict
+ * made only of such lines is ours too, its markers included.
  */
 object TimeSafety {
     private val NUMBER_OR_EMPTY = Regex("""^-?\d+(\.\d+)?$|^$""")
@@ -62,6 +63,8 @@ object TimeSafety {
                 if (TimeLine.parseLine(t) != null || DAY_HEADING.matches(t)) ours[i] = true
             }
         }
+        // A git conflict made only of our lines (TimeConflict), markers and all: merging it takes those away.
+        for (z in TimeConflict.conflictZones(l)) if (z.ours) for (i in z.from..z.to) ours[i] = true
         val out = ArrayList<String>()
         for (i in 0 until l.length) if (!ours[i] && l[i].jsTrim().isNotEmpty()) out += if (i == 0) l[i].removePrefix("\uFEFF") else l[i]
         return out

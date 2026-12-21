@@ -78,7 +78,7 @@ fun rng(start: Long = 7): () -> Double {
 
 const val DAILY_JSON = """{"folder":"Daily","format":"YYYY-MM-DD","template":"Templates/Daily Note Template"}"""
 
-fun makeStore(vault: MemVault, clock: TestClock, device: String = "desk", zone: String = ""): TimeStore = TimeStore(
+fun makeStore(vault: MemVault, clock: TestClock, device: String = "desk", zone: String = "", onConflictMerged: (String, Int) -> Unit = { _, _ -> }): TimeStore = TimeStore(
     StoreEnv(
         io = vault,
         fmt = PlainFormatter,
@@ -89,6 +89,7 @@ fun makeStore(vault: MemVault, clock: TestClock, device: String = "desk", zone: 
         clock = clock.now,
         rand = rng(),
         zone = zone,
+        onConflictMerged = onConflictMerged,
     ),
 )
 

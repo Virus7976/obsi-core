@@ -32,6 +32,11 @@ class StoreEnv(
     val clock: () -> LocalDateTime = { LocalDateTime.now() },
     val rand: () -> Double = { Math.random() },
     val zone: String = "",
+    /**
+     * A git conflict of ours was merged in this file ([TimeConflict]); the entries it held, each kept once. Show
+     * [TimeConflict.mergedText] quietly (a snackbar), once.
+     */
+    val onConflictMerged: (path: String, entries: Int) -> Unit = { _, _ -> },
 )
 
 /** Where entries for a date live. */
@@ -77,6 +82,8 @@ class TimeStore(private val env: StoreEnv) {
 
     /** Parsed Waiting and archive files, by path; good while the file's time and size stay the same. */
     private val files = java.util.concurrent.ConcurrentHashMap<String, FileIndex>()
+    /** Entries in the git conflicts the last write merged, or -1 (see [resolved]). */
+    @Volatile private var lastMerge = -1
 
     /**
      * The vault, through which every write also forgets that file's parse, and is checked: a change that would
@@ -85,15 +92,23 @@ class TimeStore(private val env: StoreEnv) {
      */
     private val io = object : TimeIo {
         override fun read(path: String) = env.io.read(path)
-        override fun process(path: String, fn: (String) -> String) = try {
-            env.io.process(path) { t ->
-                val next = fn(t)
-                if (path != TimeShared.SHARED_PATH && !TimeSafety.keepsTheirText(t, next, ::ownKey)) {
-                    throw UnsafeWriteException("ObsiTime did not change $path: the change would have touched your own text.")
+        override fun process(path: String, fn: (String) -> String) {
+            var merged = -1
+            try {
+                env.io.process(path) { t ->
+                    // A git conflict of ours is merged first, so no write keeps or copies its markers.
+                    val r = resolved(path, t)
+                    merged = r?.entries ?: -1
+                    lastMerge = merged
+                    val next = fn(r?.text ?: t)
+                    if (path != TimeShared.SHARED_PATH && !TimeSafety.keepsTheirText(t, next, ::ownKey)) {
+                        throw UnsafeWriteException("ObsiTime did not change $path: the change would have touched your own text.")
+                    }
+                    next
                 }
-                next
-            }
-        } finally { files.remove(path) }
+            } finally { files.remove(path) }
+            if (merged >= 0) runCatching { env.onConflictMerged(path, merged) }
+        }
         override fun create(path: String, text: String) = try { env.io.create(path, text) } finally { files.remove(path) }
         override fun list(folder: String) = env.io.list(folder)
         override fun mtime(path: String) = env.io.mtime(path)
@@ -278,6 +293,57 @@ class TimeStore(private val env: StoreEnv) {
     /** Forgets every parsed file, so the next read takes each from the vault again. */
     fun clearCache() = files.clear()
 
+    /**
+     * The note with its git conflicts of ours merged ([TimeConflict]), or null when it has none. Only for our
+     * own files; never the settings file.
+     */
+    private fun resolved(path: String, text: String): Resolved? {
+        if (path == TimeShared.SHARED_PATH || !TimeConflict.mayHaveConflict(text) || !isOurs(path)) return null
+        return TimeConflict.resolveConflicts(text, dateOf(path).orEmpty())
+    }
+
+    /** The text to read entries from: with git conflicts of ours merged, as they will be once written. */
+    private fun view(path: String, text: String): String = resolved(path, text)?.text ?: text
+
+    /**
+     * Merges the git conflicts of ours in a file and writes it. Done on every read of the file that finds one
+     * (a refresh) and before every write to it. Returns how many entries the conflicts held, or -1 when there
+     * was nothing to do.
+     */
+    fun resolveFile(path: String): Int = serial {
+        val text = io.read(path)
+        if (text == null || resolved(path, text) == null) return@serial -1
+        lastMerge = -1
+        try {
+            io.process(path) { it }
+        } catch (x: UnsafeWriteException) {
+            return@serial -1
+        } catch (x: ChangedWhileWritingException) {
+            return@serial -1
+        }
+        val n = lastMerge
+        val date = dateOf(path)
+        if (n >= 0 && date != null) totalsFor(listOf(date))
+        n
+    }
+
+    /** Merges git conflicts in the files of the last days, Waiting and the archives (at start). */
+    fun resolveRecent(days: Int = 7) {
+        val today = nowPoint().date
+        val paths = LinkedHashSet<String>()
+        for (i in -days..1) paths += sourceFor(TimeDates.addDays(today, i)).path
+        paths += WAITING_PATH
+        runCatching { io.list(shared.folder.trimEnd('/')) }.getOrDefault(emptyList()).filterTo(paths) { isArchive(it) }
+        for (p in paths) runCatching { if (io.read(p) != null) resolveFile(p) }
+    }
+
+    /** A file's text, after merging a git conflict of ours in it (written now, when it can be). */
+    private fun settled(path: String, text: String): String {
+        if (!TimeConflict.mayHaveConflict(text) || resolved(path, text) == null) return text
+        if (runCatching { resolveFile(path) }.getOrDefault(-1) < 0) return text
+        return runCatching { io.read(path) }.getOrNull() ?: text
+    }
+
     /** True when a change to this file may change what we show. */
     fun isOurs(path: String): Boolean {
         if (path == TimeShared.SHARED_PATH || path == WAITING_PATH || isArchive(path)) return true
@@ -301,12 +367,13 @@ class TimeStore(private val env: StoreEnv) {
         val sz = if (m != 0L) io.size(path) else -1L
         val had = files[path]
         if (m != 0L && had != null && had.mtime == m && had.size == sz) return had
-        val text = io.read(path)
+        // Waiting is written by tracking: a refresh merges a git conflict of ours in it, as in a daily note.
+        val text = io.read(path)?.let { if (path == WAITING_PATH) settled(path, it) else it }
         if (text == null) {
             files.remove(path)
             return null
         }
-        val l = Lines(text)
+        val l = Lines(view(path, text))
         val p = TimeDoc.parseDoc(l)
         val bad = HashMap<String, Int>()
         for (b in p.bad) dayAbove(l, b.line)?.let { bad[it] = (bad[it] ?: 0) + 1 }
@@ -341,8 +408,10 @@ class TimeStore(private val env: StoreEnv) {
         fun take(list: List<Entry>?) {
             if (list != null) for (e in list) if (e.date == date && ids.add(e.id)) out += e
         }
-        val text = io.read(src.path)
-        if (text != null) {
+        val raw = io.read(src.path)
+        if (raw != null) {
+            // A refresh merges a git conflict of ours in the note (once: then there is none).
+            val text = view(src.path, settled(src.path, raw))
             val p = TimeDoc.parseDoc(text, if (src.dayHeadings) "" else date)
             // Every line of the date's own file counts, even two with one id (one per device).
             for (e in p.entries) if (e.date == date) { out += e; ids += e.id }

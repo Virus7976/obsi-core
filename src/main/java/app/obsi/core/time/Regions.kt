@@ -51,6 +51,12 @@ object TimeDoc {
     private val NOT_WORD = Regex("""[^\w-]+""")
     private val EDGE_DASH = Regex("^-+|-+$")
 
+    /** A region's opening or closing marker line. */
+    fun isRegionMarker(t: String): Boolean = OPEN.containsMatchIn(t) || CLOSE.containsMatchIn(t)
+
+    /** A day heading as month and year files have them: "## 2026-12-19". */
+    fun isDayHeading(t: String): Boolean = DAY_HEADING.containsMatchIn(t)
+
     /** Device names are a word: letters, digits, "_" and "-". */
     fun cleanDevice(name: String): String =
         name.jsTrim().lowercase().replace(NOT_WORD, "-").replace(EDGE_DASH, "").ifEmpty { "desk" }
