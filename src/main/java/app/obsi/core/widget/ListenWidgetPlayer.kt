@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import app.obsi.core.lock.PrivateRules
 
 /**
  * The "Now playing" widget on read aloud ([ReadAloud]): ObsiRead's Listen. Back and Forward step one
@@ -45,14 +46,16 @@ class ListenWidgetPlayer(
     override fun now(): NowPlaying {
         val e = engine
         val u = e.ui.value
+        // A private one says "Private": a widget shows outside the app, where the lock never reaches.
         if (u.active) return NowPlaying(
-            title = u.title, source = u.source, playing = u.playing, loading = u.loading || starting, loaded = true,
+            title = PrivateRules.outsideTitle(u.title, e.privateDoc(u.docId)), source = if (e.privateDoc(u.docId)) "" else u.source, playing = u.playing, loading = u.loading || starting, loaded = true,
             positionSec = e.wholePositionMs() / 1000.0, durationSec = e.wholeDurationMs() / 1000.0, error = u.error,
             id = u.docId,
         )
         val (id, title, source) = e.prefs.lastDoc
         if (id.isBlank()) return NowPlaying()
-        return NowPlaying(title = title, source = source, resumable = true, loading = starting, id = id)
+        val hide = e.privateDoc(id)
+        return NowPlaying(title = PrivateRules.outsideTitle(title, hide), source = if (hide) "" else source, resumable = true, loading = starting, id = id)
     }
 
     private data class Key(val active: Boolean, val doc: String, val title: String, val playing: Boolean, val loading: Boolean, val error: String?)
@@ -100,7 +103,11 @@ class ListenWidgetPlayer(
     override fun forward() = engine.next()
 
     /** The picture the notification shows while it reads. None for the last one: the widget draws its letter. */
-    override fun artUri(): String? = runCatching { engine.coverUri() }.getOrNull()
+    override fun artUri(): String? = runCatching {
+        val e = engine
+        val id = e.ui.value.docId.takeIf { e.ui.value.active } ?: e.prefs.lastDoc.first
+        if (e.privateDoc(id)) null else e.coverUri()
+    }.getOrNull()
 
     override fun openIntent(context: Context): Intent? {
         val i = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null

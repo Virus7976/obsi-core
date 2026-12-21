@@ -5,6 +5,7 @@ package app.obsi.core.ui
 import app.obsi.core.lock.PrivateMarks
 import app.obsi.core.lock.PrivateMark
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -246,9 +247,15 @@ internal fun FilmActionsSheet(
             }
             // Private: the film leaves every list, Discover and search, and opens only in Settings › Private.
             val hiddenMarks by PrivateMarks.hidden.collectAsState()
+            val privateOpen by app.obsi.core.lock.PrivateLock.revealed.collectAsState()
             if (PrivateMark.keyOf(PrivateMovies.KIND, PrivateMovies.idOf(i)) !in hiddenMarks) GroupCard(Modifier.padding(top = Space.m)) {
                 ListRow("Make private", "Hide it here. Open it in Settings › Private.", Icons.Rounded.Lock, onClick = {
                     PrivateMovies.makePrivate(ctx, i) { onDismiss() }
+                })
+            } else if (privateOpen) GroupCard(Modifier.padding(top = Space.m)) {
+                // Seen while Private is open. Without the PIN nobody may undo it.
+                ListRow("Make not private", "It stays in your lists when Private locks.", Icons.Rounded.LockOpen, onClick = {
+                    makeNotPrivateNow(ctx, PrivateMovies.KIND, PrivateMovies.idOf(i)) { onDismiss() }
                 })
             }
         }

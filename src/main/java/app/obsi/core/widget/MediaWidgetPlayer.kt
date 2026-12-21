@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import app.obsi.core.lock.PrivateRules
 
 /**
  * The "Now playing" widget on the shared video and sound player ([PlayerApp]): ObsiTube and ObsiLearn.
@@ -28,8 +29,10 @@ class MediaWidgetPlayer(
 
     override fun now(): NowPlaying {
         val s = app.player.state.value
+        // A private one says "Private": a widget shows outside the app, where the lock never reaches.
+        val hide = app.player.privateItem(s.videoId)
         if (s.videoId != null) return NowPlaying(
-            title = s.title, source = s.author, playing = s.playing, loading = s.loading, loaded = true,
+            title = PrivateRules.outsideTitle(s.title, hide), source = if (hide) "" else s.author, playing = s.playing, loading = s.loading, loaded = true,
             positionSec = s.positionSec, durationSec = s.durationSec, error = s.error,
             hasNext = runCatching { app.player.hasNext() }.getOrDefault(false), id = s.videoId.orEmpty(),
         )
@@ -69,6 +72,7 @@ class MediaWidgetPlayer(
     /** The same picture the lock screen and the notification show: the video's thumbnail, the lesson's image. */
     override fun artUri(): String? {
         val id = app.player.state.value.videoId ?: runCatching { app.resumeItem()?.id }.getOrNull() ?: return null
+        if (app.player.privateItem(id)) return null
         return runCatching { app.player.artworkFor?.invoke(id) }.getOrNull()?.takeIf { NowArtSize.usable(it) }
     }
 

@@ -569,13 +569,17 @@ fun PrivateGate(onCancel: () -> Unit, modifier: Modifier = Modifier, content: @C
     when {
         !setup.isSet -> SetupPanel(onDone = {}, onCancel = onCancel, modifier = modifier)
         !unlocked -> UnlockPanel(modifier)
-        else -> Box(
-            modifier.fillMaxSize().pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) { awaitPointerEvent(PointerEventPass.Initial); PrivateLock.touch() }
-                }
-            },
-        ) { content() }
+        else -> {
+            // Open: private things join the library's lists too, with every action, until it locks.
+            LaunchedEffect(Unit) { PrivateLock.reveal() }
+            Box(
+                modifier.fillMaxSize().pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) { awaitPointerEvent(PointerEventPass.Initial); PrivateLock.touch() }
+                    }
+                },
+            ) { content() }
+        }
     }
 }
 
@@ -592,8 +596,27 @@ fun AppLockGate(settings: app.obsi.core.data.SettingsStore, content: @Composable
     val unlocked by PrivateLock.unlocked.collectAsState()
     val pending by PrivateUi.pendingMark.collectAsState()
     val covered = setup.isSet && setup.wholeApp && !unlocked
+    // Private things in the library's lists (Private was opened): a touch anywhere keeps them there, and
+    // [PrivateLock.IDLE_MS] without one takes them out again, like sitting idle in Settings › Private.
+    val revealed by PrivateLock.revealed.collectAsState()
+    LaunchedEffect(revealed) {
+        if (!revealed) return@LaunchedEffect
+        while (true) {
+            val left = PrivateLock.idleLeft()
+            if (left <= 0) { PrivateLock.idleOut(); break }
+            delay(left)
+        }
+    }
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
+        Box(
+            Modifier.fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) { awaitPointerEvent(PointerEventPass.Initial); if (PrivateLock.revealed.value) PrivateLock.touch() }
+                    }
+                }
+                .then(if (covered) Modifier.clearAndSetSemantics {} else Modifier),
+        ) {
             CompositionLocalProvider(LocalCovered provides covered) { content() }
         }
         if (covered) {
@@ -637,16 +660,40 @@ fun AppLockGate(settings: app.obsi.core.data.SettingsStore, content: @Composable
 
 /** "Make private" for a hold menu. Says where it went. [after] closes the menu. */
 fun makePrivateNow(context: Context, kind: String, id: String, after: () -> Unit = {}) {
-    if (PrivateUi.makePrivate(kind, id)) Toast.makeText(context, "Made private. Find it in Settings › Private.", Toast.LENGTH_SHORT).show()
+    if (PrivateUi.makePrivate(kind, id)) {
+        // While Private is open it stays in the list, so say when it goes.
+        val said = if (PrivateLock.revealed.value) "Made private. It hides when Private locks." else "Made private. Find it in Settings › Private."
+        Toast.makeText(context, said, Toast.LENGTH_SHORT).show()
+    }
     after()
 }
 
-/** The "Make private" row of a ⋮ or hold menu (a [DrawerMenu]). Shows nothing for an item that is private already. */
+/** "Make not private" from a hold menu, on a private item shown while Private is open. */
+fun makeNotPrivateNow(context: Context, kind: String, id: String, after: () -> Unit = {}) {
+    PrivateUi.makeNotPrivate(kind, id)
+    Toast.makeText(context, "Not private any more.", Toast.LENGTH_SHORT).show()
+    after()
+}
+
+/**
+ * The "Make private" row of a ⋮ or hold menu (a [DrawerMenu]). On an item that is private already (seen while
+ * Private is open) it is "Make not private".
+ */
 @Composable
 fun PrivateMenuItem(kind: String, id: String, onDone: () -> Unit) {
     val context = LocalContext.current
     val hidden by PrivateMarks.hidden.collectAsState()
-    if (app.obsi.core.lock.PrivateMark.keyOf(kind, id) in hidden) return
+    val revealed by PrivateLock.revealed.collectAsState()
+    if (app.obsi.core.lock.PrivateMark.keyOf(kind, id) in hidden) {
+        // Only with Private open: without the PIN nobody may undo it.
+        if (!revealed) return
+        MenuItem(
+            text = { Text("Make not private") },
+            leadingIcon = { Icon(Icons.Rounded.LockOpen, null) },
+            onClick = { makeNotPrivateNow(context, kind, id, onDone) },
+        )
+        return
+    }
     MenuItem(
         text = { Text("Make private") },
         leadingIcon = { Icon(Icons.Rounded.Lock, null) },
@@ -654,27 +701,36 @@ fun PrivateMenuItem(kind: String, id: String, onDone: () -> Unit) {
     )
 }
 
-/** The "Make private" row of a hold sheet (a list of [ListRow]s). */
+/** The "Make private" row of a hold sheet (a list of [ListRow]s). "Make not private" on an item already private. */
 @Composable
 fun PrivateListRow(kind: String, id: String, onDone: () -> Unit) {
     val context = LocalContext.current
     val hidden by PrivateMarks.hidden.collectAsState()
-    if (app.obsi.core.lock.PrivateMark.keyOf(kind, id) in hidden) return
+    val revealed by PrivateLock.revealed.collectAsState()
+    if (app.obsi.core.lock.PrivateMark.keyOf(kind, id) in hidden) {
+        // Only with Private open: without the PIN nobody may undo it.
+        if (!revealed) return
+        ListRow(Icons.Rounded.LockOpen, "Make not private", subtitle = "It stays in your lists when Private locks.") { makeNotPrivateNow(context, kind, id, onDone) }
+        return
+    }
     ListRow(Icons.Rounded.Lock, "Make private", subtitle = "Hide it here. Open it in Settings › Private.") { makePrivateNow(context, kind, id, onDone) }
 }
 
-/** [this] without what is private for [kind], and again whenever something is made private or not. */
+/**
+ * [this] without what is private for [kind], and again whenever something is made private or not. While
+ * Private is open nothing is left out: private things show like any other (see [PrivateMarks.inLists]).
+ */
 @Composable
 fun <T> List<T>.notPrivate(kind: String, idOf: (T) -> String): List<T> {
-    val hidden by PrivateMarks.hidden.collectAsState()
+    val hidden by PrivateMarks.inLists.collectAsState()
     val list = this
     return remember(list, hidden, kind) { app.obsi.core.lock.PrivateRules.shown(list, hidden, kind, idOf) }
 }
 
-/** Playlists and folders without the private ones and what sits inside a private folder. Updates when marks change. */
+/** Playlists and folders without the private ones and what sits inside a private folder. All of them while Private is open. */
 @Composable
 fun List<app.obsi.core.data.Playlist>.notPrivatePlaylists(): List<app.obsi.core.data.Playlist> {
-    val hidden by PrivateMarks.hidden.collectAsState()
+    val hidden by PrivateMarks.inLists.collectAsState()
     val list = this
     return remember(list, hidden) { app.obsi.core.lock.PrivateRules.playlists(list, hidden) }
 }
@@ -686,12 +742,12 @@ fun List<app.obsi.core.data.Playlist>.notPrivatePlaylists(): List<app.obsi.core.
 fun PrivatePlace(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         BackRow("Private", onBack)
-        PrivateGate(onCancel = onBack, modifier = Modifier.navigationBarsPadding()) { PrivateContents() }
+        PrivateGate(onCancel = onBack, modifier = Modifier.navigationBarsPadding()) { PrivateContents(onBack) }
     }
 }
 
 @Composable
-private fun PrivateContents() {
+private fun PrivateContents(onBack: () -> Unit) {
     val context = LocalContext.current
     val host = context.applicationContext as? ObsiHost
     val setup by PrivateLock.setup.collectAsState()
@@ -727,6 +783,13 @@ private fun PrivateContents() {
                 "Hold anything in your library and tap Make private. It leaves every list, search and home row, and shows only here.",
             )
         } else {
+            item("open-note") {
+                Text(
+                    "While Private is open, these show in your library too, with play, queue and everything else. They hide again when it locks.",
+                    Modifier.padding(horizontal = Space.gutter, vertical = Space.s),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             list.groupBy { it.group }.forEach { (group, rows) ->
                 item("g-$group") { GroupLabel(group, Modifier.padding(horizontal = Space.gutter, vertical = Space.xs), trailing = rows.size.toString()) }
                 item("c-$group") {
@@ -753,6 +816,7 @@ private fun PrivateContents() {
         }
         item("lock") {
             Section("Lock", footer = VAULT_NOTE) {
+                ListRow("Lock now", "Private things leave your library again.", icon = Icons.Rounded.Lock, onClick = { onBack(); PrivateLock.lock() })
                 ListRow("Change $what", icon = Icons.Rounded.Password, onClick = { changing = true })
                 if (PrivateLock.phoneCanUnlock(context)) ListRow(
                     "Use fingerprint or screen lock", "Opens Private without typing.", icon = Icons.Rounded.Fingerprint,

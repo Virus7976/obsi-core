@@ -45,6 +45,8 @@ class PlaybackService : MediaSessionService() {
             // Playing, or about to (a moment of buffering counts too).
             val st = h.player.state.value
             val playing = st.videoId != null && st.error == null && (st.playing || h.player.exo.playWhenReady)
+            // Never for a private item: the lock screen player shows its words to anyone holding the phone.
+            if (h.player.privateItem(st.videoId)) return
             if (PowerRules.shouldShowLockScreen(screenOn = true, locked = locked, playing = playing, enabled = h.settings.value.lockScreen)) {
                 LockScreenActivity.launch(this@PlaybackService)
             }

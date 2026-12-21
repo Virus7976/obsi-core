@@ -68,6 +68,14 @@ object PrivateLock {
     /** True while the person has unlocked, until the app goes to the background or sits idle. */
     val unlocked: StateFlow<Boolean> = _unlocked.asStateFlow()
 
+    private val _revealed = MutableStateFlow(false)
+    /**
+     * True once Settings › Private was opened with the lock, until it locks again: private things then show in
+     * the library's lists (All, search, folders) with every normal action. Opening the whole-app lock alone does
+     * not do this. See [PrivateMarks.inLists].
+     */
+    val revealed: StateFlow<Boolean> = _revealed.asStateFlow()
+
     @Volatile private var lastTouch = 0L
 
     private val _locks = MutableStateFlow(0)
@@ -106,10 +114,31 @@ object PrivateLock {
     // ---------- unlocked or not ----------
 
     fun lock() {
+        hide()
         if (_unlocked.value) {
             _unlocked.value = false
             _locks.value = _locks.value + 1
         }
+    }
+
+    /** Private was opened: its things join the library's lists until it locks. Only while unlocked. */
+    fun reveal() {
+        if (!_unlocked.value || _revealed.value) return
+        touch()
+        _revealed.value = true
+        PrivateMarks.refreshLists()
+    }
+
+    /** Private things leave the library's lists again. The lock itself stays as it is. */
+    fun hide() {
+        if (!_revealed.value) return
+        _revealed.value = false
+        PrivateMarks.refreshLists()
+    }
+
+    /** Idle too long with private things in the lists: lock, or with the whole-app lock on only hide them. */
+    fun idleOut() {
+        if (PrivateRules.idleLocks(_setup.value.wholeApp)) lock() else hide()
     }
 
     private fun open() {

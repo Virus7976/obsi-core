@@ -14,6 +14,8 @@ import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import app.obsi.core.ui.LockScreen
 import app.obsi.core.ui.MarginaliaTheme
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * The lock screen player. It shows over the keyguard while audio plays, like a music app's own lock screen.
@@ -40,6 +42,15 @@ class LockScreenActivity : ComponentActivity() {
         ContextCompat.registerReceiver(this, unlocked, IntentFilter(Intent.ACTION_USER_PRESENT), ContextCompat.RECEIVER_NOT_EXPORTED)
         setContent {
             val settings by h.settings.state.collectAsState()
+            // A private item never shows here: this page is seen without unlocking the phone. Also when the
+            // queue moves on to one while it is up. It keeps playing; the notification says "Private".
+            val hidePrivate by androidx.compose.runtime.remember {
+                h.player.state.map { it.videoId }.distinctUntilChanged().map { h.player.privateItem(it) }
+            }.collectAsState(h.player.privateItem(h.player.state.value.videoId))
+            if (hidePrivate) {
+                androidx.compose.runtime.LaunchedEffect(Unit) { finish() }
+                return@setContent
+            }
             MarginaliaTheme(settings) {
                 LockScreen(h.lockHost, onUnlock = ::unlock, onClose = { finish() }, followClosely = h.player::followClosely)
             }

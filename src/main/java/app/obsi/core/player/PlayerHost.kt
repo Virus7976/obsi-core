@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import app.obsi.core.lock.PrivateRules
 
 data class PlayerState(
     val videoId: String? = null,
@@ -208,6 +209,16 @@ class PlayerHost(
 
     /** The picture on the lock screen and in the notification, for an id. Only http, file and content links are used. */
     var artworkFor: ((String) -> String?)? = null
+
+    /**
+     * True for an id marked private in the app (Settings › Private). The notification, the lock screen and the
+     * Now playing widget then say "Private", with no picture: they show outside the app, where the lock never
+     * reaches. It still plays, and the app's own screens show it while Private is open.
+     */
+    var isPrivate: ((String) -> Boolean)? = null
+
+    /** True when [id] is private: see [isPrivate]. */
+    fun privateItem(id: String?): Boolean = !id.isNullOrEmpty() && runCatching { isPrivate?.invoke(id) == true }.getOrDefault(false)
 
     /** Called when a video plays to its end and nothing was waiting after it. The queue hooks in here. */
     var onEnded: (() -> Unit)? = null
@@ -737,14 +748,16 @@ class PlayerHost(
         val merged = useVideo && s.videoUrl == null && s.pictureUrl != null
         val url = if (useVideo && !merged) s.videoUrl!! else s.audioUrl
         val data = source.dataSource(url, s)
-        val art = artworkFor?.invoke(id)?.takeIf { it.startsWith("http") || it.startsWith("file") || it.startsWith("content") }
+        // A private item shows as "Private" on the notification and the lock screen, with no picture.
+        val hide = privateItem(id)
+        val art = if (hide) null else artworkFor?.invoke(id)?.takeIf { it.startsWith("http") || it.startsWith("file") || it.startsWith("content") }
         val item = MediaItem.Builder()
             .setUri(url)
             .setMediaId(id)
             .setMediaMetadata(
                 MediaMetadata.Builder()
-                    .setTitle(title)
-                    .setArtist(author)
+                    .setTitle(PrivateRules.outsideTitle(title, hide))
+                    .setArtist(if (hide) "" else author)
                     .apply { art?.let { setArtworkUri(Uri.parse(it)) } }
                     .build(),
             )

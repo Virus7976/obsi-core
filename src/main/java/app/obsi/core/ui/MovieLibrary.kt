@@ -124,8 +124,8 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
     val busy by ReelLibrary.busy.collectAsState()
     LaunchedEffect(Unit) { ReelLibrary.load(ctx); ReelLibrary.refresh(ctx) }  // load reads the kept list; refresh reads changed notes
     val allShelf = remember(reel, movies, wants, dropped, settings.viewingEdits) { MovieShelf.build(reel, movies, wants, dropped, settings.viewingEdits) }
-    // Private films show only in Settings › Private. Lookups use the whole shelf, so one opened from there still opens.
-    val hiddenMarks by PrivateMarks.hidden.collectAsState()
+    // Private films show only in Settings › Private, or here too while it is open. Lookups use the whole shelf, so one opened from there still opens.
+    val hiddenMarks by PrivateMarks.inLists.collectAsState()
     val shelf = remember(allShelf, hiddenMarks) { PrivateMovies.shown(allShelf, hiddenMarks) }
     var view by rememberSaveable { mutableStateOf(prefs.view) }
     var sort by rememberSaveable { mutableStateOf(prefs.sort) }
@@ -486,7 +486,7 @@ private fun DiscoverRowView(
     LaunchedEffect(nearEnd, row.films.size) { if (nearEnd && !row.done) app.obsi.core.movie.MovieDiscover.next(ctx, row.id) }
     // The posters past the screen's edge are fetched now, so scrolling sideways finds them ready.
     LaunchedEffect(row.films.size) { prefetchPosters(ctx, row.films.drop(4).takeLast(20).map { it.poster }) }
-    val hiddenMarks by PrivateMarks.hidden.collectAsState()
+    val hiddenMarks by PrivateMarks.inLists.collectAsState()
     val films = remember(row.films, hiddenMarks) { PrivateMovies.shownFilms(row.films, hiddenMarks) }
     Column(Modifier.padding(bottom = Space.l)) {
         GroupLabel(row.title, Modifier.padding(horizontal = Space.gutter))

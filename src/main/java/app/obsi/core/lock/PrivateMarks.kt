@@ -52,6 +52,25 @@ object PrivateRules {
         return all.filter { it.id !in gone }
     }
 
+    /**
+     * What screens leave out of their lists: everything private while Private is locked, nothing while it is
+     * open ([revealed]), so private things sit in All with every action of a normal item.
+     */
+    fun inLists(hidden: Set<String>, revealed: Boolean): Set<String> = if (revealed) emptySet() else hidden
+
+    /**
+     * Sitting idle with Private open in the library: true locks it (the PIN is asked again), false only takes
+     * private things out of the lists again. With the whole-app lock on, locking would cover the whole app in
+     * the middle of a video, so it only hides them.
+     */
+    fun idleLocks(wholeApp: Boolean): Boolean = !wholeApp
+
+    /** What a private item is called where the lock never reaches: the notification, the lock screen, widgets. */
+    const val OUTSIDE_TITLE = "Private"
+
+    /** [title] as shown outside the app: [OUTSIDE_TITLE] for a private item, open or locked. */
+    fun outsideTitle(title: String, private: Boolean): String = if (private) OUTSIDE_TITLE else title
+
     /** The ids private for [kind]. */
     fun ids(hidden: Set<String>, kind: String): Set<String> {
         val prefix = "$kind:"
@@ -97,24 +116,45 @@ object PrivateMarks {
     @Volatile private var store: Store? = null
     private val _hidden = MutableStateFlow<Set<String>>(emptySet())
 
-    /** The keys ("kind:id") of everything private now. Screens filter their lists with it. */
+    /**
+     * The keys ("kind:id") of everything private now, open or locked. Widgets, notifications, the vault, other
+     * apps, the AI and hold menus use this. Screen lists use [inLists].
+     */
     val hidden: StateFlow<Set<String>> = _hidden.asStateFlow()
+
+    private val _inLists = MutableStateFlow<Set<String>>(emptySet())
+
+    /**
+     * What a screen leaves out of its lists now: [hidden] while Private is locked, nothing while it is open
+     * ([PrivateLock.revealed]). Then private things show in All, search and folders like any other item, with
+     * play, queue and every other action. Only for what is on screen in the app: never for a widget, a
+     * notification or anything written out.
+     */
+    val inLists: StateFlow<Set<String>> = _inLists.asStateFlow()
+
+    private fun setHidden(keys: Set<String>) {
+        _hidden.value = keys
+        refreshLists()
+    }
+
+    /** Works [inLists] out again. Called when marks change and when Private opens or locks. */
+    internal fun refreshLists() { _inLists.value = PrivateRules.inLists(_hidden.value, PrivateLock.revealed.value) }
 
     /** Reads the file and joins sync. Called once by ObsiStart. */
     fun init(context: Context) {
         if (store != null) return
         val s = Store(File(context.applicationContext.filesDir, "private.json"))
         store = s
-        _hidden.value = PrivateRules.hiddenKeys(s.state.value)
+        setHidden(PrivateRules.hiddenKeys(s.state.value))
         app.obsi.core.share.DeviceSync.add(
             app.obsi.core.share.DeviceSync.Collection(
                 name = "private",
                 serializer = PrivateMark.serializer(),
                 idOf = { it.key },
                 current = { s.state.value },
-                replace = { list -> s.edit { list }; _hidden.value = PrivateRules.hiddenKeys(s.state.value) },
+                replace = { list -> s.edit { list }; setHidden(PrivateRules.hiddenKeys(s.state.value)) },
                 changes = s.state,
-                edit = { step -> s.edit(step); _hidden.value = PrivateRules.hiddenKeys(s.state.value) },
+                edit = { step -> s.edit(step); setHidden(PrivateRules.hiddenKeys(s.state.value)) },
                 combine = { newer, older -> PrivateRules.join(newer, older) },
             ),
         )
@@ -126,7 +166,7 @@ object PrivateMarks {
     fun set(kind: String, id: String, on: Boolean) {
         val s = store ?: return
         s.edit { PrivateRules.set(it, kind, id, on, System.currentTimeMillis()) }
-        _hidden.value = PrivateRules.hiddenKeys(s.state.value)
+        setHidden(PrivateRules.hiddenKeys(s.state.value))
     }
 
     /** Marks many items private, or not private, in one write. */
@@ -134,7 +174,7 @@ object PrivateMarks {
         val s = store ?: return
         if (ids.isEmpty()) return
         s.edit { PrivateRules.setMany(it, kind, ids, on, System.currentTimeMillis()) }
-        _hidden.value = PrivateRules.hiddenKeys(s.state.value)
+        setHidden(PrivateRules.hiddenKeys(s.state.value))
     }
 
     /** The ids private for [kind]. */
@@ -151,7 +191,7 @@ object PrivateMarks {
         val s = store ?: return
         val now = System.currentTimeMillis()
         s.edit { list -> list.map { if (it.on) it.copy(on = false, at = maxOf(now, it.at + 1)) else it } }
-        _hidden.value = emptySet()
+        setHidden(emptySet())
     }
 }
 

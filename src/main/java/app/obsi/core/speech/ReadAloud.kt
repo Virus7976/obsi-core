@@ -50,6 +50,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import app.obsi.core.data.TimeCount
+import app.obsi.core.lock.PrivateRules
 
 /** Something to read out loud: an article, a note. [paras] are the paragraphs as the page shows them. */
 data class ListenDoc(
@@ -243,7 +244,7 @@ class ReadAloud private constructor(private val app: Context) {
                 _ui.update { it.copy(playing = isPlaying, ended = if (isPlaying) false else it.ended) }
                 followCheck()
                 // Listening counts in Stats with the screen off too. Once only, with the reader open as well.
-                if (isPlaying) TimeCount.begin(app, COUNT_KEY, doc?.title.orEmpty()) else TimeCount.end(COUNT_KEY)
+                if (isPlaying) TimeCount.begin(app, COUNT_KEY, outsideTitle(doc?.id, doc?.title.orEmpty())) else TimeCount.end(COUNT_KEY)
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -555,10 +556,13 @@ class ReadAloud private constructor(private val app: Context) {
         sleptHere = false
         // Every sentence item shares this one metadata, so moving to the next sentence changes nothing the
         // notification shows. The picture is a file's address: no picture bytes ride along with each item.
+        // A private one says "Private", with no picture: the notification shows outside the app.
+        val hide = privateDoc(d.id)
+        val shownTitle = outsideTitle(d.id, d.title)
         val meta = MediaMetadata.Builder()
-            .setTitle(d.title).setDisplayTitle(d.title)
-            .setArtist(listOf(d.source, voice.name).filter { it.isNotBlank() }.joinToString(" · "))
-            .apply { if (coverMade(d)) setArtworkUri(Uri.fromFile(coverFile(d))) }
+            .setTitle(shownTitle).setDisplayTitle(shownTitle)
+            .setArtist(listOf(if (hide) "" else d.source, voice.name).filter { it.isNotBlank() }.joinToString(" · "))
+            .apply { if (!hide && coverMade(d)) setArtworkUri(Uri.fromFile(coverFile(d))) }
             .build()
         itemMeta = meta
         // The Wi-Fi lock is only for a voice that streams. A phone voice, or audio saved for this voice, needs no network.
@@ -576,7 +580,7 @@ class ReadAloud private constructor(private val app: Context) {
         // The "Now playing" widget shows it, and goes on with it, after the app was closed.
         prefs.rememberLast(d.id, d.title, d.source)
         // Already playing (the queue moved on): the time counts for the new title from now.
-        if (player.isPlaying) TimeCount.begin(app, COUNT_KEY, d.title)
+        if (player.isPlaying) TimeCount.begin(app, COUNT_KEY, outsideTitle(d.id, d.title))
         player.prepare()
         if (play) player.play()
         connectSession()
@@ -851,6 +855,18 @@ class ReadAloud private constructor(private val app: Context) {
      * next and the paragraph to start at, or null to stop.
      */
     var upNext: (suspend (finished: String) -> Pair<ListenDoc, Int>?)? = null
+
+    /**
+     * True for a document marked private in the app (Settings › Private). The notification, the lock screen,
+     * the Now playing widget and Stats then say "Private", with no picture. It still reads.
+     */
+    var isPrivate: ((String) -> Boolean)? = null
+
+    /** True when the document [id] is private: see [isPrivate]. */
+    fun privateDoc(id: String?): Boolean = !id.isNullOrEmpty() && runCatching { isPrivate?.invoke(id) == true }.getOrDefault(false)
+
+    /** [title] as shown outside the app: "Private" for a private document. */
+    private fun outsideTitle(id: String?, title: String) = PrivateRules.outsideTitle(title, privateDoc(id))
 
     /**
      * Set by an app to save where you are: called with the document and the first word of the paragraph
