@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12 and up: Highlight of the day and Review use the same wallpaper colours as Now playing,
+         Continue and ObsiTime's widgets, so they all look like one set. -->
+    <color name="obsi_widget_bg">@color/obsi_now_bg</color>
+    <color name="obsi_widget_text">@color/obsi_now_text</color>
+    <color name="obsi_widget_muted">@color/obsi_now_muted</color>
+    <color name="obsi_widget_accent">@color/obsi_now_accent</color>
+    <color name="obsi_widget_on_accent">@color/obsi_now_on_accent</color>
+    <color name="obsi_widget_pill">@color/obsi_now_inner</color>
+    <color name="obsi_widget_rule">@color/obsi_now_accent</color>
+</resources>
