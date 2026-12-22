@@ -52,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,8 +77,11 @@ import androidx.compose.ui.window.PopupProperties
  *   ([ListRow], [MenuItem]); every sheet starts with the same header ([SheetHeader]).
  */
 
-/** Where a [DrawerMenu] sits: under its button, its edge lined up with the button's edge on the same side. */
-private class DrawerPosition(private val gap: Int, private val shift: IntOffset, val onAbove: (Boolean) -> Unit) : PopupPositionProvider {
+/**
+ * Where a [DrawerMenu] sits: under its button, its edge lined up with the button's edge on the same side.
+ * [onPlaced] gets whether it went above, and where the button's middle falls across the menu (0 left, 1 right).
+ */
+private class DrawerPosition(private val gap: Int, private val shift: IntOffset, val onPlaced: (above: Boolean, pivotX: Float) -> Unit) : PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
         // A button on the right half opens to the left, so the menu lines up with the right edge, and the other way.
         // A button in the middle (like a page number) opens centred under it.
@@ -87,7 +92,8 @@ private class DrawerPosition(private val gap: Int, private val shift: IntOffset,
             .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
         val below = anchorBounds.bottom + gap + shift.y
         val above = popupContentSize.height + below > windowSize.height && anchorBounds.top - gap - popupContentSize.height >= 0
-        onAbove(above)
+        val pivotX = if (popupContentSize.width > 0) ((anchorBounds.center.x - x).toFloat() / popupContentSize.width).coerceIn(0f, 1f) else 1f
+        onPlaced(above, pivotX)
         val y = if (above) anchorBounds.top - gap - popupContentSize.height - shift.y else below
         return IntOffset(x, y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
     }
@@ -96,6 +102,7 @@ private class DrawerPosition(private val gap: Int, private val shift: IntOffset,
 /**
  * A menu that unrolls out of the button it belongs to, like a drawer: it grows down from the button's
  * bottom edge (or up from its top edge when there is no room below) and rolls back in when it closes.
+ * It also grows out of the button's corner, so it plainly comes from ⋮ and goes back into it.
  * Use it where a Material DropdownMenu would go: put it in the same Box as the button.
  * [shape] and [containerColor] are kept so old calls still compile; every menu uses the same look.
  */
@@ -117,8 +124,15 @@ fun DrawerMenu(
     if (!state.currentState && !state.targetState && state.isIdle) return
     val density = androidx.compose.ui.platform.LocalDensity.current
     var above by remember { mutableStateOf(false) }
+    // The point the menu grows from: the button's middle on the menu's near edge. Most menus open from a ⋮ top right.
+    var pivotX by remember { mutableStateOf(1f) }
     val provider = remember(offset, density) {
-        with(density) { DrawerPosition(4.dp.roundToPx(), IntOffset(offset.x.roundToPx(), offset.y.roundToPx())) { above = it } }
+        with(density) { DrawerPosition(4.dp.roundToPx(), IntOffset(offset.x.roundToPx(), offset.y.roundToPx())) { a, x -> above = a; pivotX = x } }
+    }
+    // Starts small at each open (this is remembered afresh after a full close) and goes back small as it closes.
+    val grow = remember { androidx.compose.animation.core.Animatable(0.8f) }
+    androidx.compose.runtime.LaunchedEffect(expanded) {
+        grow.animateTo(if (expanded) 1f else 0.8f, androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 600f))
     }
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.6f).dp
     Popup(popupPositionProvider = provider, onDismissRequest = onDismissRequest, properties = PopupProperties(focusable = !keepFocus)) {
@@ -135,7 +149,14 @@ fun DrawerMenu(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shadowElevation = 2.dp,
                 border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                modifier = modifier.widthIn(min = 232.dp, max = 296.dp),
+                modifier = modifier
+                    .graphicsLayer {
+                        // Read when drawn, so the corner is right even on the first frame after the menu is placed.
+                        scaleX = grow.value
+                        scaleY = grow.value
+                        transformOrigin = TransformOrigin(pivotX, if (above) 1f else 0f)
+                    }
+                    .widthIn(min = 232.dp, max = 296.dp),
             ) {
                 Column(Modifier.heightIn(max = maxH).verticalScroll(rememberScrollState()).padding(vertical = Space.s), content = content)
             }

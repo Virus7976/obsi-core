@@ -246,7 +246,8 @@ fun ReaderHeader(
                 // Over the picture its own ⋮ has the peek; this one only while the bar is what you see.
                 app.obsi.core.ui.TimePeekAnchor(peek, active = !picture || t >= 0.5f) {
                     Box {
-                        IconButton(onClick = { onMenu(true) }) { Icon(Icons.Rounded.MoreVert, "More") }
+                        // A long job (making context) shows as a ring round ⋮; the menu says what it is.
+                        app.obsi.core.ui.JobsRing { IconButton(onClick = { onMenu(true) }) { Icon(Icons.Rounded.MoreVert, "More") } }
                         ReaderMenu(menuOpen, onMenu, items)
                     }
                 }
@@ -365,7 +366,7 @@ private fun PictureTopButtons(
         }
         if (!full) app.obsi.core.ui.TimePeekAnchor(peek, onPicture = true) {
             Box {
-                OverlayButton("More", { onMenu(true) }) { Icon(Icons.Rounded.MoreVert, null, Modifier.size(22.dp), tint = Color.White) }
+                app.obsi.core.ui.JobsRing { OverlayButton("More", { onMenu(true) }) { Icon(Icons.Rounded.MoreVert, null, Modifier.size(22.dp), tint = Color.White) } }
                 ReaderMenu(menuOpen, onMenu, menuItems)
             }
         }

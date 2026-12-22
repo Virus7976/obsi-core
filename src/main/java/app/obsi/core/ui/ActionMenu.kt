@@ -88,6 +88,8 @@ fun ColumnScope.ActionMenu(
     }
     when {
         page == null -> {
+            // What the ring on ⋮ means, while a long job runs.
+            JobsMenuRows()
             val shown = picked.mapNotNull { k -> quick.firstOrNull { it.key == k } }.take(MAX_QUICK)
             if (shown.isNotEmpty()) {
                 // The quick buttons share the whole row, however many there are, like the buttons at the top of a system menu.

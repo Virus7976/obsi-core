@@ -16,10 +16,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Work that takes a while, shown while it runs: a notification and a card in the app, both with the step it
- * is on and how far it is, then what it did. Nothing long runs out of sight.
+ * Work that takes a while, shown while it runs: a notification, and a ring round the reader's ⋮, both with how
+ * far it is; the notification and the ⋮ menu also say the step it is on. Nothing long runs out of sight.
  *
- * [WorkNotice] posts the notification; this keeps the same jobs for the app's own card ([app.obsi.core.ui.JobsBar]).
+ * [WorkNotice] posts the notification; this keeps the same jobs for the app ([app.obsi.core.ui.JobsRing]).
  */
 object Jobs {
     enum class State { Running, Done, Failed }
@@ -40,11 +40,11 @@ object Jobs {
     /** Jobs running now, and ones that ended a few seconds ago. Newest last. */
     val all: StateFlow<List<Job>> = _all.asStateFlow()
 
-    /** Set when a job the person started needs the notification permission. The app's card asks once. */
+    /** Set when a job the person started needs the notification permission. [app.obsi.core.ui.JobsWatch] asks once. */
     val askPermission = MutableStateFlow(false)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    /** How long a finished job stays in the app's card. */
+    /** How long a finished job stays in [all]. */
     private const val SHOW_DONE_MS = 8_000L
 
     /**
@@ -60,7 +60,7 @@ object Jobs {
         return Tracker(app, tag, title, icon, open, byYou).also { it.step(step) }
     }
 
-    /** Takes a finished job out of the app's card now. */
+    /** Takes a finished job out of [all] now. */
     fun dismiss(tag: String) = _all.update { list -> list.filterNot { it.tag == tag && it.state != State.Running } }
 
     // ---- kept in step by WorkNotice, so its older callers show in the app too ----
