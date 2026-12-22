@@ -48,6 +48,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.withTimeoutOrNull
@@ -171,9 +172,34 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
     val ringOn = active && !state.out && state.running && state.startMs > 0L
     LaunchedEffect(ringOn) { while (ringOn) { nowMs = System.currentTimeMillis(); delay(60_000) } }
     val hourPart = if (state.startMs > 0L) (((nowMs - state.startMs) / 1000L) % 3600L) / 3600f else 0f
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+    // How wide the pill is right now (it grows and shrinks), so the one capsule starts where it does.
+    var pillW by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    Row(
+        // Pill and ⋮'s half are drawn here as ONE capsule in one colour: two shapes meeting edge to edge show a
+        // faint seam on a real screen, and an overlap doubles a see-through colour (over a picture).
+        modifier.drawBehind {
+            if (joined.alpha > 0f) {
+                val h = 40.dp.toPx()
+                val top = (size.height - h) / 2f
+                val r = h / 2f
+                // The pill keeps a 4dp gap on its outer side; with no pill the capsule starts at ⋮.
+                val left = minOf(4.dp.toPx(), pillW.toFloat())
+                val right = size.width - 4.dp.toPx()
+                if (right > left) {
+                    drawRoundRect(
+                        joined,
+                        androidx.compose.ui.geometry.Offset(left, top),
+                        androidx.compose.ui.geometry.Size(right - left, h),
+                        androidx.compose.ui.geometry.CornerRadius(r, r),
+                    )
+                }
+            }
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         AnimatedVisibility(
             visible = active && state.out,
+            modifier = Modifier.onSizeChanged { pillW = it.width },
             enter = if (still) fadeIn() else expandHorizontally(expandFrom = Alignment.End) + fadeIn(),
             exit = if (still) fadeOut() else shrinkHorizontally(shrinkTowards = Alignment.End) + fadeOut(),
         ) {
@@ -184,9 +210,10 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
                         val o = state.offer
                         if (o != null) { TimeClient.start(context, o); state.out = false } else state.menu = true
                     },
-                    // Square on the right: it runs straight into the ⋮ button's half of the shape.
+                    // Square on the right: it runs straight into the ⋮ button's half of the shape. The colour is
+                    // drawn behind the whole Row (see above), so the pill itself is clear.
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
-                    color = pillColour,
+                    color = Color.Transparent,
                     contentColor = if (onPicture) Color.White else scheme.onSurface,
                     modifier = Modifier.padding(start = 4.dp).height(40.dp).widthIn(max = 220.dp)
                         .semantics { liveRegion = LiveRegionMode.Polite },
@@ -209,18 +236,9 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
                 }
             }
         }
-        // ⋮'s half of the shape while the peek is out; the ring between peeks; hold to bring the peek back.
+        // ⋮ (its half of the capsule is drawn behind the Row); the ring between peeks; hold to bring the peek back.
         Box(
             Modifier
-                .drawBehind {
-                    if (joined.alpha > 0f) {
-                        val h = 40.dp.toPx()
-                        val top = (size.height - h) / 2f
-                        val r = h / 2f
-                        drawRect(joined, androidx.compose.ui.geometry.Offset(0f, top), androidx.compose.ui.geometry.Size(r, h))
-                        drawRoundRect(joined, androidx.compose.ui.geometry.Offset(0f, top), androidx.compose.ui.geometry.Size(size.width - 4.dp.toPx(), h), androidx.compose.ui.geometry.CornerRadius(r, r))
-                    }
-                }
                 .pointerInput(state) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
