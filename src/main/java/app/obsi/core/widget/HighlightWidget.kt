@@ -29,6 +29,21 @@ import java.time.LocalDate
  * No AI.
  */
 class HighlightWidget : AppWidgetProvider() {
+    /** The New highlight button: another one now, from every Obsi app, kept until the day turns over. */
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != NEXT) return super.onReceive(context, intent)
+        val done = goAsync()
+        scope.launch {
+            try {
+                val p = shownPrefs(context)
+                val today = LocalDate.now().toString()
+                val shift = if (p.getString("day", null) == today) p.getInt("shift", 0) + 1 else 1
+                p.edit().putString("day", today).putInt("shift", shift).apply()
+                refresh(context, live = true)
+            } finally { done.finish() }
+        }
+    }
+
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val done = goAsync()
         scope.launch {
@@ -52,6 +67,23 @@ class HighlightWidget : AppWidgetProvider() {
         }
 
         private fun prefs(context: Context) = context.getSharedPreferences("obsi-highlight-widget", Context.MODE_PRIVATE)
+        /** What New highlight showed today: how many times it was tapped, and the highlight, for the draws after. */
+        private fun shownPrefs(context: Context) = context.getSharedPreferences("obsi-highlight-widget-shown", Context.MODE_PRIVATE)
+        private const val NEXT = "app.obsi.core.widget.HIGHLIGHT_NEXT"
+
+        private fun keepShown(context: Context, h: SharedHighlight) {
+            shownPrefs(context).edit().putString("app", h.app.name).putString("item", h.itemId).putString("title", h.itemTitle)
+                .putString("text", h.text).putString("at", h.at).putString("place", h.place).apply()
+        }
+
+        /** Today's New highlight pick, or null when it was not tapped today. */
+        private fun shown(context: Context, day: LocalDate): Pair<Int, SharedHighlight?>? {
+            val p = shownPrefs(context)
+            if (p.getString("day", null) != day.toString()) return null
+            val from = p.getString("app", null)?.let { n -> ObsiApp.entries.firstOrNull { it.name == n } }
+            val h = from?.let { SharedHighlight(it, p.getString("item", "").orEmpty(), p.getString("title", "").orEmpty(), p.getString("text", "").orEmpty(), "", 0L, p.getString("at", "").orEmpty(), p.getString("place", "").orEmpty(), 0L) }
+            return p.getInt("shift", 0) to h
+        }
 
         /**
          * The next day's highlight and the streak, worked out on a live draw, so the draw as the day turns
@@ -87,11 +119,11 @@ class HighlightWidget : AppWidgetProvider() {
         }
 
         /** The highlight for [day]: the same one all day, a new one each day, short enough to read at a glance. */
-        fun pick(all: List<SharedHighlight>, day: LocalDate): SharedHighlight? {
+        fun pick(all: List<SharedHighlight>, day: LocalDate, shift: Int = 0): SharedHighlight? {
             val good = all.filter { it.text.length in 12..420 }.sortedBy { it.key.ifBlank { it.text } }
             val list = good.ifEmpty { all.filter { it.text.isNotBlank() } }
             if (list.isEmpty()) return null
-            val i = Math.floorMod((day.toEpochDay() * 2654435761L).toInt(), list.size)
+            val i = Math.floorMod((day.toEpochDay() * 2654435761L).toInt() + shift, list.size)
             return list[i]
         }
 
@@ -103,7 +135,13 @@ class HighlightWidget : AppWidgetProvider() {
             // The one Review count, the same as the Home badge and Review itself; the other apps' part as last heard.
             val due = runCatching { ReviewCount.todayCached(context) }.getOrDefault(0)
             val keep = if (live) null else kept(context, today)
-            val h = keep?.first ?: data?.let { pick(it.highlights, today) }
+            // New highlight was tapped today: its pick, worked out on a live draw and kept for the quiet draws after.
+            val tapped = shown(context, today)
+            val h = when {
+                tapped != null && live && data != null -> pick(data.highlights, today, tapped.first)?.also { keepShown(context, it) }
+                tapped?.second != null -> tapped.second
+                else -> keep?.first ?: data?.let { pick(it.highlights, today) }
+            }
             if (live && data != null) keepForTomorrow(context, pick(data.highlights, today.plusDays(1)), stats?.streak ?: 0, today.plusDays(1))
             val streak = maxOf(stats?.streak ?: 0, keep?.second ?: 0)
             val todaySec = stats?.week?.lastOrNull()?.second?.values?.sum() ?: 0
@@ -130,6 +168,7 @@ class HighlightWidget : AppWidgetProvider() {
                 home(context, review = true)?.let { v.setOnClickPendingIntent(R.id.obsi_widget_review, it) }
             } else v.setViewVisibility(R.id.obsi_widget_review, View.GONE)
             home(context, review = false)?.let { v.setOnClickPendingIntent(R.id.obsi_widget_root, it) }
+            v.setOnClickPendingIntent(R.id.obsi_widget_next, PendingIntent.getBroadcast(context, 4, Intent(context, HighlightWidget::class.java).setAction(NEXT), FLAGS))
             WidgetLook.paint(context, v, LOOK)
             manager.updateAppWidget(ids, v)
         }
@@ -144,6 +183,7 @@ class HighlightWidget : AppWidgetProvider() {
             R.id.obsi_widget_quote to WidgetLook.Part.Text,
             R.id.obsi_widget_source to WidgetLook.Part.Muted,
             R.id.obsi_widget_review to WidgetLook.Part.Pill,
+            R.id.obsi_widget_next to WidgetLook.Part.MutedIcon,
         )
 
         private fun home(context: Context, review: Boolean): PendingIntent? {

@@ -29,4 +29,5 @@
     <string name="obsi_widget_continue_about">What you were watching, reading or learning in any Obsi app, at your place.</string>
     <string name="obsi_widget_continue_sample_title">The thing you opened last</string>
     <string name="obsi_widget_continue_empty">Nothing to continue yet</string>
+    <string name="obsi_widget_next">New highlight</string>
 </resources>

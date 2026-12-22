@@ -32,6 +32,8 @@ object WidgetLook {
         Button,
         /** An icon button in the accent. */
         Icon,
+        /** A quiet icon, such as a widget's refresh: the muted text colour. */
+        MutedIcon,
         /** A soft pill behind an accent icon: Play. */
         PillIcon,
         /** A progress bar. */
@@ -52,6 +54,8 @@ object WidgetLook {
 
     /** The light and the dark look for the app's settings. With a fixed appearance both are the same. */
     fun looks(context: Context): Pair<Colors, Colors> {
+        // An app whose own widgets have their own look (ObsiTime) gives it here, so all its widgets match.
+        runCatching { (context.applicationContext as? ObsiHost)?.widgetLooks(context) }.getOrNull()?.let { return it }
         val s = runCatching { (context.applicationContext as? ObsiHost)?.settings?.value }.getOrNull() ?: AppSettings()
         val p = app.obsi.core.ui.paletteOf(s.themePreset, s.customPalettes)
         fun of(mode: String): Colors {
@@ -83,6 +87,7 @@ object WidgetLook {
             Part.Pill -> { tint("setBackgroundTintList") { it.pill }; text { it.accent } }
             Part.Button -> { tint("setBackgroundTintList") { it.accent }; text { it.onAccent } }
             Part.Icon -> tint("setImageTintList") { it.accent }
+            Part.MutedIcon -> tint("setImageTintList") { it.muted }
             Part.PillIcon -> { tint("setBackgroundTintList") { it.pill }; tint("setImageTintList") { it.accent } }
             Part.Bar -> { tint("setProgressTintList") { it.accent }; tint("setProgressBackgroundTintList") { it.pill } }
             Part.Rule -> tint("setImageTintList") { it.rule }

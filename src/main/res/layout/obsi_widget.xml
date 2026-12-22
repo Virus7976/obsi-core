@@ -10,16 +10,35 @@
     android:paddingEnd="18dp"
     android:paddingBottom="14dp">
 
-    <TextView
-        android:id="@+id/obsi_widget_top"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:text="@string/obsi_widget_sample_top"
-        android:textColor="@color/obsi_widget_muted"
-        android:textSize="12sp"
-        android:letterSpacing="0.02" />
+        android:layout_marginTop="-10dp"
+        android:layout_marginEnd="-10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/obsi_widget_top"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/obsi_widget_sample_top"
+            android:textColor="@color/obsi_widget_muted"
+            android:textSize="12sp"
+            android:letterSpacing="0.02" />
+
+        <!-- Another highlight now. 40dp, so it is easy to hit. -->
+        <ImageView
+            android:id="@+id/obsi_widget_next"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:contentDescription="@string/obsi_widget_next"
+            android:padding="10dp"
+            android:src="@drawable/obsi_ic_widget_next" />
+    </LinearLayout>
 
     <LinearLayout
         android:id="@+id/obsi_widget_quote_box"

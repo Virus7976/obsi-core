@@ -1,0 +1,29 @@
+package app.obsi.core.widget
+
+import app.obsi.core.ObsiApp
+import app.obsi.core.share.SharedHighlight
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Test
+import java.time.LocalDate
+
+/** New highlight on the widget: each tap shows the next one, and the day's own pick is unchanged without a tap. */
+class HighlightPickTest {
+    private fun h(n: Int) = SharedHighlight(ObsiApp.entries.first(), "item$n", "Book", "A highlight long enough number $n", "", 0L, "", "", 0L)
+    private val all = (1..5).map(::h)
+    private val day = LocalDate.of(2026, 12, 22)
+
+    @Test fun noTapKeepsTheDaysPick() {
+        assertEquals(HighlightWidget.pick(all, day), HighlightWidget.pick(all, day, 0))
+    }
+
+    @Test fun eachTapShowsAnother() {
+        val seen = (0 until 5).map { HighlightWidget.pick(all, day, it) }
+        assertEquals(5, seen.toSet().size)
+        assertNotEquals(seen[0], seen[1])
+    }
+
+    @Test fun tapsGoRoundTheList() {
+        assertEquals(HighlightWidget.pick(all, day, 0), HighlightWidget.pick(all, day, 5))
+    }
+}
