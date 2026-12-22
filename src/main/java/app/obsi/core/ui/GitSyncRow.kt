@@ -55,7 +55,7 @@ fun GitSyncSection(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) 
     val i = rememberGitSyncInfo(s) ?: return
     var modeMenu by remember { mutableStateOf(false) }
     var pushMenu by remember { mutableStateOf(false) }
-    val syncNow: () -> Unit = { scope.launch { withContext(Dispatchers.IO) { GitSync.request(ctx) } } }
+    val syncNow: () -> Unit = { scope.launch { withContext(Dispatchers.IO) { GitSync.request(ctx, manual = true) } } }
     // Read again on each return to the page, so the row goes once GitSync's battery is set to Unrestricted.
     var resumed by remember { mutableIntStateOf(0) }
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current

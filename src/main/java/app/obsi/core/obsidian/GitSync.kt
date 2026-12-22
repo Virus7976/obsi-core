@@ -188,8 +188,10 @@ object GitSync {
      * Asks GitSync to sync now: pull, commit, push. True when the request was handed over. GitSync sends
      * nothing back; a watch reads the repo to see it answer, and the notification says how it went.
      * [retry]: the quiet second ask after one went unanswered ([GitSyncPlan.missed]); it shows no "Syncing…".
+     * [manual]: you asked for it (Sync now, a tap on "Not synced"). Only then do "Syncing…" and "Synced" show;
+     * the automatic pulls and pushes around every save stay silent unless they fail.
      */
-    fun request(c: Context, retry: Boolean = false): Boolean {
+    fun request(c: Context, retry: Boolean = false, manual: Boolean = false): Boolean {
         val ctx = c.applicationContext
         val now = System.currentTimeMillis()
         val pkg = installedPackage(ctx)
@@ -210,8 +212,8 @@ object GitSync {
             val shown = pkg != null && !off && showNotice(ctx, GitSyncPlan.Answer.NoAnswer)
             if (!shown) tell(ctx, problem, now)
         } else {
-            if (!retry) showNotice(ctx, GitSyncPlan.Answer.Waiting, now)
-            Thread { runCatching { watch(ctx, now, retry) } }.start()
+            if (!retry && manual) showNotice(ctx, GitSyncPlan.Answer.Waiting, now)
+            Thread { runCatching { watch(ctx, now, retry, manual) } }.start()
         }
         return problem == null
     }
@@ -221,7 +223,7 @@ object GitSync {
      * wakes it but its sync never starts. So look in the repo every [GitSyncPlan.POLL_MS] until a fetch after the
      * request lands, or [GitSyncPlan.ANSWER_MS] passes, and say which.
      */
-    private fun watch(c: Context, requestedAt: Long, retried: Boolean = false) {
+    private fun watch(c: Context, requestedAt: Long, retried: Boolean = false, manual: Boolean = false) {
         val p = prefs(c)
         var busy = false
         try {
@@ -239,13 +241,16 @@ object GitSync {
                     GitSyncPlan.Answer.Waiting -> continue
                     GitSyncPlan.Answer.Synced -> {
                         if (p.getString(PROBLEM, null) == GitSyncPlan.NO_ANSWER) p.edit().remove(PROBLEM).apply()
-                        showNotice(c, GitSyncPlan.Answer.Synced, requestedAt)
+                        // Asked by hand: "Synced" for a moment. Automatic: nothing to say, but an old
+                        // "Not synced" (here or in another Obsi app) is over, so it goes.
+                        if (manual) showNotice(c, GitSyncPlan.Answer.Synced, requestedAt)
+                        else { cancelNotice(c); cancelOthers(c) }
                         bump()
                         return
                     }
                     GitSyncPlan.Answer.NoAnswer -> when (GitSyncPlan.missed(retried, state.first, System.currentTimeMillis())) {
                         // Ask once more, quietly. "Syncing…" stays up; the second watch takes over.
-                        GitSyncPlan.Missed.Retry -> { request(c, retry = true); return }
+                        GitSyncPlan.Missed.Retry -> { request(c, retry = true, manual = manual); return }
                         GitSyncPlan.Missed.Notify -> {
                             p.edit().putString(PROBLEM, GitSyncPlan.NO_ANSWER).apply()
                             if (!showNotice(c, GitSyncPlan.Answer.NoAnswer, requestedAt)) tell(c, GitSyncPlan.NO_ANSWER, System.currentTimeMillis())
@@ -282,7 +287,7 @@ object GitSync {
         val pkg = installedPackage(ctx) ?: return
         val launch = ctx.packageManager.getLaunchIntentForPackage(pkg) ?: return
         runCatching { c.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        Thread { runCatching { Thread.sleep(2_000L); request(ctx) } }.start()
+        Thread { runCatching { Thread.sleep(2_000L); request(ctx, manual = true) } }.start()
     }
 
     // ---------- the notification ----------

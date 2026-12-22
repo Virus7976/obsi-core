@@ -264,7 +264,7 @@ object TimeNotifications {
             .setVisibility(if (private) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
-            .setTimeoutAfter(if (starts.isEmpty()) NOTE_TIMEOUT else REFLECT_TIMEOUT)
+            .setTimeoutAfter(NOTE_TIMEOUT)
             .setContentIntent(entryLink(context, t, date, entryId, id))
             .addAction(note)
         starts.forEach { b.addAction(it) }
@@ -304,7 +304,7 @@ object TimeNotifications {
 
     /**
      * "Nothing tracked for 20m · What are you doing?" with the two likeliest paths (one tap starts, no app
-     * opens) and **Day off** (no more nudges today). A tap on the card opens the picker over anything.
+     * opens) and **Quiet today** (no more nudges on this phone today). A tap on the card opens the picker over anything.
      */
     fun nudge(context: Context, t: TimeTargets, minutes: Int, paths: List<String>, private: Boolean = false) {
         TimeChannels.ensure(context)
@@ -321,14 +321,14 @@ object TimeNotifications {
         paths.distinctBy { TimePaths.keyOf(it) }.take(2).forEachIndexed { i, p ->
             b.addAction(action(0, TimeActions.buttonLabel(p), startPath(context, t, 9201 + i, p)).build())
         }
-        b.addAction(action(0, "Day off", broadcast(context, t, 9203, TimeActions.DAY_OFF)).build())
-        // Hidden paths: the lock screen asks without naming any path; Day off still works there.
+        b.addAction(action(0, "Quiet today", broadcast(context, t, 9203, TimeActions.DAY_OFF)).build())
+        // Hidden paths: the lock screen asks without naming any path; Quiet today still works there.
         if (private) b.setPublicVersion(
             base(context, t, TimeChannels.NUDGE).setContentTitle("Nothing tracked for ${TimeDates.duration(minutes)}")
                 .setContentText("What are you doing?")
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setTimeoutAfter(NUDGE_TIMEOUT)
-                .addAction(action(0, "Day off", broadcast(context, t, 9203, TimeActions.DAY_OFF)).build())
+                .addAction(action(0, "Quiet today", broadcast(context, t, 9203, TimeActions.DAY_OFF)).build())
                 .build(),
         )
         runCatching { nm.notify(NUDGE_ID, b.build()) }
@@ -336,7 +336,7 @@ object TimeNotifications {
 
     fun cancelNudge(context: Context) { nm(context)?.cancel(NUDGE_ID) }
 
-    /** "2h 10m not tracked today" with Fill in · Day off. */
+    /** "2h 10m not tracked today" with Fill in · Quiet today. */
     fun evening(context: Context, t: TimeTargets, day: Day) {
         TimeChannels.ensure(context)
         val nm = nm(context) ?: return
@@ -351,7 +351,9 @@ object TimeNotifications {
             .setAutoCancel(true)
             .setContentIntent(fill)
             .addAction(action(0, "Fill in", fill).build())
-            .addAction(action(0, "Day off", broadcast(context, t, 9301, TimeActions.DAY_OFF)).build())
+            .addAction(action(0, "Quiet today", broadcast(context, t, 9301, TimeActions.DAY_OFF)).build())
+            // Gone at midnight: "not tracked today" means nothing tomorrow.
+            .setTimeoutAfter(java.time.Duration.between(java.time.LocalDateTime.now(), java.time.LocalDate.now().plusDays(1).atStartOfDay()).toMillis().coerceAtLeast(60_000L))
         runCatching { nm.notify(EVENING_ID, b.build()) }
     }
 

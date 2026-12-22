@@ -190,7 +190,11 @@ object TimeActions {
     fun reflectTitle(path: String, minutes: Int): String = "$path · ${TimeDates.duration(minutes)}"
 
     /** "Saved ★5 · Say what you did?" */
-    fun savedTitle(rating: Int): String = "Saved ★$rating · Say what you did?"
+    fun savedTitle(rating: Int): String = when {
+        rating <= 2 -> "Bad"
+        rating == 3 -> "OK"
+        else -> "Good"
+    } + " · Add a note?"
 
     /** A notification id per entry, so a reflection replaces only its own card. Never the running id. */
     fun idFor(date: String, entry: String): Int {
