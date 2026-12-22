@@ -187,8 +187,9 @@ object GitSync {
     /**
      * Asks GitSync to sync now: pull, commit, push. True when the request was handed over. GitSync sends
      * nothing back; a watch reads the repo to see it answer, and the notification says how it went.
+     * [retry]: the quiet second ask after one went unanswered ([GitSyncPlan.missed]); it shows no "Syncing…".
      */
-    fun request(c: Context): Boolean {
+    fun request(c: Context, retry: Boolean = false): Boolean {
         val ctx = c.applicationContext
         val now = System.currentTimeMillis()
         val pkg = installedPackage(ctx)
@@ -209,8 +210,8 @@ object GitSync {
             val shown = pkg != null && !off && showNotice(ctx, GitSyncPlan.Answer.NoAnswer)
             if (!shown) tell(ctx, problem, now)
         } else {
-            showNotice(ctx, GitSyncPlan.Answer.Waiting, now)
-            Thread { runCatching { watch(ctx, now) } }.start()
+            if (!retry) showNotice(ctx, GitSyncPlan.Answer.Waiting, now)
+            Thread { runCatching { watch(ctx, now, retry) } }.start()
         }
         return problem == null
     }
@@ -220,8 +221,9 @@ object GitSync {
      * wakes it but its sync never starts. So look in the repo every [GitSyncPlan.POLL_MS] until a fetch after the
      * request lands, or [GitSyncPlan.ANSWER_MS] passes, and say which.
      */
-    private fun watch(c: Context, requestedAt: Long) {
+    private fun watch(c: Context, requestedAt: Long, retried: Boolean = false) {
         val p = prefs(c)
+        var busy = false
         try {
             while (true) {
                 Thread.sleep(GitSyncPlan.POLL_MS)
@@ -229,7 +231,8 @@ object GitSync {
                 val state = repoStateNow(c)
                 if (state == null) { cancelNotice(c); return } // the .git folder cannot be read: nothing to tell
                 val waited = System.currentTimeMillis() - requestedAt
-                val answer = GitSyncPlan.answer(requestedAt, state.first, state.second, waited)
+                if (state.second) busy = true // GitSync holds index.lock: it is at work, so wait longer
+                val answer = GitSyncPlan.answer(requestedAt, state.first, state.second, waited, busy = busy)
                 // Another Obsi app asked since and holds the one sync notice: its request covers this one.
                 if (answer == GitSyncPlan.Answer.NoAnswer && !GitSyncPlan.showAfterTold(answer, requestedAt, toldAt)) { bump(); return }
                 when (answer) {
@@ -240,11 +243,22 @@ object GitSync {
                         bump()
                         return
                     }
-                    GitSyncPlan.Answer.NoAnswer -> {
-                        p.edit().putString(PROBLEM, GitSyncPlan.NO_ANSWER).apply()
-                        if (!showNotice(c, GitSyncPlan.Answer.NoAnswer, requestedAt)) tell(c, GitSyncPlan.NO_ANSWER, System.currentTimeMillis())
-                        bump()
-                        return
+                    GitSyncPlan.Answer.NoAnswer -> when (GitSyncPlan.missed(retried, state.first, System.currentTimeMillis())) {
+                        // Ask once more, quietly. "Syncing…" stays up; the second watch takes over.
+                        GitSyncPlan.Missed.Retry -> { request(c, retry = true); return }
+                        GitSyncPlan.Missed.Notify -> {
+                            p.edit().putString(PROBLEM, GitSyncPlan.NO_ANSWER).apply()
+                            if (!showNotice(c, GitSyncPlan.Answer.NoAnswer, requestedAt)) tell(c, GitSyncPlan.NO_ANSWER, System.currentTimeMillis())
+                            bump()
+                            return
+                        }
+                        // GitSync synced lately: the app's sync line says "Not synced", no notification.
+                        GitSyncPlan.Missed.Quiet -> {
+                            p.edit().putString(PROBLEM, GitSyncPlan.NO_ANSWER).apply()
+                            cancelNotice(c)
+                            bump()
+                            return
+                        }
                     }
                 }
             }

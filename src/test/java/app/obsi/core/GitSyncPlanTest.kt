@@ -186,4 +186,34 @@ class GitSyncPlanTest {
         val s = app.obsi.core.data.AppSettings()
         assertTrue(s.syncNotice && s.syncPullFirst && s.syncPushAfter && s.syncOnLeave && s.syncOnOpen)
     }
+
+    // ---------- fewer false "Not synced" ----------
+
+    @Test fun busyGitSyncGetsLonger() {
+        val asked = 1_000_000L
+        // Past the normal wait with no fetch: waiting still while GitSync was seen holding index.lock.
+        assertEquals(GitSyncPlan.Answer.Waiting, GitSyncPlan.answer(asked, 0L, false, GitSyncPlan.ANSWER_MS + 5_000L, busy = true))
+        assertEquals(GitSyncPlan.Answer.NoAnswer, GitSyncPlan.answer(asked, 0L, false, GitSyncPlan.ANSWER_MS + 5_000L, busy = false))
+        assertEquals(GitSyncPlan.Answer.NoAnswer, GitSyncPlan.answer(asked, 0L, false, GitSyncPlan.BUSY_ANSWER_MS, busy = true))
+        // A fetch that lands in the long wait counts.
+        assertEquals(GitSyncPlan.Answer.Synced, GitSyncPlan.answer(asked, asked + 90_000L, false, 100_000L, busy = true))
+    }
+
+    @Test fun firstMissRetriesQuietly() {
+        val now = 10_000_000L
+        assertEquals(GitSyncPlan.Missed.Retry, GitSyncPlan.missed(retried = false, fetchHeadAt = 0L, now = now))
+        assertEquals(GitSyncPlan.Missed.Retry, GitSyncPlan.missed(retried = false, fetchHeadAt = now - 5 * 3_600_000L, now = now))
+    }
+
+    @Test fun secondMissNotifiesOnlyWhenStale() {
+        val now = 10_000_000L
+        assertEquals(GitSyncPlan.Missed.Quiet, GitSyncPlan.missed(true, now - 5 * 60_000L, now))
+        assertEquals(GitSyncPlan.Missed.Notify, GitSyncPlan.missed(true, now - GitSyncPlan.STALE_MS, now))
+        assertEquals(GitSyncPlan.Missed.Notify, GitSyncPlan.missed(true, 0L, now)) // never synced: say so
+        assertEquals(GitSyncPlan.Missed.Notify, GitSyncPlan.missed(true, now + 60_000L, now)) // clock set back
+    }
+
+    @Test fun syncingNoticeOutlivesTheLongWait() {
+        assertTrue(GitSyncPlan.SYNCING_TIMEOUT_MS > GitSyncPlan.BUSY_ANSWER_MS)
+    }
 }

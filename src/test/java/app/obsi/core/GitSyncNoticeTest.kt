@@ -60,7 +60,7 @@ class GitSyncNoticeTest {
         val (title, text) = GitSyncPlan.notSyncedLines(asleep = true)
         assertEquals("GitSync is asleep. Tap to sync", title)
         assertTrue(text.contains("Unrestricted"))
-        assertEquals(GitSyncPlan.Notice.NotSynced.text to "GitSync did not answer.", GitSyncPlan.notSyncedLines(asleep = false))
+        assertEquals(GitSyncPlan.Notice.NotSynced.text to "GitSync has not synced for a while.", GitSyncPlan.notSyncedLines(asleep = false))
     }
 
     @Test fun theCancelMethodIsItsOwn() {

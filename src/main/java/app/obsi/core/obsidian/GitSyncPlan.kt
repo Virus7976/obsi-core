@@ -65,8 +65,21 @@ object GitSyncPlan {
         return fetched && !locked
     }
 
-    /** How long after a request GitSync has to show it fetched, before the row says it did not answer. */
-    const val ANSWER_MS = 30_000L
+    /**
+     * How long after a request GitSync has to show it fetched, before the row says it did not answer. A big vault
+     * on a slow network can take most of a minute to fetch, so 30 s cried wolf.
+     */
+    const val ANSWER_MS = 60_000L
+
+    /** While GitSync shows it is at work (it holds .git/index.lock), the wait stretches to this. */
+    const val BUSY_ANSWER_MS = 180_000L
+
+    /**
+     * "Not synced" shows only when GitSync has not synced for this long. A single request that went unanswered
+     * soon after a good sync is not worth a notification: the next request (the next save, or opening the app)
+     * carries the same changes.
+     */
+    const val STALE_MS = 30L * 60_000L
 
     const val NO_ANSWER = "GitSync did not answer. Open GitSync to wake it and sync."
 
@@ -133,11 +146,13 @@ object GitSyncPlan {
      * .git/index.lock is gone (the push step holds it). At [maxMs] a fetch that landed still counts as synced
      * (GitSync is busy pushing); no fetch is NoAnswer.
      */
-    fun answer(requestedAt: Long, fetchHeadAt: Long, locked: Boolean, waitedMs: Long, maxMs: Long = ANSWER_MS): Answer {
+    fun answer(requestedAt: Long, fetchHeadAt: Long, locked: Boolean, waitedMs: Long, maxMs: Long = ANSWER_MS, busy: Boolean = false): Answer {
         val fetched = answered(requestedAt, fetchHeadAt)
         return when {
             fetched && !locked -> Answer.Synced
             waitedMs < maxMs -> Answer.Waiting
+            // GitSync was seen at work (index.lock) during the wait: give it longer before saying it did not answer.
+            busy && waitedMs < BUSY_ANSWER_MS -> Answer.Waiting
             fetched -> Answer.Synced
             else -> Answer.NoAnswer
         }
@@ -148,6 +163,20 @@ object GitSyncPlan {
         Syncing("Syncing with GitSync…"),
         Synced("Synced"),
         NotSynced("Not synced. Tap to sync"),
+    }
+
+    /**
+     * What an unanswered request does next. The first one asks GitSync once more, quietly: a request that lands
+     * while GitSync is still busy with the last one can be dropped. A second one in a row shows "Not synced" only
+     * when GitSync has not synced for [STALE_MS] ([fetchHeadAt]: the last fetch, 0 when unknown); otherwise the
+     * app's own sync line says "Not synced" and nothing pops up.
+     */
+    enum class Missed { Retry, Notify, Quiet }
+
+    fun missed(retried: Boolean, fetchHeadAt: Long, now: Long, staleMs: Long = STALE_MS): Missed = when {
+        !retried -> Missed.Retry
+        fetchHeadAt <= 0L || now < fetchHeadAt || now - fetchHeadAt >= staleMs -> Missed.Notify
+        else -> Missed.Quiet
     }
 
     fun notice(show: Boolean, answer: Answer): Notice? = if (!show) null else when (answer) {
@@ -162,7 +191,7 @@ object GitSyncPlan {
      */
     fun notSyncedLines(asleep: Boolean): Pair<String, String> =
         if (asleep) "GitSync is asleep. Tap to sync" to "Set GitSync's battery to Unrestricted to stop this."
-        else Notice.NotSynced.text to "GitSync did not answer."
+        else Notice.NotSynced.text to "GitSync has not synced for a while."
 
     // ---------- one sync notice across the Obsi apps ----------
 
@@ -196,7 +225,7 @@ object GitSyncPlan {
     const val SYNCED_TIMEOUT_MS = 4_000L
 
     /** "Syncing…" never outlives the answer check by much, even when the check itself dies with the app. */
-    const val SYNCING_TIMEOUT_MS = ANSWER_MS + 10_000L
+    const val SYNCING_TIMEOUT_MS = BUSY_ANSWER_MS + 10_000L
 
     /** How often the answer check looks in the repo. */
     const val POLL_MS = 1_500L
