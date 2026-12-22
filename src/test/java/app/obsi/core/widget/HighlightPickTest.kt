@@ -35,3 +35,13 @@ class WidgetDarkModeTest {
     @Test fun oledStaysOled() = assertEquals("oled", WidgetLook.darkMode("oled"))
     @Test fun duskStaysDusk() = assertEquals("dusk", WidgetLook.darkMode("dusk"))
 }
+
+/** Match: every Obsi widget shares one grey; only the accent is the app's own. */
+class WidgetMatchTest {
+    @Test fun darkMatchIsTheSharedGreyNotBlack() =
+        assertEquals(WidgetColors.SHARED_DARK_SURFACE, WidgetColors.matched(0xFFA98BFF.toInt(), true).surface)
+    @Test fun lightMatchIsTheSharedLight() =
+        assertEquals(WidgetColors.SHARED_LIGHT_SURFACE, WidgetColors.matched(0xFFA98BFF.toInt(), false).surface)
+    @Test fun accentStaysTheApps() =
+        assertEquals(0xFFA98BFF.toInt(), WidgetColors.matched(0xFFA98BFF.toInt(), true).accent)
+}

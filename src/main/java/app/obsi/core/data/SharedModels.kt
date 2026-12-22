@@ -172,6 +172,7 @@ data class AppSettings(
     val uiFontCustom: Boolean = false,
     val appearance: String = "auto", // auto | light | dusk | dark | oled
     val accentOverride: Long = 0L, // 0 = use the preset accent
+    val widgetLook: String = "match", // match: the grey every Obsi widget shares | app: this app's own colours
     val motion: String = "lively", // calm | lively | playful
     val roundness: Float = 1f,
     // reading

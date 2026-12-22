@@ -1618,6 +1618,7 @@ fun LookPicker(
     set: ((app.obsi.core.data.AppSettings) -> app.obsi.core.data.AppSettings) -> Unit,
     showMotion: Boolean = true,
 ) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         androidx.compose.foundation.lazy.LazyRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1656,6 +1657,15 @@ fun LookPicker(
             selected = s.accentOverride,
             allowReset = true,
             onPick = { c -> set { it.copy(accentOverride = c) } },
+        )
+        if (showMotion) Label("Widgets")
+        if (showMotion) Choices(listOf("match" to "Match other widgets", "app" to "App colours"), s.widgetLook) { v ->
+            set { it.copy(widgetLook = v) }
+            app.obsi.core.widget.WidgetLook.redrawAll(ctx)
+        }
+        if (showMotion) Text(
+            "Home screen widgets. Match uses the same grey as the other Obsi widgets. App colours uses this look.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (showMotion) {
             Label("Motion")

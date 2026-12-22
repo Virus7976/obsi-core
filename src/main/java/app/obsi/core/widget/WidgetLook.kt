@@ -7,6 +7,7 @@ import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
 import app.obsi.core.ObsiHost
 import app.obsi.core.data.AppSettings
+import kotlinx.coroutines.launch
 
 /**
  * The widgets wear the app's own theme: the palette and accent picked in Settings › Look, light or dark the way
@@ -62,6 +63,8 @@ object WidgetLook {
         fun of(mode: String): Colors {
             val dark = mode != "light"
             val accent = if (s.accentOverride != 0L) s.accentOverride.toInt() else (if (dark) p.accent else p.accentLight).toArgb()
+            // Match: the same grey as every other Obsi widget (ObsiTime's Tasks), with this app's accent.
+            if (s.widgetLook != "app") return WidgetColors.matched(accent, dark)
             return WidgetColors.of(
                 surface = app.obsi.core.ui.backgroundFor(p, mode).toArgb(),
                 text = (if (dark) p.textDark else p.textLight).toArgb(),
@@ -70,6 +73,16 @@ object WidgetLook {
             )
         }
         return of("light") to of(darkMode(s.appearance))
+    }
+
+    /** Draws every core widget again, after a colour setting changed. */
+    fun redrawAll(context: Context) {
+        val c = context.applicationContext
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            runCatching { HighlightWidget.refresh(c) }
+            runCatching { ReviewWidget.refresh(c) }
+            runCatching { ContinueWidget.refresh(c) }
+        }
     }
 
     /** The dark look's mode: the app's own dark choice, or plain dark. */
@@ -98,6 +111,16 @@ object WidgetLook {
 
 /** The widget colours worked out from the theme's three, with no Android in them so they can be tested. */
 object WidgetColors {
+    /** The surface and text every Obsi widget shares, light and dark (ObsiTime's ot_widget_bg and ot_widget_text). */
+    const val SHARED_LIGHT_SURFACE = 0xFFF6F4FA.toInt()
+    const val SHARED_LIGHT_TEXT = 0xFF1B1B21.toInt()
+    const val SHARED_DARK_SURFACE = 0xFF1B1B21.toInt()
+    const val SHARED_DARK_TEXT = 0xFFE5E1EC.toInt()
+
+    /** The shared widget look with [accent]: matches the other Obsi widgets on the home screen. */
+    fun matched(accent: Int, dark: Boolean): WidgetLook.Colors =
+        if (dark) of(SHARED_DARK_SURFACE, SHARED_DARK_TEXT, accent, true) else of(SHARED_LIGHT_SURFACE, SHARED_LIGHT_TEXT, accent, false)
+
     fun of(surface: Int, text: Int, accent: Int, dark: Boolean): WidgetLook.Colors = WidgetLook.Colors(
         surface = opaque(surface),
         text = opaque(text),
