@@ -18,6 +18,9 @@ import java.util.zip.ZipInputStream
  * Nothing here reads the pages themselves: it only says what was saved, its name, tags, when, and if it was read.
  */
 object SavedLinks {
+    /** What [Found.from] says for a file that is not plainly one app's export. */
+    const val UNKNOWN = "a list"
+
     data class Link(
         val url: String,
         val title: String = "",
