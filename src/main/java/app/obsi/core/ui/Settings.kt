@@ -1180,7 +1180,9 @@ private fun UpdateGroup(s: app.obsi.core.data.AppSettings, set: ((app.obsi.core.
                         else androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                 }
-                is app.obsi.core.update.UpdateState.Ready -> ListRow("Downloaded ${u.info.version}", "Ready to install")
+                is app.obsi.core.update.UpdateState.Ready -> ListRow(
+                    "Version ${u.info.version} is downloaded", "Tap to install", titleColor = scheme.primary, onClick = { up.install(u) },
+                ) { RowAction("Install", { up.install(u) }) }
                 is app.obsi.core.update.UpdateState.Installing -> {
                     val tap by up.needsTap.collectAsState()
                     if (tap) ListRow("Version ${u.info.version} is ready to install", "Android needs you to approve it.", titleColor = scheme.primary) {
@@ -1203,7 +1205,6 @@ private fun UpdateGroup(s: app.obsi.core.data.AppSettings, set: ((app.obsi.core.
                 PillButton("Install ${u.info.version}", { up.installFlow(u.info) }, Modifier.padding(horizontal = Space.gutter, vertical = Space.s))
                 remember(u.info) { up.dataNote(u.info) }?.let { Caption(it) }
             }
-            is app.obsi.core.update.UpdateState.Ready -> PillButton("Install now", { up.install(u) }, Modifier.padding(horizontal = Space.gutter, vertical = Space.s))
             else -> {}
         }
 
@@ -1417,9 +1418,14 @@ private fun MenuRow(e: SettingsEntry, s: AppSettings, onClick: () -> Unit) {
         }
         "updates" -> {
             val st by host.updates.state.collectAsState()
-            val new = (st as? app.obsi.core.update.UpdateState.Available)?.takeIf { !it.skipped }?.info?.version
+            val u = st
+            // New: a version is out that you have not skipped, or one is downloaded and waits to install.
+            val new = (u as? app.obsi.core.update.UpdateState.Available)?.takeIf { !it.skipped } != null || u is app.obsi.core.update.UpdateState.Ready
             ListRow(e.title, icon = e.icon, onClick = onClick, trailing = {
-                if (new != null) Text(
+                if (u is app.obsi.core.update.UpdateState.Downloading) {
+                    val p = if (u.total > 0) (u.done.toFloat() / u.total).coerceIn(0f, 1f) else null
+                    ValueRing(if (p != null) "${(p * 100).toInt()}" else "", p, Modifier.padding(start = Space.m, end = Space.s), label = "Downloading the update")
+                } else if (new) Text(
                     "New", Modifier.padding(start = Space.m, end = Space.s).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary)
                         .padding(horizontal = 10.dp, vertical = 2.dp),
                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary,
