@@ -1344,7 +1344,8 @@ private fun ObsiAppsUpdates() {
         (if (rows.any { it.app == Brand.app && plan.isBehind(it) }) " ${Brand.name} goes last." else "")) {
         if (checking) ListRow("Checking the Obsi apps…") { androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
         else ListRow(
-            summary ?: "All Obsi apps are up to date",
+            // Only this app is behind: say so, never "up to date" over a row with an arrow.
+            summary ?: if (rows.any { it.app == Brand.app && plan.isBehind(it) }) "${Brand.name} has an update" else "All Obsi apps are up to date",
             titleColor = if (summary != null) scheme.primary else Color.Unspecified,
         ) { if (!running) RowAction("Check all", { all.checkAll() }) else RowAction("Stop", { all.stop() }) }
         rows.forEach { r ->
@@ -1375,6 +1376,9 @@ private fun ObsiAppsUpdates() {
                     is app.obsi.core.update.AllStep.OwnAppOnly -> if (r.app != Brand.app) RowAction("Open", { all.open(r.app) })
                     is app.obsi.core.update.AllStep.Installing, is app.obsi.core.update.AllStep.HandedToSelf ->
                         androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    // This app is behind: its own Update button, right on its row.
+                    is app.obsi.core.update.AllStep.Idle -> if (r.app == Brand.app && plan.isBehind(r))
+                        RowAction("Update", { (ctx.applicationContext as ObsiHost).updates.updateNow() })
                     else -> {}
                 }
             }

@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -107,7 +108,13 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
         if (System.currentTimeMillis() - settings.value.lastUpdateCheck > 10 * 60_000L) check()
     }
 
-    fun check() {
+    /** Update now: installs the update already found, or checks first and installs what it finds. */
+    fun updateNow() {
+        (_state.value as? UpdateState.Available)?.let { installFlow(it.info); return }
+        check(install = true)
+    }
+
+    fun check(install: Boolean = false) {
         if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading || _state.value is UpdateState.Installing) return
         _state.value = UpdateState.Checking
         scope.launch {
@@ -129,6 +136,7 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
                 reached -> UpdateState.UpToDate
                 else -> UpdateState.Failed(errors.firstOrNull() ?: "No update source is set.")
             }
+            if (install && info != null && newer(info.version, currentVersion)) withContext(Dispatchers.Main) { installFlow(info) }
         }
     }
 
