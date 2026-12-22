@@ -27,3 +27,11 @@ class HighlightPickTest {
         assertEquals(HighlightWidget.pick(all, day, 0), HighlightWidget.pick(all, day, 5))
     }
 }
+
+/** Widgets follow the phone: light by day always, and the app's own dark choice by night. */
+class WidgetDarkModeTest {
+    @Test fun lightAppStillGoesDarkAtNight() = assertEquals("dark", WidgetLook.darkMode("light"))
+    @Test fun systemGoesDark() = assertEquals("dark", WidgetLook.darkMode("system"))
+    @Test fun oledStaysOled() = assertEquals("oled", WidgetLook.darkMode("oled"))
+    @Test fun duskStaysDusk() = assertEquals("dusk", WidgetLook.darkMode("dusk"))
+}

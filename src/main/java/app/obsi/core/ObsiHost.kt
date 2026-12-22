@@ -21,12 +21,6 @@ interface ObsiHost {
      */
     fun sampleVariables(s: AppSettings): Map<String, String>
 
-    /**
-     * The light and dark colours for core's widgets (the daily highlight, Review, Continue), when this app's own
-     * widgets have a look of their own: then every widget on the home screen matches. Null: the app's theme.
-     */
-    fun widgetLooks(context: Context): Pair<app.obsi.core.widget.WidgetLook.Colors, app.obsi.core.widget.WidgetLook.Colors>? = null
-
     /** The app icon choices. Each app has its own icons. */
     @androidx.compose.runtime.Composable
     fun IconPicker()

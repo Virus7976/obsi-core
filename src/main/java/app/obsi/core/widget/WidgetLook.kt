@@ -52,10 +52,11 @@ object WidgetLook {
         for ((id, part) in parts) apply(views, id, part, day, night)
     }
 
-    /** The light and the dark look for the app's settings. With a fixed appearance both are the same. */
+    /**
+     * The light and the dark look. Widgets follow the phone's light or dark, like every other widget on the home
+     * screen; a dark appearance picked in the app (dusk, OLED) is the dark look.
+     */
     fun looks(context: Context): Pair<Colors, Colors> {
-        // An app whose own widgets have their own look (ObsiTime) gives it here, so all its widgets match.
-        runCatching { (context.applicationContext as? ObsiHost)?.widgetLooks(context) }.getOrNull()?.let { return it }
         val s = runCatching { (context.applicationContext as? ObsiHost)?.settings?.value }.getOrNull() ?: AppSettings()
         val p = app.obsi.core.ui.paletteOf(s.themePreset, s.customPalettes)
         fun of(mode: String): Colors {
@@ -68,11 +69,11 @@ object WidgetLook {
                 dark = dark,
             )
         }
-        return when (val mode = s.appearance) {
-            "light", "dusk", "dark", "oled" -> of(mode).let { it to it }
-            else -> of("light") to of("dark")
-        }
+        return of("light") to of(darkMode(s.appearance))
     }
+
+    /** The dark look's mode: the app's own dark choice, or plain dark. */
+    fun darkMode(appearance: String): String = if (appearance in setOf("dusk", "dark", "oled")) appearance else "dark"
 
     @androidx.annotation.RequiresApi(31)
     private fun apply(v: RemoteViews, id: Int, part: Part, day: Colors, night: Colors) {
