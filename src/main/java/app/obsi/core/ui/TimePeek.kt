@@ -44,6 +44,13 @@ import app.obsi.core.time.TimeClient
 import app.obsi.core.time.TimeNow
 import app.obsi.core.time.TimePeekRules
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 
 /**
@@ -60,6 +67,8 @@ class TimePeekState {
     /** The path's colour as "#rrggbb", or "" for the accent. */
     internal var colour by mutableStateOf("")
     internal var running by mutableStateOf(false)
+    /** When the running timer started (ms), for the ring on ⋮; 0 when nothing runs. */
+    internal var startMs by mutableStateOf(0L)
     internal var offer by mutableStateOf<String?>(null)
     internal var menu by mutableStateOf(false)
     /** What plays or is read here, for "Always track this as…" in the peek's menu. */
@@ -90,6 +99,12 @@ fun rememberTimePeek(suggest: String? = null, busy: Boolean = false, trackThis: 
     LaunchedEffect(owner) {
         TimeClient.watch(context)
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { TimeClient.refresh(context) }
+    }
+    // The ring on ⋮ shows the timer between peeks, so it follows the timer at once, peek or not.
+    androidx.compose.runtime.SideEffect {
+        state.startMs = if (on) now?.startMs ?: 0L else 0L
+        if (on && now != null && !state.out) { state.running = true; state.colour = now?.colour.orEmpty() }
+        if (now == null && !state.out) state.running = false
     }
     LaunchedEffect(on, now, busy, offer) {
         // A screen opened with nothing running starts from "nothing", so the next start counts as a change.
@@ -135,7 +150,9 @@ private fun reduceMotion(): Boolean {
 
 /**
  * A ⋮ button (or the top-right control of a bar) with the peek growing out of it to the left: "● School · 19m".
- * While out it takes room from the title beside it, then gives it back. A tap on it: Stop, Switch, Open ObsiTime
+ * Pill and button are one shape while it is out, so it plainly comes out of ⋮ and goes back into it. Between
+ * peeks a thin ring in the path's colour stays round ⋮ while a timer runs, filling once an hour; hold ⋮ to bring
+ * the peek and its menu back. While out it takes room from the title beside it, then gives it back. A tap on it: Stop, Switch, Open ObsiTime
  * (or, for an offer, starts tracking it), and "Always track this as…" when the screen said what it shows.
  * [onPicture] draws it dark, for over a video. [active] false hides it here, for the twin of a screen's two ⋮
  * buttons that is out of sight.
@@ -145,6 +162,15 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val still = reduceMotion()
+    val dotColour = state.colour.takeIf { it.isNotBlank() }?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() }
+        ?: if (state.running) scheme.primary else scheme.outline
+    val pillColour = if (onPicture) Color(0x99000000) else scheme.surfaceContainerHighest
+    val joined by androidx.compose.animation.animateColorAsState(if (active && state.out) pillColour else Color.Transparent, label = "join")
+    // The ring's fill: minutes into the current hour, moved on once a minute.
+    var nowMs by remember { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
+    val ringOn = active && !state.out && state.running && state.startMs > 0L
+    LaunchedEffect(ringOn) { while (ringOn) { nowMs = System.currentTimeMillis(); delay(60_000) } }
+    val hourPart = if (state.startMs > 0L) (((nowMs - state.startMs) / 1000L) % 3600L) / 3600f else 0f
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         AnimatedVisibility(
             visible = active && state.out,
@@ -152,17 +178,17 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
             exit = if (still) fadeOut() else shrinkHorizontally(shrinkTowards = Alignment.End) + fadeOut(),
         ) {
             Box {
-                val dot = state.colour.takeIf { it.isNotBlank() }?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() }
-                    ?: if (state.running) scheme.primary else scheme.outline
+                val dot = dotColour
                 Surface(
                     onClick = {
                         val o = state.offer
                         if (o != null) { TimeClient.start(context, o); state.out = false } else state.menu = true
                     },
-                    shape = CircleShape,
-                    color = if (onPicture) Color(0x99000000) else scheme.surfaceContainerHighest,
+                    // Square on the right: it runs straight into the ⋮ button's half of the shape.
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
+                    color = pillColour,
                     contentColor = if (onPicture) Color.White else scheme.onSurface,
-                    modifier = Modifier.padding(start = 4.dp).height(36.dp).widthIn(max = 220.dp)
+                    modifier = Modifier.padding(start = 4.dp).height(40.dp).widthIn(max = 220.dp)
                         .semantics { liveRegion = LiveRegionMode.Polite },
                 ) {
                     Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -183,6 +209,35 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
                 }
             }
         }
-        content()
+        // ⋮'s half of the shape while the peek is out; the ring between peeks; hold to bring the peek back.
+        Box(
+            Modifier
+                .drawBehind {
+                    if (joined.alpha > 0f) {
+                        val h = 40.dp.toPx()
+                        val top = (size.height - h) / 2f
+                        val r = h / 2f
+                        drawRect(joined, androidx.compose.ui.geometry.Offset(0f, top), androidx.compose.ui.geometry.Size(r, h))
+                        drawRoundRect(joined, androidx.compose.ui.geometry.Offset(0f, top), androidx.compose.ui.geometry.Size(size.width - 4.dp.toPx(), h), androidx.compose.ui.geometry.CornerRadius(r, r))
+                    }
+                }
+                .pointerInput(state) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation(PointerEventPass.Initial) }
+                        if (up == null && active && state.running) {
+                            state.out = true
+                            state.menu = true
+                            // The finger is still down: keep the button's own tap from firing too.
+                            do {
+                                val e = awaitPointerEvent(PointerEventPass.Initial)
+                                e.changes.forEach { it.consume() }
+                            } while (e.changes.any { it.pressed })
+                        }
+                    }
+                },
+        ) {
+            StateRing(visible = ringOn, progress = hourPart, color = dotColour) { content() }
+        }
     }
 }
