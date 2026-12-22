@@ -262,7 +262,8 @@ fun UpdateReadySheet() {
     }
     if (!show || info == null) return
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    SmoothSheet(onDismissRequest = { later = info.version }, sheetState = sheet) {
+    // It grows out of the Settings button, where the update dot shows.
+    SmoothSheet(onDismissRequest = { later = info.version }, sheetState = sheet, origin = UpdateSheetOrigin) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = Space.l).padding(bottom = Space.l)) {
             SheetHeader("Update ready", subtitle = "${Brand.name} ${info.version}")
             Spacer(Modifier.padding(top = Space.s))

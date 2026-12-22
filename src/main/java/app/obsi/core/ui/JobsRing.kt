@@ -55,6 +55,23 @@ private fun overall(running: List<Jobs.Job>): Float? {
     return parts.sumOf { it!!.toDouble() }.toFloat() / parts.size
 }
 
+/** What a button shows about the running jobs: [ring] while any run, filled to [progress] (null = whole ring). */
+data class JobsMark(val ring: Boolean, val progress: Float?, val said: String)
+
+/** The running jobs as a [JobsMark], for a button that is not the reader's ⋮, like Settings on Home. */
+@Composable
+fun rememberJobsMark(): JobsMark {
+    val running = runningJobs()
+    return JobsMark(running.isNotEmpty(), overall(running), jobsText(running))
+}
+
+/** The job running now, or how many. Empty when none run. */
+private fun jobsText(running: List<Jobs.Job>): String = when (running.size) {
+    0 -> ""
+    1 -> running[0].step.ifBlank { running[0].title }
+    else -> "${running.size} jobs running"
+}
+
 /**
  * A ring round a button (the reader's ⋮) while a long job runs, filling as it goes; a whole ring when it cannot
  * say how far. [diameter] is a little wider than the time ring (34dp), so both can show at once.
@@ -67,15 +84,11 @@ fun JobsRing(
     content: @Composable () -> Unit,
 ) {
     val running = runningJobs()
-    val said = when (running.size) {
-        0 -> ""
-        1 -> running[0].step.ifBlank { running[0].title }
-        else -> "${running.size} jobs running"
-    }
+    val text = jobsText(running)
     StateRing(
         visible = running.isNotEmpty(),
         progress = overall(running),
-        modifier = modifier.semantics { if (said.isNotEmpty()) stateDescription = said },
+        modifier = modifier.semantics { if (text.isNotEmpty()) stateDescription = text },
         color = color,
         diameter = diameter,
         content = content,

@@ -94,19 +94,27 @@ fun BackRow(title: String, onBack: () -> Unit, subtitle: String? = null) =
 /**
  * A bottom sheet. The stretch effect at the ends of a scroll fights the sheet's own drag and looks like
  * a glitch, so it is off inside every sheet.
+ * With an [origin] (or a [LocalSheetOrigin] round it), its content grows out of the button that opened it.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun SmoothSheet(
     onDismissRequest: () -> Unit,
     sheetState: androidx.compose.material3.SheetState,
+    origin: SheetOrigin? = null,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
+    val from = origin ?: LocalSheetOrigin.current
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismissRequest, sheetState = sheetState) {
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.foundation.LocalOverscrollFactory provides null,
             LocalBehind provides androidx.compose.material3.BottomSheetDefaults.ContainerColor,
-        ) { content() }
+            // Sheets opened from inside this one start plain.
+            LocalSheetOrigin provides null,
+        ) {
+            if (from == null) content()
+            else androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().growFrom(from, sheetState)) { content() }
+        }
     }
 }
 
