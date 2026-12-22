@@ -6,10 +6,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -235,34 +239,40 @@ fun Modifier.switchAction(state: AppSwitchState): Modifier =
 private fun tick(): Int =
     if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE else HapticFeedbackConstants.CLOCK_TICK
 
-/** While a swipe is past the line: the app it goes to, in a small pill on that side above the bar. */
+/**
+ * While a swipe is past the line: the app it goes to, on the bar itself, at the side the finger goes, in the
+ * bar's own colour. The tabs fade back under it (see [FloatingTabs]), so there is no second pill above the bar.
+ * Put it inside the bar, over the tabs; it fills that space and draws nothing while no swipe is armed.
+ */
 @Composable
 fun AppSwitchHint(state: AppSwitchState, modifier: Modifier = Modifier) {
     val dir = state.armed
-    // The last app shown stays while the pill fades, so it does not jump sides or empty on the way out.
+    // The last app shown stays while it fades, so it does not jump sides or empty on the way out.
     var last by remember { mutableStateOf<Pair<Int, ObsiApp>?>(null) }
     if (dir != 0) state.target(dir)?.let { if (last != (dir to it)) last = dir to it }
     val to = last?.second
     // +1 is the next app, which comes in from the end side (right, or left in RTL).
     val atEnd = (last?.first ?: 0) > 0
-    Box(modifier.fillMaxWidth()) {
+    val side = if (atEnd) Alignment.End else Alignment.Start
+    Box(modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = dir != 0 && to != null,
-            enter = fadeIn() + scaleIn(initialScale = 0.9f),
-            exit = fadeOut() + scaleOut(targetScale = 0.9f),
-            modifier = Modifier.align(if (atEnd) Alignment.CenterEnd else Alignment.CenterStart),
+            enter = fadeIn() + expandHorizontally(spring(0.85f, 600f), expandFrom = side),
+            exit = fadeOut() + shrinkHorizontally(shrinkTowards = side),
+            modifier = Modifier.align(if (atEnd) Alignment.CenterEnd else Alignment.CenterStart).fillMaxHeight(),
         ) {
             val app = to ?: return@AnimatedVisibility
             val scheme = MaterialTheme.colorScheme
-            Surface(shape = CircleShape, color = scheme.inverseSurface, contentColor = scheme.inverseOnSurface) {
-                Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    // The arrow points where the finger goes; mirrored icons turn it for RTL on their own.
-                    if (!atEnd) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, null, Modifier.size(18.dp))
-                    Icon(app.icon, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(app.title, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                    if (atEnd) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp))
-                }
+            Row(
+                Modifier.fillMaxHeight().clip(RoundedCornerShape(25.dp)).background(scheme.surfaceContainerHigh).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // The arrow points where the finger goes; mirrored icons turn it for RTL on their own.
+                if (!atEnd) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, null, Modifier.size(18.dp), tint = scheme.primary)
+                Icon(app.icon, null, Modifier.size(20.dp), tint = scheme.primary)
+                Spacer(Modifier.width(6.dp))
+                Text(app.title, style = MaterialTheme.typography.labelLarge, color = scheme.primary, maxLines = 1)
+                if (atEnd) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp), tint = scheme.primary)
             }
         }
     }

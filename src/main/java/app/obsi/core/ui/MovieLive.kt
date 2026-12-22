@@ -115,7 +115,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * The movie's words as it plays, like a video's transcript: the line being said is lit and the page
- * follows it. Scroll away and the page stays put, with Back to now to return; leave it near the line
+ * follows it. Scroll away and the page stays put, with a Back to now badge on Sync the words; leave it near the line
  * being said and it follows again by itself. Swipe over words to save them; tap a line to save it or to
  * sync the words to it; tap a saved quote for its note and tags.
  *
@@ -317,6 +317,11 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
         )
     }
 
+    // Back to now rides on Sync the words in the top bar, as a small badge, not as a pill over the words.
+    val backTo = if (LiveFollow.offerBackToNow(away, nowWord >= 0, !nowOutOfSight, busy)) {
+        BackTo("Back to now", Icons.Rounded.MyLocation) { tview?.resync(nowWord); away = false }
+    } else null
+
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             LiveTopBar(
@@ -335,6 +340,7 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
                 onBack = onList,
                 onLineUp = { lining = true },
                 onReading = { reading = true },
+                backTo = backTo,
             )
             AnimatedVisibility(
                 visible = problem != LiveWords.Problem.NONE,
@@ -392,14 +398,6 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
                         if (p != null) tv.setActiveRange(p.firstWord, p.lastWord) else tv.setActiveRange(-1, -1)
                     },
                 )
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = LiveFollow.offerBackToNow(away, nowWord >= 0, !nowOutOfSight, busy),
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = Space.m),
-                    enter = fadeIn() + scaleIn(initialScale = 0.85f, transformOrigin = TransformOrigin(0.5f, 1f)),
-                    exit = fadeOut() + scaleOut(targetScale = 0.85f, transformOrigin = TransformOrigin(0.5f, 1f)),
-                ) {
-                    NowPill { tview?.resync(nowWord); away = false }
-                }
             }
             // A quote's note, tags and colour, the same bar as in a video. Otherwise the controls.
             val editing = m.quotes.firstOrNull { it.id == editingId }
@@ -473,7 +471,7 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
  * The name takes the room that is left, up to two lines, so it never runs under the buttons, at any text size.
  */
 @Composable
-private fun LiveTopBar(title: String, subtitle: () -> String?, onBack: () -> Unit, onLineUp: () -> Unit, onReading: () -> Unit) {
+private fun LiveTopBar(title: String, subtitle: () -> String?, onBack: () -> Unit, onLineUp: () -> Unit, onReading: () -> Unit, backTo: BackTo? = null) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
@@ -492,7 +490,10 @@ private fun LiveTopBar(title: String, subtitle: () -> String?, onBack: () -> Uni
             )
         }
         IconButton(onClick = onReading, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.TextFields, "Text size and font") }
-        IconButton(onClick = onLineUp, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Tune, "Sync the words") }
+        // While the line being said is out of sight, a badge on this corner goes back to it.
+        CornerBadge(backTo, out = (-8).dp) {
+            IconButton(onClick = onLineUp, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Tune, "Sync the words") }
+        }
     }
 }
 
@@ -537,19 +538,6 @@ internal fun FollowProblemRow(
             Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = scheme.onSecondaryContainer)
             Spacer(Modifier.width(8.dp))
             Text(action, style = MaterialTheme.typography.labelLarge, color = scheme.primary)
-        }
-    }
-}
-
-/** Back to now: floats over the words while the line being said is out of sight. */
-@Composable
-private fun NowPill(onClick: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Surface(onClick = onClick, shape = CircleShape, color = scheme.surfaceContainerHighest, shadowElevation = 6.dp) {
-        Row(Modifier.padding(start = 14.dp, end = 18.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.MyLocation, null, Modifier.size(18.dp), tint = scheme.primary)
-            Spacer(Modifier.width(8.dp))
-            Text("Back to now", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
         }
     }
 }

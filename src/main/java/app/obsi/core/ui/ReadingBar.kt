@@ -3,6 +3,9 @@ package app.obsi.core.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -90,6 +93,10 @@ fun timeLeftLabel(progress: Float, words: Int, wpm: Int = 230): String {
  * The bar along the bottom of a page you read: highlights, how much is left (a tap opens the contents),
  * Listen, reading settings, and Clip. A thin line along its top shows how far through you are.
  * The Clip button is loud only when you marked something that is not in Obsidian yet.
+ *
+ * After a jump, [backTo] puts a small accent badge with a back arrow on the corner of the time left button (the
+ * one that says where you are), and a dot on the progress line marks [backAt], the place you came from. A tap on
+ * the badge goes back there; the button itself still opens the contents. There is no pill over the page.
  */
 @Composable
 fun ReadingBar(
@@ -114,6 +121,10 @@ fun ReadingBar(
     showHighlights: Boolean = true,
     /** Offline audio saving for this page, 0..1, from [listenSaveProgress]: a ring round Listen. Null: none. */
     listenSaving: Float? = null,
+    /** "Back to where you were, 34%" after a jump: a badge on the time left button. Null: none. */
+    backTo: BackTo? = null,
+    /** Where [backTo] goes, 0..1: a small dot on the progress line. Null: no dot. */
+    backAt: Float? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(modifier = modifier.fillMaxWidth(), color = scheme.surfaceContainer) {
@@ -127,6 +138,14 @@ fun ReadingBar(
                 Box(Modifier.fillMaxWidth().height(if (onJump != null) 3.dp else 2.dp).background(scheme.outlineVariant.copy(alpha = 0.35f))) {
                     Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).fillMaxHeight().background(scheme.primary))
                 }
+                // The place a jump came from, while there is a way back to it.
+                if (backTo != null && backAt != null) BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val x = (maxWidth * backAt.coerceIn(0f, 1f) - 4.dp).coerceIn(0.dp, (maxWidth - 8.dp).coerceAtLeast(0.dp))
+                    Box(
+                        Modifier.offset(x = x, y = (-2.5).dp).size(8.dp).clip(CircleShape)
+                            .background(scheme.surfaceContainer).padding(1.5.dp).clip(CircleShape).background(scheme.primary),
+                    )
+                }
             }
             Row(Modifier.padding(start = 4.dp, end = 12.dp, top = 0.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (showHighlights) TextButton(onClick = onHighlights) {
@@ -138,11 +157,13 @@ fun ReadingBar(
                 }
                 // With no highlights button the time sits on the left, so the bar has no empty gap.
                 Box(Modifier.weight(1f), contentAlignment = if (showHighlights) Alignment.Center else Alignment.CenterStart) {
-                    if (hasContents) TextButton(onClick = onContents) {
-                        Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, "Contents", Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
-                        Spacer(Modifier.width(8.dp))
-                        Text(timeLeft, maxLines = 1, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
-                    } else Text(timeLeft, Modifier.padding(start = 12.dp), maxLines = 1, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+                    CornerBadge(backTo, out = (-6).dp) {
+                        if (hasContents) TextButton(onClick = onContents) {
+                            Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, "Contents", Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
+                            Spacer(Modifier.width(8.dp))
+                            Text(timeLeft, maxLines = 1, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+                        } else Text(timeLeft, Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), maxLines = 1, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+                    }
                 }
                 StateRing(
                     visible = listenSaving != null, progress = listenSaving, diameter = 36.dp,

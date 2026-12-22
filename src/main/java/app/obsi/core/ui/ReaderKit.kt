@@ -717,18 +717,6 @@ fun goToFraction(text: String, pages: Int, pageFraction: (Int) -> Float): Float?
     return pageFraction(p).coerceIn(0f, 1f)
 }
 
-/** "Back to 34%" after a jump, so a jump is never a way to lose your place. */
-@Composable
-fun BackToChip(label: String, onBack: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.inverseSurface, shadowElevation = 6.dp, modifier = modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.clickable(onClick = onBack).padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
-                color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.labelLarge)
-            IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) { Icon(Icons.Rounded.Close, "Hide", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.inverseOnSurface) }
-        }
-    }
-}
-
 // ---------- brightness ----------
 
 /** Sets the screen brightness while this is on screen. Below 0 follows the phone. */

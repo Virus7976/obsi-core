@@ -157,6 +157,12 @@ fun ReaderHeader(
     peekBusy: Boolean = false,
     /** What plays, for Auto track: adds "Track this as…" to ⋮ (with ObsiTime on the phone). Null adds nothing. */
     trackThis: app.obsi.core.time.Seen? = null,
+    /**
+     * Set while the text is away from what plays ("Back to now"), or just after a far jump ("Back to 0:42"):
+     * a small badge on the play button's corner does it, and play keeps its own tap. With the picture's buttons
+     * hidden, the badge sits on the picture's corner instead. Null: no badge.
+     */
+    backTo: app.obsi.core.ui.BackTo? = null,
     menuItems: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -242,7 +248,10 @@ fun ReaderHeader(
                     } else SmallTime(ps, Modifier)
                 }
                 // One play button at a time: with the controls open, the big one below has the job.
-                if (folded && !controlsOpen) MorphingPlayButton(playing = playing, onClick = { host.toggle() }, size = 40.dp)
+                // The badge sits on the left corner: the right one would sit under ⋮'s touch area.
+                if (folded && !controlsOpen) app.obsi.core.ui.CornerBadge(backTo, corner = Alignment.TopStart) {
+                    MorphingPlayButton(playing = playing, onClick = { host.toggle() }, size = 40.dp)
+                }
                 // Over the picture its own ⋮ has the peek; this one only while the bar is what you see.
                 app.obsi.core.ui.TimePeekAnchor(peek, active = !picture || t >= 0.5f) {
                     Box {
@@ -299,8 +308,13 @@ fun ReaderHeader(
                         }
                         PictureTopButtons(ps, host, onBack, on, full, pinned, onPin, menuOpen, onMenu, items, peek, onPoke = { pokes++ })
                         AnimatedVisibility(visible = on, enter = fadeIn(tween(200)), exit = fadeOut(tween(300)), modifier = Modifier.fillMaxSize()) {
-                            PictureCentre(ps, host, chapters, onJump, full, onFull, onPoke = { pokes++ })
+                            PictureCentre(ps, host, chapters, onJump, full, onFull, onPoke = { pokes++ }, backTo = backTo)
                         }
+                        // Buttons hidden: the way back stays on the picture's corner, so it never needs a tap to find.
+                        app.obsi.core.ui.CornerBadge(
+                            backTo.takeIf { !on && !full }, Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 8.dp),
+                            corner = Alignment.BottomEnd, out = (-18).dp,
+                        ) {}
                         if (full && caption != null) FullCaption(caption, lifted = on)
                         AnimatedVisibility(
                             visible = skipSign, enter = fadeIn(tween(80)), exit = fadeOut(tween(250)),
@@ -317,7 +331,7 @@ fun ReaderHeader(
             val ctlAlpha by animateFloatAsState(if (controlsOpen) 1f else 0f, tween(220), label = "ctlAlpha")
             if (ctlAlpha > 0f && !picture) Column(
                 Modifier.offset(y = SmallRow).height(Controls).graphicsLayer { alpha = ctlAlpha }.padding(horizontal = 12.dp),
-            ) { PlayerControls(ps, host, chapters, onJump, onPoke = { listenPokes++ }) }
+            ) { PlayerControls(ps, host, chapters, onJump, onPoke = { listenPokes++ }, backTo = backTo) }
         }
         // One bar at a time: the open controls and the buttons on the picture have their own seek bar, so this line waits.
         if (!bare && !controlsOpen && (t > 0f || (picture && !(shown || !playing)))) SmallProgress(ps, chapters, Modifier.align(Alignment.BottomStart), if (collapsed) 2.dp else 3.dp)
@@ -375,11 +389,13 @@ private fun PictureTopButtons(
 
 /** Play, skip and the seek bar. They fade out by themselves while the video plays. */
 @Composable
-private fun PictureCentre(ps: State<PlayerState>, host: PlayerHost, chapters: List<Chapter>, onJump: (Double) -> Unit, full: Boolean, onFull: () -> Unit, onPoke: () -> Unit) {
+private fun PictureCentre(ps: State<PlayerState>, host: PlayerHost, chapters: List<Chapter>, onJump: (Double) -> Unit, full: Boolean, onFull: () -> Unit, onPoke: () -> Unit, backTo: app.obsi.core.ui.BackTo? = null) {
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { host.skip(-10.0); onPoke() }) { Icon(Icons.Rounded.Replay10, "Back 10 seconds", Modifier.size(32.dp), tint = Color.White) }
-            MorphingPlayButton(playing = ps.value.playing, onClick = { host.toggle(); onPoke() }, size = 56.dp)
+            app.obsi.core.ui.CornerBadge(backTo.takeIf { !full }) {
+                MorphingPlayButton(playing = ps.value.playing, onClick = { host.toggle(); onPoke() }, size = 56.dp)
+            }
             IconButton(onClick = { host.skip(10.0); onPoke() }) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds", Modifier.size(32.dp), tint = Color.White) }
         }
         Row(
@@ -444,7 +460,7 @@ private fun ReaderMenu(open: Boolean, onMenu: (Boolean) -> Unit, items: @Composa
  * the time left. Video is in the ⋮ menu, not here.
  */
 @Composable
-private fun PlayerControls(ps: State<PlayerState>, host: PlayerHost, chapters: List<Chapter>, onJump: (Double) -> Unit, onPoke: () -> Unit) {
+private fun PlayerControls(ps: State<PlayerState>, host: PlayerHost, chapters: List<Chapter>, onJump: (Double) -> Unit, onPoke: () -> Unit, backTo: app.obsi.core.ui.BackTo? = null) {
     val scheme = MaterialTheme.colorScheme
     var showLeft by rememberSaveable { mutableStateOf(false) }
     SlimSeekBar(
@@ -458,7 +474,9 @@ private fun PlayerControls(ps: State<PlayerState>, host: PlayerHost, chapters: L
         )
         Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { host.skip(-10.0); onPoke() }) { Icon(Icons.Rounded.Replay10, "Back 10 seconds") }
-            MorphingPlayButton(playing = ps.value.playing, onClick = { host.toggle(); onPoke() }, size = 48.dp)
+            app.obsi.core.ui.CornerBadge(backTo) {
+                MorphingPlayButton(playing = ps.value.playing, onClick = { host.toggle(); onPoke() }, size = 48.dp)
+            }
             IconButton(onClick = { host.skip(10.0); onPoke() }) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds") }
         }
         Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {

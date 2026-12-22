@@ -52,10 +52,9 @@ class TabItem(val id: String, val label: String, val icon: ImageVector, val badg
 @Composable
 fun FloatingTabs(tabs: List<TabItem>, selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
     val switch = rememberAppSwitch()
+    // The app a swipe goes to shows on the bar itself (inside TabsBar), not in a pill above it.
     Box(modifier.fillMaxWidth()) {
         TabsBar(tabs, selected, onSelect, switch)
-        // The app a swipe goes to, in a pill above the bar while the finger is past the line.
-        AppSwitchHint(switch, Modifier.align(Alignment.TopCenter).offset(y = (-44).dp))
     }
     AppSwitcher(switch)
 }
@@ -70,6 +69,8 @@ private fun TabsBar(tabs: List<TabItem>, selected: String, onSelect: (String) ->
     val (x0, w0) = bounds.getOrElse(index) { 0f to 0f }
     val x by animateFloatAsState(x0, spring(0.75f, 450f), label = "tabX")
     val w by animateFloatAsState(w0, spring(0.75f, 450f), label = "tabW")
+    // While a swipe is armed the tabs step back, so the app it goes to reads on the bar.
+    val tabsAlpha by animateFloatAsState(if (switch.armed != 0) 0.3f else 1f, spring(1f, 600f), label = "tabsAlpha")
     Surface(
         modifier = Modifier.fillMaxWidth().height(60.dp)
             // Follows a sideways drag a little, so the swipe is felt before it lands.
@@ -81,11 +82,11 @@ private fun TabsBar(tabs: List<TabItem>, selected: String, onSelect: (String) ->
     ) {
         Box(Modifier.padding(5.dp)) {
             if (w > 0f) Box(
-                Modifier.offset { IntOffset(x.toInt(), 0) }
+                Modifier.graphicsLayer { alpha = tabsAlpha }.offset { IntOffset(x.toInt(), 0) }
                     .width(with(density) { w.toDp() }).fillMaxHeight()
                     .clip(RoundedCornerShape(25.dp)).background(scheme.surfaceContainerHighest),
             )
-            Row(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxSize().graphicsLayer { alpha = tabsAlpha }) {
                 tabs.forEachIndexed { i, t ->
                     val on = t.id == selected
                     val tone by animateColorAsState(if (on) scheme.primary else scheme.onSurfaceVariant, label = "tabTone")
@@ -118,6 +119,7 @@ private fun TabsBar(tabs: List<TabItem>, selected: String, onSelect: (String) ->
                     }
                 }
             }
+            AppSwitchHint(switch)
         }
     }
 }
