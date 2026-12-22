@@ -82,6 +82,11 @@ class PlayerRulesTest {
         assertEquals("1:00 left", playbackSummary(1f, 60_000L, false, now = now))
     }
 
+    @Test fun summarySaysWhenQuietPartsAreSkipped() {
+        assertEquals("Skip quiet", playbackSummary(1f, 0L, false, now = 0L, skipQuiet = true))
+        assertEquals("2x · Skip quiet · Loop", playbackSummary(2f, 0L, true, now = 0L, skipQuiet = true))
+    }
+
     @Test fun streamsKnowWhenTheyHaveAPicture() {
         assertFalse(Streams("a", null, "x").hasPicture)
         assertTrue(Streams("a", "v", "x").hasPicture)

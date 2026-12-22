@@ -180,8 +180,27 @@ class PlayerHost(
             .build()
             .also {
                 it.addListener(listener)
-                it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setAudioOffloadPreferences(offload(true)).build()
+                it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setAudioOffloadPreferences(offload(!skipSilence.value)).build()
+                it.skipSilenceEnabled = skipSilence.value
             }
+    }
+
+    // ---------- skip quiet parts ----------
+
+    private val playerPrefs by lazy { application.getSharedPreferences("obsi_player", Context.MODE_PRIVATE) }
+
+    /**
+     * Quiet parts (pauses between sentences, a silent slide) are skipped, so a lesson takes less time. It stays
+     * on for every video and lesson until turned off, and is kept on this phone.
+     */
+    val skipSilence = MutableStateFlow(runCatching { playerPrefs.getBoolean(KEY_SKIP_SILENCE, false) }.getOrDefault(false))
+
+    fun setSkipSilence(on: Boolean) {
+        skipSilence.value = on
+        runCatching { playerPrefs.edit().putBoolean(KEY_SKIP_SILENCE, on).apply() }
+        exo.skipSilenceEnabled = on
+        // The audio chip cannot find the quiet parts: the sound is decoded here while it is on.
+        setOffload(abLoop.value == null)
     }
 
     /**
@@ -202,7 +221,7 @@ class PlayerHost(
 
     private fun setOffload(on: Boolean) {
         val p = exo.trackSelectionParameters
-        val want = offload(on)
+        val want = offload(on && !skipSilence.value)
         if (p.audioOffloadPreferences == want) return
         exo.trackSelectionParameters = p.buildUpon().setAudioOffloadPreferences(want).build()
     }
@@ -998,5 +1017,7 @@ class PlayerHost(
         /** A failure after this long gets a new lookup, not the rest of the old one. */
         const val FRESH_LOOKUP_MS = 20L * 60 * 1000
         const val SLEEP_AT_END = PlayerRules.SLEEP_AT_END
+        /** Where Skip quiet parts is kept, in the player's own small settings file. */
+        private const val KEY_SKIP_SILENCE = "skip_silence"
     }
 }

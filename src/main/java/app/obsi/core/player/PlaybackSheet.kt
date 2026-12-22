@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -38,9 +39,16 @@ val PlaybackSpeeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f
 fun sleepText(at: Long, now: Long = System.currentTimeMillis(), noun: String = "video"): String =
     PlayerRules.sleepText(at, now, "End of $noun")
 
-/** "1.5x · 12:30 left · Loop": what the speed, timer and loop are set to, for a menu row. Empty when all are off. */
-fun playbackSummary(speed: Float, sleepAt: Long, looping: Boolean, noun: String = "video", now: Long = System.currentTimeMillis()): String = listOfNotNull(
+/**
+ * "1.5x · Skip quiet · 12:30 left · Loop": what the speed, quiet parts, timer and loop are set to, for a menu row.
+ * Empty when all are off.
+ */
+fun playbackSummary(
+    speed: Float, sleepAt: Long, looping: Boolean, noun: String = "video", now: Long = System.currentTimeMillis(),
+    skipQuiet: Boolean = false,
+): String = listOfNotNull(
     PlayerRules.speedText(speed).takeIf { speed != 1f },
+    "Skip quiet".takeIf { skipQuiet },
     sleepText(sleepAt, now, noun).takeIf { sleepAt != 0L },
     "Loop".takeIf { looping },
 ).joinToString(" · ")
@@ -53,6 +61,7 @@ fun PlaybackSheet(host: PlayerHost, onDismiss: () -> Unit, noun: String = "video
     val sleepAt by host.sleepAt.collectAsState()
     val sleepMinutes by host.sleepMinutes.collectAsState()
     val loop by host.loop.collectAsState()
+    val skipQuiet by host.skipSilence.collectAsState()
     val part by host.abLoop.collectAsState()
     val partStart by host.loopStart.collectAsState()
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -75,6 +84,16 @@ fun PlaybackSheet(host: PlayerHost, onDismiss: () -> Unit, noun: String = "video
                 PlaybackSpeeds.forEach { s ->
                     FilterChip(selected = ps.speed == s, onClick = { host.setSpeed(s) }, label = { Text(if (s == 1f) "Normal" else PlayerRules.speedText(s)) })
                 }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Skip quiet parts", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Jumps over pauses, so it takes less time.",
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = skipQuiet, onCheckedChange = { host.setSkipSilence(it) })
             }
             Spacer(Modifier.size(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

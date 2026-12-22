@@ -147,6 +147,13 @@ fun HighlightsLibrary(
     reviews: ReviewCards? = null,
     /** Changes one highlight of a source: its note, tags or colour. Null hides Edit note, Tags and Colour. */
     onEdit: ((sourceId: String, highlightId: String, change: (Highlight) -> Highlight) -> Unit)? = null,
+    /** The page's name, like a course's title for the highlights of one course. */
+    title: String = "Highlights",
+    /**
+     * The place of each source in a fixed order, like lessons in a course. When set, the page groups by source
+     * from the start, in that order, and the other Obsi apps' highlights are left out.
+     */
+    order: ((sourceId: String) -> Int)? = null,
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -157,7 +164,7 @@ fun HighlightsLibrary(
     val intSet = androidx.compose.runtime.saveable.listSaver<Set<Int>, Int>({ it.toList() }, { it.toSet() })
     val textSet = androidx.compose.runtime.saveable.listSaver<Set<String>, String>({ it.toList() }, { it.toSet() })
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    var byVideo by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var byVideo by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(order != null) }
     var oldest by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var onlyNotes by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var memOnly by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -197,7 +204,7 @@ fun HighlightsLibrary(
         }
     }
     // Highlights from the other Obsi apps, when they are on this phone.
-    val others = rememberOtherHighlights()
+    val others = rememberOtherHighlights().takeIf { order == null }.orEmpty()
     var allApps by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
     val othersFiltered = remember(others, allApps, onlyNotes, tagSel, colors, bookSel, memOnly) {
         if (!allApps || colors.isNotEmpty() || bookSel.isNotEmpty() || memOnly) emptyList()
@@ -221,7 +228,7 @@ fun HighlightsLibrary(
     val groups = remember(shown, byVideo, oldest) {
         if (!byVideo) emptyList()
         else shown.groupBy { it.video.id }.values
-            .sortedByDescending { g -> g.maxOf { it.stamp } }
+            .let { gs -> if (order != null) gs.sortedBy { g -> order(g.first().video.id) } else gs.sortedByDescending { g -> g.maxOf { it.stamp } } }
             .let { if (oldest) it.reversed() else it }
             .map { g -> g.sortedBy { it.h.startSec } }
     }
@@ -419,7 +426,7 @@ fun HighlightsLibrary(
             ) else Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                 Column(Modifier.weight(1f)) {
-                    Text("Highlights", style = MaterialTheme.typography.titleLarge)
+                    Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         when {
                             all.isEmpty() -> "Nothing yet"
