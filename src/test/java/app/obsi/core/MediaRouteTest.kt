@@ -101,6 +101,25 @@ class MediaRouteTest {
         assertNull(MediaRoute.podcast("https://example.com/best-podcasts-2026"))
     }
 
+    @Test fun songLinksFromMusicAppsGoToTube() {
+        for (l in listOf(
+            "https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b?si=abc",
+            "https://music.apple.com/us/album/blinding-lights/1499378108?i=1499378615",
+            "https://on.soundcloud.com/abc",
+            "https://www.deezer.com/track/908604612",
+            "https://www.shazam.com/track/1/song",
+            "https://artist.bandcamp.com/album/x",
+        )) {
+            assertEquals(l, tube, MediaRoute.forLink(l))
+            assertEquals(l, true, Links.isMusicLink(l))
+        }
+        // A podcast feed on a music host stays a podcast; look-alike hosts and pages about music are pages.
+        assertEquals(learn, MediaRoute.forLink("https://feeds.soundcloud.com/users/soundcloud:users:123/sounds.rss"))
+        assertEquals(read, MediaRoute.forLink("https://notspotify.com/track/1"))
+        assertEquals(read, MediaRoute.forLink("https://www.theverge.com/spotify"))
+        assertEquals(false, Links.isMusicLink("not a link"))
+    }
+
     @Test fun spotifyAndPocketCastsStayPages() {
         assertNull(MediaRoute.podcast("https://open.spotify.com/show/abc"))
         assertNull(MediaRoute.podcast("https://pca.st/podcast/abc"))

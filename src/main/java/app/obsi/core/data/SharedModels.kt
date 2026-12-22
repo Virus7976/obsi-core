@@ -328,6 +328,8 @@ data class AppSettings(
     val keepScreenOn: Boolean = true,
     /** Pause when the volume goes to zero, and carry on when it comes back. */
     val pauseOnMute: Boolean = true,
+    /** Jump over parts of a video that viewers marked as a paid ad, a self-promo or a subscribe reminder (SponsorBlock). */
+    val skipSponsors: Boolean = true,
     // lock screen
     val lockScreen: Boolean = false,
     val lockStyle: String = "page", // page | cover | minimal

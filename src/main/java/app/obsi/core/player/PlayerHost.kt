@@ -317,6 +317,64 @@ class PlayerHost(
     var onWatched: ((String) -> Unit)? = null
     private var watchedId: String? = null
 
+    // ---------- skip sponsors ----------
+
+    /**
+     * Finds the parts of [id] to skip (see [SponsorSkip]). Called off the main thread. Null (the default) skips
+     * nothing: only an app that plays YouTube videos sets it. Settings › Playback › Skip sponsors turns it off.
+     */
+    var skipLookup: ((id: String) -> List<SkipPart>)? = null
+    private val _skips = MutableStateFlow<List<SkipPart>>(emptyList())
+
+    /** The parts of what plays now that will be skipped, for marks on the seek bar. Empty while it is off. */
+    val skips: StateFlow<List<SkipPart>> = _skips.asStateFlow()
+    private var skipsFor: String? = null
+    private var skipJob: Job? = null
+
+    /** Parts you went back to with Undo: they play from now on, for this video. */
+    private val skipUndone = HashSet<String>()
+    private val _skipped = MutableStateFlow<Skipped?>(null)
+
+    /** The part skipped last, for a notice with Undo. A screen that showed it calls [skipSeen]. */
+    val skipped: StateFlow<Skipped?> = _skipped.asStateFlow()
+    fun skipSeen(s: Skipped) { _skipped.compareAndSet(s, null) }
+
+    /** Plays the part that was just skipped, and does not skip it again. */
+    fun undoSkip(s: Skipped) {
+        if (_state.value.videoId != s.id) return
+        skipUndone += s.part.key
+        _skipped.compareAndSet(s, null)
+        seekTo(s.part.start)
+    }
+
+    /** A new one plays: forget the last one's parts, and look up this one's. */
+    private fun loadSkips(id: String) {
+        if (skipsFor == id) return
+        skipJob?.cancel()
+        skipsFor = id
+        skipUndone.clear()
+        _skips.value = emptyList()
+        val lookup = skipLookup ?: return
+        if (!settings().skipSponsors || !SponsorSkip.isVideoId(id)) return
+        skipJob = scope.launch {
+            val parts = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { lookup(id) }.getOrDefault(emptyList()) }
+            if (skipsFor != id || _state.value.videoId != id) return@launch
+            _skips.value = parts
+            if (parts.isNotEmpty()) armMarks()
+        }
+    }
+
+    /** Playback reached a part of [vid] to skip: jump to its end. */
+    private fun onSkip(part: SkipPart, vid: String) {
+        if (_state.value.videoId != vid || part.key in skipUndone || !settings().skipSponsors) return
+        // Planned twice before the first one ran (two plans in a row): it is already past.
+        if (exo.currentPosition >= (part.end * 1000).toLong() - SponsorSkip.END_MARGIN_MS) return
+        val dur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0 }?.div(1000.0)
+        // A part that runs to the end ends the video, so the next one starts as if it had played out.
+        seekTo(if (dur != null) minOf(part.end, dur) else part.end)
+        _skipped.value = Skipped(vid, part, System.currentTimeMillis())
+    }
+
     private var controllerFuture: Any? = null
     private var queue: ReceiveChannel<Streams>? = null
     private var current: Streams? = null
@@ -439,6 +497,7 @@ class PlayerHost(
             // After the new one is the one playing, so its speed is kept for it, not for the one that ended.
             applySpeed(a.next.id)
             setWakeFor(a.streams)
+            loadSkips(a.next.id)
             armMarks()
             main.post { onAdvanced?.invoke(ended, a.next.id) }
         }
@@ -541,6 +600,15 @@ class PlayerHost(
         for ((kind, at) in plan) {
             if (PowerRules.dueNow(at, posMs)) { main.post { onMark(kind, vid) }; continue }
             marks += exo.createMessage { _, _ -> onMark(kind, vid) }
+                .setLooper(Looper.getMainLooper())
+                .setPosition(index, at)
+                .setDeleteAfterDelivery(true)
+                .send()
+        }
+        // Skip sponsors: one message at the start of each part still ahead.
+        if (skipsFor == vid && settings().skipSponsors) for ((part, at) in SponsorSkip.plan(_skips.value, posMs, skipUndone)) {
+            if (at <= posMs) { main.post { onSkip(part, vid) }; continue }
+            marks += exo.createMessage { _, _ -> onSkip(part, vid) }
                 .setLooper(Looper.getMainLooper())
                 .setPosition(index, at)
                 .setDeleteAfterDelivery(true)
@@ -694,6 +762,7 @@ class PlayerHost(
         dropMarks()
         // A loop belongs to the one it was set on.
         if (!sameVideo) loopOff()
+        loadSkips(id)
 
         val local = source.local(id)
         if (local != null) {

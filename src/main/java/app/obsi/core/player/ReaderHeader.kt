@@ -59,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -407,6 +408,7 @@ private fun PictureCentre(ps: State<PlayerState>, host: PlayerHost, chapters: Li
                 ps.value.positionSec, ps.value.durationSec,
                 onSeek = { onJump(it); onPoke() }, modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 loading = ps.value.waiting, onLight = true, chapters = chapters, onTouch = onPoke,
+                skips = host.skips.collectAsState().value,
             )
             Text(Transcripts.formatTime(ps.value.durationSec), style = MaterialTheme.typography.labelMedium, color = Color.White)
             IconButton(onClick = onFull, Modifier.size(36.dp)) {
@@ -466,6 +468,7 @@ private fun PlayerControls(ps: State<PlayerState>, host: PlayerHost, chapters: L
     SlimSeekBar(
         ps.value.positionSec, ps.value.durationSec, onSeek = { onJump(it); onPoke() },
         modifier = Modifier.padding(horizontal = 4.dp), loading = ps.value.waiting, chapters = chapters, onTouch = onPoke,
+        skips = host.skips.collectAsState().value,
     )
     Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp)) {
         Text(
@@ -547,6 +550,7 @@ private fun chapterAt(chapters: List<Chapter>, sec: Double): Chapter? =
 /**
  * One slim seek bar. It is cut into chapters with a small gap between them, like YouTube.
  * Tap or drag to move. While you drag, a small card above the bar names the chapter and the time.
+ * Parts that Skip sponsors jumps over ([skips]) show as a short line in another colour, and the card names them.
  */
 @Composable
 fun SlimSeekBar(
@@ -558,6 +562,7 @@ fun SlimSeekBar(
     onLight: Boolean = false,
     chapters: List<Chapter> = emptyList(),
     onTouch: () -> Unit = {},
+    skips: List<SkipPart> = emptyList(),
 ) {
     var width by remember { mutableIntStateOf(1) }
     var dragging by remember { mutableStateOf<Float?>(null) }
@@ -571,6 +576,8 @@ fun SlimSeekBar(
     val cuts = remember(chapters, durationSec) { chapterCuts(chapters, durationSec) }
     val track = if (onLight) Color.White.copy(alpha = 0.3f) else scheme.outlineVariant.copy(alpha = 0.6f)
     val fill = scheme.primary
+    // Not the played colour, so a skipped part reads as "not this" on top of the bar.
+    val skipColour = Color(0xFFE0B341)
     // A small tick each time the finger crosses into another chapter.
     LaunchedEffect(dragging != null) {
         if (dragging == null) return@LaunchedEffect
@@ -596,11 +603,18 @@ fun SlimSeekBar(
     ) {
         Canvas(Modifier.fillMaxWidth().height(32.dp).graphicsLayer { alpha = pulse?.value ?: 1f }) {
             drawChapterTrack(cuts, shown, thick.toPx(), size.height / 2f, track, fill)
+            if (durationSec > 0) skips.forEach { p ->
+                val x0 = (p.start / durationSec).toFloat().coerceIn(0f, 1f) * size.width
+                val x1 = (p.end / durationSec).toFloat().coerceIn(0f, 1f) * size.width
+                val t = thick.toPx()
+                if (x1 > x0) drawRect(skipColour, Offset(x0, size.height / 2f - t / 2f), Size(maxOf(x1 - x0, 2.dp.toPx()), t))
+            }
             if (dragging != null) drawCircle(fill, 7.dp.toPx(), Offset(shown * size.width, size.height / 2f))
         }
         dragging?.let { d ->
             val sec = d * durationSec
             val chapter = chapterAt(chapters, sec)
+            val skip = skips.firstOrNull { sec >= it.start && sec < it.end }
             Popup(popupPositionProvider = remember(d) { SeekCardPosition(d) }) {
                 Surface(shape = RoundedCornerShape(14.dp), color = scheme.surfaceContainerHighest, tonalElevation = 6.dp, shadowElevation = 6.dp) {
                     Column(Modifier.widthIn(max = 240.dp).padding(horizontal = 14.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -608,6 +622,7 @@ fun SlimSeekBar(
                             chapter.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelLarge, color = scheme.onSurface,
                         )
+                        if (skip != null) Text(SponsorSkip.label(skip.kind), style = MaterialTheme.typography.labelMedium, color = skipColour)
                         Text(Transcripts.formatTime(sec), style = MaterialTheme.typography.labelMedium, color = scheme.primary)
                     }
                 }

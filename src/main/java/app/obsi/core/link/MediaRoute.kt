@@ -5,6 +5,8 @@ import app.obsi.core.ObsiApp
 /**
  * Which Obsi app suits a link or a file best. Plain rules with no phone in them, so the tests cover every case:
  *  - a YouTube link: ObsiTube.
+ *  - a song link from a music app (Spotify, Apple Music, SoundCloud and others): ObsiTube, which finds the same
+ *    song on YouTube and plays it.
  *  - a podcast (a show's feed, or its Apple Podcasts or Overcast page): ObsiLearn, which follows shows.
  *  - a link straight to a video or audio file: ObsiLearn.
  *  - any other web page: ObsiRead.
@@ -12,6 +14,16 @@ import app.obsi.core.ObsiApp
  */
 object MediaRoute {
     private val youTubeHosts = setOf("youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "youtube-nocookie.com")
+
+    /** Song pages of music apps. Apple Podcasts is not here: a show there is a podcast for ObsiLearn. */
+    val musicHosts = setOf(
+        "open.spotify.com", "spotify.link", "music.apple.com", "soundcloud.com", "on.soundcloud.com", "m.soundcloud.com",
+        "deezer.com", "deezer.page.link", "link.deezer.com", "tidal.com", "listen.tidal.com", "music.amazon.com",
+        "song.link", "album.link", "odesli.co", "shazam.com", "bandcamp.com",
+    )
+
+    /** A song page of a music app ([host] as [host] gives it). */
+    fun isMusic(host: String) = host.isNotEmpty() && musicHosts.any { host == it || host.endsWith(".$it") }
 
     /** Ends of a file name that are video or audio. */
     val mediaExt = setOf(
@@ -84,6 +96,9 @@ object MediaRoute {
         val h = host(link)
         if (h.isEmpty()) return null
         if (isYouTube(h)) return ObsiApp.Tube
+        // A song: ObsiTube plays the same song from YouTube. Checked before pages; a podcast feed on a music
+        // host (feeds.soundcloud.com) stays a podcast.
+        if (isMusic(h) && podcast(link) == null) return ObsiApp.Tube
         if (podcast(link) != null) return ObsiApp.Learn
         if (ext(path(link)) in mediaExt) return ObsiApp.Learn
         return ObsiApp.Read

@@ -26,6 +26,9 @@ object Links {
     /** The first link in a shared text, or null. */
     fun firstLink(text: String): String? = url.find(text)?.value?.trimEnd('.', ',', ')', ']', '!', '?')
 
+    /** True when [link] is a song page of a music app. ObsiTube finds the same song on YouTube. Rules: [MediaRoute.isMusic]. */
+    fun isMusicLink(link: String): Boolean = MediaRoute.isMusic(MediaRoute.host(link))
+
     /** Which app reads [text]. Null when it has no link: the app that got it keeps it. Rules: [MediaRoute]. */
     fun target(text: String): ObsiApp? = firstLink(text)?.let { MediaRoute.forLink(it) }
 
