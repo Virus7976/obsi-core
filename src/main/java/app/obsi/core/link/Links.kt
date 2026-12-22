@@ -9,9 +9,9 @@ import app.obsi.core.Brand
 import app.obsi.core.ObsiApp
 
 /**
- * Sends a shared link to the app that reads it. A YouTube link goes to ObsiTube, a video file to
- * ObsiLearn, any other web page to ObsiRead. So it does not matter which app you pick in the
- * share menu.
+ * Sends a shared link or file to the app that reads it. A YouTube link goes to ObsiTube, a podcast or a
+ * video or audio file to ObsiLearn, any other web page or a document to ObsiRead. So it does not matter
+ * which app you pick in the share menu. The rules are in [MediaRoute].
  */
 object Links {
     /** Put on a link that one Obsi app hands to another, so it is never sent back. */
@@ -21,28 +21,13 @@ object Links {
     const val EXTRA_OPEN_ID = "app.obsi.OPEN_ID"
     const val EXTRA_OPEN_AT = "app.obsi.OPEN_AT"
 
-    private val youTubeHosts = setOf("youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "youtube-nocookie.com")
-
-    private val videoFile = Regex("""\.(mp4|m4v|mkv|webm|mov|m3u8|mpd|mp3|m4a)$""")
-
     private val url = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
 
     /** The first link in a shared text, or null. */
     fun firstLink(text: String): String? = url.find(text)?.value?.trimEnd('.', ',', ')', ']', '!', '?')
 
-    /** Which app reads [text]. Null when it has no link: the app that got it keeps it. */
-    fun target(text: String): ObsiApp? {
-        val link = firstLink(text) ?: return null
-        val host = runCatching { Uri.parse(link).host.orEmpty() }.getOrDefault("").lowercase().removePrefix("www.")
-        if (host.isBlank()) return null
-        // A link straight to a video file is a lesson.
-        val path = runCatching { Uri.parse(link).path.orEmpty() }.getOrDefault("").lowercase()
-        if (videoFile.containsMatchIn(path)) return ObsiApp.Learn
-        return when {
-            youTubeHosts.any { host == it || host.endsWith(".$it") } -> ObsiApp.Tube
-            else -> ObsiApp.Read
-        }
-    }
+    /** Which app reads [text]. Null when it has no link: the app that got it keeps it. Rules: [MediaRoute]. */
+    fun target(text: String): ObsiApp? = firstLink(text)?.let { MediaRoute.forLink(it) }
 
     /**
      * Call this with every shared or opened text. Returns true when the text went to another app,
@@ -60,6 +45,51 @@ object Links {
         handOff(context, to, text)
         return true
     }
+
+    /**
+     * A link typed or pasted into this app's Add box. When another Obsi app on the phone reads it better (a
+     * YouTube link pasted into ObsiRead), it opens there and this returns true: close the box. Else false.
+     */
+    fun passOn(context: Context, text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val to = MediaRoute.passTo(Brand.app, target(text), AppSwitch.installed(context), fromObsi = false) ?: return false
+        handOff(context, to, text.trim())
+        return true
+    }
+
+    /**
+     * A file shared or opened here ([uri]). When another Obsi app on the phone opens it better (a video shared to
+     * ObsiRead, a PDF shared to ObsiLearn), it is handed there with the right to read it, and this returns true:
+     * this app should do nothing more with it. [mime] and [name] say what the file is.
+     */
+    fun routeFile(context: Context, intent: Intent?, uri: Uri, mime: String?, name: String?): Boolean {
+        if (uri.scheme != "content") return false
+        val fromObsi = intent?.getStringExtra(EXTRA_FROM) != null
+        val to = MediaRoute.passTo(Brand.app, MediaRoute.forFile(mime, name), AppSwitch.installed(context), fromObsi) ?: return false
+        val type = mime?.takeIf { it.isNotBlank() && it != "*/*" } ?: "application/octet-stream"
+        val send = Intent(Intent.ACTION_SEND)
+            .setPackage(to.pkg)
+            .setType(type)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .putExtra(EXTRA_FROM, Brand.app.pkg)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = android.content.ClipData.newRawUri(name ?: "", uri)
+        return runCatching {
+            context.startActivity(send)
+            Toast.makeText(context, "Opened in ${to.title}.", Toast.LENGTH_SHORT).show()
+        }.isSuccess
+    }
+
+    /** What a file is: its type from the share, or from the app that holds it. */
+    fun fileType(context: Context, intent: Intent?, uri: Uri): String? =
+        intent?.type?.takeIf { it.isNotBlank() && it != "*/*" } ?: runCatching { context.contentResolver.getType(uri) }.getOrNull()
+
+    /** The name a file has in the app that holds it, like "Lecture 3.mp4". */
+    fun fileName(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
 
     /** Gives [text] to [to]. When that app is not on the phone, opens the page to get it. */
     fun handOff(context: Context, to: ObsiApp, text: String) {
