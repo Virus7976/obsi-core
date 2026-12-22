@@ -49,6 +49,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -110,6 +112,8 @@ fun ReadingBar(
     onJump: (() -> Unit)? = null,
     /** False hides the highlights button, when the screen has its own place for them. */
     showHighlights: Boolean = true,
+    /** Offline audio saving for this page, 0..1, from [listenSaveProgress]: a ring round Listen. Null: none. */
+    listenSaving: Float? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(modifier = modifier.fillMaxWidth(), color = scheme.surfaceContainer) {
@@ -140,11 +144,20 @@ fun ReadingBar(
                         Text(timeLeft, maxLines = 1, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
                     } else Text(timeLeft, Modifier.padding(start = 12.dp), maxLines = 1, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
                 }
-                IconButton(onClick = onListen, enabled = canListen) {
-                    Icon(
-                        Icons.Rounded.Headphones, if (hearing) "Read aloud controls" else "Listen", Modifier.size(22.dp),
-                        tint = if (hearing) scheme.primary else scheme.onSurfaceVariant,
-                    )
+                StateRing(
+                    visible = listenSaving != null, progress = listenSaving, diameter = 36.dp,
+                ) {
+                    IconButton(
+                        onClick = onListen, enabled = canListen,
+                        modifier = Modifier.semantics {
+                            if (listenSaving != null) stateDescription = "Saving audio, ${(listenSaving * 100).toInt()}%"
+                        },
+                    ) {
+                        Icon(
+                            Icons.Rounded.Headphones, if (hearing) "Read aloud controls" else "Listen", Modifier.size(22.dp),
+                            tint = if (hearing) scheme.primary else scheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 if (onReading != null) IconButton(onClick = onReading) {
                     Icon(Icons.Rounded.TextFields, "Reading settings", Modifier.size(22.dp), tint = scheme.onSurfaceVariant)

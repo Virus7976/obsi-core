@@ -4,14 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image as Picture
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,7 +31,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -56,6 +50,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -143,7 +139,6 @@ class QuoteActions(
 class QuoteSharer internal constructor() {
     internal var open by mutableStateOf<QuoteOpen?>(null)
     internal var finding by mutableStateOf<Pair<String, Highlight>?>(null)
-    internal var undo by mutableStateOf<QuoteUndo?>(null)
 
     /** The hold menu for [q]. */
     fun menu(q: QuoteShare, actions: QuoteActions = QuoteActions()) { open = QuoteOpen(q, actions, card = false) }
@@ -156,23 +151,29 @@ class QuoteSharer internal constructor() {
 }
 
 internal class QuoteOpen(val q: QuoteShare, val actions: QuoteActions, val card: Boolean)
-internal class QuoteUndo(val stamp: Long, val run: () -> Unit)
 
-/** The quote sheets for this screen. Call once; it shows whatever [QuoteSharer.menu] or [QuoteSharer.card] opened. */
+/**
+ * The quote sheets for this screen. Call once; it shows whatever [QuoteSharer.menu] or [QuoteSharer.card] opened.
+ * "Quote deleted · Undo" goes to [snackbar], the screen's own notice host drawn with [ObsiSnackbar]. Null: the
+ * same notice shows on a host of its own near the bottom.
+ */
 @Composable
-fun rememberQuoteShare(): QuoteSharer {
+fun rememberQuoteShare(snackbar: SnackbarHostState? = null): QuoteSharer {
     val s = remember { QuoteSharer() }
+    val scope = rememberCoroutineScope()
+    val own = remember { SnackbarHostState() }
+    val host = snackbar ?: own
     s.open?.let { o ->
         key(o) {
             QuoteSheet(
                 o, onDismiss = { if (s.open === o) s.open = null },
                 onFind = { f -> s.open = null; s.finding = f },
-                onDeleted = { undo -> s.open = null; if (undo != null) s.undo = QuoteUndo(System.nanoTime(), undo) },
+                onDeleted = { undo -> s.open = null; if (undo != null) scope.undoNotice(host, "Quote deleted", undo) },
             )
         }
     }
     s.finding?.let { (id, h) -> FindSourceSheet(id, h, onDismiss = { s.finding = null }) }
-    s.undo?.let { u -> key(u.stamp) { UndoPill(u, onGone = { if (s.undo === u) s.undo = null }) } }
+    if (snackbar == null) OwnNoticeHost(own)
     return s
 }
 
@@ -330,24 +331,16 @@ private fun QuoteMenu(
     }
 }
 
-/** "Quote deleted · Undo", rising from the bottom for a few seconds after a Delete. */
+/**
+ * The notice host for a screen that gave [rememberQuoteShare] none: the app's one notice look ([ObsiSnackbar]),
+ * floated above the bottom bar only while a notice shows.
+ */
 @Composable
-private fun UndoPill(u: QuoteUndo, onGone: () -> Unit) {
-    val seen = remember { MutableTransitionState(false).apply { targetState = true } }
-    LaunchedEffect(u.stamp) { delay(5000); seen.targetState = false; delay(300); onGone() }
+private fun OwnNoticeHost(host: SnackbarHostState) {
+    if (host.currentSnackbarData == null) return
     val lift = with(LocalDensity.current) { 96.dp.roundToPx() }
     Popup(alignment = Alignment.BottomCenter, offset = IntOffset(0, -lift), properties = PopupProperties(focusable = false)) {
-        AnimatedVisibility(seen, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.inverseSurface, contentColor = MaterialTheme.colorScheme.inverseOnSurface) {
-                Row(Modifier.padding(start = Space.xl, end = Space.s), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Quote deleted", style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.width(Space.m))
-                    TextButton(onClick = { u.run(); seen.targetState = false }) {
-                        Text("Undo", color = MaterialTheme.colorScheme.inversePrimary)
-                    }
-                }
-            }
-        }
+        SnackbarHost(host) { ObsiSnackbar(it) }
     }
 }
 

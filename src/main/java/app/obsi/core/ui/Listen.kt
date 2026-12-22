@@ -451,6 +451,20 @@ private fun OfflineRow(engine: ReadAloud, doc: ListenDoc, voice: SpeakerVoice, k
     }
 }
 
+/**
+ * How far offline audio for [docId] has saved, 0..1, while it saves; null when nothing is saving. For a ring
+ * round the Listen button, so the save still shows after the sheet is closed. Null [docId]: always null.
+ */
+@Composable
+fun listenSaveProgress(docId: String?): Float? {
+    if (docId == null) return null
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val keeps by ReadAloud.get(ctx).keeps.collectAsState()
+    val k = keeps[docId] ?: return null
+    if (!k.running) return null
+    return if (k.total > 0) k.done.toFloat() / k.total else 0f
+}
+
 /** A paid voice service: what it is called, what it says, and where to get a key. */
 private class Service(val kind: VoiceKind, val title: String, val blurb: String, val keyHelp: String, val link: String, val mark: String)
 
