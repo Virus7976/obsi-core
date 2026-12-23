@@ -1,5 +1,6 @@
 package app.obsi.core.ui
 
+import app.obsi.core.data.ColourNames
 import kotlinx.coroutines.flow.first
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -132,12 +133,15 @@ suspend fun androidx.compose.material3.SheetState.awaitOpen() {
 /** The highlight colours as tappable dots. The picked one is larger and ringed. */
 @Composable
 fun ColorDots(picked: Int, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
+    // TalkBack says each colour with its meaning: "Yellow · Idea".
+    val names = LocalSettings.current.colourNames
     androidx.compose.foundation.layout.Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         app.obsi.core.data.HighlightColors.forEachIndexed { i, c ->
+            val said = ColourNames.label(names, i)
             Box(
                 Modifier.size(32.dp).clip(CircleShape)
-                    .clickable(onClickLabel = c.name) { onPick(i) }
-                    .semantics { contentDescription = c.name; selected = i == picked },
+                    .clickable(onClickLabel = said) { onPick(i) }
+                    .semantics { contentDescription = said; selected = i == picked },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(

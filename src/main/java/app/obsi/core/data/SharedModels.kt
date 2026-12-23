@@ -223,6 +223,11 @@ data class AppSettings(
     val highlightColor: Int = 0, // the colour new highlights start with
     /** How new highlights are drawn: 0 fill, 1 underline, 2 wavy underline. */
     val highlightStyle: Int = 0,
+    /**
+     * Your own word for each highlight colour, in the order of [HighlightColors], like "idea" for Yellow. A blank or
+     * missing one keeps the colour guide's job. See [ColourNames].
+     */
+    val colourNames: List<String> = emptyList(),
     /** A tap on the left or right edge of the page turns a page. */
     val tapToTurn: Boolean = false,
     /** In a book made of parts (a Bible's books, a novel's parts), the time left is to the end of the part, not the chapter. */

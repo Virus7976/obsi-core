@@ -37,7 +37,22 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.obsi.core.ai.ColourCoach
+import app.obsi.core.ObsiHost
+import app.obsi.core.data.ColourNames
 import app.obsi.core.data.HighlightColors
+import app.obsi.core.obsidian.ColourKey
+import app.obsi.core.obsidian.VaultNotes
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 
 /**
  * What each highlight colour is for, to look at any time: the colour, its job, the question it answers,
@@ -47,17 +62,61 @@ import app.obsi.core.data.HighlightColors
 @Composable
 fun ColourGuideSheet(onDismiss: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val ctx = LocalContext.current
+    val host = ctx.applicationContext as? ObsiHost
+    val names = LocalSettings.current.colourNames
+    val scope = rememberCoroutineScope()
+    // The colour whose name is being changed, and the words typed so far.
+    var renaming by remember { mutableStateOf(-1) }
+    var typed by remember { mutableStateOf("") }
+    fun save(i: Int, word: String) {
+        val h = host ?: return
+        h.settings.update { it.copy(colourNames = ColourNames.set(it.colourNames, i, word)) }
+        // The key note in the vault follows, so the words stay with the notes that use the colours.
+        val s = h.settings.value
+        scope.launch { ColourKey.write(ctx.applicationContext, s) }
+    }
     SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
             Text("Colour guide", style = MaterialTheme.typography.titleLarge)
-            Text("Each colour is a job the words do. Ask the question; the colour that answers it is the one.",
-                Modifier.padding(top = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            Text(
+                if (host != null) "Each colour is a job the words do. Tap a name to make it your own, like idea or disagree."
+                else "Each colour is a job the words do. Ask the question; the colour that answers it is the one.",
+                Modifier.padding(top = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
+            )
             ColourCoach.jobs.forEachIndexed { i, job ->
                 val c = HighlightColors.getOrNull(i) ?: return@forEachIndexed
+                val own = ColourNames.own(names, i)
                 Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.Top) {
                     Box(Modifier.padding(top = 3.dp).size(18.dp).clip(CircleShape).background(Color(c.ui)))
-                    Column(Modifier.padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("${c.name} · ${job.word}", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                    Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (renaming == i) {
+                            val focus = remember { FocusRequester() }
+                            LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+                            fun done() { save(i, typed); renaming = -1 }
+                            ObsiField(
+                                value = typed,
+                                onValueChange = { if (it.length <= ColourNames.MAX) typed = it },
+                                label = "${c.name} means",
+                                placeholder = job.word,
+                                modifier = Modifier.focusRequester(focus),
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { done() }),
+                                trailing = { IconButton(onClick = { done() }) { Icon(Icons.Rounded.Check, "Done") } },
+                            )
+                            if (own != null) TextButton(onClick = { save(i, ""); renaming = -1 }) { Text("Use ${job.word} again") }
+                        } else {
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                    .then(if (host != null) Modifier.clickable(onClickLabel = "Rename ${c.name}") { typed = own.orEmpty(); renaming = i } else Modifier),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("${c.name} · ${own ?: job.word}", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                                if (host != null) Icon(Icons.Rounded.Edit, null, Modifier.padding(start = 8.dp).size(16.dp), tint = scheme.onSurfaceVariant)
+                            }
+                        }
+                        // Your own word keeps the guide's job beside it, so the system is still there to learn from.
+                        if (own != null && renaming != i) Text("Guide: ${job.word}", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                         Text(job.question, style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic), color = scheme.onSurfaceVariant)
                         if (job.marks.isNotBlank()) Text(job.marks, style = MaterialTheme.typography.bodyMedium)
                         if (job.signals.isNotBlank()) Text("Look for: ${job.signals}", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
@@ -66,6 +125,10 @@ fun ColourGuideSheet(onDismiss: () -> Unit) {
             }
             Text("Check the other five before Yellow. Yellow is the easy colour and takes over.",
                 Modifier.padding(top = 20.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            if (ColourNames.anyOwn(names) && host != null && VaultNotes.hasVault(host.settings.value)) Text(
+                "Your words are kept in ${ColourKey.FILE} in your vault. Highlights keep their coloured circles.",
+                Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -116,10 +179,17 @@ fun ColourPicker(picked: Int, passage: String, modifier: Modifier = Modifier, ar
             }, enabled = !busy) { Text(if (busy) "Checking…" else "Check") }
             IconButton(onClick = { ColourGuide.show() }) { Icon(Icons.AutoMirrored.Rounded.HelpOutline, "What each colour is for") }
         }
+        // The picked colour's meaning, in your words once you named it. Tap it to change the words.
+        val names = LocalSettings.current.colourNames
+        if (picked in HighlightColors.indices && ColourNames.anyOwn(names)) Text(
+            ColourNames.label(names, picked),
+            Modifier.padding(start = 6.dp).clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Name the colours") { ColourGuide.show() }.padding(horizontal = 4.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
+        )
         val a = answer
         if (a != null) {
             val fits = a.colour == picked
-            val name = if (a.colour < 0) "No mark" else "${HighlightColors[a.colour].name} · ${ColourCoach.jobs[a.colour].word}"
+            val name = if (a.colour < 0) "No mark" else ColourNames.label(names, a.colour)
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.Top) {
                 if (a.colour >= 0) Box(Modifier.padding(top = 4.dp).size(12.dp).clip(CircleShape).background(Color(HighlightColors[a.colour].ui)))
                 Column(Modifier.weight(1f).padding(start = 8.dp)) {

@@ -1324,6 +1324,39 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** "Set reading place" in the menu for picked words: makes the first picked word your reading place. */
     var onSetPlace: ((Int) -> Unit)? = null
 
+    /**
+     * Called when a picture is tapped. Gets where it sits in the text, its address, and where it is drawn, in window
+     * pixels, so a viewer can open out of it. Return true to say it was handled. Null: a tap on a picture is a tap
+     * on the page, as before.
+     */
+    var onImageTap: ((at: Int, url: String?, box: android.graphics.RectF) -> Boolean)? = null
+
+    /** Where the last tap landed, in window pixels, so something it opens can grow out of that spot. */
+    var tapInWindow: android.graphics.PointF? = null
+        private set
+
+    /**
+     * The picture drawn under [x], [y] (the text's own pixels), with where it sits in the text and its box in the
+     * same pixels. Null when the point is not on a picture that has loaded.
+     */
+    private fun pictureAt(x: Float, y: Float): Triple<Int, ImageBlock, android.graphics.RectF>? {
+        val t = tv.text as? android.text.Spanned ?: return null
+        val l = tv.layout ?: return null
+        val off = tv.getOffsetForPosition(x, y)
+        for (d in intArrayOf(0, -1, 1)) {
+            val o = off + d
+            if (o < 0 || o + 1 > t.length) continue
+            val span = t.getSpans(o, o + 1, ImageBlock::class.java).firstOrNull { it.loaded } ?: continue
+            val start = t.getSpanStart(span)
+            val box = span.box(l.getPrimaryHorizontal(start), l.getLineBaseline(l.getLineForOffset(start)))
+            box.offset(tv.totalPaddingLeft.toFloat(), tv.totalPaddingTop.toFloat())
+            // The offset is the nearest letter: the line under a picture is close to it too, so the box decides.
+            if (!box.contains(x, y)) continue
+            return Triple(start, span, box)
+        }
+        return null
+    }
+
     /** Called when a word is tapped. Return true to say it was handled, so the view does not seek. */
     var onTapWord: (Int) -> Boolean = { false }
 
@@ -1770,6 +1803,15 @@ class TranscriptView(context: Context) : ScrollView(context) {
             val off = tv.getOffsetForPosition(e.x, e.y)
             val w = d.wordAtChar(off)
             tapChar = off
+            val loc = IntArray(2).also { tv.getLocationInWindow(it) }
+            tapInWindow = android.graphics.PointF(loc[0] + e.x, loc[1] + e.y)
+            // A tap on a picture opens it, before page turns and words: the picture is what was tapped.
+            onImageTap?.let { open ->
+                pictureAt(e.x, e.y)?.let { (at, span, box) ->
+                    box.offset(loc[0].toFloat(), loc[1].toFloat())
+                    if (open(at, span.url, box)) return false
+                }
+            }
             // A tap near the left or right edge turns a page, like a book. A highlight or a link there still opens.
             val onMark = w >= 0 && (colors.getOrNull(w) ?: -1) >= 0
             if ((tapEdges || paged) && !onMark && !onLink(off) && pinned == null && width > 0) {
