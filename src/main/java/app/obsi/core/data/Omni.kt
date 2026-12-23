@@ -122,7 +122,7 @@ object Omni {
             val pool = known + recentTags.filter { r -> known.keys.none { it.equals(r, true) } }.associateWith { 0 }
             for ((tag, count) in pool) {
                 if (tag in hide) continue
-                val f = if (tokens.isEmpty()) Fuzzy(0.0, emptyList()) else fuzzy(tag, q.replace(" ", "")) ?: continue
+                val f = if (tokens.isEmpty()) Fuzzy(0.0, emptyList()) else app.obsi.core.search.Words.fuzzyName(tag, q.replace(" ", "")) ?: continue
                 val recent = recentTags.indexOf(tag).let { if (it < 0) 0.0 else 30.0 - it }
                 out += OmniItem(OmniKind.Tag, "#$tag", if (count == 0) "Used before" else "$count note${if (count == 1) "" else "s"}", f.at.map { it + 1 },
                     score = f.score + ln(1.0 + count) * 4 + recent + (if (only == OmniKind.Tag) 30 else 0), count = count, value = tag)
@@ -137,7 +137,7 @@ object Omni {
                 val f = if (tokens.isEmpty()) Fuzzy(0.0, emptyList()) else fuzzy(folder, q) ?: continue
                 val depth = folder.count { it == '/' }
                 val name = folder.substringAfterLast('/')
-                val nameFuzzy = if (tokens.isEmpty()) null else fuzzy(name, q)
+                val nameFuzzy = if (tokens.isEmpty()) null else app.obsi.core.search.Words.fuzzyName(name, q)
                 val shown = if (nameFuzzy != null) nameFuzzy.score * 1.4 else f.score
                 // the match list refers to the full path, so show the path as the title
                 out += OmniItem(OmniKind.Folder, folder, "${index.notes.count { it.folder == folder }} notes",
@@ -156,7 +156,7 @@ object Omni {
                     total = n.mtime / 1e12
                 } else {
                     for (tk in tokens) {
-                        val inName = fuzzy(n.name, tk)
+                        val inName = app.obsi.core.search.Words.fuzzyName(n.name, tk)
                         val inPath = if (inName == null) fuzzy(n.path, tk) else null
                         val inTag = n.tags.firstOrNull { it.contains(tk.removePrefix("#"), ignoreCase = true) }
                         val inHead = n.headings.firstOrNull { it.contains(tk, ignoreCase = true) }
@@ -177,6 +177,8 @@ object Omni {
                     }
                 }
                 if (!ok) continue
+                // Of two equal matches, the note changed lately comes first.
+                if (tokens.isNotEmpty()) total += app.obsi.core.search.SearchRank.recency(n.mtime)
                 val name = n.name
                 val matched = if (titleHit != null && tokens.size == 1) titleHit.at else emptyList()
                 out += OmniItem(

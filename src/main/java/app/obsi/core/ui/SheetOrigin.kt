@@ -47,6 +47,12 @@ val LocalSheetOrigin = compositionLocalOf<SheetOrigin?> { null }
 val UpdateSheetOrigin = SheetOrigin()
 
 /**
+ * The reader's ⋮ button that was tapped last ([app.obsi.core.player.ReaderHeader] sets it). A sheet opened from the
+ * reader's menu, like Save and share, grows out of it and goes back into it, without the app passing anything.
+ */
+val ReaderMenuOrigin = SheetOrigin()
+
+/**
  * The sheet's content grows in from [origin] (scale from 0.85 and a fade), pivoted on the button's centre across
  * the sheet's top edge, and shrinks back the same way as the sheet closes. It changes only how it is drawn, so
  * swiping and the keyboard work as before.

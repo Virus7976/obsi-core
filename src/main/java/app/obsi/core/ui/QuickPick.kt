@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.obsi.core.data.Omni
+import app.obsi.core.search.Words
 
 /** One choice in a [QuickPick]. [tag] is a short label on the right, like a price or "Free". */
 data class PickItem(val id: String, val title: String, val subtitle: String = "", val tag: String = "")
@@ -101,8 +102,10 @@ fun QuickPickPanel(
             var score = 0.0
             var at: List<Int> = emptyList()
             for (t in tokens) {
-                val f = Omni.fuzzy(item.title, t) ?: Omni.fuzzy(item.id, t)?.let { Omni.Fuzzy(it.score * 0.8, emptyList()) }
-                    ?: Omni.fuzzy(item.subtitle, t)?.let { Omni.Fuzzy(it.score * 0.5, emptyList()) } ?: return@mapNotNull null
+                // Accents and case do not count, initials work ("gpt4o"), and a small slip in a long word is forgiven.
+                val f = Words.fuzzyName(item.title, t) ?: Words.fuzzyName(item.id, t)?.let { Omni.Fuzzy(it.score * 0.8, emptyList()) }
+                    ?: Words.fuzzyName(item.subtitle, t)?.let { Omni.Fuzzy(it.score * 0.5, emptyList()) }
+                    ?: Words.fuzzyName(item.tag, t)?.let { Omni.Fuzzy(it.score * 0.4, emptyList()) } ?: return@mapNotNull null
                 score += f.score
                 if (tokens.size == 1) at = f.at
             }

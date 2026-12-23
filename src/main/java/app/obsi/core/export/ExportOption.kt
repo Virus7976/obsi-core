@@ -17,12 +17,14 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.ui.graphics.vector.ImageVector
 import app.obsi.core.data.PdfStyle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.IOException
 import java.io.OutputStream
 
 /**
@@ -30,7 +32,7 @@ import java.io.OutputStream
  * anywhere". Tap it to save to Downloads/Obsi/<App>, tap its share icon to send it, hold it for Save as.
  *
  * Build rows with the factories below ([markdown], [pdf], [epub], [html], [plain], [document], [srt], [vtt],
- * [captions], [obsi], [file], [download], [joined], [clip], [zip], [action]); make your own with the constructor when
+ * [captions], [obsi], [file], [download], [joined], [clip], [rangeClip], [zip], [action]); make your own with the constructor when
  * none fits.
  *
  * @property id unique within one sheet, stable (it keys the row's progress): "md", "mp4-720", "srt".
@@ -43,6 +45,7 @@ import java.io.OutputStream
  * @property name the file's name before the ending; null uses the sheet's title.
  * @property group rows with the same group sit together under it: "Video", "Audio", "Text", "Obsi". Empty: no label.
  * @property measure finds the size when [size] is null, off the main thread (a HEAD request, a file's length).
+ * @property measureLine like [measure], for when the size needs words: "Downloads 84 MB first". Used before [measure].
  * @property action for a row that does something instead of making a file ("Note in Obsidian"): returns the line
  *   to show when done ("Saved to Obsidian"), or null for a quiet finish. Throw to show a failure. [write] is unused.
  * @property write makes the file into the stream, reporting 0 to 1 through the progress function. Runs off the main
@@ -61,6 +64,7 @@ class ExportOption(
     val group: String = "",
     val measure: (suspend () -> Long?)? = null,
     val action: (suspend (Context) -> String?)? = null,
+    val measureLine: (suspend () -> String?)? = null,
     val write: suspend (Context, OutputStream, (Float) -> Unit) -> Unit,
 ) {
     /** True for a row that does something rather than make a file. */
@@ -262,6 +266,77 @@ class ExportOption(
             } finally {
                 cut.delete(); sound.delete()
                 if (deleteInput) whole.delete()
+            }
+        }
+
+        /**
+         * A clip from [fromSec] to [toSec] that downloads only what it needs ([RangeClip]): the header and the few
+         * segments of each of [streams] that cover it (a video-only stream and a sound stream, or one stream), joined
+         * and cut on the phone ([MediaJoin.clipParts]). The row shows the real download size as soon as the streams'
+         * indexes are read. A stream with no index (a progressive MP4, a WebM) falls back to [whole], the whole file
+         * (a cached file, or a download it starts); then the row says how much that downloads ([wholeBytes]).
+         * [ext] is "mp4" for a video clip or "m4a" for sound alone.
+         */
+        fun rangeClip(
+            id: String, label: String, about: String, ext: String, fromSec: Double, toSec: Double,
+            streams: List<RangeClip.Stream>, whole: (suspend (Context, (Float) -> Unit) -> File)? = null, wholeBytes: Long? = null,
+            name: String? = null, group: String = "Clip", icon: ImageVector = Icons.Rounded.ContentCut, deleteWhole: Boolean = true,
+            http: OkHttpClient = ChunkDownload.client,
+        ) = ExportOption(
+            id, label, about, icon, ext, name = name, group = group,
+            measureLine = suspend {
+                val ranged = if (streams.isEmpty()) null else runCatching {
+                    RangeClip.bytes(streams.map { RangeClip.plan(http, it) }, fromSec, toSec)
+                }.getOrNull()
+                when {
+                    ranged != null -> ExportNames.size(ranged)
+                    wholeBytes != null && wholeBytes > 0 -> "Downloads ${ExportNames.size(wholeBytes)} first"
+                    else -> null
+                }
+            },
+        ) { ctx, out, progress ->
+            val tag = workKey(name, streams.firstOrNull()?.key ?: id)
+            val cut = ExportSave.workFile(ctx, "rclip-$tag-$id.mp4")
+            val sound = ExportSave.workFile(ctx, "rclip-$tag-$id-audio.$ext")
+            val parts = ArrayList<File>()
+            try {
+                val ranged = streams.isNotEmpty() && try {
+                    val plans = streams.map { RangeClip.plan(http, it) }
+                    val total = (RangeClip.bytes(plans, fromSec, toSec) ?: throw RangeClip.NoIndex("No part covers this clip.")).coerceAtLeast(1)
+                    var before = 0L
+                    val fetched = streams.mapIndexed { i, s ->
+                        val f = ExportSave.workFile(ctx, "rpart-$tag-$id-$i.mp4").also { parts += it }
+                        val got = RangeClip.fetch(http, s, fromSec, toSec, f) { d, _ -> progress((before + d).toFloat() / total * 0.85f) }
+                        before += plans[i].bytes(fromSec, toSec) ?: 0L
+                        got
+                    }
+                    withContext(Dispatchers.IO) { MediaJoin.clipParts(fetched.map { it.toPart() }, cut, fromSec, toSec) { progress(0.85f + it * 0.07f) } }
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // No index, or the phone could not read the cut-down file: the whole file still works.
+                    if (whole == null) throw if (e is RangeClip.NoIndex) IOException("This clip cannot be cut without the whole file.") else e
+                    parts.forEach { it.delete() }
+                    false
+                }
+                if (!ranged) {
+                    val w = whole?.invoke(ctx) { progress(it * 0.85f) } ?: throw IOException("This clip cannot be cut without the whole file.")
+                    try {
+                        withContext(Dispatchers.IO) { MediaJoin.clip(w, cut, fromSec, toSec) { progress(0.85f + it * 0.07f) } }
+                    } finally {
+                        if (deleteWhole) w.delete()
+                    }
+                }
+                withContext(Dispatchers.IO) {
+                    if (ext == "m4a") {
+                        MediaJoin.audioOnly(cut, sound) { progress(0.92f + it * 0.04f) }
+                        copy(sound, out) { progress(0.96f + it * 0.04f) }
+                    } else copy(cut, out) { progress(0.92f + it * 0.08f) }
+                }
+            } finally {
+                parts.forEach { it.delete() }
+                cut.delete(); sound.delete()
             }
         }
 

@@ -37,6 +37,19 @@ interface PlayerApp {
      * ([QuickHighlight.note], [QuickHighlight.remove]).
      */
     val highlightNotice: HighlightNotice? get() = null
+
+    /** A Like button on the media card and lock screen, for apps that can like what plays. Null leaves it off. */
+    val likeButton: LikeButton? get() = null
+}
+
+/**
+ * The media card's Like: the thumb fills when what plays is liked. [changes] moves whenever any like changes,
+ * so the card is drawn again; [toggle] likes it, or takes the like back.
+ */
+interface LikeButton {
+    fun liked(id: String): Boolean
+    fun toggle(id: String)
+    val changes: kotlinx.coroutines.flow.Flow<Any?>
 }
 
 /** The words of the notice after a Highlight from outside the app. [kind] tells its note and Remove apart. */

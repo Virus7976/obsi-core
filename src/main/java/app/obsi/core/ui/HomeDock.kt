@@ -40,6 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.obsi.core.speech.ReadAloud
@@ -56,6 +58,8 @@ fun BoxScope.HomeDock(
     onSearch: () -> Unit,
     media: @Composable () -> Unit = {},
     tabs: (@Composable () -> Unit)? = null,
+    /** Hold on the search circle: open search with the last words you searched. */
+    onSearchHold: (() -> Unit)? = null,
 ) {
     var showListen by rememberSaveable { mutableStateOf(false) }
     // The list fades out under the dock, so rows never show half-cut between the floating bars.
@@ -73,10 +77,24 @@ fun BoxScope.HomeDock(
         ) {
             Box(Modifier.weight(1f)) { tabs() }
             // Search is its own circle beside the tabs, as in Apple Music.
-            Surface(
+            if (onSearchHold == null) Surface(
                 onClick = onSearch, modifier = Modifier.size(60.dp),
                 shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 8.dp,
             ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Search, "Search everything", Modifier.size(26.dp)) } }
+            else Surface(
+                modifier = Modifier.size(60.dp),
+                shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 8.dp,
+            ) {
+                Box(
+                    Modifier.fillMaxSize().combinedClickable(
+                        role = androidx.compose.ui.semantics.Role.Button,
+                        onLongClickLabel = "Search again",
+                        onLongClick = onSearchHold,
+                        onClick = onSearch,
+                    ),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.Search, "Search everything", Modifier.size(26.dp)) }
+            }
         }
     }
     if (showListen && listen != null) ListenSheet(listen, listen.current, fromPara = { -1 }, onDismiss = { showListen = false })

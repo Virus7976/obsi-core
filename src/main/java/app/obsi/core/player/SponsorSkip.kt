@@ -104,6 +104,7 @@ object SponsorSkip {
         "selfpromo" -> "a self-promo"
         "interaction" -> "a subscribe reminder"
         "music_offtopic" -> "the talk"
+        IntroLearn.KIND -> "the intro"
         else -> "a part"
     }
 
@@ -113,6 +114,7 @@ object SponsorSkip {
         "selfpromo" -> "Self-promo"
         "interaction" -> "Subscribe reminder"
         "music_offtopic" -> "Talk"
+        IntroLearn.KIND -> "Intro"
         else -> "Skipped"
     }
 

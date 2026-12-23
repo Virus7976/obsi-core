@@ -19,6 +19,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -68,14 +69,18 @@ class PlaybackService : MediaSessionService() {
         val actionBack10 = "$packageName.BACK10"
         val actionFwd10 = "$packageName.FWD10"
         val actionLock = "$packageName.LOCK"
+        val actionLike = "$packageName.LIKE"
         val highlight = SessionCommand(actionHighlight, Bundle.EMPTY)
         val back10 = SessionCommand(actionBack10, Bundle.EMPTY)
         val fwd10 = SessionCommand(actionFwd10, Bundle.EMPTY)
         val lock = SessionCommand(actionLock, Bundle.EMPTY)
+        val like = SessionCommand(actionLike, Bundle.EMPTY)
+        val likes = h.likeButton
 
         // Back 10 and forward 10 take the back and forward slots, where "previous" and "next" would be.
         // Highlight goes in the extra slot. Play, pause and the seek bar are drawn by Android itself.
-        fun buttons(locked: Boolean, showLock: Boolean) = ImmutableList.builder<CommandButton>().add(
+        // [liked]: null leaves Like off (the app has none, or nothing plays); else the thumb is full when liked.
+        fun buttons(locked: Boolean, showLock: Boolean, liked: Boolean? = null) = ImmutableList.builder<CommandButton>().add(
             // These are custom actions, the same kind as Highlight. Phone makers draw custom actions
             // on their media card, but they often skip the standard seek buttons.
             CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
@@ -95,6 +100,14 @@ class PlaybackService : MediaSessionService() {
                 .setSlots(CommandButton.SLOT_OVERFLOW)
                 .build(),
         ).also {
+            // Like what plays: the thumb fills when it is liked, the same as in the player.
+            if (liked != null) it.add(
+                CommandButton.Builder(if (liked) CommandButton.ICON_THUMB_UP_FILLED else CommandButton.ICON_THUMB_UP_UNFILLED)
+                    .setDisplayName(if (liked) "Liked. Tap to take the like back" else "Like")
+                    .setSessionCommand(like)
+                    .setSlots(CommandButton.SLOT_OVERFLOW)
+                    .build(),
+            )
             // Touch protection is for a phone in a pocket, so the button shows only on the lock screen.
             // Unlocking is not here on purpose: it happens when you unlock the phone or open the app.
             if (showLock) it.add(
@@ -120,12 +133,14 @@ class PlaybackService : MediaSessionService() {
             return show to (show && locked)
         }
         var shown = lockKey(player.locked.value, player.phoneLocked.value, h.settings.value.lockScreen)
+        fun likedNow(): Boolean? = likes?.let { l -> player.state.value.videoId?.takeIf { !player.privateItem(it) }?.let { l.liked(it) } }
+        var shownLike = likedNow()
         session = MediaSession.Builder(this, SkipPlayer(player.exo) { player.locked.value })
             .setSessionActivity(open)
-            .setMediaButtonPreferences(buttons(shown.second, shown.first))
+            .setMediaButtonPreferences(buttons(shown.second, shown.first, shownLike))
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-                    val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(highlight).add(back10).add(fwd10).add(lock).build()
+                    val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(highlight).add(back10).add(fwd10).add(lock).add(like).build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailableSessionCommands(commands)
                         .build()
@@ -166,6 +181,7 @@ class PlaybackService : MediaSessionService() {
                     when (customCommand.customAction) {
                         actionBack10 -> player.skip(-10.0)
                         actionFwd10 -> player.skip(10.0)
+                        actionLike -> player.state.value.videoId?.let { id -> likes?.toggle(id) }
                     }
                     if (customCommand.customAction == actionHighlight) {
                         // The clock may be stopped (screen off), so the place comes from the player first.
@@ -195,7 +211,17 @@ class PlaybackService : MediaSessionService() {
                 .collect { key ->
                     if (key == shown) return@collect
                     shown = key
-                    session?.setMediaButtonPreferences(buttons(key.second, key.first))
+                    session?.setMediaButtonPreferences(buttons(key.second, key.first, shownLike))
+                }
+        }
+        // The thumb follows what plays and every like made anywhere (the player, a list, youtube.com).
+        if (likes != null) scope.launch {
+            kotlinx.coroutines.flow.combine(player.state.map { it.videoId }.distinctUntilChanged(), likes.changes) { _, _ -> likedNow() }
+                .distinctUntilChanged()
+                .collect { now ->
+                    if (now == shownLike) return@collect
+                    shownLike = now
+                    session?.setMediaButtonPreferences(buttons(shown.second, shown.first, now))
                 }
         }
         // The "Now playing" widget follows play, pause and the title from now on.

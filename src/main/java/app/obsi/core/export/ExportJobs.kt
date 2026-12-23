@@ -24,6 +24,7 @@ import app.obsi.core.notify.NoticeKit
 import app.obsi.core.notify.NoticeRules
 import app.obsi.core.notify.ObsiNotify
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,6 +37,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Runs exports in the background, so the sheet can close and the phone can sleep while a video downloads. Each run
@@ -82,7 +85,12 @@ object ExportJobs {
         val message: String = "",
         val uri: Uri? = null,
         val startedAt: Long = SystemClock.elapsedRealtime(),
-    )
+        /** Set when it finished only in part ([exportPartly]): the row to run for what is missing. */
+        val retry: ExportOption? = null,
+    ) {
+        /** True when it was saved, but not all of it ([exportPartly]). */
+        val partial: Boolean get() = state == State.Done && retry != null
+    }
 
     private val _runs = MutableStateFlow<Map<String, Run>>(emptyMap())
 
@@ -117,6 +125,22 @@ object ExportJobs {
     /** Stops every run. */
     fun cancelAll() { jobs.values.forEach { it.cancel() } }
 
+    /**
+     * Runs what [key]'s last run left out ([exportPartly]), under the same key so its row shows it, to the same kind
+     * of place. False when there is nothing to retry (or it is a Save as, which needs the picker again).
+     */
+    fun retry(context: Context, key: String): Boolean {
+        val last = _runs.value[key] ?: return false
+        val again = last.retry ?: return false
+        val name = again.fileName(last.name.substringBeforeLast('.'))
+        when (last.where) {
+            Where.Share -> share(context, key, again, name)
+            Where.Downloads -> save(context, key, again, name)
+            else -> return false
+        }
+        return true
+    }
+
     /** Forgets how [key] ended, so its row looks fresh again. */
     fun forget(key: String) = _runs.update { m -> if (m[key]?.state == State.Running) m else m - key }
 
@@ -131,6 +155,7 @@ object ExportJobs {
         val tag = tag(key)
         Jobs.put(tag, fileName, step(run), 0, 0, Jobs.State.Running)
         val job = scope.launch {
+            val outcome = ExportOutcome()
             var last = -1f
             var lastAt = 0L
             val progress: (Float) -> Unit = { f ->
@@ -144,26 +169,31 @@ object ExportJobs {
                 }
             }
             try {
-                val uri: Uri? = when (where) {
-                    Where.Downloads -> ExportSave.toDownloads(app, fileName, option.mime) { option.write(app, it, progress) }
-                    is Where.Picked -> ExportSave.toUri(app, where.uri) { option.write(app, it, progress) }
-                    Where.Share -> ExportSave.uriFor(app, ExportSave.toCache(app, fileName) { option.write(app, it, progress) })
-                    Where.Action -> null
+                val uri: Uri? = withContext(outcome) {
+                    when (where) {
+                        Where.Downloads -> ExportSave.toDownloads(app, fileName, option.mime) { option.write(app, it, progress) }
+                        is Where.Picked -> ExportSave.toUri(app, where.uri) { option.write(app, it, progress) }
+                        Where.Share -> ExportSave.uriFor(app, ExportSave.toCache(app, fileName) { option.write(app, it, progress) })
+                        Where.Action -> null
+                    }
                 }
                 val said = if (where == Where.Action) withContext(ExportProgress(progress)) { option.action?.invoke(app) }.orEmpty() else ""
-                val msg = when (where) {
+                val partly = outcome.message?.takeIf { it.isNotBlank() }
+                val msg = partly ?: when (where) {
                     Where.Downloads -> "Saved to ${ExportSave.shownFolder()}"
                     is Where.Picked -> "Saved"
                     Where.Share -> "Ready to share"
                     Where.Action -> said
                 }
                 val took = SystemClock.elapsedRealtime() - run.startedAt
-                _runs.update { m -> m + (key to run.copy(state = State.Done, progress = 1f, message = msg, uri = uri)) }
+                val retry = if (partly != null) outcome.retry else null
+                _runs.update { m -> m + (key to run.copy(state = State.Done, progress = 1f, message = msg, uri = uri, retry = retry)) }
                 Jobs.put(tag, fileName, msg.ifBlank { "Done" }, 1, 1, Jobs.State.Done)
                 val here = inFront()
                 when {
                     where == Where.Share && uri != null && here -> withContext(Dispatchers.Main) { ExportSave.share(app, uri, option.mime, fileName) }
-                    uri != null && (!here || took > SHOW_AFTER_MS) -> doneNotice(app, key, fileName, msg, uri, option.mime)
+                    // A partial save always gets the notification: it has Retry, and it is worth knowing.
+                    uri != null && (!here || took > SHOW_AFTER_MS || partly != null) -> doneNotice(app, key, fileName, msg, uri, option.mime, retry != null && where != Where.Share)
                     msg.isNotBlank() -> toast(app, if (where == Where.Downloads) "$fileName saved to ${ExportSave.shownFolder()}" else msg)
                 }
             } catch (e: CancellationException) {
@@ -171,7 +201,7 @@ object ExportJobs {
                 Jobs.remove(tag)
                 throw e
             } catch (e: Throwable) {
-                val why = e.message?.takeIf { it.isNotBlank() && it.length < 200 } ?: "Something went wrong."
+                val why = ExportErrors.plain(e)
                 _runs.update { m -> m + (key to run.copy(state = State.Failed, message = why)) }
                 Jobs.put(tag, fileName, why, 0, 0, Jobs.State.Failed)
                 if (inFront()) toast(app, "Could not save ${run.label}. $why") else failedNotice(app, key, fileName, why)
@@ -209,6 +239,7 @@ object ExportJobs {
     private const val CODE_OPEN = 0x58000
     private const val CODE_SHARE = 0x68000
     private const val CODE_CANCEL = 0x78000
+    private const val CODE_RETRY = 0x88000
 
     /** The notification of the running exports: the first one's name and progress, Cancel (or Cancel all). */
     internal fun runningNotice(context: Context): Notification {
@@ -233,7 +264,7 @@ object ExportJobs {
         return ObsiNotify.lockScreenSafe(context, b, ch.id, "Saving", pct?.let { "$it%" } ?: "").build()
     }
 
-    private fun doneNotice(context: Context, key: String, name: String, text: String, uri: Uri, mime: String) {
+    private fun doneNotice(context: Context, key: String, name: String, text: String, uri: Uri, mime: String, canRetry: Boolean = false) {
         val nm = ObsiNotify.manager(context, ObsiNotify.Channel.Work) ?: return
         val open = PendingIntent.getActivity(
             context, NoticeRules.requestCode(CODE_OPEN, key), ExportSave.openIntent(uri, mime),
@@ -250,7 +281,16 @@ object ExportJobs {
             .setAutoCancel(true)
             .setTimeoutAfter(NoticeRules.DONE_TIMEOUT_MS)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-        NoticeKit.actions(b, listOf(NoticeKit.button(open, "Open", opens = true), NoticeKit.button(share, "Share", opens = true)))
+        val buttons = mutableListOf(NoticeKit.button(open, "Open", opens = true), NoticeKit.button(share, "Share", opens = true))
+        if (canRetry) {
+            // Fetches only what was left out, as its own file beside the first.
+            val retry = NoticeKit.broadcast(context, ExportReceiver::class.java, NoticeRules.requestCode(CODE_RETRY, key), ExportReceiver.ACTION_RETRY) {
+                putString(ExportReceiver.EXTRA_KEY, key)
+            }
+            buttons += NoticeKit.button(retry, "Retry", opens = false)
+            b.setStyle(NotificationCompat.BigTextStyle().bigText(text)).setTimeoutAfter(0)
+        }
+        NoticeKit.actions(b, buttons)
         ObsiNotify.lockScreenSafe(context, b, ObsiNotify.Channel.Work.id, "Saved")
         runCatching { nm.notify(tag(key), NoticeIds.EXPORT, b.build()) }
     }
@@ -326,13 +366,42 @@ class ExportService : Service() {
 /** The Cancel button of the running exports' notification. Not exported: only this app's notification reaches it. */
 class ExportReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != ACTION_CANCEL) return
         val key = intent.getStringExtra(EXTRA_KEY)
-        if (key != null) ExportJobs.cancel(key) else ExportJobs.cancelAll()
+        when (intent.action) {
+            ACTION_CANCEL -> if (key != null) ExportJobs.cancel(key) else ExportJobs.cancelAll()
+            ACTION_RETRY -> {
+                if (key != null) ObsiNotify.manager(context, ObsiNotify.Channel.Work)?.cancel("export:$key", NoticeIds.EXPORT)
+                // The app was closed since: what was missing is no longer known. Say so rather than do nothing.
+                if (key == null || !ExportJobs.retry(context, key)) {
+                    Toast.makeText(context, "Open the app and tap Retry on the row to fetch the rest.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     companion object {
         const val ACTION_CANCEL = "app.obsi.core.export.CANCEL"
+        const val ACTION_RETRY = "app.obsi.core.export.RETRY"
         const val EXTRA_KEY = "key"
     }
+}
+
+/**
+ * How a row's write says it finished only in part. Call [exportPartly] from inside [ExportOption.write]; the file is
+ * still saved, and the row then shows the message with a Retry that runs the given row.
+ */
+class ExportOutcome : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ExportOutcome>
+
+    @Volatile var message: String? = null
+    @Volatile var retry: ExportOption? = null
+}
+
+/**
+ * From inside [ExportOption.write]: the file is saved, but not all of it. [message] is the row's line ("Saved 41 of
+ * 42 lessons. 1 could not be fetched."), [retry] the row that fetches what is missing (its Retry). Does nothing
+ * outside a run.
+ */
+suspend fun exportPartly(message: String, retry: ExportOption? = null) {
+    currentCoroutineContext()[ExportOutcome]?.let { it.message = message; it.retry = retry }
 }

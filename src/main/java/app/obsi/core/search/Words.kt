@@ -100,11 +100,44 @@ object Words {
      * finds "Café", "dont" finds "Don't". The better of the plain and the folded match; [Omni.Fuzzy.at] is in [text].
      */
     fun fuzzyName(text: String, word: String): app.obsi.core.data.Omni.Fuzzy? {
+        if (word.isEmpty()) return app.obsi.core.data.Omni.Fuzzy(0.0, emptyList())
         val plain = app.obsi.core.data.Omni.fuzzy(text, word)
         val f = fold(text)
-        if (f.text == text.lowercase()) return plain
-        val m = app.obsi.core.data.Omni.fuzzy(f.text, word)?.let { m -> app.obsi.core.data.Omni.Fuzzy(m.score, m.at.map { f.from[it] }.distinct()) }
-        return if (m != null && (plain == null || m.score > plain.score)) m else plain
+        val m = if (f.text == text.lowercase()) null
+        else app.obsi.core.data.Omni.fuzzy(f.text, word)?.let { m -> app.obsi.core.data.Omni.Fuzzy(m.score, m.at.map { f.from[it] }.distinct()) }
+        var best = if (m != null && (plain == null || m.score > plain.score)) m else plain
+        // Initials: "jbp" is Jordan B Peterson, "hl" is Huberman Lab. Beats letters found here and there.
+        initials(f, word.lowercase())?.let { i -> if (best == null || i.score > best.score) best = i }
+        if (best != null) return best
+        // A small slip in a longer word: "petersen" still finds "Peterson". Scored under any real match.
+        return typo(f, word.lowercase())
+    }
+
+    /** [word] as the first letters of words in a row in [f]: "jbp" in "Jordan B. Peterson". */
+    internal fun initials(f: Folded, word: String): app.obsi.core.data.Omni.Fuzzy? {
+        if (word.length < 2 || word.length > 8 || word.any { !it.isLetterOrDigit() }) return null
+        val t = f.text
+        val starts = ArrayList<Int>()
+        for (i in t.indices) if (t[i] != ' ' && (i == 0 || t[i - 1] == ' ')) starts += i
+        if (starts.size < word.length) return null
+        for (s in 0..starts.size - word.length) {
+            var ok = true
+            for (k in word.indices) if (t[starts[s + k]] != word[k]) { ok = false; break }
+            if (ok) {
+                val at = (0 until word.length).map { f.from[starts[s + it]] }
+                // As strong as the same letters typed in a row, a little more for starting at the first word.
+                return app.obsi.core.data.Omni.Fuzzy(110.0 + word.length * 12 + (if (s == 0) 30 else 0), at)
+            }
+        }
+        return null
+    }
+
+    private fun typo(f: Folded, word: String): app.obsi.core.data.Omni.Fuzzy? {
+        if (word.length < 5) return null
+        val m = matchWord(word, f.text) ?: return null
+        if (m.score != 5) return null // only the typo branch: the others were already tried by Omni.fuzzy
+        val r = m.ranges.first()
+        return app.obsi.core.data.Omni.Fuzzy(40.0 + word.length * 2, (r.first..r.last).map { f.from[it] }.distinct())
     }
 
     private fun dropped(c: Char) = c == '\'' || c == '’' || c == '‘' || c == '`'

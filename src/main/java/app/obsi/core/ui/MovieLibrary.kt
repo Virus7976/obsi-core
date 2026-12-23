@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -77,6 +78,7 @@ import app.obsi.core.movie.MoreLike
 import app.obsi.core.movie.PersonRef
 import app.obsi.core.movie.Tmdb
 import app.obsi.core.movie.Movie
+import app.obsi.core.link.ReelLink
 import app.obsi.core.movie.MovieMarker
 import app.obsi.core.movie.MovieShelf
 import app.obsi.core.movie.Movies
@@ -174,6 +176,12 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
     val discover = tab == MovieShelf.Tab.DISCOVER
     val diary = view == "diary"
     val stats = view == "stats"
+    // Every quote of every film, searchable by its words, your notes, tags and context.
+    val quotesView = view == "quotes"
+    val quoteCount = remember(movies, hiddenMarks) { movies.filterNot { PrivateMovies.isPrivate(it) }.sumOf { m -> m.quotes.count { it.text.isNotBlank() } } }
+    val notices = remember { androidx.compose.material3.SnackbarHostState() }
+    var openQuote by rememberSaveable { mutableStateOf<String?>(null) }
+    val quoteHandlers = rememberQuoteHandlers(notices, onOpen = { w, h -> openQuote = quoteKey(w.id, h.id) })
     val q = query.trim()
     val shown = remember(shelf, tab, sort, down, q) {
         if (q.isNotEmpty()) shelf.mapNotNull { i -> Omni.fuzzy(i.title, q)?.let { i to it.score } }.sortedByDescending { it.second }.map { it.first }
@@ -226,7 +234,7 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
                     }
                 },
             )
-            SearchField(query, { query = it }, "Find a film", Modifier.padding(horizontal = Space.gutter, vertical = Space.xs))
+            SearchField(query, { query = it }, if (quotesView) "Find a quote" else "Find a film", Modifier.padding(horizontal = Space.gutter, vertical = Space.xs))
             if (q.isEmpty()) LazyRow(
                 Modifier.padding(top = Space.s, bottom = Space.xs), contentPadding = PaddingValues(horizontal = Space.gutter),
                 horizontalArrangement = Arrangement.spacedBy(Space.s),
@@ -241,13 +249,14 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
                                 else -> null
                             }
                         } + listOfNotNull(
+                            MenuChoice("quotes", "Quotes", quoteCount).takeIf { quoteCount > 0 || quotesView },
                             MenuChoice("diary", "Diary").takeIf { shelf.any { it.viewings.isNotEmpty() } || diary },
                             MenuChoice("stats", "Stats").takeIf { shelf.any { it.viewings.isNotEmpty() } || stats },
                         ),
                         view, { view = it; prefs.view = it },
                     )
                 }
-                if (!discover && !diary && !stats) {
+                if (!discover && !diary && !stats && !quotesView) {
                     item("sort") {
                         SortChip(
                             MovieShelf.Sort.entries.map { SortChoice(it.id, it.label, it.firstDown) }, sort, down,
@@ -279,9 +288,12 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
                 }
             }
 
-            val place = if (q.isNotEmpty()) "search" else if (discover) "discover" else "$view-$layout"
+            val place = if (quotesView) "quotes" else if (q.isNotEmpty()) "search" else if (discover) "discover" else "$view-$layout"
             places.SaveableStateProvider(place) {
                 when {
+                    quotesView -> AllQuotesList(
+                        q, quoteHandlers, top = { Column(Modifier.padding(horizontal = Space.gutter)) { Top() } }, onOpenMovie = onOpen,
+                    )
                     q.isEmpty() && discover -> DiscoverFeed(
                         allShelf, hasKey, itemOf,
                         onOpen = { stack = listOf(StackPage(film = it)) }, onHold = { holding = it }, onKey = { keyDialog = true },
@@ -365,6 +377,9 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
                 }
             }
         }
+        // The quote page over the Quotes view, and its notices with Undo.
+        MovieQuoteLayer(openQuote, { openQuote = it }, notices)
+        androidx.compose.material3.SnackbarHost(notices, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { ObsiSnackbar(it) }
     }
     if (keyDialog) KeyDialog(MovieKey.TMDB, onDismiss = { keyDialog = false })
     holding?.let { h ->
@@ -694,7 +709,11 @@ private fun FilmPage(
     val byDay = remember(reviews) { reviews.groupBy { it.date } }
     val loose = remember(reviews, i.viewings) { reviews.filter { rv -> rv.text.isNotBlank() && (rv.episode.isNotBlank() || i.viewings.none { it.date == rv.date }) } }
     val withQuotes = remember(i.movies) { i.movies.filter { it.quotes.isNotEmpty() || it.active } }
-    val firstQuotes = remember(withQuotes) { withQuotes.flatMap { it.quotes }.sortedBy { app.obsi.core.movie.quoteOrder(it.startSec) }.take(3) }
+    // Every quote of the film, from every watch, in film order, each with the watch that holds it.
+    val allQuotes = remember(withQuotes) {
+        withQuotes.flatMap { m -> m.quotes.filterNot { it.picture && it.text.isBlank() }.map { m to it } }
+            .distinctBy { it.second.id }.sortedBy { app.obsi.core.movie.quoteOrder(it.second.startSec) }
+    }
     // Who directed it, each with an id when one is known, so a tap opens their page.
     val directors = remember(r?.director, film?.directors, film?.directorPeople) {
         val known = film?.directorPeople.orEmpty()
@@ -716,7 +735,12 @@ private fun FilmPage(
     var editingViewing by remember { mutableStateOf<app.obsi.core.movie.Viewing?>(null) }
     var partialMenu by remember { mutableStateOf(false) }
     val snack = remember { androidx.compose.material3.SnackbarHostState() }
-    val share = rememberQuoteShare()
+    val share = rememberQuoteShare(snack)
+    // The quote page open over this film, kept through a turn of the phone.
+    var openQuote by rememberSaveable(i.key) { mutableStateOf<String?>(null) }
+    val quoteWatch = withQuotes.firstOrNull()
+    val filmContext = rememberFilmContext(quoteWatch?.id.orEmpty(), remember(allQuotes) { allQuotes.map { it.second } }, quoteWatch == null || PrivateMovies.isPrivate(quoteWatch))
+    val handlers = rememberQuoteHandlers(snack, onOpen = { w, q -> openQuote = quoteKey(w.id, q.id) })
     fun change(c: (Movie) -> Movie) { val m = verdictMovie(ctx, i, film); MovieMarker.rate(ctx, m.id, c) }
     val owned = i.found == null && (i.reel != null || i.movies.isNotEmpty() || i.want != null)
     val watched = i.last.isNotBlank() || i.viewings.isNotEmpty()
@@ -728,17 +752,34 @@ private fun FilmPage(
             i.title, if (i.isTv) "Series" else null, onBack = onBack, modifier = Modifier.padding(end = Space.xs),
             trailing = {
                 Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+                    // A ring round ⋮ while the film's context is made from here.
+                    StateRing(visible = filmContext.busy, progress = filmContext.progress, diameter = 40.dp) {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+                    }
                     DrawerMenu(menu, { menu = false }) {
                         if (!i.isTv) MenuItem({ Text("Log a watch") }, { menu = false; logging = true }, leadingIcon = { Icon(Icons.Rounded.EventAvailable, null) })
                         if (!i.isTv) MenuItem({ Text("Mark quotes") }, { menu = false; starting = true }, leadingIcon = { Icon(Icons.Rounded.FormatQuote, null) })
                         if (r != null && VaultNotes.hasVault(vault)) MenuItem({ Text("Open note") }, { menu = false; Sender.openNote(ctx, VaultNotes.vaultName(vault), r.path) },
                             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) })
+                        // Reel, the Obsidian plugin, finds the film by TMDB number, then IMDb number, then name and year.
+                        fun reel(tab: String) {
+                            val link = ReelLink.build(
+                                vault = VaultNotes.vaultName(vault), tmdbId = i.tmdbId, tv = i.isTv,
+                                imdbId = film?.imdbId?.ifBlank { null } ?: r?.imdbId.orEmpty(), title = i.title, year = i.year, tab = tab,
+                            )
+                            if (!ReelLink.open(ctx, link)) android.widget.Toast.makeText(ctx, "Obsidian is not installed.", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        MenuItem({ Text("Open in Reel") }, { menu = false; reel("") }, leadingIcon = { Icon(Icons.Rounded.Movie, null) })
+                        if (i.quotes > 0) MenuItem({ Text("Open quotes in Reel") }, { menu = false; reel(ReelLink.TAB_QUOTES) }, leadingIcon = { Icon(Icons.Rounded.FormatQuote, null) })
                         if (i.isTv) MenuItem({ Text("Watch an episode") }, { menu = false; startAt = 0 to 0; starting = true }, leadingIcon = { Icon(Icons.Rounded.FormatQuote, null) })
                         val trailer = film?.trailer?.ifBlank { null } ?: r?.trailer.orEmpty()
                         if (trailer.isNotBlank()) MenuItem({ Text("Trailer") }, { menu = false; playTrailer(ctx, trailer) }, leadingIcon = { Icon(Icons.Rounded.PlayCircleOutline, null) })
                         bestQuote(i)?.let { (m, q) ->
                             MenuItem({ Text("Share a quote") }, { menu = false; share.card(QuoteShares.ofFilm(i, m, q)) }, leadingIcon = { Icon(Icons.Rounded.Image, null) })
+                        }
+                        // Context for every quote of the film, when AI is set up.
+                        filmContext.action?.let { a ->
+                            MenuItem({ Text(a) }, { menu = false; filmContext.make() }, leadingIcon = { Icon(Icons.Rounded.Hub, null) })
                         }
                         MenuDivider()
                         MenuLabel("Look it up")
@@ -864,19 +905,14 @@ private fun FilmPage(
                 }
             }
 
-            // Quotes: a few lines, and each movie they came from.
-            if (withQuotes.isNotEmpty()) item("quotes") {
-                Section("Quotes") {
-                    firstQuotes.forEach { h ->
-                        val from = withQuotes.firstOrNull { m -> h in m.quotes }
-                        Text(
-                            "“${h.text}”",
-                            Modifier.fillMaxWidth().groupGap()
-                                .holdable({ share.menu(QuoteShares.ofFilm(i, from, h), from?.let { QuoteShares.movieActions(ctx, it.id, h) } ?: QuoteActions()) }) { from?.let { onOpenMovie(it.id) } }
-                                .padding(horizontal = Space.l, vertical = Space.m),
-                            style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+            // Quotes: every one, in film order, with its context. Tap for the quote page; swipe for context or delete.
+            if (allQuotes.isNotEmpty()) {
+                item("quotes-label") { FilmQuotesHeader(allQuotes.size, filmContext, allQuotes.map { it.second }) }
+                items(allQuotes, key = { "fq" + it.second.id }) { (w, h) -> MovieQuoteRow(w, h, filmContext, handlers) }
+            }
+            // Each watch with quotes, to open its page (subtitles, marks to finish).
+            if (withQuotes.isNotEmpty()) item("watches") {
+                Section(if (withQuotes.size == 1) "Watch" else "Watches") {
                     withQuotes.forEach { m ->
                         ListRow(
                             if (m.active) "Watching now" else prettyDay(isoDay(m.startedAt)), null, Icons.Rounded.FormatQuote,
@@ -920,7 +956,8 @@ private fun FilmPage(
             }
         }
     }
-    androidx.compose.material3.SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+    MovieQuoteLayer(openQuote, { openQuote = it }, snack)
+    androidx.compose.material3.SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { ObsiSnackbar(it) }
     }
     editingViewing?.let { v ->
         val here = i.movies.firstOrNull { !it.active && it.counted && isoDay(it.startedAt) == v.date }

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.ui.semantics.contentDescription
 import app.obsi.core.ui.DrawerMenu
 import app.obsi.core.ui.MorphingPlayButton
+import app.obsi.core.ui.sheetOrigin
 import app.obsi.core.data.Transcripts
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -352,9 +353,11 @@ fun ReaderHeader(
                 }
                 // Over the picture its own ⋮ has the peek; this one only while the bar is what you see.
                 app.obsi.core.ui.TimePeekAnchor(peek, active = !picture || t >= 0.5f) {
-                    Box {
+                    // Remembers where this ⋮ is, so a sheet opened from its menu grows out of it (ReaderMenuOrigin).
+                    val more = app.obsi.core.ui.rememberSheetOrigin()
+                    Box(Modifier.sheetOrigin(more)) {
                         // A long job (making context) shows as a ring round ⋮; the menu says what it is.
-                        app.obsi.core.ui.JobsRing { IconButton(onClick = { onMenu(true) }) { Icon(Icons.Rounded.MoreVert, "More") } }
+                        app.obsi.core.ui.JobsRing { IconButton(onClick = { app.obsi.core.ui.ReaderMenuOrigin.bounds = more.bounds; onMenu(true) }) { Icon(Icons.Rounded.MoreVert, "More") } }
                         ReaderMenu(menuOpen, onMenu, items)
                     }
                 }
@@ -598,8 +601,9 @@ private fun PictureTopButtons(
             }
         }
         if (!full || stage != null) app.obsi.core.ui.TimePeekAnchor(peek, onPicture = true) {
-            Box {
-                app.obsi.core.ui.JobsRing { OverlayButton("More", { onMenu(true) }) { Icon(Icons.Rounded.MoreVert, null, Modifier.size(22.dp), tint = Color.White) } }
+            val more = app.obsi.core.ui.rememberSheetOrigin()
+            Box(Modifier.sheetOrigin(more)) {
+                app.obsi.core.ui.JobsRing { OverlayButton("More", { app.obsi.core.ui.ReaderMenuOrigin.bounds = more.bounds; onMenu(true) }) { Icon(Icons.Rounded.MoreVert, null, Modifier.size(22.dp), tint = Color.White) } }
                 ReaderMenu(menuOpen, onMenu, menuItems)
             }
         }

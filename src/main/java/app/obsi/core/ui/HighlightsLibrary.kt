@@ -1,4 +1,5 @@
 package app.obsi.core.ui
+import app.obsi.core.data.ColourNames
 import app.obsi.core.R as CoreR
 
 import app.obsi.core.*
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material3.FilterChip
@@ -154,6 +156,13 @@ fun HighlightsLibrary(
      * from the start, in that order, and the other Obsi apps' highlights are left out.
      */
     order: ((sourceId: String) -> Int)? = null,
+    /**
+     * Save and share for one highlight: the app's own rows for it, like a clip of that moment or a `.obsi` file that
+     * opens at it. Core adds the highlight as Markdown, PDF, a web page and plain text after them, so every card has
+     * Save and share even when this is null. Called when the sheet opens, on the main thread: keep it quick and make
+     * slow work happen inside the rows.
+     */
+    saveShare: ((HighlightSource, Highlight) -> List<app.obsi.core.export.ExportOption>)? = null,
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -215,10 +224,12 @@ fun HighlightsLibrary(
     val byKey = remember(filtered, othersFiltered) {
         filtered.associateBy { "o:" + it.video.id + ":" + it.h.id } to othersFiltered.withIndex().associate { (i, h) -> "x:" + h.app.name + ":" + h.key.ifBlank { "$i" } + ":" + i to h }
     }
-    val pool = remember(byKey) {
+    val colourWords = LocalSettings.current.colourNames
+    val pool = remember(byKey, colourWords) {
         byKey.first.map { (k, e) ->
             // Who first said it counts too: "simpsons" finds a Simpsons line heard in a motivation mix.
-            app.obsi.core.search.SearchItem(k, e.h.text, e.h.note, listOf(e.h.headline, e.h.about, e.h.source?.name.orEmpty()).filter { it.isNotBlank() }.joinToString("\n"), e.video.title, e.h.tags, e.video.author)
+            // So does the word you gave its colour: "disagree" finds your red ones.
+            app.obsi.core.search.SearchItem(k, e.h.text, e.h.note, listOf(e.h.headline, e.h.about, e.h.source?.name.orEmpty(), ColourNames.own(colourWords, e.h.color).orEmpty()).filter { it.isNotBlank() }.joinToString("\n"), e.video.title, e.h.tags, e.video.author)
         } + byKey.second.map { (k, h) ->
             app.obsi.core.search.SearchItem(k, h.text, h.note, listOf(h.headline, h.about).filter { it.isNotBlank() }.joinToString("\n"), h.itemTitle, h.tags, h.place)
         }
@@ -327,6 +338,19 @@ fun HighlightsLibrary(
 
     finding?.let { f -> FindSourceSheet(f.video.id, f.h, onDismiss = { finding = null }) }
 
+    // Save and share for one highlight, grown from the card's ⋮ that opened it.
+    var saving by remember { mutableStateOf<Pair<Entry, SheetOrigin?>?>(null) }
+    saving?.let { (e, from) ->
+        val placeText = place(e.video, e.h)
+        val title = app.obsi.core.export.HighlightExport.title(e.video.title, placeText)
+        val options = remember(e.key, e.h) {
+            val own = saveShare?.let { f -> runCatching { f(e.video, e.h) }.getOrDefault(emptyList()) }.orEmpty()
+            val ids = own.map { it.id }.toSet()
+            own + app.obsi.core.export.HighlightExport.options(e.video, e.h, placeText).filter { it.id !in ids }
+        }
+        app.obsi.core.export.ExportSheet(title = title, options = options, onDismiss = { saving = null }, origin = from)
+    }
+
     sheet?.let { open ->
         val state = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
         SmoothSheet(onDismissRequest = { sheet = null }, sheetState = state) {
@@ -356,6 +380,7 @@ fun HighlightsLibrary(
                         if (e.h.text.isNotBlank()) ListRow(Icons.Rounded.TravelExplore, "Find the source") { sheet = null; finding = e }
                         ListRow(Icons.Rounded.Image, "Share as a card") { sheet = null; shareCard(e) }
                         ListRow(Icons.Rounded.IosShare, "Share as text") { sheet = null; shareText(ctx, quote(e)) }
+                        ListRow(Icons.Rounded.Download, "Save and share") { sheet = null; saving = e to null }
                         ListRow(Icons.Rounded.Delete, "Delete", MaterialTheme.colorScheme.error) { sheet = null; delete(listOf(e)) }
                     }
                 }
@@ -502,14 +527,22 @@ fun HighlightsLibrary(
                 items(HighlightColors.indices.toList(), key = { "c$it" }) { i ->
                     val on = i in colors
                     val c = Color(HighlightColors[i].ui)
-                    Box(
-                        Modifier.size(36.dp).clip(CircleShape).clickable(onClickLabel = HighlightColors[i].name) { colors = if (on) colors - i else colors + i },
-                        contentAlignment = Alignment.Center,
+                    val names = LocalSettings.current.colourNames
+                    // A colour you named shows its word beside the dot, so "disagree" is one tap away.
+                    val own = ColourNames.own(names, i)
+                    Row(
+                        Modifier.height(36.dp).clip(RoundedCornerShape(18.dp))
+                            .clickable(onClickLabel = ColourNames.label(names, i)) { colors = if (on) colors - i else colors + i }
+                            .padding(end = if (own != null) 10.dp else 0.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            Modifier.size(if (on) 24.dp else 18.dp).clip(CircleShape).background(c)
-                                .then(if (on) Modifier.border(2.dp, scheme.onSurface, CircleShape) else Modifier),
-                        )
+                        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                            Box(
+                                Modifier.size(if (on) 24.dp else 18.dp).clip(CircleShape).background(c)
+                                    .then(if (on) Modifier.border(2.dp, scheme.onSurface, CircleShape) else Modifier),
+                            )
+                        }
+                        if (own != null) Text(own, style = MaterialTheme.typography.labelLarge, color = if (on) scheme.onSurface else scheme.onSurfaceVariant, maxLines = 1)
                     }
                 }
             }
@@ -528,8 +561,10 @@ fun HighlightsLibrary(
                 onEditNote = if (onEdit != null) ({ sheet = LibSheet.Note(e) }) else null,
                 onTags = if (onEdit != null) ({ sheet = LibSheet.Tags(listOf(e)) }) else null,
                 onColour = if (onEdit != null) ({ sheet = LibSheet.Colour(listOf(e)) }) else null,
+                onPickColour = if (onEdit != null) ({ i -> edit(listOf(e)) { it.copy(color = i) } }) else null,
                 context = context?.let { f -> suspend { f(e.video, e.h) } },
                 onFindSource = if (e.h.text.isNotBlank()) ({ finding = e }) else null,
+                onSaveShare = { from -> saving = e to from },
             )
 
             if (searching && view.empty && all.isNotEmpty()) {
@@ -635,9 +670,13 @@ private fun HighlightCard(
     onEditNote: (() -> Unit)?,
     onTags: (() -> Unit)?,
     onColour: (() -> Unit)?,
+    /** A tap on the colour bar re-colours it at once. Null: the bar is only a bar. */
+    onPickColour: ((Int) -> Unit)? = null,
     context: (suspend () -> Pair<String, String>?)? = null,
     /** Looks up who first said it. Null hides Find the source. */
     onFindSource: (() -> Unit)? = null,
+    /** Opens Save and share for this highlight, growing from the ⋮ it is given. Null hides it. */
+    onSaveShare: ((SheetOrigin) -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     // The words around it, read when Context is tapped. Shown faint above and below the highlight.
@@ -657,8 +696,9 @@ private fun HighlightCard(
         modifier = Modifier.clip(shape).combinedClickable(onClick = onOpen, onLongClick = onLongPress, onLongClickLabel = if (selecting) "Select" else "Actions"),
     ) {
         Row(Modifier.height(IntrinsicSize.Min)) {
-            Box(Modifier.width(5.dp).fillMaxHeight().background(tone))
-            Column(Modifier.weight(1f).padding(start = 16.dp, top = 14.dp, end = 4.dp, bottom = 6.dp)) {
+            if (onPickColour != null && !selecting) ColourStrip(e.h.color, onPickColour)
+            else Box(Modifier.width(5.dp).fillMaxHeight().background(tone))
+            Column(Modifier.weight(1f).padding(start = if (onPickColour != null && !selecting) 5.dp else 16.dp, top = 14.dp, end = 4.dp, bottom = 6.dp)) {
                 val faint = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily(Font(CoreR.font.newsreader)), fontSize = 16.sp, lineHeight = 23.sp)
                 if (aroundOpen) around?.first?.takeIf { it.isNotBlank() }?.let { b ->
                     Text(b, style = faint, color = scheme.onSurfaceVariant.copy(alpha = 0.75f), modifier = Modifier.padding(end = 12.dp, bottom = 6.dp))
@@ -704,7 +744,11 @@ private fun HighlightCard(
                 )
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        (if (showSource) e.video.title + "  ·  " else "") + placeText,
+                        listOfNotNull(
+                            ColourNames.own(LocalSettings.current.colourNames, e.h.color),
+                            e.video.title.takeIf { showSource },
+                            placeText.takeIf { it.isNotBlank() },
+                        ).joinToString("  ·  "),
                         Modifier.weight(1f).padding(vertical = 8.dp),
                         style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
@@ -713,7 +757,8 @@ private fun HighlightCard(
                         if (isSelected) Icon(Icons.Rounded.CheckCircle, "Selected", tint = scheme.primary)
                         else Box(Modifier.size(20.dp).border(2.dp, scheme.outline, CircleShape))
                     } else Box {
-                        IconButton(onClick = { menu = true }, Modifier.size(40.dp)) { Icon(Icons.Rounded.MoreVert, "More", tint = scheme.onSurfaceVariant) }
+                        val moreFrom = rememberSheetOrigin()
+                        IconButton(onClick = { menu = true }, Modifier.size(40.dp).sheetOrigin(moreFrom)) { Icon(Icons.Rounded.MoreVert, "More", tint = scheme.onSurfaceVariant) }
                         DrawerMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             if (memorized != null) MenuItem(text = { Text(if (memorized) "Stop memorizing" else "Memorize") }, onClick = { menu = false; onMemorize() })
                             onEditNote?.let { f -> MenuItem(text = { Text(if (e.h.note.isBlank()) "Add a note" else "Edit note") }, onClick = { menu = false; f() }) }
@@ -724,6 +769,7 @@ private fun HighlightCard(
                             onFindSource?.let { f -> MenuItem(text = { Text("Find the source") }, onClick = { menu = false; f() }) }
                             MenuItem(text = { Text("Share as a card") }, onClick = { menu = false; onShareCard() })
                             MenuItem(text = { Text("Share as text") }, onClick = { menu = false; onShare() })
+                            onSaveShare?.let { f -> MenuItem(text = { Text("Save and share…") }, onClick = { menu = false; f(moreFrom) }) }
                             MenuItem(text = { Text("Delete", color = scheme.error) }, onClick = { menu = false; onDelete() })
                         }
                     }

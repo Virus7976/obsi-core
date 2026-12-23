@@ -176,6 +176,108 @@ object MediaJoin {
     }
 
     /**
+     * One file a clip is cut from by [clipParts]: [file], whose times must be moved by [shiftSec] to be the stream's
+     * own (a cut-down stream read from 0, see [RangeClip.shiftSec]).
+     */
+    class Part(val file: File, val shiftSec: Double = 0.0)
+
+    /**
+     * Cuts [fromSec] to [toSec] (the streams' own times) out of [parts] into [out]: the first picture among them and
+     * the first sound, so a video-only part and a sound-only part make one clip. Made for the small files of
+     * [RangeClip.fetch], which hold only the few seconds around the clip: they are read from their start, no seeking
+     * (a cut-down fragmented file cannot always seek). With video the clip starts at the key frame at or before
+     * [fromSec]. Times start at 0 in the clip. Returns the kind made.
+     */
+    fun clipParts(parts: List<Part>, out: File, fromSec: Double, toSec: Double, progress: (Float) -> Unit = {}): Container {
+        if (toSec <= fromSec) throw IOException("The clip ends before it starts.")
+        class Pick(val part: Part, val index: Int, val format: MediaFormat)
+        var v: Pick? = null
+        var a: Pick? = null
+        for (p in parts) {
+            val probe = MediaExtractor()
+            try {
+                probe.setDataSource(p.file.path)
+                for (i in 0 until probe.trackCount) {
+                    val f = probe.getTrackFormat(i)
+                    val m = f.getString(MediaFormat.KEY_MIME).orEmpty()
+                    if (v == null && m.startsWith("video/")) v = Pick(p, i, f)
+                    else if (a == null && m.startsWith("audio/")) a = Pick(p, i, f)
+                }
+            } finally {
+                probe.release()
+            }
+        }
+        val pv = v
+        val pa = a
+        if (pv == null && pa == null) throw IOException("The downloaded part has no picture or sound.")
+        val kind = container(pv?.format?.getString(MediaFormat.KEY_MIME), pa?.format?.getString(MediaFormat.KEY_MIME))
+            ?: throw IOException("This picture and this sound cannot go in one clip.")
+        val fromUs = (fromSec * 1_000_000).toLong()
+        val toUs = (toSec * 1_000_000).toLong()
+        // The clip starts on the picture's key frame at or before the start, so sound and picture stay in step.
+        val base = pv?.let { syncAtOrBefore(it.part, it.index, fromUs) } ?: fromUs
+        val keep = listOfNotNull(pv, pa)
+        val ex = keep.map { k -> MediaExtractor().apply { setDataSource(k.part.file.path); selectTrack(k.index) } }
+        out.delete()
+        val mux = MediaMuxer(out.path, format(kind))
+        var ok = false
+        try {
+            pv?.let { rotation(it.format)?.let { r -> mux.setOrientationHint(r) } }
+            val sources = keep.mapIndexed { n, k -> Track(ex[n], k.index, mux.addTrack(k.format), (k.part.shiftSec * 1_000_000).toLong()) }
+            mux.start()
+            copy(mux, sources, base, toUs, toUs - base, progress)
+            ok = true
+        } finally {
+            runCatching { if (ok) mux.stop() }
+            runCatching { mux.release() }
+            ex.forEach { runCatching { it.release() } }
+            if (!ok) out.delete()
+        }
+        if (out.length() < 64) { out.delete(); throw IOException("The clip came out empty. The part downloaded may not cover it.") }
+        progress(1f)
+        return kind
+    }
+
+    /** The time of the first sample of the first track of [file], in seconds, or null when it cannot be read. */
+    fun firstSampleSec(file: File): Double? = runCatching {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(file.path)
+            if (ex.trackCount == 0) return@runCatching null
+            ex.selectTrack(0)
+            ex.sampleTime.takeIf { it >= 0 }?.let { it / 1_000_000.0 }
+        } finally {
+            ex.release()
+        }
+    }.getOrNull()
+
+    /** The key frame of track [index] of [part] at or before [atUs] (the stream's own time), read from the start. */
+    private fun syncAtOrBefore(part: Part, index: Int, atUs: Long): Long? {
+        val shift = (part.shiftSec * 1_000_000).toLong()
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(part.file.path)
+            ex.selectTrack(index)
+            var best: Long? = null
+            while (true) {
+                val t = ex.sampleTime
+                if (t < 0) break
+                val at = t + shift
+                val sync = (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0
+                if (at > atUs) {
+                    // Nothing at or before: the first key frame after it.
+                    if (best == null && sync) best = at
+                    if (best != null) break
+                } else if (sync) best = at
+                ex.advance()
+            }
+            return best
+        } finally {
+            ex.release()
+        }
+    }
+
+    /**
      * The sound of [input] alone into [out]: an M4A from an MP4, a WebM audio file from a WebM. Name [out] with the
      * returned kind's [Container.audioExt].
      */
@@ -208,9 +310,12 @@ object MediaJoin {
 
     // ------------------------------------------------------------ the copying
 
-    private class Track(val ex: MediaExtractor, val index: Int, val out: Int) {
+    /** One track being copied. [shiftUs] moves its times to the stream's own (see [Part]). */
+    private class Track(val ex: MediaExtractor, val index: Int, val out: Int, val shiftUs: Long = 0L) {
         var ended = false
         val video: Boolean = ex.getTrackFormat(index).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")
+        /** The time of the next sample, moved by [shiftUs]; below 0 when there is none. */
+        fun time(): Long = ex.sampleTime.let { if (it < 0) -1L else it + shiftUs }
     }
 
     private fun format(kind: Container) = when (kind) {
@@ -250,7 +355,7 @@ object MediaJoin {
             var best = Long.MAX_VALUE
             tracks.forEachIndexed { i, t ->
                 if (t.ended) return@forEachIndexed
-                val time = t.ex.sampleTime
+                val time = t.time()
                 if (time < 0 || time > toUs) { t.ended = true; return@forEachIndexed }
                 if (time < best) { best = time; pick = i }
             }
@@ -259,7 +364,7 @@ object MediaJoin {
         while (true) {
             val i = next() ?: break
             val t = tracks[i]
-            val time = t.ex.sampleTime
+            val time = t.time()
             var size: Int
             while (true) {
                 size = try { t.ex.readSampleData(buf, 0) } catch (e: IllegalArgumentException) { -2 }

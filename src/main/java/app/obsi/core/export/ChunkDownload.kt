@@ -298,8 +298,62 @@ object ChunkDownload {
         }
     }
 
-    /** Downloads bytes [start] to [end] into [ch] at their place. [wrote] gets each write's size. */
-    private suspend fun fetch(http: OkHttpClient, url: String, headers: Map<String, String>, start: Long, end: Long, ch: FileChannel, wrote: (Int) -> Unit) {
+    /**
+     * Downloads bytes [start] to [end] (both included) of [source] into [ch], the first byte at [at]: a stretch of a
+     * big file, like the part of a video a clip needs. Asked [chunk] bytes at a time, one after another, each piece
+     * retried from where it stopped and the link refreshed on 403 or 410, like [download]. [wrote] gets each write's
+     * size. Throws [Failed] when the server refuses or keeps failing.
+     */
+    suspend fun range(
+        http: OkHttpClient, source: Source, start: Long, end: Long, ch: FileChannel, at: Long = 0,
+        chunk: Long = CHUNK, retries: Int = 4, wrote: (Int) -> Unit = {},
+    ) = withContext(Dispatchers.IO) {
+        val state = State(source)
+        var from = start
+        while (from <= end) {
+            val to = minOf(end, from + chunk.coerceAtLeast(1) - 1)
+            var pos = from
+            withRetry(state, retries) { url ->
+                fetch(http, url, source.headers, pos, to, ch, at + (pos - start)) { n -> pos += n; wrote(n) }
+                if (pos <= to) throw IOException("stopped at $pos of $to")
+            }
+            from = to + 1
+        }
+    }
+
+    /**
+     * The bytes [start] to [end] of [source], held in memory: the start of a stream, to read its index. A file shorter
+     * than [end] gives what it has. Retried like [download]. For small reads only (a few megabytes at most).
+     */
+    suspend fun bytes(http: OkHttpClient, source: Source, start: Long, end: Long, retries: Int = 4): ByteArray = withContext(Dispatchers.IO) {
+        val state = State(source)
+        withRetry(state, retries) { url ->
+            val call = http.newCall(request(url, source.headers).header("Range", "bytes=$start-$end").build())
+            cancellable(call) {
+                call.execute().use { r ->
+                    // 200: the server ignored the range. Its first bytes are still the ones asked, when asked from 0.
+                    if (r.code != 206 && !(r.code == 200 && start == 0L)) throw HttpError(r.code)
+                    val want = (end - start + 1).toInt()
+                    val out = java.io.ByteArrayOutputStream(minOf(want, 1 shl 20))
+                    val buf = ByteArray(64 * 1024)
+                    r.body?.byteStream()?.use { input ->
+                        while (out.size() < want) {
+                            val k = input.read(buf, 0, minOf(buf.size, want - out.size()))
+                            if (k < 0) break
+                            out.write(buf, 0, k)
+                        }
+                    }
+                    out.toByteArray()
+                }
+            }
+        }
+    }
+
+    /**
+     * Downloads bytes [start] to [end] into [ch], the first one at file position [to] (their own place by default).
+     * [wrote] gets each write's size.
+     */
+    private suspend fun fetch(http: OkHttpClient, url: String, headers: Map<String, String>, start: Long, end: Long, ch: FileChannel, to: Long = start, wrote: (Int) -> Unit) {
         if (start > end) return
         val req = request(url, headers).header("Range", "bytes=$start-$end").build()
         val call = http.newCall(req)
@@ -318,7 +372,7 @@ object ChunkDownload {
                         val k = it.read(buf, 0, want)
                         if (k < 0) break
                         val bb = ByteBuffer.wrap(buf, 0, k)
-                        var p = pos
+                        var p = pos - start + to
                         while (bb.hasRemaining()) p += ch.write(bb, p)
                         pos += k
                         wrote(k)

@@ -67,8 +67,7 @@ object QueueWords {
 }
 
 /** The notice after an add: one short line and Undo. */
-private class QueueSnack(override val message: String) : SnackbarVisuals {
-    override val actionLabel: String = "Undo"
+private class QueueSnack(override val message: String, override val actionLabel: String = "Undo") : SnackbarVisuals {
     override val withDismissAction: Boolean = false
     // The host takes it away after NOTICE_MS; Short would keep it for four seconds.
     override val duration: SnackbarDuration = SnackbarDuration.Indefinite
@@ -139,6 +138,18 @@ fun CoroutineScope.undoNotice(host: SnackbarHostState, said: String, undo: () ->
         // Cancelling showSnackbar (the timeout) takes the notice away.
         val r = withTimeoutOrNull(NOTICE_MS) { host.showSnackbar(QueueSnack(said)) }
         if (r == SnackbarResult.ActionPerformed) undo()
+    }
+}
+
+/**
+ * The same one-line notice with another action than Undo, like "You were signed out of YouTube · Sign in".
+ * [onAction] runs only when the action is tapped. Gone after [ms].
+ */
+fun CoroutineScope.actionNotice(host: SnackbarHostState, said: String, action: String, ms: Long = 5_000L, onAction: () -> Unit) {
+    launch {
+        host.currentSnackbarData?.dismiss()
+        val r = withTimeoutOrNull(ms) { host.showSnackbar(QueueSnack(said, action)) }
+        if (r == SnackbarResult.ActionPerformed) onAction()
     }
 }
 

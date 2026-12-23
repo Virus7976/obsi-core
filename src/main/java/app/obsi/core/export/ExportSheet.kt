@@ -63,6 +63,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -189,7 +190,11 @@ private fun ExportRow(title: String, o: ExportOption, saveAs: (ExportOption) -> 
     val runs by ExportJobs.runs.collectAsState()
     val run = runs[k]
     val size by produceState(o.size, o.id) {
-        if (value == null && o.measure != null) value = withContext(Dispatchers.IO) { runCatching { o.measure?.invoke() }.getOrNull() }?.let { ExportNames.size(it) }
+        if (value != null) return@produceState
+        value = withContext(Dispatchers.IO) {
+            o.measureLine?.let { m -> runCatching { m() }.getOrNull() }
+                ?: o.measure?.let { m -> runCatching { m() }.getOrNull()?.let { ExportNames.size(it) } }
+        }
     }
     val running = run?.state == ExportJobs.State.Running
     val opensFile = run?.state == ExportJobs.State.Done && run.uri != null && run.where !is ExportJobs.Where.Share
@@ -201,7 +206,7 @@ private fun ExportRow(title: String, o: ExportOption, saveAs: (ExportOption) -> 
             run.progress?.takeIf { it > 0f }?.let { "$verb ${(it * 100).toInt()}%" } ?: "$verb…"
         }
         run.state == ExportJobs.State.Failed -> "${run.message} Tap to try again."
-        opensFile -> "${run.message}. Tap to open."
+        opensFile -> "${run.message.trimEnd('.', ' ')}. Tap to open."
         else -> run.message.ifBlank { o.about }
     }
 
@@ -245,6 +250,9 @@ private fun ExportRow(title: String, o: ExportOption, saveAs: (ExportOption) -> 
                 color = if (run?.state == ExportJobs.State.Failed) scheme.error else scheme.onSurfaceVariant,
             )
         }
+        // Saved, but not all of it (a course with a lesson that could not be fetched): Retry fetches the rest.
+        val again = run?.takeIf { it.partial }?.retry
+        if (again != null) TextButton(onClick = { if (!ExportJobs.retry(ctx, k)) saveAs(again) }) { Text("Retry") }
         if (!o.isAction) {
             // The one control at the end does double duty: Share, or Cancel while it runs.
             AnimatedContent(
