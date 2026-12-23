@@ -180,6 +180,8 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
     }
     val colors = remember(doc, m.quotes) { doc?.let { Highlights.colorByWord(it.words, m.quotes) } }
     val noted = remember(doc, m.quotes) { doc?.let { Highlights.notedRuns(it.words, m.quotes) } }
+    // Which words each quote covers, so an open quote can wear pull handles like a video highlight.
+    val runs = remember(doc, m.quotes) { doc?.let { Highlights.runs(it.words, m.quotes) } }
 
     // Is anything stopping it from following the movie? Read again on coming back from the phone's settings.
     val resumed = rememberResumeTick()
@@ -266,7 +268,8 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
     // Done with a quote's note and the line now is still in view: follow along again.
     LaunchedEffect(editingId) {
         if (editingId != null) tview?.pauseFollow()
-        else tview?.let { tv -> if (nowWord >= 0 && tv.paused && tv.isComfortable(nowWord)) { tv.resync(nowWord); away = false } }
+        else tview?.stopResize()
+        if (editingId == null) tview?.let { tv -> if (nowWord >= 0 && tv.paused && tv.isComfortable(nowWord)) { tv.resync(nowWord); away = false } }
     }
 
     // Quotes are kept by time, not by word, so they stay right when the subtitles change.
@@ -363,13 +366,18 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
                     factory = { c -> TranscriptView(c).also { tview = it } },
                     update = { tv ->
                         tv.onAway = { away = it }
-                        // A tap on a saved quote opens its note. A tap on any other line offers to save it, or to line the words up with it.
+                        // A tap on a saved quote opens it with handles on its ends, ready to drag, like a video highlight.
+                        // A tap on any other line offers to save it, or to line the words up with it.
                         tv.onTapWord = { w ->
                             val word = d.words.getOrNull(w)
                             if (word == null) false else {
                                 val q = LiveWords.quoteAt(m.quotes, word.start)
                                 when {
-                                    q != null -> editingId = q.id
+                                    q != null -> {
+                                        editingId = q.id
+                                        justMade = null // an old quote: the keyboard stays down so the words stay in view
+                                        runs?.firstOrNull { it.id == q.id }?.let { tv.startResize(q.id, it.words) }
+                                    }
                                     editingId != null -> editingId = null
                                     else -> LiveWords.cueAt(cues, word.start, m.shiftSec)?.let { tappedLine = it }
                                 }
@@ -385,14 +393,16 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
                             val made = first?.let { f -> next.firstOrNull { kotlin.math.abs(it.startSec - f.start) < 0.01 } }
                             editingId = made?.id
                             justMade = made?.id
+                            if (made != null) tv.post { tv.startResize(made.id, made.w0..made.w1) }
                         }
+                        tv.onResize = { id, a, b -> keep { Highlights.resize(it, d.words, d::plainText, id, a, b) } }
                         tv.onErase = { a, b -> keep { Highlights.erase(it, d.words, d::plainText, a, b) } }
                         tv.onNote = { a, b -> tv.onPaint(a, b, s.highlightColor) }
                         tv.onShareText = { t -> share.menu(QuoteShares.ofLine(m, t)) }
                         textTools.attach(tv)
                         tv.currentColor = s.highlightColor
                         tv.bind(d, style)
-                        colors?.let { tv.applyHighlights(it) }
+                        colors?.let { tv.applyHighlights(it, runs.orEmpty()) }
                         noted?.let { tv.applyNotes(it) }
                         val p = d.paras.getOrNull(activePara)
                         if (p != null) tv.setActiveRange(p.firstWord, p.lastWord) else tv.setActiveRange(-1, -1)

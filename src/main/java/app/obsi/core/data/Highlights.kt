@@ -226,13 +226,13 @@ object Highlights {
         return out.sortedWith(order)
     }
 
-    /** Move the ends of highlight [id] to words i0..i1. It keeps its id, colour, note and tags. Other highlights stay as they are. */
+    /** Move the ends of highlight [id] to words i0..i1. It keeps its id, colour, look, note and tags. Other highlights stay as they are. */
     fun resize(current: List<Highlight>, words: List<Word>, text: (Int, Int) -> String, id: String, i0: Int, i1: Int): List<Highlight> {
         val h = current.firstOrNull { it.id == id } ?: return current
         if (words.isEmpty()) return current
         val lo = minOf(i0, i1).coerceIn(words.indices)
         val hi = maxOf(i0, i1).coerceIn(words.indices)
-        val moved = make(words, text, lo, hi, h.color, h.note).copy(id = h.id, createdAt = h.createdAt, tags = h.tags)
+        val moved = make(words, text, lo, hi, h.color, h.note).copy(id = h.id, createdAt = h.createdAt, tags = h.tags, style = h.style)
         return current.map { if (it.id == id) moved else it }.sortedWith(order)
     }
 
