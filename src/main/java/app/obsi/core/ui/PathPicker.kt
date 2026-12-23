@@ -39,8 +39,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -139,11 +137,10 @@ fun PathPicker(
 @Composable
 private fun PickLine(r: PickRow, rows: Map<String, PathRow>, todayMin: Int, running: Boolean, pick: (String, Int) -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    val haptic = LocalHapticFeedback.current
     Box {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                .combinedClickable(onClick = { pick(r.path, 0) }, onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); menu = true })
+                .combinedClickable(onClick = { pick(r.path, 0) }, onLongClick = { menu = true })
                 .padding(horizontal = Space.l + Space.xs, vertical = Space.s),
             verticalAlignment = Alignment.CenterVertically,
         ) {

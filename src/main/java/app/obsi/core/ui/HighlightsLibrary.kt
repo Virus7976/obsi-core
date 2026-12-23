@@ -301,7 +301,7 @@ fun HighlightsLibrary(
     }
     /** A hold opens the highlight's actions, like a hold anywhere in the app. Select is the first row. */
     fun holdActions(e: Entry) {
-        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+        // The row's combinedClickable already ticks for the hold.
         sheet = LibSheet.Actions(e)
     }
 

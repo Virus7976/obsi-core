@@ -212,7 +212,8 @@ fun ReaderHeader(
     DisposableEffect(Unit) { onDispose { fastFrom?.let { host.setSpeed(it) } } }
     val haptic = LocalHapticFeedback.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    // Drag on the small bar: sideways skips 10 seconds, down opens the player, up closes the controls.
+    // Drag on the small bar: sideways skips 10 seconds (left forward, right back, like a page), down opens the
+    // player, up closes the controls.
     var barDrag by remember { mutableStateOf(Offset.Zero) }
     var barDragging by remember { mutableStateOf(false) }
     var barArmed by remember { mutableIntStateOf(0) }
@@ -367,17 +368,24 @@ fun ReaderHeader(
                     Modifier.fillMaxSize()
                         .pointerInput(folded, picture, collapsed) {
                             detectTapGestures(
-                                // Let go after a hold: back to the speed it had.
-                                onPress = { tryAwaitRelease(); fastFrom?.let { host.setSpeed(it); fastFrom = null } },
+                                // Let go after a hold: back to the speed it had. In a finally, so a cancelled
+                                // touch (a scroll took it, the screen went away) never leaves it fast.
+                                onPress = {
+                                    try { tryAwaitRelease() } finally { fastFrom?.let { host.setSpeed(it); fastFrom = null } }
+                                },
                                 onTap = { if (folded) tapBar() else shown = !shown },
                                 // Hold the playing picture to watch faster; lift to go back (the Speed button is the plain way).
+                                // The held speed is temporary, so an app that keeps speeds never keeps it.
+                                // Paused, a slow tap is still a tap: it shows or hides the buttons.
                                 onLongPress = if (folded) null else { _ ->
-                                    if (ps.value.playing && fastFrom == null) {
-                                        val now = ps.value.speed
-                                        fastFrom = now
-                                        host.setSpeed(PlayerRules.holdSpeed(now))
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    }
+                                    if (ps.value.playing) {
+                                        if (fastFrom == null) {
+                                            val now = ps.value.speed
+                                            fastFrom = now
+                                            host.setSpeed(PlayerRules.holdSpeed(now), keep = false)
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                    } else shown = !shown
                                 },
                                 // Folded, a tap must answer at once, so there is no wait for a second tap.
                                 onDoubleTap = if (folded) null else { o ->
@@ -389,6 +397,7 @@ fun ReaderHeader(
                             )
                         }
                         // Swipe up on the picture for full screen, down to leave it (the corner button is the plain way).
+                        // Never while the picture is held for speed: a finger that drifts then is not a swipe.
                         .pointerInput(folded, full) {
                             if (folded) return@pointerInput
                             val line = 56.dp.toPx()
@@ -396,12 +405,12 @@ fun ReaderHeader(
                             var armed = false
                             detectVerticalDragGestures(
                                 onDragStart = { dy = 0f; armed = false },
-                                onDragEnd = { if (armed) goFull(); armed = false },
+                                onDragEnd = { if (armed && fastFrom == null) goFull(); armed = false },
                                 onDragCancel = { armed = false },
                             ) { change, d ->
                                 change.consume()
                                 dy += d
-                                val ready = if (full) dy >= line else dy <= -line
+                                val ready = fastFrom == null && (if (full) dy >= line else dy <= -line)
                                 if (ready && !armed) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 armed = ready
                             }

@@ -67,17 +67,37 @@ object PlayerRules {
     const val LONG_SKIP_SEC = 30.0
 
     /**
+     * The chapter (or highlight) start one step [dir] from [pos] (-1 back, +1 forward), or null when there is none
+     * that way. [starts] may be in any order. Forward: the first start more than [ahead] seconds after [pos] (so
+     * the one you just jumped to is skipped). Back, like a music player: the start of the one you are in when you
+     * are more than [CHAPTER_GRACE_SEC] into it, else the one before; null before the first. Every chapter or
+     * highlight step in the apps goes through here, so they all agree.
+     */
+    fun chapterStep(pos: Double, starts: List<Double>, dir: Int, ahead: Double = 0.5): Double? {
+        if (dir == 0) return null
+        val s = starts.filter { it >= 0.0 }.distinct().sorted()
+        return if (dir < 0) s.lastOrNull { it < pos - CHAPTER_GRACE_SEC } else s.firstOrNull { it > pos + ahead }
+    }
+
+    /** Like [chapterStep], as the place in [starts] (in the order given) of the chapter it goes to; null when none. */
+    fun chapterStepIndex(pos: Double, starts: List<Double>, dir: Int): Int? {
+        val t = chapterStep(pos, starts, dir) ?: return null
+        return starts.indexOfFirst { it == t }.takeIf { it >= 0 }
+    }
+
+    /**
      * Where holding a skip button goes, from [pos]. [dir] -1 is back, +1 forward. With chapters ([starts], in any
-     * order): the next chapter, or this chapter's start (the one before, when [pos] is within a few seconds of it).
-     * With none, or past the last chapter going forward: [LONG_SKIP_SEC] that way. Never before 0 or past [duration]
-     * (when it is known).
+     * order): the step [chapterStep] takes, or the very start going back from the first chapter. With none, or
+     * past the last chapter going forward: [LONG_SKIP_SEC] that way. Never before 0 or past [duration] (when it
+     * is known).
      */
     fun chapterJump(pos: Double, starts: List<Double>, dir: Int, duration: Double = 0.0): Double {
-        val s = starts.filter { it >= 0.0 }.distinct().sorted()
-        val target = if (dir < 0) {
-            s.lastOrNull { it < pos - CHAPTER_GRACE_SEC } ?: if (s.isEmpty()) pos - LONG_SKIP_SEC else 0.0
-        } else {
-            s.firstOrNull { it > pos + 0.5 } ?: (pos + LONG_SKIP_SEC)
+        val any = starts.any { it >= 0.0 }
+        val step = chapterStep(pos, starts, if (dir < 0) -1 else 1)
+        val target = when {
+            step != null -> step
+            dir < 0 -> if (any) 0.0 else pos - LONG_SKIP_SEC
+            else -> pos + LONG_SKIP_SEC
         }
         val top = if (duration > 0.0) duration else Double.MAX_VALUE
         return target.coerceIn(0.0, top)
@@ -98,16 +118,17 @@ object PlayerRules {
     }
 
     /**
-     * Which way a drag on the small player bar goes once let go, past [line] px: +1 forward and -1 back (a drag to
-     * the right goes forward, mirrored in right-to-left layouts), 2 pulled down (open the player), -2 pushed up
-     * (close the controls), 0 nothing. The longer direction wins.
+     * Which way a drag on the small player bar goes once let go, past [line] px: +1 forward and -1 back, 2 pulled
+     * down (open the player), -2 pushed up (close the controls), 0 nothing. The longer direction wins. Like turning
+     * a page, and like every step swipe in the apps: a drag to the left goes forward, to the right goes back
+     * (mirrored in right-to-left layouts).
      */
     fun barSwipe(dx: Float, dy: Float, line: Float, rtl: Boolean = false): Int {
         if (line <= 0f) return 0
         val ax = kotlin.math.abs(dx)
         val ay = kotlin.math.abs(dy)
         return when {
-            ax >= ay && ax >= line -> if ((dx > 0f) != rtl) 1 else -1
+            ax >= ay && ax >= line -> if ((dx < 0f) != rtl) 1 else -1
             ay > ax && ay >= line -> if (dy > 0f) 2 else -2
             else -> 0
         }

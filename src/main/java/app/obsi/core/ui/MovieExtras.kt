@@ -63,10 +63,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -91,11 +89,11 @@ import kotlinx.coroutines.launch
 /** Tap, and hold for the actions. The hold buzzes once, like every list in the app. */
 @Composable
 internal fun Modifier.holdable(onHold: (() -> Unit)?, onClick: () -> Unit): Modifier {
-    val haptic = LocalHapticFeedback.current
     val source = remember { MutableInteractionSource() }
     return this.combinedClickable(
         source, androidx.compose.material3.ripple(),
-        onLongClick = onHold?.let { h -> { haptic.performHapticFeedback(HapticFeedbackType.LongPress); h() } },
+        // combinedClickable gives the hold its own tick: a second one would buzz twice.
+        onLongClick = onHold,
         onClick = onClick,
     )
 }

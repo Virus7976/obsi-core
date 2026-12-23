@@ -126,6 +126,35 @@ class PlayerRulesTest {
         assertEquals(60.0, PlayerRules.chapterJump(10.0, listOf(120.0, 0.0, 60.0), 1), 0.0)
     }
 
+    @Test fun chapterStepIsNullWhenThereIsNoneThatWay() {
+        val ch = listOf(0.0, 60.0, 120.0)
+        assertEquals(60.0, PlayerRules.chapterStep(10.0, ch, 1)!!, 0.0)
+        assertNull(PlayerRules.chapterStep(130.0, ch, 1))
+        // The 3 second rule: more than 3 s in goes to this start, 3 s or less to the one before.
+        assertEquals(60.0, PlayerRules.chapterStep(64.0, ch, -1)!!, 0.0)
+        assertEquals(0.0, PlayerRules.chapterStep(63.0, ch, -1)!!, 0.0)
+        assertEquals(0.0, PlayerRules.chapterStep(5.0, ch, -1)!!, 0.0)
+        assertNull(PlayerRules.chapterStep(2.0, ch, -1))
+        // Before the first chapter there is nothing back.
+        assertNull(PlayerRules.chapterStep(5.0, listOf(10.0, 60.0), -1))
+        // Just past a start (within half a second) forward skips it.
+        assertEquals(120.0, PlayerRules.chapterStep(60.3, ch, 1)!!, 0.0)
+        // Highlights look a whole second ahead, so the one just jumped to is skipped.
+        assertEquals(120.0, PlayerRules.chapterStep(59.2, ch, 1, ahead = 1.0)!!, 0.0)
+        assertNull(PlayerRules.chapterStep(10.0, ch, 0))
+        assertNull(PlayerRules.chapterStep(10.0, emptyList(), 1))
+    }
+
+    @Test fun chapterStepIndexKeepsTheGivenOrder() {
+        val ch = listOf(0.0, 60.0, 120.0)
+        assertEquals(1, PlayerRules.chapterStepIndex(10.0, ch, 1))
+        assertEquals(1, PlayerRules.chapterStepIndex(90.0, ch, -1))
+        assertEquals(0, PlayerRules.chapterStepIndex(61.0, ch, -1))
+        assertNull(PlayerRules.chapterStepIndex(1.0, ch, -1))
+        assertNull(PlayerRules.chapterStepIndex(125.0, ch, 1))
+        assertEquals(0, PlayerRules.chapterStepIndex(70.0, listOf(120.0, 0.0, 60.0), 1))
+    }
+
     @Test fun heldSkipWithoutChaptersJumpsThirty() {
         assertEquals(70.0, PlayerRules.chapterJump(40.0, emptyList(), 1), 0.0)
         assertEquals(10.0, PlayerRules.chapterJump(40.0, emptyList(), -1), 0.0)
@@ -152,10 +181,13 @@ class PlayerRulesTest {
 
     @Test fun barSwipeTakesTheLongerWay() {
         assertEquals(0, PlayerRules.barSwipe(30f, 10f, 40f))
-        assertEquals(1, PlayerRules.barSwipe(50f, 10f, 40f))
-        assertEquals(-1, PlayerRules.barSwipe(-50f, 30f, 40f))
-        // Right-to-left: a drag to the left goes forward.
-        assertEquals(1, PlayerRules.barSwipe(-50f, 0f, 40f, rtl = true))
+        // Like turning a page: a drag to the left goes forward, to the right goes back.
+        assertEquals(1, PlayerRules.barSwipe(-50f, 10f, 40f))
+        assertEquals(-1, PlayerRules.barSwipe(50f, 30f, 40f))
+        assertEquals(-1, PlayerRules.barSwipe(40f, 0f, 40f))
+        // Right-to-left mirrors it: a drag to the right goes forward.
+        assertEquals(1, PlayerRules.barSwipe(50f, 0f, 40f, rtl = true))
+        assertEquals(-1, PlayerRules.barSwipe(-50f, 0f, 40f, rtl = true))
         assertEquals(2, PlayerRules.barSwipe(10f, 60f, 40f))
         assertEquals(-2, PlayerRules.barSwipe(-20f, -60f, 40f))
         assertEquals(0, PlayerRules.barSwipe(100f, 100f, 0f))

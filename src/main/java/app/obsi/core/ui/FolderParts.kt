@@ -112,14 +112,12 @@ fun FolderRow(
     thumb: Modifier = Modifier.width(72.dp).aspectRatio(16f / 9f),
     picked: Boolean? = null,
 ) {
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val source = remember { MutableInteractionSource() }
     val scheme = MaterialTheme.colorScheme
     Row(
         modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(16.dp))
-            .combinedClickable(source, null, onLongClick = {
-                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onLongClick()
-            }, onClick = onClick)
+            // combinedClickable gives the hold its own tick.
+            .combinedClickable(source, null, onLongClick = onLongClick, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

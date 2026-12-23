@@ -1,6 +1,5 @@
 package app.obsi.core.ui
 
-import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -148,15 +147,6 @@ fun rememberTimePeek(suggest: String? = null, busy: Boolean = false, trackThis: 
     return state
 }
 
-/** True when the phone's "Remove animations" is on: the pill fades instead of sliding. */
-@Composable
-private fun reduceMotion(): Boolean {
-    val context = LocalContext.current
-    return remember {
-        runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false)
-    }
-}
-
 /**
  * A ⋮ button (or the top-right control of a bar) with the peek growing out of it to the left: "● School · 19m".
  * Pill and button are one shape while it is out, so it plainly comes out of ⋮ and goes back into it. Between
@@ -170,6 +160,7 @@ private fun reduceMotion(): Boolean {
 fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPicture: Boolean = false, active: Boolean = true, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
+    // "Remove animations" on: the pill fades instead of sliding (see Motion.kt).
     val still = reduceMotion()
     val dotColour = state.colour.takeIf { it.isNotBlank() }?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() }
         ?: if (state.running) scheme.primary else scheme.outline
@@ -242,13 +233,17 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         // Hold ⋮, or pull it down: the timer and its menu. A plain tap stays the button's own.
+                        // A finger that slides any other way (a scroll, a swipe on the bar) is not a hold.
                         var pulled = false
+                        val slop = viewConfiguration.touchSlop
                         val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                             while (true) {
                                 val e = awaitPointerEvent(PointerEventPass.Initial)
                                 val c = e.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull e
                                 if (!c.pressed) return@withTimeoutOrNull e
-                                if (c.position.y - down.position.y > viewConfiguration.touchSlop * 1.5f) { pulled = true; return@withTimeoutOrNull null }
+                                val d = c.position - down.position
+                                if (d.y > slop * 1.5f && d.y >= kotlin.math.abs(d.x)) { pulled = true; return@withTimeoutOrNull null }
+                                if (kotlin.math.abs(d.x) > slop || d.y < -slop) return@withTimeoutOrNull e
                             }
                             @Suppress("UNREACHABLE_CODE") null
                         }

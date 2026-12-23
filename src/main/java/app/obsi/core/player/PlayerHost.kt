@@ -290,7 +290,7 @@ class PlayerHost(
     /** The speed kept for [id], for example for its course. Null keeps the speed that plays now. */
     var speedFor: ((id: String) -> Float?)? = null
 
-    /** Called when the speed changed while [id] plays, from any button, so the app can keep it. */
+    /** Called when the speed changed while [id] plays, from any button, so the app can keep it. Not for a temporary speed (see [setSpeed]). */
     var onSpeed: ((id: String, speed: Float) -> Unit)? = null
 
     /** Puts on the speed kept for [id], if there is one. */
@@ -470,7 +470,8 @@ class PlayerHost(
 
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
             _state.update { it.copy(speed = playbackParameters.speed) }
-            _state.value.videoId?.let { id -> onSpeed?.invoke(id, playbackParameters.speed) }
+            // A held speed (see setSpeed's keep) is not one to keep.
+            if (!speedIsTemporary) _state.value.videoId?.let { id -> onSpeed?.invoke(id, playbackParameters.speed) }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -971,7 +972,22 @@ class PlayerHost(
 
     fun skip(deltaSec: Double) = seekTo(exo.currentPosition / 1000.0 + deltaSec)
 
-    fun setSpeed(speed: Float) = exo.setPlaybackSpeed(speed)
+    /**
+     * True while the speed playing now is a short-lived one, like 2x while the picture is held down. [onSpeed] is
+     * not called for it, so an app that keeps a speed (per course, per video) never keeps a hold's speed.
+     */
+    var speedIsTemporary = false
+        private set
+
+    /**
+     * Plays at [speed]. [keep] false marks it as temporary (see [speedIsTemporary]): [onSpeed] is not told, and
+     * the next plain [setSpeed] (keep true, the default) ends it. Use it for a speed that lasts only while a
+     * finger is down, and always set the old speed back after.
+     */
+    fun setSpeed(speed: Float, keep: Boolean = true) {
+        speedIsTemporary = !keep
+        exo.setPlaybackSpeed(speed)
+    }
 
     // ---------- sleep timer and loop ----------
 
