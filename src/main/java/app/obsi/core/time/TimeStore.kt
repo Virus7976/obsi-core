@@ -151,7 +151,11 @@ class TimeStore(private val env: StoreEnv) {
         shared = if (text == null) TimeShared.DEFAULT else TimeShared.readShared(text)
         rows = if (text == null) emptyList() else TimeShared.readRows(text)
         aliases = Aliases(rows)
+        // Once a session, when the vault is set up: the file that lets git merge time files by itself.
+        if (text != null && !attributesChecked) { attributesChecked = true; ensureGitAttributes() }
     }
+
+    @Volatile private var attributesChecked = false
 
     /** Takes settings and rows already read (from a cache), so the first screen needs no file read. */
     fun adopt(s: TimeSettings, r: List<PathRow>) {
@@ -325,6 +329,16 @@ class TimeStore(private val env: StoreEnv) {
         val date = dateOf(path)
         if (n >= 0 && date != null) totalsFor(listOf(date))
         n
+    }
+
+    /**
+     * Puts [TimeConflict.GIT_ATTRIBUTES] in the folder when no .gitattributes is there, so git merges two
+     * devices' changes to a time file by itself. One that is there already is left as it is. True when made.
+     */
+    fun ensureGitAttributes(): Boolean {
+        val path = shared.folder.trimEnd('/') + "/.gitattributes"
+        if (runCatching { env.io.read(path) }.getOrElse { return false } != null) return false
+        return runCatching { env.io.create(path, TimeConflict.GIT_ATTRIBUTES) }.isSuccess
     }
 
     /** Merges git conflicts in the files of the last days, Waiting and the archives (at start). */

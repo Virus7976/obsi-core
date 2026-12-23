@@ -193,4 +193,55 @@ class TimeConflictTest {
         val text = "%% hours phone %%\r\n<<<<<<< HEAD\r\n- 08:00 – 09:00 **A** ^a\r\n=======\r\n- 08:00 – 09:30 **A** ^a\r\n>>>>>>> origin/main\r\n%% /hours phone %%\r\n"
         assertEquals("%% hours phone %%\r\n- 08:00 – 09:30 **A** ^a\r\n%% /hours phone %%\r\n", TimeConflict.resolveConflicts(text, "2026-12-21")!!.text)
     }
+    /** Jake's 2026-12-23 month file after git's union merge: the phone and the desk changed one entry. */
+    private val UNION_MONTH = listOf(
+        "---", "tags: [hours-log]", "month: 2026-12", "---", "",
+        "%% hours desk %%", "## 2026-12-23",
+        "- 07:00 – 08:48 **sleep** ^tsleep01",
+        "- 08:48 – 09:44 **school** ★5 ^th5fmwb",
+        "- 08:48 – 09:41 **school** ★5 #physics ^th5fmwb",
+        "- 09:41 – **school** ^twyqlyv",
+        "%% /hours desk %%", "",
+    ).joinToString("\n")
+
+    @Test fun aUnionMergeKeepsEachEntryOnceTheFullerLine() {
+        assertTrue(TimeConflict.mayHaveConflict(UNION_MONTH))
+        val r = TimeConflict.resolveConflicts(UNION_MONTH, "")!!
+        val ids = r.text.lines().filter { it.contains("^th5fmwb") }
+        assertEquals(r.text, 1, ids.size)
+        assertTrue(ids[0], ids[0].contains("09:44") && ids[0].contains("#physics") && ids[0].contains("★5"))
+        assertTrue(r.text.contains("- 09:41 – **school** ^twyqlyv"))
+        assertTrue(r.text.contains("^tsleep01"))
+        assertTrue(r.text.startsWith("---\ntags: [hours-log]\nmonth: 2026-12\n---\n"))
+        assertEquals("one entry was twice", 1, r.entries)
+        assertNull("a second run finds nothing", TimeConflict.resolveConflicts(r.text, ""))
+        assertTrue(TimeSafety.keepsTheirText(UNION_MONTH, r.text))
+    }
+
+    @Test fun oneIdOnTwoDevicesIsNotATwin() {
+        val text = listOf("%% hours desk %%", "## 2026-12-23", "- 08:00 – 09:00 **A** ^ta", "%% /hours desk %%",
+            "%% hours phone %%", "## 2026-12-23", "- 08:00 – 09:00 **A** ^ta", "%% /hours phone %%", "").joinToString("\n")
+        assertNull(TimeConflict.resolveConflicts(text, ""))
+    }
+
+    @Test fun aMonthFileWithTwinsIsMergedOnWrite() {
+        val path = "Obsi/ObsiTime/2026-12.md"
+        val v = vault(mapOf(TimeShared.SHARED_PATH to "---\nstorage: month\n---\n", path to UNION_MONTH))
+        val s = makeStore(v, TestClock("2026-12-23 10:00"), "desk")
+        s.loadShared()
+        s.start("Reading")
+        assertEquals(v[path]!!, 1, v[path]!!.lines().count { it.contains("^th5fmwb") })
+    }
+
+    @Test fun theFolderGetsGitAttributesOnceAndNeverOverwritten() {
+        val v = vault(mapOf(TimeShared.SHARED_PATH to "---\nstorage: month\n---\n"))
+        makeStore(v, TestClock("2026-12-23 10:00"), "desk").loadShared()
+        assertEquals(TimeConflict.GIT_ATTRIBUTES, v["Obsi/ObsiTime/.gitattributes"])
+        val mine = vault(mapOf(TimeShared.SHARED_PATH to "---\nstorage: month\n---\n", "Obsi/ObsiTime/.gitattributes" to "*.md text\n"))
+        makeStore(mine, TestClock("2026-12-23 10:00"), "desk").loadShared()
+        assertEquals("*.md text\n", mine["Obsi/ObsiTime/.gitattributes"])
+        val fresh = vault()
+        makeStore(fresh, TestClock("2026-12-23 10:00"), "desk").loadShared()
+        assertNull("no settings file yet: the vault is not set up", fresh["Obsi/ObsiTime/.gitattributes"])
+    }
 }

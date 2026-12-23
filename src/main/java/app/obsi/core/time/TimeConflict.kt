@@ -28,12 +28,34 @@ object TimeConflict {
     private val QUICK = Regex("""^(<{7}|\|{7}|>{7})""", RegexOption.MULTILINE)
     private val EMPTY_BULLET = Regex("""^$WS*[-*+]$WS*$""")
     private val HASHES = Regex("""^#+$WS+""")
+    private val BLOCK_ID = Regex("""\^([A-Za-z0-9-]+)[ \t]*$""", RegexOption.MULTILINE)
 
     /** True for a git conflict marker line: "<<<<<<< HEAD", "|||||||", "=======", ">>>>>>> origin/main". */
     fun isConflictMarker(t: String): Boolean = MARK.matches(t)
 
-    /** True when the text may hold a git conflict (a cheap test before the full read). */
-    fun mayHaveConflict(text: String): Boolean = QUICK.containsMatchIn(text)
+    /**
+     * True when the text may hold a git conflict (a cheap test before the full read): conflict markers, or one
+     * entry id twice, which is what git's union merge leaves (see [GIT_ATTRIBUTES]).
+     */
+    fun mayHaveConflict(text: String): Boolean = QUICK.containsMatchIn(text) || mayHaveTwins(text)
+
+    /** True when some block id ("^th5fmwb") is on two lines. */
+    fun mayHaveTwins(text: String): Boolean {
+        val seen = HashSet<String>()
+        for (m in BLOCK_ID.findAll(text)) if (!seen.add(m.groupValues[1])) return true
+        return false
+    }
+
+    /**
+     * The .gitattributes ObsiTime and Hours put in their folder. When the phone and the computer change the same
+     * time file before they sync, git keeps the lines of both sides instead of stopping with a merge question;
+     * the apps then keep each entry once (the fuller line, see [fuller]). The settings file keeps git's usual merge.
+     */
+    const val GIT_ATTRIBUTES =
+        "# Made by ObsiTime and Hours. When two devices change the same time file before they sync,\n" +
+            "# git keeps the lines of both, and the apps keep each entry once. So git never stops to ask.\n" +
+            "*.md merge=union\n" +
+            "ObsiTime.md !merge\n"
 
     /** "Merged a sync conflict in 2026-12-21: 2 entries kept from both sides." For a quiet note to the person. */
     fun mergedText(path: String, entries: Int): String {
@@ -137,7 +159,24 @@ object TimeConflict {
             if (result != null) return result
             ok = ok.filter { it !in failed }
         }
-        return null
+        return resolveTwins(l, date)
+    }
+
+    /**
+     * One entry on two lines in a device's region, with no markers: git's union merge kept both sides. Each such
+     * region is read as a conflict of its own and merged the same way. [Resolved.entries] counts the twins.
+     */
+    private fun resolveTwins(l: Lines, date: String): Resolved? {
+        if (!mayHaveTwins(l.toString())) return null
+        val p = TimeDoc.parseDoc(l, date)
+        val count = HashMap<String, Int>()
+        for (e in p.entries) count.merge("${e.device}|${e.date}|${e.id}", 1, Int::plus)
+        val twins = count.filterValues { it > 1 }.keys
+        if (twins.isEmpty()) return null
+        val devices = twins.map { it.substringBefore('|') }.toSet()
+        val zones = p.regions.filter { it.device in devices }.map { Zone(it.open, lastOf(it), true) }
+        val (_, result) = tryPlan(l, zones, date)
+        return result?.copy(entries = twins.size)
     }
 
     private fun tryPlan(l: Lines, zones: List<Zone>, date: String): Pair<Set<Zone>, Resolved?> {
