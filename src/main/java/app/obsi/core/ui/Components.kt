@@ -15,6 +15,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -174,7 +175,10 @@ class MorphShape(private val morph: Morph, private val t: Float) : Shape {
     }
 }
 
-/** The big play button. It is a scalloped cookie while paused and relaxes into a soft pill while playing. */
+/**
+ * The big play button. It is a scalloped cookie while paused and relaxes into a soft pill while playing.
+ * [onLongClick], when given, is a hold: a tick you feel, and TalkBack offers it by [onLongClickLabel].
+ */
 @Composable
 fun MorphingPlayButton(
     playing: Boolean,
@@ -183,6 +187,8 @@ fun MorphingPlayButton(
     size: Dp = 64.dp,
     container: Color = MaterialTheme.colorScheme.primary,
     content: Color = MaterialTheme.colorScheme.onPrimary,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
 ) {
     val progress by animateFloatAsState(
         targetValue = if (playing) 1f else 0f,
@@ -201,7 +207,12 @@ fun MorphingPlayButton(
                 clip = true
             }
             .background(container)
-            .clickable(interactionSource = source, indication = null) {
+            .combinedClickable(
+                interactionSource = source, indication = null,
+                onLongClickLabel = onLongClickLabel,
+                // combinedClickable gives the hold its own tick.
+                onLongClick = onLongClick,
+            ) {
                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ContextClick)
                 onClick()
             },

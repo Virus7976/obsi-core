@@ -102,6 +102,26 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.unit.Dp
+import app.obsi.core.link.AppSwitch
+import app.obsi.core.ui.MenuItem
+import app.obsi.core.ui.MenuLabel
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -174,28 +194,48 @@ fun ReaderHeader(
     val folded = collapsed || !picture
     val t by animateFloatAsState(if (folded) 1f else 0f, spring(1f, 500f), label = "fold")
 
+    // Hold a play button for a speed menu, grown out of the one held: "bar", "centre" or "controls". Null: closed.
+    var speedFrom by remember { mutableStateOf<String?>(null) }
     // Over the picture the buttons come and go: a tap shows them, and they leave after a few seconds.
     // A paused video keeps them, because there is nothing to watch.
     var shown by remember { mutableStateOf(true) }
     var pokes by remember { mutableIntStateOf(0) }
     LaunchedEffect(collapsed) { if (!collapsed) shown = true }
-    LaunchedEffect(shown, pokes, playing, menuOpen) { if (shown && playing && !menuOpen) { delay(3500); shown = false } }
+    LaunchedEffect(shown, pokes, playing, menuOpen, speedFrom) { if (shown && playing && !menuOpen && speedFrom == null) { delay(3500); shown = false } }
     // Double tap a side of the picture to skip, with a short sign of which way it went.
     var skipWay by remember { mutableIntStateOf(1) }
     var skips by remember { mutableIntStateOf(0) }
     var skipSign by remember { mutableStateOf(false) }
     LaunchedEffect(skips) { if (skips > 0) { skipSign = true; delay(500); skipSign = false } }
+    // While the picture is held down it plays faster. This is the speed to go back to when the finger lifts.
+    var fastFrom by remember { mutableStateOf<Float?>(null) }
+    DisposableEffect(Unit) { onDispose { fastFrom?.let { host.setSpeed(it) } } }
+    val haptic = LocalHapticFeedback.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    // Drag on the small bar: sideways skips 10 seconds, down opens the player, up closes the controls.
+    var barDrag by remember { mutableStateOf(Offset.Zero) }
+    var barDragging by remember { mutableStateOf(false) }
+    var barArmed by remember { mutableIntStateOf(0) }
+    val nudgeMost = with(LocalDensity.current) { 24.dp.toPx() }
+    val barNudgeX by animateFloatAsState(
+        if (barDragging) AppSwitch.nudge(barDrag.x, nudgeMost) else 0f,
+        if (barDragging) snap() else spring(0.8f, 500f), label = "barNudgeX",
+    )
+    val barNudgeY by animateFloatAsState(
+        if (barDragging) AppSwitch.nudge(barDrag.y, nudgeMost / 2f) else 0f,
+        if (barDragging) snap() else spring(0.8f, 500f), label = "barNudgeY",
+    )
     // Listening, the bar is one small row. A tap on the title opens the seek bar and skip buttons,
     // and they close by themselves when you leave them alone.
     var listenOpen by remember { mutableStateOf(false) }
     var listenPokes by remember { mutableIntStateOf(0) }
     LaunchedEffect(collapsed, picture) { if (collapsed || picture) listenOpen = false }
-    LaunchedEffect(listenOpen, listenPokes, menuOpen) { if (listenOpen && !menuOpen) { delay(5000); listenOpen = false } }
+    LaunchedEffect(listenOpen, listenPokes, menuOpen, speedFrom) { if (listenOpen && !menuOpen && speedFrom == null) { delay(5000); listenOpen = false } }
     val controlsOpen = !picture && listenOpen
     // The ObsiTime peek slides out of ⋮ now and then. Never while a menu or the controls are in use.
     val peek = app.obsi.core.ui.rememberTimePeek(
         timeSuggest,
-        busy = peekBusy || menuOpen || controlsOpen || (picture && !collapsed && shown && playing),
+        busy = peekBusy || menuOpen || speedFrom != null || controlsOpen || (picture && !collapsed && shown && playing),
         trackThis = trackThis,
     )
     // The app's own items, then "Track this as…" at the end.
@@ -208,6 +248,18 @@ fun ReaderHeader(
         if (picture) onExpand()
         else { listenOpen = !listenOpen; if (listenOpen && collapsed) onExpand() }
     }
+    // What a drag on the small bar does once let go (see PlayerRules.barSwipe).
+    val letGo: (Int) -> Unit = { way ->
+        when (way) {
+            1, -1 -> { host.skip(way * 10.0); listenPokes++ }
+            2 -> { if (picture) onExpand() else if (!listenOpen) tapBar() else listenPokes++ }
+            -2 -> { if (listenOpen) listenOpen = false }
+            else -> {}
+        }
+        Unit
+    }
+    val barLetGo by rememberUpdatedState(letGo)
+    val goFull by rememberUpdatedState(onFull)
 
     BoxWithConstraints(Modifier.fillMaxWidth().background(if (full) Color.Black else scheme.background).clipToBounds()) {
         val width = maxWidth
@@ -232,7 +284,35 @@ fun ReaderHeader(
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                 Spacer(Modifier.width(lerp(0.dp, 84.dp, t)))
                 Column(
-                    Modifier.weight(1f).fillMaxHeight().padding(end = 8.dp).clickable(
+                    Modifier.weight(1f).fillMaxHeight().padding(end = 8.dp)
+                        .graphicsLayer { translationX = barNudgeX; translationY = barNudgeY }
+                        // The plain way to the sideways drag, for TalkBack.
+                        .semantics {
+                            if (folded) customActions = listOf(
+                                CustomAccessibilityAction("Back 10 seconds") { host.skip(-10.0); true },
+                                CustomAccessibilityAction("Forward 10 seconds") { host.skip(10.0); true },
+                            )
+                        }
+                        .pointerInput(folded, rtl) {
+                            if (!folded) return@pointerInput
+                            val line = 40.dp.toPx()
+                            detectDragGestures(
+                                onDragStart = { barDrag = Offset.Zero; barDragging = true },
+                                onDragEnd = {
+                                    val way = barArmed
+                                    barDragging = false; barDrag = Offset.Zero; barArmed = 0
+                                    barLetGo(way)
+                                },
+                                onDragCancel = { barDragging = false; barDrag = Offset.Zero; barArmed = 0 },
+                            ) { change, d ->
+                                change.consume()
+                                barDrag += d
+                                val arm = PlayerRules.barSwipe(barDrag.x, barDrag.y, line, rtl)
+                                if (arm != barArmed && arm != 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                barArmed = arm
+                            }
+                        }
+                        .clickable(
                         tap, null, enabled = folded,
                         onClickLabel = if (picture) "Show the player" else if (listenOpen) "Hide the controls" else "Show the controls",
                         onClick = ::tapBar,
@@ -251,7 +331,7 @@ fun ReaderHeader(
                 // One play button at a time: with the controls open, the big one below has the job.
                 // The badge sits on the left corner: the right one would sit under ⋮'s touch area.
                 if (folded && !controlsOpen) app.obsi.core.ui.CornerBadge(backTo, corner = Alignment.TopStart) {
-                    MorphingPlayButton(playing = playing, onClick = { host.toggle() }, size = 40.dp)
+                    SpeedPlay(ps, host, 40.dp, open = speedFrom == "bar", onOpen = { speedFrom = if (it) "bar" else null })
                 }
                 // Over the picture its own ⋮ has the peek; this one only while the bar is what you see.
                 app.obsi.core.ui.TimePeekAnchor(peek, active = !picture || t >= 0.5f) {
@@ -287,7 +367,18 @@ fun ReaderHeader(
                     Modifier.fillMaxSize()
                         .pointerInput(folded, picture, collapsed) {
                             detectTapGestures(
+                                // Let go after a hold: back to the speed it had.
+                                onPress = { tryAwaitRelease(); fastFrom?.let { host.setSpeed(it); fastFrom = null } },
                                 onTap = { if (folded) tapBar() else shown = !shown },
+                                // Hold the playing picture to watch faster; lift to go back (the Speed button is the plain way).
+                                onLongPress = if (folded) null else { _ ->
+                                    if (ps.value.playing && fastFrom == null) {
+                                        val now = ps.value.speed
+                                        fastFrom = now
+                                        host.setSpeed(PlayerRules.holdSpeed(now))
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                },
                                 // Folded, a tap must answer at once, so there is no wait for a second tap.
                                 onDoubleTap = if (folded) null else { o ->
                                     skipWay = if (o.x < size.width / 2f) -1 else 1
@@ -296,6 +387,24 @@ fun ReaderHeader(
                                     pokes++
                                 },
                             )
+                        }
+                        // Swipe up on the picture for full screen, down to leave it (the corner button is the plain way).
+                        .pointerInput(folded, full) {
+                            if (folded) return@pointerInput
+                            val line = 56.dp.toPx()
+                            var dy = 0f
+                            var armed = false
+                            detectVerticalDragGestures(
+                                onDragStart = { dy = 0f; armed = false },
+                                onDragEnd = { if (armed) goFull(); armed = false },
+                                onDragCancel = { armed = false },
+                            ) { change, d ->
+                                change.consume()
+                                dy += d
+                                val ready = if (full) dy >= line else dy <= -line
+                                if (ready && !armed) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                armed = ready
+                            }
                         }
                         .semantics { onClick(if (folded) "Show the player" else "Show the buttons") { if (folded) tapBar() else shown = !shown; true } },
                 )
@@ -309,7 +418,10 @@ fun ReaderHeader(
                         }
                         PictureTopButtons(ps, host, onBack, on, full, pinned, onPin, menuOpen, onMenu, items, peek, onPoke = { pokes++ })
                         AnimatedVisibility(visible = on, enter = fadeIn(tween(200)), exit = fadeOut(tween(300)), modifier = Modifier.fillMaxSize()) {
-                            PictureCentre(ps, host, chapters, onJump, full, onFull, onPoke = { pokes++ }, backTo = backTo)
+                            PictureCentre(
+                                ps, host, chapters, onJump, full, onFull, onPoke = { pokes++ }, backTo = backTo,
+                                speedOpen = speedFrom == "centre", onSpeed = { speedFrom = if (it) "centre" else null },
+                            )
                         }
                         // Buttons hidden: the way back stays on the picture's corner, so it never needs a tap to find.
                         app.obsi.core.ui.CornerBadge(
@@ -317,6 +429,20 @@ fun ReaderHeader(
                             corner = Alignment.BottomEnd, out = (-18).dp,
                         ) {}
                         if (full && caption != null) FullCaption(caption, lifted = on)
+                        // While the picture is held: how fast it plays, at the top.
+                        AnimatedVisibility(
+                            visible = fastFrom != null, enter = fadeIn(tween(120)) + scaleIn(spring(0.7f, 600f), initialScale = 0.8f), exit = fadeOut(tween(200)),
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 14.dp),
+                        ) {
+                            Row(
+                                Modifier.clip(CircleShape).background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(speedLabel(PlayerRules.holdSpeed(fastFrom ?: 1f)), style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                Spacer(Modifier.width(4.dp))
+                                Icon(Icons.Rounded.FastForward, null, Modifier.size(18.dp), tint = Color.White)
+                            }
+                        }
                         AnimatedVisibility(
                             visible = skipSign, enter = fadeIn(tween(80)), exit = fadeOut(tween(250)),
                             modifier = Modifier.align(if (skipWay < 0) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 40.dp),
@@ -332,7 +458,12 @@ fun ReaderHeader(
             val ctlAlpha by animateFloatAsState(if (controlsOpen) 1f else 0f, tween(220), label = "ctlAlpha")
             if (ctlAlpha > 0f && !picture) Column(
                 Modifier.offset(y = SmallRow).height(Controls).graphicsLayer { alpha = ctlAlpha }.padding(horizontal = 12.dp),
-            ) { PlayerControls(ps, host, chapters, onJump, onPoke = { listenPokes++ }, backTo = backTo) }
+            ) {
+                PlayerControls(
+                    ps, host, chapters, onJump, onPoke = { listenPokes++ }, backTo = backTo,
+                    speedOpen = speedFrom == "controls", onSpeed = { speedFrom = if (it) "controls" else null },
+                )
+            }
         }
         // One bar at a time: the open controls and the buttons on the picture have their own seek bar, so this line waits.
         if (!bare && !controlsOpen && (t > 0f || (picture && !(shown || !playing)))) SmallProgress(ps, chapters, Modifier.align(Alignment.BottomStart), if (collapsed) 2.dp else 3.dp)
@@ -368,7 +499,7 @@ private fun PictureTopButtons(
         Spacer(Modifier.weight(1f))
         AnimatedVisibility(visible = on, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OverlayButton("Speed", { host.setSpeed(nextSpeed(speed)); onPoke() }) {
+                OverlayButton("Speed", { host.setSpeed(nextSpeed(speed)); onPoke() }, onLongClick = { host.setSpeed(1f); onPoke() }, onLongClickLabel = "Normal speed") {
                     Text(speedLabel(speed), style = MaterialTheme.typography.labelLarge, color = Color.White)
                 }
                 if (!full) OverlayButton(if (pinned) "Let the video fold when you scroll" else "Keep the video big when you scroll", { onPin(); onPoke() }) {
@@ -390,14 +521,17 @@ private fun PictureTopButtons(
 
 /** Play, skip and the seek bar. They fade out by themselves while the video plays. */
 @Composable
-private fun PictureCentre(ps: State<PlayerState>, host: PlayerHost, chapters: List<Chapter>, onJump: (Double) -> Unit, full: Boolean, onFull: () -> Unit, onPoke: () -> Unit, backTo: app.obsi.core.ui.BackTo? = null) {
+private fun PictureCentre(
+    ps: State<PlayerState>, host: PlayerHost, chapters: List<Chapter>, onJump: (Double) -> Unit, full: Boolean, onFull: () -> Unit, onPoke: () -> Unit,
+    backTo: app.obsi.core.ui.BackTo? = null, speedOpen: Boolean = false, onSpeed: (Boolean) -> Unit = {},
+) {
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { host.skip(-10.0); onPoke() }) { Icon(Icons.Rounded.Replay10, "Back 10 seconds", Modifier.size(32.dp), tint = Color.White) }
+            HoldSkip(-1, ps, host, chapters, onJump, onPoke, tint = Color.White, iconSize = 32.dp)
             app.obsi.core.ui.CornerBadge(backTo.takeIf { !full }) {
-                MorphingPlayButton(playing = ps.value.playing, onClick = { host.toggle(); onPoke() }, size = 56.dp)
+                SpeedPlay(ps, host, 56.dp, open = speedOpen, onOpen = onSpeed, onTap = onPoke)
             }
-            IconButton(onClick = { host.skip(10.0); onPoke() }) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds", Modifier.size(32.dp), tint = Color.White) }
+            HoldSkip(1, ps, host, chapters, onJump, onPoke, tint = Color.White, iconSize = 32.dp)
         }
         Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
@@ -438,9 +572,17 @@ private fun BoxScope.FullCaption(caption: () -> String?, lifted: Boolean) {
 
 /** A round button on the picture. The dark disc keeps it readable on any frame. */
 @Composable
-private fun OverlayButton(description: String, onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+private fun OverlayButton(
+    description: String,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
     Box(
-        Modifier.size(40.dp).clip(CircleShape).background(Color(0x66000000)).clickable(onClickLabel = description, onClick = onClick),
+        Modifier.size(40.dp).clip(CircleShape).background(Color(0x66000000)).combinedClickable(
+            onClickLabel = description, onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick,
+        ),
         contentAlignment = Alignment.Center, content = content,
     )
 }
@@ -462,7 +604,10 @@ private fun ReaderMenu(open: Boolean, onMenu: (Boolean) -> Unit, items: @Composa
  * the time left. Video is in the ⋮ menu, not here.
  */
 @Composable
-private fun PlayerControls(ps: State<PlayerState>, host: PlayerHost, chapters: List<Chapter>, onJump: (Double) -> Unit, onPoke: () -> Unit, backTo: app.obsi.core.ui.BackTo? = null) {
+private fun PlayerControls(
+    ps: State<PlayerState>, host: PlayerHost, chapters: List<Chapter>, onJump: (Double) -> Unit, onPoke: () -> Unit,
+    backTo: app.obsi.core.ui.BackTo? = null, speedOpen: Boolean = false, onSpeed: (Boolean) -> Unit = {},
+) {
     val scheme = MaterialTheme.colorScheme
     var showLeft by rememberSaveable { mutableStateOf(false) }
     SlimSeekBar(
@@ -476,16 +621,20 @@ private fun PlayerControls(ps: State<PlayerState>, host: PlayerHost, chapters: L
             style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
         )
         Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { host.skip(-10.0); onPoke() }) { Icon(Icons.Rounded.Replay10, "Back 10 seconds") }
+            HoldSkip(-1, ps, host, chapters, onJump, onPoke)
             app.obsi.core.ui.CornerBadge(backTo) {
-                MorphingPlayButton(playing = ps.value.playing, onClick = { host.toggle(); onPoke() }, size = 48.dp)
+                SpeedPlay(ps, host, 48.dp, open = speedOpen, onOpen = onSpeed, onTap = onPoke)
             }
-            IconButton(onClick = { host.skip(10.0); onPoke() }) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds") }
+            HoldSkip(1, ps, host, chapters, onJump, onPoke)
         }
         Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 speedLabel(ps.value.speed),
-                Modifier.clip(CircleShape).clickable(onClickLabel = "Speed") { host.setSpeed(nextSpeed(ps.value.speed)); onPoke() }
+                // Tap for the next speed; hold to go back to normal.
+                Modifier.clip(CircleShape).combinedClickable(
+                    onClickLabel = "Speed", onLongClickLabel = "Normal speed",
+                    onLongClick = { host.setSpeed(1f); onPoke() },
+                ) { host.setSpeed(nextSpeed(ps.value.speed)); onPoke() }
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 style = MaterialTheme.typography.labelLarge, color = scheme.primary,
             )
@@ -496,6 +645,71 @@ private fun PlayerControls(ps: State<PlayerState>, host: PlayerHost, chapters: L
                 style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+/**
+ * A play button that a hold turns into a speed menu, grown out of the button. A tap still plays and pauses.
+ * TalkBack offers the hold as "Speed".
+ */
+@Composable
+private fun SpeedPlay(ps: State<PlayerState>, host: PlayerHost, size: Dp, open: Boolean, onOpen: (Boolean) -> Unit, onTap: () -> Unit = {}) {
+    val playing by remember { derivedStateOf { ps.value.playing } }
+    Box {
+        MorphingPlayButton(
+            playing = playing, onClick = { host.toggle(); onTap() }, size = size,
+            onLongClick = { onOpen(true) }, onLongClickLabel = "Speed",
+        )
+        DrawerMenu(
+            expanded = open, onDismissRequest = { onOpen(false) },
+            shape = RoundedCornerShape(24.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            MenuLabel("Speed")
+            val now = ps.value.speed
+            Speeds.sorted().forEach { s ->
+                MenuItem(
+                    text = { Text(speedLabel(s)) },
+                    onClick = { host.setSpeed(s); onOpen(false); onTap() },
+                    selected = kotlin.math.abs(s - now) < 0.01f,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Skip 10 seconds [dir] (-1 back, +1 forward). Held, it goes to the previous or next chapter, or 30 seconds
+ * with no chapters; TalkBack offers the hold by name.
+ */
+@Composable
+private fun HoldSkip(
+    dir: Int, ps: State<PlayerState>, host: PlayerHost, chapters: List<Chapter>, onJump: (Double) -> Unit, onPoke: () -> Unit,
+    tint: Color = LocalContentColor.current, iconSize: Dp = 24.dp,
+) {
+    val back = dir < 0
+    val holdLabel = when {
+        chapters.isNotEmpty() -> if (back) "Previous chapter" else "Next chapter"
+        else -> if (back) "Back 30 seconds" else "Forward 30 seconds"
+    }
+    Box(
+        Modifier.size(48.dp).combinedClickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = ripple(bounded = false, radius = 24.dp),
+            role = Role.Button,
+            onLongClickLabel = holdLabel,
+            onLongClick = {
+                val s = ps.value
+                onJump(PlayerRules.chapterJump(s.positionSec, chapters.map { it.start }, dir, s.durationSec))
+                onPoke()
+            },
+        ) { host.skip(dir * 10.0); onPoke() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            if (back) Icons.Rounded.Replay10 else Icons.Rounded.Forward10,
+            if (back) "Back 10 seconds" else "Forward 10 seconds",
+            Modifier.size(iconSize), tint = tint,
+        )
     }
 }
 
@@ -549,7 +763,8 @@ private fun chapterAt(chapters: List<Chapter>, sec: Double): Chapter? =
 
 /**
  * One slim seek bar. It is cut into chapters with a small gap between them, like YouTube.
- * Tap or drag to move. While you drag, a small card above the bar names the chapter and the time.
+ * Tap or drag to move. While you drag, a small card above the bar names the chapter and the time. Slide the finger
+ * up or down off the bar while dragging for a finer seek: each step away halves how far the place moves.
  * Parts that Skip sponsors jumps over ([skips]) show as a short line in another colour, and the card names them.
  */
 @Composable
@@ -566,6 +781,8 @@ fun SlimSeekBar(
 ) {
     var width by remember { mutableIntStateOf(1) }
     var dragging by remember { mutableStateOf<Float?>(null) }
+    // How fast the place follows the finger: 1 on the bar, less as the finger slides away from it.
+    var rate by remember { mutableFloatStateOf(1f) }
     val frac = if (durationSec > 0) (positionSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f
     val shown = dragging ?: frac
     val scheme = MaterialTheme.colorScheme
@@ -592,11 +809,20 @@ fun SlimSeekBar(
             .onSizeChanged { width = it.width.coerceAtLeast(1) }
             .pointerInput(durationSec) { detectTapGestures { o -> onTouch(); if (durationSec > 0) onSeek(o.x / width * durationSec) } }
             .pointerInput(durationSec) {
+                val step = 48.dp.toPx()
                 detectHorizontalDragGestures(
-                    onDragStart = { o -> onTouch(); dragging = (o.x / width).coerceIn(0f, 1f) },
-                    onDragEnd = { dragging?.let { if (durationSec > 0) onSeek(it * durationSec) }; dragging = null },
-                    onDragCancel = { dragging = null },
-                    onHorizontalDrag = { change, _ -> onTouch(); dragging = (change.position.x / width).coerceIn(0f, 1f) },
+                    onDragStart = { o -> onTouch(); rate = 1f; dragging = (o.x / width).coerceIn(0f, 1f) },
+                    onDragEnd = { dragging?.let { if (durationSec > 0) onSeek(it * durationSec) }; dragging = null; rate = 1f },
+                    onDragCancel = { dragging = null; rate = 1f },
+                    onHorizontalDrag = { change, dx ->
+                        onTouch()
+                        val r = PlayerRules.scrubRate(change.position.y - size.height / 2f, step)
+                        // A tick each time the seek gets finer or coarser, so the change is felt.
+                        if (r != rate) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); rate = r }
+                        // It moves with the finger, not to it: off the bar only part of the way, and back on it the place
+                        // does not jump to where the finger is.
+                        dragging = ((dragging ?: 0f) + dx / width * r).coerceIn(0f, 1f)
+                    },
                 )
             },
         contentAlignment = Alignment.CenterStart,
@@ -623,6 +849,7 @@ fun SlimSeekBar(
                             style = MaterialTheme.typography.labelLarge, color = scheme.onSurface,
                         )
                         if (skip != null) Text(SponsorSkip.label(skip.kind), style = MaterialTheme.typography.labelMedium, color = skipColour)
+                        PlayerRules.scrubText(rate)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant) }
                         Text(Transcripts.formatTime(sec), style = MaterialTheme.typography.labelMedium, color = scheme.primary)
                     }
                 }

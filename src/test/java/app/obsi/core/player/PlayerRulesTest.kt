@@ -109,4 +109,55 @@ class PlayerRulesTest {
         assertEquals(1f, PlayerRules.nextSpeed(2.5f, cycle))
         assertEquals(1f, PlayerRules.nextSpeed(3f, cycle))
     }
+
+    @Test fun heldSkipGoesByChapter() {
+        val ch = listOf(0.0, 60.0, 120.0)
+        // Forward: the next chapter's start.
+        assertEquals(60.0, PlayerRules.chapterJump(10.0, ch, 1), 0.0)
+        assertEquals(120.0, PlayerRules.chapterJump(60.0, ch, 1), 0.0)
+        // Back: this chapter's start, or the one before when just past a start.
+        assertEquals(60.0, PlayerRules.chapterJump(90.0, ch, -1), 0.0)
+        assertEquals(0.0, PlayerRules.chapterJump(61.0, ch, -1), 0.0)
+        assertEquals(0.0, PlayerRules.chapterJump(2.0, ch, -1), 0.0)
+        // Past the last chapter forward: 30 seconds, kept inside the length.
+        assertEquals(160.0, PlayerRules.chapterJump(130.0, ch, 1), 0.0)
+        assertEquals(140.0, PlayerRules.chapterJump(130.0, ch, 1, duration = 140.0), 0.0)
+        // Unsorted starts work the same.
+        assertEquals(60.0, PlayerRules.chapterJump(10.0, listOf(120.0, 0.0, 60.0), 1), 0.0)
+    }
+
+    @Test fun heldSkipWithoutChaptersJumpsThirty() {
+        assertEquals(70.0, PlayerRules.chapterJump(40.0, emptyList(), 1), 0.0)
+        assertEquals(10.0, PlayerRules.chapterJump(40.0, emptyList(), -1), 0.0)
+        assertEquals(0.0, PlayerRules.chapterJump(5.0, emptyList(), -1), 0.0)
+    }
+
+    @Test fun holdSpeedGoesFasterThanNow() {
+        assertEquals(2f, PlayerRules.holdSpeed(1f))
+        assertEquals(2f, PlayerRules.holdSpeed(1.75f))
+        assertEquals(3f, PlayerRules.holdSpeed(2f))
+        assertEquals(4f, PlayerRules.holdSpeed(3.5f))
+    }
+
+    @Test fun scrubRateHalvesAwayFromTheBar() {
+        assertEquals(1f, PlayerRules.scrubRate(0f, 60f))
+        assertEquals(1f, PlayerRules.scrubRate(59f, 60f))
+        assertEquals(0.5f, PlayerRules.scrubRate(-61f, 60f))
+        assertEquals(0.25f, PlayerRules.scrubRate(130f, 60f))
+        assertEquals(0.125f, PlayerRules.scrubRate(1000f, 60f))
+        assertEquals(1f, PlayerRules.scrubRate(500f, 0f))
+        assertNull(PlayerRules.scrubText(1f))
+        assertEquals("Fine seek", PlayerRules.scrubText(0.125f))
+    }
+
+    @Test fun barSwipeTakesTheLongerWay() {
+        assertEquals(0, PlayerRules.barSwipe(30f, 10f, 40f))
+        assertEquals(1, PlayerRules.barSwipe(50f, 10f, 40f))
+        assertEquals(-1, PlayerRules.barSwipe(-50f, 30f, 40f))
+        // Right-to-left: a drag to the left goes forward.
+        assertEquals(1, PlayerRules.barSwipe(-50f, 0f, 40f, rtl = true))
+        assertEquals(2, PlayerRules.barSwipe(10f, 60f, 40f))
+        assertEquals(-2, PlayerRules.barSwipe(-20f, -60f, 40f))
+        assertEquals(0, PlayerRules.barSwipe(100f, 100f, 0f))
+    }
 }

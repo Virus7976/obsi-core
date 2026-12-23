@@ -14,8 +14,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Sell
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,7 +50,6 @@ import app.obsi.core.time.TimePeekRules
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -68,6 +71,8 @@ class TimePeekState {
     /** The path's colour as "#rrggbb", or "" for the accent. */
     internal var colour by mutableStateOf("")
     internal var running by mutableStateOf(false)
+    /** ObsiTime is on the phone and the peek is on: hold ⋮ opens the menu, running or not. */
+    internal var on by mutableStateOf(false)
     /** When the running timer started (ms), for the ring on ⋮; 0 when nothing runs. */
     internal var startMs by mutableStateOf(0L)
     internal var offer by mutableStateOf<String?>(null)
@@ -99,10 +104,13 @@ fun rememberTimePeek(suggest: String? = null, busy: Boolean = false, trackThis: 
     val offer = suggest?.takeIf { it.isNotBlank() }
     LaunchedEffect(owner) {
         TimeClient.watch(context)
-        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { TimeClient.refresh(context) }
+        // Asked again each minute while in sight: a timer started or stopped on another device and synced in
+        // shows up here without opening ObsiTime (it reads the vault again when asked).
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { TimeClient.refresh(context); delay(60_000) } }
     }
     // The ring on ⋮ shows the timer between peeks, so it follows the timer at once, peek or not.
     androidx.compose.runtime.SideEffect {
+        state.on = on
         state.startMs = if (on) now?.startMs ?: 0L else 0L
         if (on && now != null && !state.out) { state.running = true; state.colour = now?.colour.orEmpty() }
         if (now == null && !state.out) state.running = false
@@ -174,10 +182,11 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
     val hourPart = if (state.startMs > 0L) (((nowMs - state.startMs) / 1000L) % 3600L) / 3600f else 0f
     // How wide the pill is right now (it grows and shrinks), so the one capsule starts where it does.
     var pillW by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    Box(modifier) {
     Row(
         // Pill and ⋮'s half are drawn here as ONE capsule in one colour: two shapes meeting edge to edge show a
         // faint seam on a real screen, and an overlap doubles a see-through colour (over a picture).
-        modifier.drawBehind {
+        Modifier.drawBehind {
             if (joined.alpha > 0f) {
                 val h = 40.dp.toPx()
                 val top = (size.height - h) / 2f
@@ -224,16 +233,6 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
                         Text(state.text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                // Closing the menu sends the pill back too.
-                fun close() { state.menu = false; state.out = false }
-                DropdownMenu(expanded = state.menu, onDismissRequest = ::close) {
-                    if (state.running) DropdownMenuItem(text = { Text("Stop") }, onClick = { close(); TimeClient.stop(context) })
-                    DropdownMenuItem(text = { Text("Switch…") }, onClick = { close(); TimeClient.openPicker(context) })
-                    DropdownMenuItem(text = { Text("Open ObsiTime") }, onClick = { close(); TimeClient.open(context) })
-                    state.track?.let { t ->
-                        DropdownMenuItem(text = { Text("Always track this as…") }, onClick = { close(); TimeClient.trackAs(context, t) })
-                    }
-                }
             }
         }
         // ⋮ (its half of the capsule is drawn behind the Row); the ring between peeks; hold to bring the peek back.
@@ -241,9 +240,20 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
             Modifier
                 .pointerInput(state) {
                     awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation(PointerEventPass.Initial) }
-                        if (up == null && active && state.running) {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        // Hold ⋮, or pull it down: the timer and its menu. A plain tap stays the button's own.
+                        var pulled = false
+                        val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            while (true) {
+                                val e = awaitPointerEvent(PointerEventPass.Initial)
+                                val c = e.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull e
+                                if (!c.pressed) return@withTimeoutOrNull e
+                                if (c.position.y - down.position.y > viewConfiguration.touchSlop * 1.5f) { pulled = true; return@withTimeoutOrNull null }
+                            }
+                            @Suppress("UNREACHABLE_CODE") null
+                        }
+                        if ((up == null || pulled) && active && state.on) {
+                            if (!state.running) { state.text = "Not tracking"; state.colour = ""; state.offer = null }
                             state.out = true
                             state.menu = true
                             // The finger is still down: keep the button's own tap from firing too.
@@ -257,5 +267,28 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
         ) {
             StateRing(visible = ringOn, progress = hourPart, color = dotColour) { content() }
         }
+    }
+    // The Obsi menu, out of the whole capsule (its right edge lines up with ⋮). Closing it sends the pill back too.
+    fun close() { state.menu = false; state.out = false }
+    DrawerMenu(expanded = active && state.menu, onDismissRequest = ::close) {
+        if (state.running) MenuItem(
+            text = { Text("Stop") }, onClick = { close(); TimeClient.stop(context) },
+            leadingIcon = { androidx.compose.material3.Icon(Icons.Rounded.Stop, null) },
+        )
+        MenuItem(
+            text = { Text(if (state.running) "Switch…" else "Start…") }, onClick = { close(); TimeClient.openPicker(context) },
+            leadingIcon = { androidx.compose.material3.Icon(if (state.running) Icons.Rounded.SwapHoriz else Icons.Rounded.PlayArrow, null) },
+        )
+        MenuItem(
+            text = { Text("Open ObsiTime") }, onClick = { close(); TimeClient.open(context) },
+            leadingIcon = { androidx.compose.material3.Icon(Icons.Rounded.Timer, null) },
+        )
+        state.track?.let { t ->
+            MenuItem(
+                text = { Text("Always track this as…") }, onClick = { close(); TimeClient.trackAs(context, t) },
+                leadingIcon = { androidx.compose.material3.Icon(Icons.Rounded.Sell, null) },
+            )
+        }
+    }
     }
 }

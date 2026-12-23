@@ -48,19 +48,28 @@ class TabItem(val id: String, val label: String, val icon: ImageVector, val badg
  *
  * With another Obsi app on the phone, the bar is also the way there: hold it for the switcher, or swipe it
  * sideways for the next app ([appSwitch]). With none, it is only the tabs.
+ *
+ * [onReselect], when given, is a tap on the tab you are already on: the place to go back to the top of that tab,
+ * the way phones do it. Without it, that tap is an [onSelect] as before.
  */
 @Composable
-fun FloatingTabs(tabs: List<TabItem>, selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
+fun FloatingTabs(
+    tabs: List<TabItem>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    onReselect: ((String) -> Unit)? = null,
+) {
     val switch = rememberAppSwitch()
     // The app a swipe goes to shows on the bar itself (inside TabsBar), not in a pill above it.
     Box(modifier.fillMaxWidth()) {
-        TabsBar(tabs, selected, onSelect, switch)
+        TabsBar(tabs, selected, onSelect, switch, onReselect)
     }
     AppSwitcher(switch)
 }
 
 @Composable
-private fun TabsBar(tabs: List<TabItem>, selected: String, onSelect: (String) -> Unit, switch: AppSwitchState) {
+private fun TabsBar(tabs: List<TabItem>, selected: String, onSelect: (String) -> Unit, switch: AppSwitchState, onReselect: ((String) -> Unit)?) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val ids = tabs.map { it.id }
@@ -98,8 +107,8 @@ private fun TabsBar(tabs: List<TabItem>, selected: String, onSelect: (String) ->
                             .clickable(
                                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                                 indication = androidx.compose.material3.ripple(bounded = false, radius = 30.dp),
-                                role = Role.Tab, onClickLabel = t.label,
-                            ) { onSelect(t.id) },
+                                role = Role.Tab, onClickLabel = if (on && onReselect != null) "Back to the top" else t.label,
+                            ) { if (on && onReselect != null) onReselect(t.id) else onSelect(t.id) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
