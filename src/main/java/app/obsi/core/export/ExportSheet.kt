@@ -255,6 +255,9 @@ private fun ExportRow(title: String, o: ExportOption, saveAs: (ExportOption) -> 
                 if (busy) IconButton(onClick = { ExportJobs.cancel(k) }) { Icon(Icons.Rounded.Close, "Cancel ${o.label}") }
                 else IconButton(onClick = share) { Icon(Icons.Rounded.Share, "Share ${o.label}") }
             }
+        } else if (running) {
+            // A long action (an AI analysis) can be stopped from its row too.
+            IconButton(onClick = { ExportJobs.cancel(k) }) { Icon(Icons.Rounded.Close, "Cancel ${o.label}") }
         }
     }
 }

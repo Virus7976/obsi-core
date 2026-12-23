@@ -1,0 +1,603 @@
+package app.obsi.core.ai
+
+import android.content.Context
+import app.obsi.core.data.HighlightColors
+import app.obsi.core.export.ExportDoc
+import app.obsi.core.export.ExportNames
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.ceil
+
+/**
+ * Analyze: AI reads an item (a transcript, an article, a book, a lesson) and finds everything that matters in it:
+ * ideas, arguments, claims and how well they are backed, numbers, dates, quotes, definitions, and every person, place,
+ * work, organisation and concept, plus what each of your highlights means.
+ *
+ * Two ways:
+ * - [Mode.Highlights]: only your highlights, each with the words around it. Quick and cheap.
+ * - [Mode.Deep]: the whole text plus your highlights, extremely thorough. A long text is split into [parts] of about
+ *   [PART_WORDS] words; each part is read in full (map, a few at once); the parts are joined, entities merged across
+ *   parts (reduce); and a last pass makes sure every highlight is explained (cover).
+ *
+ * Every step asks for JSON ([AnalysisPrompts]), checked here ([parse]); quotes are kept only when their words really
+ * are in the text, and get their time from the nearest `[m:ss]` mark. The notes are written from the [Result] by
+ * [AnalysisPlan] (nothing is written to the vault before you review the plan).
+ *
+ * Everything but [run] is pure Kotlin and tested on the computer.
+ */
+/** The asking step of [Analysis], swappable in tests: (system, user, max tokens, big, source text for quotes) to a result. */
+internal typealias AnalysisAsker = suspend (String, String, Int, Boolean, String?) -> Analysis.Result
+
+object Analysis {
+    enum class Mode(val id: String, val title: String) {
+        Highlights("highlights", "Analysis of your highlights"),
+        Deep("deep", "Deep analysis");
+
+        companion object { fun of(id: String) = entries.firstOrNull { it.id == id } ?: Deep }
+    }
+
+    /** About this many words go to the model in one part. Long enough to keep a thread, short enough for any model. */
+    const val PART_WORDS = 4500
+
+    /** Parts asked at once. More is faster but meets rate limits. */
+    const val AT_ONCE = 3
+
+    /** Words of text kept on each side of a highlight. */
+    const val AROUND_WORDS = 45
+
+    /** At most this many part notes are joined in one call; more are joined in rounds. */
+    const val JOIN_GROUP = 10
+
+    // ------------------------------------------------------------------ what the model returns
+
+    /** Words copied from the text, with their time in seconds when the text has times. */
+    data class Quote(val text: String, val at: Double? = null, val why: String = "")
+
+    /** One claim, how well it is backed ([support]: strong, moderate, weak, none), and the best objection. */
+    data class Claim(val claim: String, val evidence: String = "", val support: String = "", val counterpoints: String = "")
+
+    /** A line of reasoning: what is argued and how the work gets there. */
+    data class Argument(val point: String, val reasoning: String = "")
+
+    data class Figure(val value: String, val meaning: String = "", val at: Double? = null)
+    data class Dated(val date: String, val event: String = "")
+    data class Definition(val term: String, val meaning: String = "")
+
+    /** A person, place, work, organisation or concept ([kind], one of [KINDS]). [mentions]: in how many parts. */
+    data class Entity(
+        val name: String, val kind: String, val about: String = "", val aliases: List<String> = emptyList(),
+        val quotes: List<Quote> = emptyList(), val mentions: Int = 1,
+    )
+
+    /** A part of the work: [at] its start in seconds when it has times. */
+    data class Section(val title: String, val at: Double? = null, val summary: String = "")
+
+    /** Everything found. [takes]: highlight id as sent ("H3") to what AI makes of it. */
+    data class Result(
+        val summary: String = "",
+        val keyIdeas: List<String> = emptyList(),
+        val arguments: List<Argument> = emptyList(),
+        val claims: List<Claim> = emptyList(),
+        val numbers: List<Figure> = emptyList(),
+        val dates: List<Dated> = emptyList(),
+        val quotes: List<Quote> = emptyList(),
+        val definitions: List<Definition> = emptyList(),
+        val entities: List<Entity> = emptyList(),
+        val sections: List<Section> = emptyList(),
+        val takes: Map<String, String> = emptyMap(),
+        val questions: List<String> = emptyList(),
+        val tags: List<String> = emptyList(),
+    ) {
+        val isEmpty: Boolean get() = summary.isBlank() && keyIdeas.isEmpty() && claims.isEmpty() && entities.isEmpty() && takes.isEmpty() && quotes.isEmpty()
+    }
+
+    /** The kinds of entity, in the order notes list them. */
+    val KINDS = listOf("person", "place", "work", "organisation", "concept")
+    private val SUPPORT = listOf("strong", "moderate", "weak", "none")
+
+    // ------------------------------------------------------------------ the text, in parts
+
+    /** One part of the text. [from] is the time of its first timed line, for a transcript. */
+    data class Part(val index: Int, val text: String, val words: Int, val from: Double? = null)
+
+    /** The body as plain lines for the model: headings as `## `, times as `[m:ss] `, lists as `- `. */
+    fun lines(doc: ExportDoc): List<Pair<String, Double?>> = doc.blocks.mapNotNull { b ->
+        when (b) {
+            is ExportDoc.Block.Heading -> b.text.trim().takeIf { it.isNotEmpty() }?.let { "## $it" to null }
+            is ExportDoc.Block.Para -> b.text.trim().takeIf { it.isNotEmpty() }?.let { t -> (b.at?.let { "[${ExportNames.clock(it)}] " }.orEmpty() + t) to b.at }
+            is ExportDoc.Block.Quote -> b.text.trim().takeIf { it.isNotEmpty() }?.let { "> $it" to null }
+            is ExportDoc.Block.Bullet -> b.text.trim().takeIf { it.isNotEmpty() }?.let { "- $it" to null }
+            is ExportDoc.Block.Code -> b.text.trim().takeIf { it.isNotEmpty() }?.let { it to null }
+            is ExportDoc.Block.Image -> b.caption.ifBlank { b.alt }.trim().takeIf { it.isNotEmpty() }?.let { "[Picture: $it]" to null }
+            ExportDoc.Block.Rule -> null
+        }
+    }
+
+    /** The whole body as one text. */
+    fun fullText(doc: ExportDoc): String = lines(doc).joinToString("\n\n") { it.first }
+
+    fun words(s: String): Int = s.split(WS).count { it.isNotEmpty() }
+
+    /**
+     * The body in parts of about [maxWords] words, split between paragraphs. A paragraph longer than a part is split
+     * between sentences (between words when it has no sentence ends). No part is empty; all the text is there, in order.
+     */
+    fun parts(doc: ExportDoc, maxWords: Int = PART_WORDS): List<Part> {
+        val pieces = ArrayList<Pair<String, Double?>>()
+        lines(doc).forEach { (t, at) ->
+            if (words(t) <= maxWords) pieces += t to at
+            else split(t, maxWords).forEachIndexed { i, s -> pieces += s to if (i == 0) at else null }
+        }
+        val out = ArrayList<Part>()
+        val cur = StringBuilder()
+        var n = 0
+        var from: Double? = null
+        fun flush() {
+            if (cur.isNotBlank()) out += Part(out.size, cur.toString().trim(), n, from)
+            cur.setLength(0); n = 0; from = null
+        }
+        pieces.forEach { (t, at) ->
+            val w = words(t)
+            if (n > 0 && n + w > maxWords) flush()
+            if (cur.isNotEmpty()) cur.append("\n\n")
+            cur.append(t); n += w
+            if (from == null && at != null) from = at
+        }
+        flush()
+        return out
+    }
+
+    /** A paragraph too long for one part, cut between sentences, or between words when it must. */
+    internal fun split(text: String, maxWords: Int): List<String> {
+        val sentences = text.split(Regex("(?<=[.!?])\\s+")).filter { it.isNotBlank() }
+        val out = ArrayList<String>()
+        val cur = StringBuilder()
+        var n = 0
+        fun flush() { if (cur.isNotBlank()) out += cur.toString().trim(); cur.setLength(0); n = 0 }
+        sentences.forEach { s ->
+            val ws = s.split(WS).filter { it.isNotEmpty() }
+            if (ws.size > maxWords) {
+                flush()
+                ws.chunked(maxWords).forEach { out += it.joinToString(" ") }
+                return@forEach
+            }
+            if (n > 0 && n + ws.size > maxWords) flush()
+            if (cur.isNotEmpty()) cur.append(' ')
+            cur.append(s.trim()); n += ws.size
+        }
+        flush()
+        return out
+    }
+
+    // ------------------------------------------------------------------ the estimate shown before it runs
+
+    /** What a run will be: [words] read, [parts] read one by one, [calls] to AI in all, about [seconds] long. */
+    data class Estimate(val words: Int, val parts: Int, val calls: Int, val seconds: Int) {
+        /** "About 40k words · 9 parts · about 2 min". */
+        fun said(): String = listOfNotNull(
+            "About ${count(words)} words",
+            if (parts > 1) "$parts parts" else null,
+            "about ${time(seconds)}",
+        ).joinToString(" · ")
+    }
+
+    /** How big a run of [mode] on [doc] is, and roughly how long it takes. */
+    fun estimate(doc: ExportDoc, mode: Mode): Estimate = when (mode) {
+        Mode.Highlights -> {
+            // Cheap enough for the main thread: no searching the text, just counting.
+            val w = doc.highlights.sumOf { words(it.text) + words(it.note) + 2 * AROUND_WORDS + 8 }
+            val batches = ceil(w / PART_WORDS.toDouble()).toInt().coerceAtLeast(1)
+            val calls = batches + if (batches > 1) 1 else 0
+            Estimate(w, batches, calls, 15 + 20 * calls)
+        }
+        Mode.Deep -> {
+            val ps = parts(doc)
+            val w = ps.sumOf { it.words }
+            val n = ps.size.coerceAtLeast(1)
+            val joins = if (n <= 1) 0 else joinCalls(n)
+            // A thorough part takes about 40 s; a few go at once. A join thinks longer; the last check is short.
+            Estimate(w, n, n + joins + 1, 40 * ceil(n / AT_ONCE.toDouble()).toInt() + 60 * joins + 15)
+        }
+    }
+
+    internal fun joinCalls(n: Int): Int {
+        var left = n; var calls = 0
+        while (left > 1) { val groups = ceil(left / JOIN_GROUP.toDouble()).toInt(); calls += groups; left = groups }
+        return calls
+    }
+
+    internal fun count(n: Int): String = when {
+        n >= 10_000 -> "${(n + 500) / 1000}k"
+        n >= 1_000 -> String.format(Locale.US, "%.1fk", n / 1000.0).replace(".0k", "k")
+        else -> n.toString()
+    }
+
+    internal fun time(s: Int): String = when {
+        s < 60 -> "${((s + 9) / 10) * 10} s"
+        s < 3600 -> "${(s + 30) / 60} min"
+        else -> String.format(Locale.US, "%.1f h", s / 3600.0).replace(".0 h", " h")
+    }
+
+    // ------------------------------------------------------------------ highlights for the model
+
+    /** Each highlight's id for the model: "H1", "H2", in reading order. */
+    fun label(doc: ExportDoc): Map<Int, String> = doc.highlights.indices.associateWith { "H${it + 1}" }
+
+    /** A highlight's words with [n] words on each side from the body, the highlight in `[[ ]]`. Null when not found. */
+    internal fun around(full: String, text: String, n: Int = AROUND_WORDS): String? {
+        val r = ExportDoc.find(full, text) ?: return null
+        val before = full.substring(0, r.first).split(WS).filter { it.isNotEmpty() }.takeLast(n).joinToString(" ")
+        val after = full.substring(r.last + 1).split(WS).filter { it.isNotEmpty() }.take(n).joinToString(" ")
+        return "…$before [[${full.substring(r.first, r.last + 1).trim()}]] $after…"
+    }
+
+    /** One highlight as the model reads it: id, time or place, colour, words, the note, and the words around it. */
+    internal fun highlightLine(m: ExportDoc.Mark, id: String, full: String): String = buildString {
+        append(id)
+        val at = m.at
+        if (at != null) append(" [").append(ExportNames.clock(at)).append(']')
+        else if (m.place.isNotBlank()) append(" (").append(m.place).append(')')
+        HighlightColors.getOrNull(m.color)?.name?.let { append(" colour: ").append(it) }
+        append("\n\"").append(m.text.trim().replace(WS, " ")).append('"')
+        if (m.note.isNotBlank()) append("\nReader's note: ").append(m.note.trim().replace(WS, " "))
+        if (full.isNotEmpty()) around(full, m.text)?.let { append("\nAround it: ").append(it) }
+    }
+
+    internal fun highlightListing(doc: ExportDoc, labels: Map<Int, String>, only: Collection<Int> = doc.highlights.indices.toList()): String {
+        val full = fullText(doc)
+        return only.joinToString("\n\n") { i -> highlightLine(doc.highlights[i], labels.getValue(i), full) }
+    }
+
+    /** Highlight indexes in batches that each fit one call. */
+    internal fun highlightBatches(doc: ExportDoc, maxWords: Int = PART_WORDS): List<List<Int>> {
+        val full = fullText(doc)
+        val labels = label(doc)
+        val out = ArrayList<List<Int>>()
+        var cur = ArrayList<Int>()
+        var n = 0
+        doc.highlights.indices.forEach { i ->
+            val w = words(highlightLine(doc.highlights[i], labels.getValue(i), full))
+            if (cur.isNotEmpty() && n + w > maxWords) { out += cur; cur = ArrayList(); n = 0 }
+            cur += i; n += w
+        }
+        if (cur.isNotEmpty()) out += cur
+        return out
+    }
+
+    /** Which part each highlight is in (by its words), keyed by highlight index. Highlights not found are left out. */
+    internal fun placeHighlights(doc: ExportDoc, parts: List<Part>): Map<Int, Int> {
+        val out = HashMap<Int, Int>()
+        doc.highlights.forEachIndexed { i, m ->
+            val p = parts.indexOfFirst { ExportDoc.find(it.text, m.text) != null }
+            if (p >= 0) out[i] = p
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------ JSON in, checked
+
+    /**
+     * The model's answer as a [Result]. Null when it is not JSON or holds nothing useful. Unknown values are dropped.
+     * With [source] (the text the model read), a quote is kept only when its words are in it, and gets the time of the
+     * nearest `[m:ss]` mark before it; a quote not found is dropped.
+     */
+    fun parse(reply: String, source: String? = null): Result? {
+        val o = Ai.jsonObject(reply) ?: return null
+        fun quote(text: String, at: String = "", why: String = ""): Quote? {
+            val t = text.trim().trim('"', '“', '”').trim()
+            if (t.isEmpty()) return null
+            if (source == null) return Quote(t, seconds(at), why)
+            val r = ExportDoc.find(source, t) ?: return null
+            return Quote(source.substring(r.first, r.last + 1).replace(WS, " ").trim(), seconds(at) ?: timeBefore(source, r.first), why)
+        }
+        val r = Result(
+            summary = o.str("summary"),
+            keyIdeas = o.strings("key_ideas"),
+            arguments = o.objects("arguments").mapNotNull { a -> a.str("point").ifBlank { null }?.let { Argument(it, a.str("reasoning")) } },
+            claims = o.objects("claims").mapNotNull { c ->
+                val claim = c.str("claim").ifBlank { return@mapNotNull null }
+                Claim(claim, c.str("evidence"), c.str("support").lowercase().takeIf { it in SUPPORT }.orEmpty(), c.str("counterpoints"))
+            },
+            numbers = o.objects("numbers").mapNotNull { n -> n.str("value").ifBlank { null }?.let { Figure(it, n.str("meaning"), seconds(n.str("at"))) } },
+            dates = o.objects("dates").mapNotNull { d -> d.str("date").ifBlank { null }?.let { Dated(it, d.str("event")) } },
+            quotes = o.objects("quotes").mapNotNull { q -> quote(q.str("text"), q.str("at"), q.str("why")) },
+            definitions = o.objects("definitions").mapNotNull { d -> d.str("term").ifBlank { null }?.let { Definition(it, d.str("meaning")) } },
+            entities = o.objects("entities").mapNotNull { e ->
+                val name = cleanName(e.str("name")).ifBlank { return@mapNotNull null }
+                val kind = kindOf(e.str("kind"))
+                val quotes = (e["quotes"] as? JsonArray).orEmpty().mapNotNull { q ->
+                    when (q) {
+                        is JsonPrimitive -> q.contentOrNull?.let { quote(it) }
+                        is JsonObject -> quote(q.str("text"), q.str("at"))
+                        else -> null
+                    }
+                }.take(3)
+                val aliases = e.strings("aliases").map { cleanName(it) }.filter { it.isNotBlank() && !it.equals(name, true) }.distinctBy { it.lowercase() }
+                Entity(name, kind, e.str("about"), aliases, quotes)
+            },
+            sections = o.objects("sections").mapNotNull { s ->
+                val title = s.str("title").ifBlank { return@mapNotNull null }
+                Section(title, seconds(s.str("at")), s.str("summary"))
+            },
+            takes = o.objects("highlights").mapNotNull { h ->
+                val id = h.str("id").trim().uppercase().ifBlank { return@mapNotNull null }
+                val take = h.str("take").ifBlank { return@mapNotNull null }
+                id to take
+            }.toMap(),
+            questions = o.strings("questions"),
+            tags = ExportDoc.cleanTags(o.strings("tags").map { it.lowercase() }),
+        )
+        return r.takeUnless { it.isEmpty }
+    }
+
+    /** A kind as the model wrote it, as one of [KINDS] ("term", "idea" and unknown kinds are concepts). */
+    internal fun kindOf(s: String): String = when (val k = s.trim().lowercase()) {
+        "organization", "company", "group", "institution" -> "organisation"
+        "book", "film", "paper", "study", "song", "law" -> "work"
+        "city", "country", "location" -> "place"
+        "people" -> "person"
+        else -> if (k in KINDS) k else "concept"
+    }
+
+    /** "1:02:03" or "12:04" to seconds. Null for anything else. */
+    fun seconds(s: String): Double? {
+        val t = s.trim().trim('[', ']')
+        if (!Regex("^\\d{1,3}(:\\d{2}){1,2}$").matches(t)) return null
+        return t.split(':').fold(0.0) { acc, p -> acc * 60 + p.toInt() }
+    }
+
+    /** The time of the last `[m:ss]` mark at or before [pos] in [text]. Null when there is none. */
+    internal fun timeBefore(text: String, pos: Int): Double? =
+        TIME_MARK.findAll(text.substring(0, pos.coerceIn(0, text.length))).lastOrNull()?.let { seconds(it.groupValues[1]) }
+
+    /** The [Result] as compact JSON, for the join step (only what it needs). */
+    internal fun forJoin(r: Result): String = buildJsonObject {
+        put("summary", r.summary)
+        put("key_ideas", buildJsonArray { r.keyIdeas.forEach { add(JsonPrimitive(it)) } })
+        put("arguments", buildJsonArray { r.arguments.forEach { a -> add(buildJsonObject { put("point", a.point); put("reasoning", a.reasoning) }) } })
+        put("claims", buildJsonArray {
+            r.claims.forEach { c -> add(buildJsonObject { put("claim", c.claim); put("evidence", c.evidence); put("support", c.support); put("counterpoints", c.counterpoints) }) }
+        })
+        put("sections", buildJsonArray { r.sections.forEach { add(JsonPrimitive(it.title)) } })
+    }.toString()
+
+    /**
+     * Joins results in Kotlin, without AI: the fallback when a join call fails, and how entities, sections, numbers,
+     * dates, quotes, definitions and highlight takes are always joined (they are exact; AI is not asked to redo them).
+     */
+    fun merge(rs: List<Result>): Result = Result(
+        summary = rs.map { it.summary.trim() }.filter { it.isNotEmpty() }.joinToString(" "),
+        keyIdeas = rs.flatMap { it.keyIdeas }.distinctBy { key(it) },
+        arguments = rs.flatMap { it.arguments }.distinctBy { key(it.point) },
+        claims = rs.flatMap { it.claims }.distinctBy { key(it.claim) },
+        numbers = rs.flatMap { it.numbers }.distinctBy { key(it.value + " " + it.meaning) },
+        dates = rs.flatMap { it.dates }.distinctBy { key(it.date + " " + it.event) },
+        quotes = rs.flatMap { it.quotes }.distinctBy { key(it.text) },
+        definitions = rs.flatMap { it.definitions }.groupBy { key(it.term) }.values.map { same -> same.maxBy { it.meaning.length } },
+        entities = mergeEntities(rs.flatMap { it.entities }),
+        sections = rs.flatMap { it.sections },
+        takes = rs.fold(emptyMap()) { acc, r -> acc + r.takes.filterKeys { it !in acc } },
+        questions = rs.flatMap { it.questions }.distinctBy { key(it) },
+        tags = rs.flatMap { it.tags }.distinct(),
+    )
+
+    private fun key(s: String) = s.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+
+    /**
+     * One entry per thing, across parts: entries are the same when a name or alias of one is a name or alias of the
+     * other (case and marks do not matter). The name used most wins (the longest on a tie); every other name becomes an
+     * alias; the longest line about it is kept; quotes are joined (at most five); [Entity.mentions] adds up; the kind
+     * named most often wins. Ordered by mentions, then name.
+     */
+    fun mergeEntities(es: List<Entity>): List<Entity> {
+        // Union-find over the entries: two entries sharing any name or alias end up in one group.
+        val parent = IntArray(es.size) { it }
+        fun root(i: Int): Int { var x = i; while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x] }; return x }
+        val owner = HashMap<String, Int>()
+        es.forEachIndexed { i, e ->
+            (listOf(e.name) + e.aliases).map { key(it) }.filter { it.isNotEmpty() }.forEach { k ->
+                val o = owner[k]
+                if (o == null) owner[k] = i else { val a = root(o); val b = root(i); if (a != b) parent[b] = a }
+            }
+        }
+        val groups = es.indices.groupBy { root(it) }.values.map { idx -> idx.map { es[it] } }
+        return groups.map { g ->
+            val names = g.groupingBy { it.name }.eachCount()
+            val name = names.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenByDescending { it.key.length }).first().key
+            val kind = g.groupingBy { it.kind }.eachCount().maxBy { it.value }.key
+            Entity(
+                name = name,
+                kind = kind,
+                about = g.maxBy { it.about.length }.about,
+                aliases = (g.map { it.name } + g.flatMap { it.aliases }).filter { !it.equals(name, true) }.distinctBy { it.lowercase(Locale.ROOT) },
+                quotes = g.flatMap { it.quotes }.distinctBy { key(it.text) }.take(5),
+                mentions = g.sumOf { it.mentions },
+            )
+        }.sortedWith(compareByDescending<Entity> { it.mentions }.thenBy { it.name.lowercase(Locale.ROOT) })
+    }
+
+    /** A name safe as a note name and link: brackets, hash, caret, pipe, slashes, colon, star, question mark, quotes and angle brackets taken out. */
+    fun cleanName(s: String): String = s.replace(Regex("[\\[\\]#^|\\\\/:*?\"<>\\u0000-\\u001F]+"), " ").replace(WS, " ").trim().trim('.').trim()
+
+    // ------------------------------------------------------------------ running it
+
+    /** Who answered, for the notes: "DeepSeek deepseek-chat", or "On the phone". "" when not known. */
+    fun modelName(context: Context, mode: Mode): String {
+        val c = Ai.store(context).value
+        val (p, m) = c.route(if (mode == Mode.Deep) AiJob.Big else AiJob.Everyday)
+            ?: return if (c.onPhone != "off" && OnPhone.state.value.ready) "On the phone" else ""
+        return "${p.title} $m"
+    }
+
+    /** True when some AI is set up (a service with what it needs, or the model on the phone), online or not. */
+    fun setUp(context: Context): Boolean {
+        val c = Ai.store(context).value
+        return c.ready || (c.onPhone != "off" && OnPhone.state.value.ready)
+    }
+
+    /** What a run found: the [result], how many [parts] it read, and how many it [missed] (AI failed twice). */
+    class Found(val result: Result, val parts: Int, val missed: Int)
+
+    /**
+     * Runs the analysis. [progress] gets 0 to 1. Throws [AiException] with a plain message when AI cannot answer.
+     * Cancel the coroutine to stop between calls.
+     */
+    suspend fun run(context: Context, doc: ExportDoc, mode: Mode, progress: (Float) -> Unit = {}): Found {
+        val ask: AnalysisAsker = { sys, user, max, big, source -> askAi(context, sys, user, max, big, source) }
+        return when (mode) {
+            Mode.Highlights -> highlights(doc, ask, progress)
+            Mode.Deep -> deep(doc, ask, progress)
+        }
+    }
+
+    private suspend fun askAi(context: Context, system: String, user: String, maxTokens: Int, big: Boolean, source: String?): Result {
+        var last: Exception? = null
+        repeat(2) {
+            currentCoroutineContext().ensureActive()
+            try {
+                parse(Ai.ask(context, system, user, jsonOut = true, maxTokens = maxTokens, big = big), source)?.let { return it }
+                last = AiException("AI's answer could not be read. Try again.")
+            } catch (e: AiException) { last = e }
+        }
+        throw last ?: AiException("AI's answer could not be read. Try again.")
+    }
+
+    internal suspend fun highlights(doc: ExportDoc, ask: AnalysisAsker, progress: (Float) -> Unit): Found {
+        if (doc.highlights.isEmpty()) throw AiException("Highlight something first.")
+        val labels = label(doc)
+        val batches = highlightBatches(doc)
+        val full = fullText(doc)
+        val sys = AnalysisPrompts.highlightsSystem(doc.kind)
+        progress(0.05f)
+        val done = AtomicInteger()
+        val rs = coroutineScope {
+            val gate = Semaphore(AT_ONCE)
+            batches.map { b ->
+                async {
+                    gate.withPermit {
+                        val listing = highlightListing(doc, labels, b)
+                        ask(sys, AnalysisPrompts.highlightsAsk(doc.shownTitle, doc.author, listing), 8000, false, full.ifEmpty { listing })
+                            .also { progress(0.05f + 0.8f * done.incrementAndGet() / batches.size) }
+                    }
+                }
+            }.awaitAll()
+        }
+        val joined = if (rs.size == 1) rs.first() else join(doc, ask, rs, emptyList(), labels)
+        progress(0.9f)
+        return Found(cover(doc, ask, joined, labels), rs.size, 0)
+    }
+
+    internal suspend fun deep(doc: ExportDoc, ask: AnalysisAsker, progress: (Float) -> Unit): Found {
+        val ps = parts(doc)
+        if (ps.isEmpty()) throw AiException("There is no text to analyse.")
+        val labels = label(doc)
+        val placed = placeHighlights(doc, ps)
+        val full = fullText(doc)
+        val sys = AnalysisPrompts.partSystem(doc.kind)
+        progress(0.02f)
+        val done = AtomicInteger()
+        val failed = AtomicInteger()
+        var firstError: Exception? = null
+        val rs: List<Result?> = coroutineScope {
+            val gate = Semaphore(AT_ONCE)
+            ps.map { p ->
+                async {
+                    gate.withPermit {
+                        val mine = placed.filterValues { it == p.index }.keys.sorted()
+                        val hl = mine.joinToString("\n\n") { highlightLine(doc.highlights[it], labels.getValue(it), full) }
+                        val r = try {
+                            ask(sys, AnalysisPrompts.partAsk(doc.shownTitle, doc.author, p.index + 1, ps.size, p.text, hl), 6000, false, p.text)
+                        } catch (e: AiException) {
+                            failed.incrementAndGet(); if (firstError == null) firstError = e; null
+                        }
+                        progress(0.02f + 0.78f * done.incrementAndGet() / ps.size)
+                        r
+                    }
+                }
+            }.awaitAll()
+        }
+        val ok = rs.filterNotNull()
+        // More than half lost: the notes would mislead. Say why instead.
+        if (ok.isEmpty() || failed.get() * 2 > ps.size) throw firstError ?: AiException("AI could not read this text. Try again.")
+        val joined = if (ok.size == 1) ok.first() else {
+            val taken = ok.flatMap { it.takes.keys }.toSet()
+            join(doc, ask, ok, doc.highlights.indices.filter { labels.getValue(it) !in taken }, labels)
+        }
+        progress(0.9f)
+        return Found(cover(doc, ask, joined, labels), ps.size, failed.get())
+    }
+
+    /**
+     * Joins part results into one: summary, ideas, arguments, claims, questions and tags by AI (in rounds of
+     * [JOIN_GROUP]); everything exact by [merge]. A failed join falls back to [merge].
+     */
+    internal suspend fun join(doc: ExportDoc, ask: AnalysisAsker, rs: List<Result>, unplaced: List<Int>, labels: Map<Int, String>): Result {
+        val exact = merge(rs)
+        var level = rs
+        val sys = AnalysisPrompts.joinSystem(doc.kind)
+        while (level.size > JOIN_GROUP) {
+            level = level.chunked(JOIN_GROUP).map { g ->
+                runCatching { ask(sys, AnalysisPrompts.joinAsk(doc.shownTitle, doc.author, notes(g), ""), 8000, false, null) }
+                    .getOrElse { merge(g) }.copy(sections = g.flatMap { it.sections })
+            }
+        }
+        val list = highlightListing(doc, labels, unplaced)
+        val top = try {
+            ask(sys, AnalysisPrompts.joinAsk(doc.shownTitle, doc.author, notes(level), list), 12000, true, null)
+        } catch (e: AiException) { merge(level) }
+        return exact.copy(
+            summary = top.summary.ifBlank { exact.summary },
+            keyIdeas = top.keyIdeas.ifEmpty { exact.keyIdeas }.take(15),
+            arguments = top.arguments.ifEmpty { exact.arguments }.take(10),
+            claims = top.claims.ifEmpty { exact.claims }.take(12),
+            takes = exact.takes + top.takes.filterKeys { it !in exact.takes },
+            questions = top.questions.ifEmpty { exact.questions }.take(6),
+            tags = top.tags.ifEmpty { exact.tags },
+        )
+    }
+
+    /** The last pass: every highlight still without a take gets one. A failure here leaves the takes as they are. */
+    internal suspend fun cover(doc: ExportDoc, ask: AnalysisAsker, r: Result, labels: Map<Int, String>): Result {
+        val missing = doc.highlights.indices.filter { labels.getValue(it) !in r.takes }
+        if (missing.isEmpty()) return r
+        val more = missing.chunked(40).mapNotNull { batch ->
+            runCatching {
+                ask(AnalysisPrompts.coverSystem(doc.kind), AnalysisPrompts.coverAsk(doc.shownTitle, doc.author, r.summary, highlightListing(doc, labels, batch)), 6000, false, null).takes
+            }.getOrNull()
+        }.fold(emptyMap<String, String>()) { a, b -> a + b }
+        return r.copy(takes = r.takes + more.filterKeys { it !in r.takes })
+    }
+
+    private fun notes(rs: List<Result>) = rs.mapIndexed { i, r -> "Part ${i + 1}: ${forJoin(r)}" }.joinToString("\n")
+
+    // ------------------------------------------------------------------ JSON helpers
+
+    private val WS = Regex("\\s+")
+    private val TIME_MARK = Regex("\\[(\\d{1,3}(?::\\d{2}){1,2})\\]")
+
+    private fun JsonObject.str(k: String): String = (this[k] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+
+    private fun JsonObject.strings(k: String): List<String> = (this[k] as? JsonArray).orEmpty().mapNotNull { e ->
+        when (e) {
+            is JsonPrimitive -> e.contentOrNull?.trim()
+            is JsonObject -> (e["text"] as? JsonPrimitive)?.contentOrNull?.trim()
+            else -> null
+        }?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun JsonObject.objects(k: String): List<JsonObject> = (this[k] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+}

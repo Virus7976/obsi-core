@@ -150,7 +150,7 @@ object ExportJobs {
                     Where.Share -> ExportSave.uriFor(app, ExportSave.toCache(app, fileName) { option.write(app, it, progress) })
                     Where.Action -> null
                 }
-                val said = if (where == Where.Action) option.action?.invoke(app).orEmpty() else ""
+                val said = if (where == Where.Action) withContext(ExportProgress(progress)) { option.action?.invoke(app) }.orEmpty() else ""
                 val msg = when (where) {
                     Where.Downloads -> "Saved to ${ExportSave.shownFolder()}"
                     is Where.Picked -> "Saved"

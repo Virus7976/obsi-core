@@ -524,6 +524,7 @@ fun SettingsScreen(
             if (show("sync", SettingsKeys.sync)) item { Group("Shared settings") { SyncPanel(s, ::set) } }
             if (show("backup", SettingsKeys.backup)) item { BackupPanel() }
             if (show("ai", SettingsKeys.ai)) item { AiPanel() }
+            if (show("ai", SettingsKeys.ai)) item { AnalysesSettingsRow() }
             if (show("updates", SettingsKeys.updates)) item { UpdateGroup(s, ::set) }
 
             // ---------- obsidian ----------

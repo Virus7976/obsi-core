@@ -1,0 +1,93 @@
+package app.obsi.core.export
+
+import android.content.Context
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Highlight
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.History
+import app.obsi.core.ai.Analysis
+import app.obsi.core.ai.AnalysisFlow
+import app.obsi.core.ai.AnalysisJournal
+import app.obsi.core.ui.AnalysisUi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+
+/**
+ * How far an [ExportOption.action] row is, for its ring and its "Working 40%" line. [ExportJobs] puts one in the
+ * coroutine an action runs in; an action reports with [exportProgress].
+ */
+class ExportProgress(val report: (Float) -> Unit) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ExportProgress>
+}
+
+/** Reports 0 to 1 from inside an [ExportOption.action]. Does nothing outside one. */
+suspend fun exportProgress(f: Float) {
+    currentCoroutineContext()[ExportProgress]?.report?.invoke(f)
+}
+
+/**
+ * The "Analyze" rows of the Save and share sheet, for any item with text or highlights:
+ * - **Analyze my highlights**: your highlights, each with the words around it. Quick and cheap.
+ * - **Deep analysis**: the whole text plus your highlights, extremely thorough. The line under it says how big it is
+ *   before anything runs: "About 40k words · 9 parts · about 2 min · DeepSeek".
+ * - **Analyses (N)**: every analysis of this item, to open, undo, redo or delete. Only when there is one.
+ *
+ * Tapping an analysis row runs AI in the background (ring on the row, the jobs ring, a notification with Cancel).
+ * Nothing goes into the vault then: the review opens with every note it will make or add to, each with a tick box,
+ * and only "Create N notes" writes them ([app.obsi.core.ui.AnalysisUi]). With no AI set up, one row says "Set up AI
+ * in Settings to use this" and opens that setting. Nothing ever runs by itself.
+ *
+ * In each app, where the sheet's rows are built (2 lines):
+ * ```
+ * options += ExportOption.document(doc)
+ * options += analyzeOptions(context, doc, itemKey = item.id, itemNote = noteNameOrNull)
+ * ```
+ * [itemKey] is the app's id for the item (it keys the item's analyses). [itemNote] is the name of the item's own note
+ * in the vault (no `.md`), when the app made one: the notes link to it, and each highlight links to its `^hl-<id>`
+ * block there. Pass null when there is none.
+ */
+fun analyzeOptions(
+    context: Context, doc: ExportDoc, itemKey: String, itemNote: String? = null, group: String = "Analyze",
+): List<ExportOption> {
+    val out = ArrayList<ExportOption>()
+    val count = runCatching { AnalysisJournal.store(context).forItem(itemKey) }.getOrDefault(emptyList())
+    if (!Analysis.setUp(context)) {
+        out += ExportOption.action("analyze-setup", "Analyze with AI", "Set up AI in Settings to use this", Icons.Rounded.AutoAwesome, group) { ctx ->
+            AnalysisUi.openSetup(ctx)
+            null
+        }
+    } else {
+        val service = Analysis.modelName(context, Analysis.Mode.Deep).substringBefore(' ').ifBlank { null }
+        if (doc.highlights.isNotEmpty()) {
+            val n = doc.highlights.size
+            val est = Analysis.estimate(doc, Analysis.Mode.Highlights)
+            val about = listOfNotNull(if (n == 1) "Your highlight, with the words around it" else "Your $n highlights, with the words around them", "about ${Analysis.time(est.seconds)}").joinToString(" · ")
+            out += row("analyze-highlights", "Analyze my highlights", about, Analysis.Mode.Highlights, doc, itemKey, itemNote, group, Icons.Rounded.Highlight)
+        }
+        if (doc.blocks.isNotEmpty()) {
+            val about = listOfNotNull(Analysis.estimate(doc, Analysis.Mode.Deep).said(), service).joinToString(" · ")
+            out += row("analyze-deep", "Deep analysis", about, Analysis.Mode.Deep, doc, itemKey, itemNote, group, Icons.Rounded.AccountTree)
+        }
+    }
+    if (count.isNotEmpty()) {
+        val last = count.first()
+        out += ExportOption.action("analyses", "Analyses (${count.size})", "Last one: ${last.stateWord.lowercase()}. Open, undo or redo", Icons.Rounded.History, group) { ctx ->
+            AnalysisUi.open(ctx, itemKey)
+            null
+        }
+    }
+    return out
+}
+
+private fun row(
+    id: String, label: String, about: String, mode: Analysis.Mode, doc: ExportDoc, itemKey: String, itemNote: String?, group: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+) = ExportOption.action(id, label, about, icon, group) { ctx ->
+    val report = currentCoroutineContext()[ExportProgress]?.report ?: { _: Float -> }
+    val run = AnalysisFlow.plan(ctx, doc, mode, itemKey, itemNote) { report(it) }
+    AnalysisUi.openReview(ctx, run.id)
+    val n = run.plan.creates() + run.plan.appends()
+    "Ready to review: $n ${if (n == 1) "note" else "notes"}"
+}
