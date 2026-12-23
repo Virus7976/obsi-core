@@ -44,6 +44,9 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.ui.semantics.contentDescription
 import app.obsi.core.ui.DrawerMenu
@@ -184,6 +187,13 @@ fun ReaderHeader(
      * hidden, the badge sits on the picture's corner instead. Null: no badge.
      */
     backTo: app.obsi.core.ui.BackTo? = null,
+    /**
+     * The screen's [VideoStage], laid out by [ReaderStage]. With it, full screen upright keeps the transcript under
+     * the video and sideways offers it as a side panel: the picture gets the moves for both (swipe up from video
+     * only for the transcript, swipe in from the right sideways), a transcript and a rotate button, and ⋮.
+     * Null: full screen is the picture only, as before.
+     */
+    stage: VideoStage? = null,
     menuItems: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -191,7 +201,8 @@ fun ReaderHeader(
     val playing by remember { derivedStateOf { ps.value.playing } }
     val waiting by remember { derivedStateOf { ps.value.error == null && (ps.value.loading || (ps.value.buffering && !ps.value.playing)) } }
     // Listening has one small bar: the folded one, with the thumbnail. It never unfolds into a second small bar.
-    val folded = collapsed || !picture
+    // Full screen never folds: scrolling the transcript under it must not shrink the video.
+    val folded = (collapsed && !full) || !picture
     val t by animateFloatAsState(if (folded) 1f else 0f, spring(1f, 500f), label = "fold")
 
     // Hold a play button for a speed menu, grown out of the one held: "bar", "centre" or "controls". Null: closed.
@@ -218,6 +229,7 @@ fun ReaderHeader(
     var barDragging by remember { mutableStateOf(false) }
     var barArmed by remember { mutableIntStateOf(0) }
     val nudgeMost = with(LocalDensity.current) { 24.dp.toPx() }
+    val edgePx = with(LocalDensity.current) { 28.dp.toPx() }
     val barNudgeX by animateFloatAsState(
         if (barDragging) AppSwitch.nudge(barDrag.x, nudgeMost) else 0f,
         if (barDragging) snap() else spring(0.8f, 500f), label = "barNudgeX",
@@ -268,11 +280,15 @@ fun ReaderHeader(
         val screen = LocalConfiguration.current.screenHeightDp.dp
         // In landscape a full width picture would fill the screen, so it stops at 40 percent.
         val fullHeight = if (full) room else min(width * 9f / 16f, screen * 0.4f)
-        val videoHeight by animateDpAsState(if (picture) fullHeight else 0.dp, spring(1f, 450f), label = "picture")
+        val videoGrow by animateDpAsState(if (picture) fullHeight else 0.dp, spring(1f, 450f), label = "picture")
+        // On a stage the room itself moves (the line under the video is dragged), so the picture follows it at once.
+        val staged = full && stage != null && picture
+        val videoHeight = if (staged) fullHeight else videoGrow
         val openTop = 0.dp
         // The 3dp under the picture is the thin progress line, so you can see how much is left with the buttons hidden.
         val openTarget = if (full) room else if (picture) fullHeight + 3.dp else SmallRow
-        val open by animateDpAsState(openTarget, spring(1f, 450f), label = "open")
+        val openGrow by animateDpAsState(openTarget, spring(1f, 450f), label = "open")
+        val open = if (staged) openTarget else openGrow
         val extra by animateDpAsState(if (controlsOpen) Controls else 0.dp, spring(1f, 450f), label = "controls")
         val tap = remember { MutableInteractionSource() }
 
@@ -373,7 +389,8 @@ fun ReaderHeader(
                                 onPress = {
                                     try { tryAwaitRelease() } finally { fastFrom?.let { host.setSpeed(it); fastFrom = null } }
                                 },
-                                onTap = { if (folded) tapBar() else shown = !shown },
+                                // Hiding the buttons sideways puts the transcript panel away with them.
+                                onTap = { if (folded) tapBar() else { shown = !shown; if (!shown && stage?.textBeside == true) stage.setPanel(false) } },
                                 // Hold the playing picture to watch faster; lift to go back (the Speed button is the plain way).
                                 // The held speed is temporary, so an app that keeps speeds never keeps it.
                                 // Paused, a slow tap is still a tap: it shows or hides the buttons.
@@ -398,46 +415,88 @@ fun ReaderHeader(
                         }
                         // Swipe up on the picture for full screen, down to leave it (the corner button is the plain way).
                         // Never while the picture is held for speed: a finger that drifts then is not a swipe.
-                        .pointerInput(folded, full) {
+                        // Full screen upright with only the video: swipe up brings the transcript back.
+                        .pointerInput(folded, full, stage) {
                             if (folded) return@pointerInput
                             val line = 56.dp.toPx()
                             var dy = 0f
                             var armed = false
                             detectVerticalDragGestures(
                                 onDragStart = { dy = 0f; armed = false },
-                                onDragEnd = { if (armed && fastFrom == null) goFull(); armed = false },
+                                onDragEnd = {
+                                    if (armed && fastFrom == null) {
+                                        if (full && dy < 0f) stage?.showText() else goFull()
+                                    }
+                                    armed = false
+                                },
                                 onDragCancel = { armed = false },
                             ) { change, d ->
                                 change.consume()
                                 dy += d
-                                val ready = fastFrom == null && (if (full) dy >= line else dy <= -line)
+                                val upForText = full && stage != null && !stage.landscape && stage.snap == StageRules.VIDEO_ONLY
+                                val ready = fastFrom == null && (if (full) dy >= line || (upForText && dy <= -line) else dy <= -line)
                                 if (ready && !armed) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 armed = ready
                             }
                         }
+                        // Sideways full screen: swipe left from the right half of the picture to pull the transcript
+                        // in, right to put it away. The right edge is kept from the phone's Back swipe for this.
+                        .then(
+                            if (full && stage != null && stage.landscape) Modifier
+                                .systemGestureExclusion { c ->
+                                    val sz = c.size
+                                    androidx.compose.ui.geometry.Rect(sz.width - edgePx, sz.height * 0.25f, sz.width.toFloat(), sz.height * 0.75f)
+                                }
+                                .pointerInput(stage) {
+                                    val fling = 900.dp.toPx()
+                                    var mine = false
+                                    var was = false
+                                    val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { o ->
+                                            mine = fastFrom == null && (stage.panelOpen || o.x > size.width * 0.5f)
+                                            was = stage.panelWouldOpen
+                                            tracker.resetTracking()
+                                        },
+                                        onDragEnd = { if (mine) stage.releasePanel(tracker.calculateVelocity().x, fling); mine = false },
+                                        onDragCancel = { if (mine) stage.releasePanel(); mine = false },
+                                    ) { change, dx ->
+                                        if (!mine) return@detectHorizontalDragGestures
+                                        change.consume()
+                                        tracker.addPosition(change.uptimeMillis, change.position)
+                                        stage.dragPanel(dx)
+                                        val now = stage.panelWouldOpen
+                                        if (now != was) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); was = now }
+                                    }
+                                }
+                            else Modifier
+                        )
                         .semantics { onClick(if (folded) "Show the player" else "Show the buttons") { if (folded) tapBar() else shown = !shown; true } },
                 )
                 // The buttons need the whole picture. While it grows or folds they stay away, or they pile up in a thin strip.
                 val grown = if (fullHeight > 0.dp) (videoHeight / fullHeight) else 0f
                 if (picture && t < 0.5f && grown > 0.7f && !bare) {
                     val on = shown || !playing
-                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = (1f - t * 2f) * ((grown - 0.7f) / 0.3f).coerceIn(0f, 1f) }) {
+                    // Sideways with the transcript out, the buttons keep clear of the panel.
+                    val inset by animateDpAsState(stage?.panelInset() ?: 0.dp, spring(0.9f, 420f), label = "panelInset")
+                    Box(Modifier.fillMaxSize().padding(end = inset).graphicsLayer { alpha = (1f - t * 2f) * ((grown - 0.7f) / 0.3f).coerceIn(0f, 1f) }) {
                         AnimatedVisibility(visible = on, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) {
                             Box(Modifier.fillMaxSize().background(Color(0x55000000)))
                         }
-                        PictureTopButtons(ps, host, onBack, on, full, pinned, onPin, menuOpen, onMenu, items, peek, onPoke = { pokes++ })
+                        PictureTopButtons(ps, host, onBack, on, full, pinned, onPin, menuOpen, onMenu, items, peek, onPoke = { pokes++ }, stage = stage)
                         AnimatedVisibility(visible = on, enter = fadeIn(tween(200)), exit = fadeOut(tween(300)), modifier = Modifier.fillMaxSize()) {
                             PictureCentre(
-                                ps, host, chapters, onJump, full, onFull, onPoke = { pokes++ }, backTo = backTo,
+                                ps, host, chapters, onJump, full, onFull, onPoke = { pokes++ }, backTo = backTo.takeIf { !full || stage?.showsText == true },
                                 speedOpen = speedFrom == "centre", onSpeed = { speedFrom = if (it) "centre" else null },
                             )
                         }
                         // Buttons hidden: the way back stays on the picture's corner, so it never needs a tap to find.
                         app.obsi.core.ui.CornerBadge(
-                            backTo.takeIf { !on && !full }, Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 8.dp),
+                            backTo.takeIf { !on && (!full || stage?.showsText == true) }, Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 8.dp),
                             corner = Alignment.BottomEnd, out = (-18).dp,
                         ) {}
-                        if (full && caption != null) FullCaption(caption, lifted = on)
+                        // The transcript in sight already says the line, so the caption waits.
+                        if (full && caption != null && stage?.showsText != true) FullCaption(caption, lifted = on)
                         // While the picture is held: how fast it plays, at the top.
                         AnimatedVisibility(
                             visible = fastFrom != null, enter = fadeIn(tween(120)) + scaleIn(spring(0.7f, 600f), initialScale = 0.8f), exit = fadeOut(tween(200)),
@@ -497,6 +556,7 @@ private fun PictureTopButtons(
     menuItems: @Composable ColumnScope.() -> Unit,
     peek: app.obsi.core.ui.TimePeekState,
     onPoke: () -> Unit,
+    stage: VideoStage? = null,
 ) {
     val speed by remember { derivedStateOf { ps.value.speed } }
     val canWatch by remember { derivedStateOf { ps.value.canWatch } }
@@ -517,9 +577,27 @@ private fun PictureTopButtons(
                 if (!full && canWatch) OverlayButton("Hide the video", { host.setVideo(false) }) {
                     Icon(Icons.Rounded.Headphones, null, Modifier.size(22.dp), tint = Color.White)
                 }
+                // Auto-rotate off: turn the video by hand, like the phone's own rotate button.
+                if (stage != null && stage.offerRotate) OverlayButton(if (stage.landscape) "Turn upright" else "Turn sideways", { stage.rotate(); onPoke() }) {
+                    Icon(Icons.Rounded.ScreenRotation, null, Modifier.size(22.dp), tint = Color.White)
+                }
+                // Sideways: the transcript panel. Tinted while it is out.
+                if (stage != null && full && stage.landscape) OverlayButton(
+                    if (stage.panelOpen) "Hide the transcript" else "Show the transcript",
+                    { stage.setPanel(!stage.panelOpen); onPoke() },
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Notes, null, Modifier.size(22.dp), tint = if (stage.panelOpen) MaterialTheme.colorScheme.primary else Color.White)
+                }
+                // Upright full screen: the transcript under the video or only the video.
+                if (stage != null && full && !stage.landscape) OverlayButton(
+                    if (stage.textBelow) "Video only" else "Show the transcript",
+                    { if (stage.textBelow) stage.videoOnly() else stage.showText(); onPoke() },
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Notes, null, Modifier.size(22.dp), tint = if (stage.textBelow) MaterialTheme.colorScheme.primary else Color.White)
+                }
             }
         }
-        if (!full) app.obsi.core.ui.TimePeekAnchor(peek, onPicture = true) {
+        if (!full || stage != null) app.obsi.core.ui.TimePeekAnchor(peek, onPicture = true) {
             Box {
                 app.obsi.core.ui.JobsRing { OverlayButton("More", { onMenu(true) }) { Icon(Icons.Rounded.MoreVert, null, Modifier.size(22.dp), tint = Color.White) } }
                 ReaderMenu(menuOpen, onMenu, menuItems)
@@ -537,7 +615,8 @@ private fun PictureCentre(
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
             HoldSkip(-1, ps, host, chapters, onJump, onPoke, tint = Color.White, iconSize = 32.dp)
-            app.obsi.core.ui.CornerBadge(backTo.takeIf { !full }) {
+            // The caller hides it in picture-only full screen; with the transcript in sight it stays.
+            app.obsi.core.ui.CornerBadge(backTo) {
                 SpeedPlay(ps, host, 56.dp, open = speedOpen, onOpen = onSpeed, onTap = onPoke)
             }
             HoldSkip(1, ps, host, chapters, onJump, onPoke, tint = Color.White, iconSize = 32.dp)
