@@ -5,6 +5,8 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
 import android.widget.Toast
 import app.obsi.core.Brand
 import app.obsi.core.ObsiApp
@@ -200,6 +202,8 @@ object ObsiFile {
             if ((e.name == ITEM_ENTRY || e.name.endsWith("/$ITEM_ENTRY")) && item == null) {
                 val bytes = capped(zip, MAX_ITEM) ?: return null
                 item = fromJson(String(bytes, Charsets.UTF_8)) ?: return null
+                // No assets wanted: the rest of the zip need not be read (it can be large).
+                if (assetsDir == null) break
             } else if (assetsDir != null && count < MAX_ASSETS) {
                 count++
                 val name = safeName(e.name)
@@ -268,6 +272,24 @@ object ObsiFile {
         val pack = read(context, uri, dir) ?: peek
         val ok = runCatching { handler?.invoke(context, pack) ?: false }.getOrDefault(false)
         if (!ok) toast(context, "Could not open this ${to.noun}.")
+        return true
+    }
+
+    /**
+     * [open], off the main thread: true at once when [intent] is a `.obsi` file (the caller then does nothing more
+     * with it), and the file is read on a thread of its own with a looper, so a big asset never holds up the screen
+     * and the notes it shows ("Opened in ObsiTube") still show.
+     */
+    fun openInBackground(context: Context, intent: Intent?): Boolean {
+        if (!runCatching { isObsi(context, intent) }.getOrDefault(false)) return false
+        val ctx = context.applicationContext
+        val thread = HandlerThread("obsi-open").apply { start() }
+        val handler = Handler(thread.looper)
+        handler.post {
+            runCatching { open(ctx, intent) }
+            // Kept a little longer, so a note shown from it has its looper.
+            handler.postDelayed({ thread.quitSafely() }, 10_000)
+        }
         return true
     }
 

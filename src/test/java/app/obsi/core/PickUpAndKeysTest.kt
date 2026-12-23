@@ -36,6 +36,19 @@ class PickUpAndKeysTest {
         assertEquals(0.0, PickUp.startSec(25.0, 1L, 1L + 30 * day), 0.0)
     }
 
+    @Test fun oneGoingBackPerPause() {
+        val pausedAt = 1_000L
+        // Reopened after the pause, with a start that already went back: the player does not go back again.
+        assertTrue(PickUp.alreadyRewound("l1", pausedAt + 20 * min, "l1", pausedAt))
+        // A start from before this pause, another lesson, or no pause known: the player goes back as usual.
+        assertFalse(PickUp.alreadyRewound("l1", pausedAt - 1, "l1", pausedAt))
+        assertFalse(PickUp.alreadyRewound("l2", pausedAt + 20 * min, "l1", pausedAt))
+        assertFalse(PickUp.alreadyRewound("l1", pausedAt + 20 * min, "l1", 0L))
+        assertFalse(PickUp.alreadyRewound(null, pausedAt + 20 * min, null, pausedAt))
+        // The start with an id still goes back the same.
+        assertEquals(90.0, PickUp.startSec(120.0, 1L, 1L + 30 * day, "l1"), 0.0)
+    }
+
     @Test fun theFadeIsFullUntilItsLastSeconds() {
         assertEquals(1f, SleepShake.fadeVolume(60_000L), 0f)
         assertEquals(1f, SleepShake.fadeVolume(SleepShake.FADE_MS), 0f)

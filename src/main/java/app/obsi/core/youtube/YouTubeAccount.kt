@@ -60,6 +60,9 @@ class YouTubeAccount private constructor(context: Context) {
     val state: StateFlow<State> = _state.asStateFlow()
     val signedIn: Boolean get() = _state.value.signedIn
 
+    /** YouTube's key for the account last seen signed in (kept after sign-out). Blank until [refreshWho] has read it. */
+    val accountKey: String get() = prefs.getString(K_KEY, "").orEmpty()
+
     /** A notice for whatever screen is on top, like "You were signed out of YouTube". Taken (set to null) when shown. */
     val notice = MutableStateFlow<String?>(null)
 
@@ -179,14 +182,36 @@ class YouTubeAccount private constructor(context: Context) {
             val text = r.body?.string().orEmpty()
             if (r.code == 429) throw Busy()
             if (YouTubeAuth.sessionLost(r.code, text)) { markLost(); throw SignedOut() }
+            // A 403 that does not say "signed out": ask who is signed in before signing anyone out.
+            if (YouTubeAuth.maybeLost(r.code, text) && endpoint != MENU && stillSignedIn(h, client) == false) { markLost(); throw SignedOut() }
             if (!r.isSuccessful) throw Refused(r.code)
             YtJson.parse(text) ?: throw IOException("YouTube sent nothing readable")
         }
     }
 
+    /**
+     * Asks the account menu whether the session in [h] still works: false when YouTube says no one is signed in,
+     * true when it answers as signed in, null when it cannot tell (network, busy). Called on the IO thread.
+     */
+    private fun stillSignedIn(h: Map<String, String>, client: OkHttpClient): Boolean? = runCatching {
+        val req = Request.Builder()
+            .url(YouTubeAuth.API + MENU + "?prettyPrint=false")
+            .post(YouTubeAuth.accountMenuBody().toRequestBody(JSON))
+            .apply { h.forEach { (k, v) -> header(k, v) } }
+            .build()
+        client.newCall(req).execute().use { r ->
+            val text = r.body?.string().orEmpty()
+            when {
+                YouTubeAuth.sessionLost(r.code, text) -> false
+                r.isSuccessful -> if (YouTubeAuth.who(YtJson.parse(text)) != null) true else null
+                else -> null
+            }
+        }
+    }.getOrNull()
+
     /** Reads who is signed in (name, handle, picture) and keeps it. Also finds a session that ended. */
     suspend fun refreshWho(): YouTubeAuth.Who? {
-        val who = YouTubeAuth.who(post("account/account_menu", YouTubeAuth.accountMenuBody())) ?: return null
+        val who = YouTubeAuth.who(post(MENU, YouTubeAuth.accountMenuBody())) ?: return null
         val old = prefs.getString(K_KEY, "").orEmpty()
         prefs.edit().putString(K_NAME, who.name).putString(K_HANDLE, who.handle).putString(K_PHOTO, who.photo)
             .putString(K_KEY, who.key).putLong(K_CHECKED, System.currentTimeMillis()).apply()
@@ -211,6 +236,7 @@ class YouTubeAccount private constructor(context: Context) {
     companion object {
         const val LOST = "You were signed out of YouTube"
         const val SIGN_IN = "Sign in"
+        private const val MENU = "account/account_menu"
 
         /** The YouTube sign-in page. After it, Google sends the browser on to youtube.com. */
         const val SIGN_IN_URL = "https://accounts.google.com/ServiceLogin?service=youtube&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26next%3Dhttps%253A%252F%252Fwww.youtube.com%252F"

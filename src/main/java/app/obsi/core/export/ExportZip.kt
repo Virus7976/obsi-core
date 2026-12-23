@@ -3,6 +3,7 @@ package app.obsi.core.export
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.OutputStream
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -40,7 +41,10 @@ object ExportZip {
             fun text(path: String, text: String) = text.toByteArray(Charsets.UTF_8).let { b -> Entry(path, b.size.toLong()) { it.write(b) } }
             /** Bytes held in memory. */
             fun bytes(path: String, bytes: ByteArray) = Entry(path, bytes.size.toLong()) { it.write(bytes) }
-            /** A file on the phone, read when the zip is written. A missing file is left out. */
+            /**
+             * A file on the phone, read when the zip is written. Missing then: never an empty entry; as [optional] it
+             * is left out and named in [Report.skipped], else the zip stops with an error.
+             */
             fun file(path: String, file: File) = Entry(path, file.length(), file) { out -> if (file.isFile) file.inputStream().use { it.copyTo(out, 64 * 1024) } }
         }
     }
@@ -84,6 +88,8 @@ object ExportZip {
             val viaTemp = own == null && (stored(path) || e.optional)
             val tmp = if (viaTemp) File.createTempFile("zip", ".part") else null
             try {
+                // A file that is not there (deleted since the list was made) must not become an empty entry.
+                if (e.source != null && own == null) throw FileNotFoundException("${path.substringAfterLast('/')} is no longer on this phone.")
                 if (tmp != null) tmp.outputStream().buffered().use { e.write(it) }
                 val made = own ?: tmp
                 if (stored(path) && made != null) {

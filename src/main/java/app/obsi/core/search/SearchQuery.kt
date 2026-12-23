@@ -227,26 +227,35 @@ class SearchQuery private constructor(
 
         private val lenRe = Regex("^(>=|<=|>|<)((?:\\d+h)?(?:\\d+m(?:in)?)?(?:\\d+s)?|\\d+(?::\\d{1,2}){0,2})$", RegexOption.IGNORE_CASE)
 
-        /** `>20m` read as (">", 1200). Null when it is not a length. */
+        /** The longest length a filter takes: 10,000 hours. Anything longer is not a length someone means. */
+        const val MAX_LENGTH_SEC = 10_000L * 3600
+
+        /** `>20m` read as (">", 1200). Null when it is not a length, or is absurdly long (more than [MAX_LENGTH_SEC]). */
         fun lengthOf(token: String): Pair<String, Int>? {
             val m = lenRe.matchEntire(token.trim()) ?: return null
             val op = m.groupValues[1]
             val body = m.groupValues[2].lowercase()
             if (body.isEmpty()) return null
-            val sec = when {
-                body.contains(':') -> body.split(':').fold(0) { acc, p -> acc * 60 + (p.toIntOrNull() ?: return null) }
-                    .let { if (body.count { it == ':' } == 1) it * 60 else it } // 1:30 is an hour and a half; 1:30:00 the same
-                body.all { it.isDigit() } -> (body.toIntOrNull() ?: return null) * 60
+            // Long all the way, each step checked, so a huge number can neither crash nor wrap round.
+            fun part(digits: String): Long? = if (digits.length > 12) null else digits.toLongOrNull()?.takeIf { it <= MAX_LENGTH_SEC }
+            val sec: Long = when {
+                body.contains(':') -> {
+                    var acc = 0L
+                    for (p in body.split(':')) { acc = acc * 60 + (part(p) ?: return null); if (acc > MAX_LENGTH_SEC) return null }
+                    if (body.count { it == ':' } == 1) acc * 60 else acc // 1:30 is an hour and a half; 1:30:00 the same
+                }
+                body.all { it.isDigit() } -> (part(body) ?: return null) * 60
                 else -> {
-                    var total = 0
-                    Regex("(\\d+)(h|min|m|s)").findAll(body).forEach { p ->
-                        val n = p.groupValues[1].toInt()
+                    var total = 0L
+                    for (p in Regex("(\\d+)(h|min|m|s)").findAll(body)) {
+                        val n = part(p.groupValues[1]) ?: return null
                         total += when (p.groupValues[2]) { "h" -> n * 3600; "s" -> n; else -> n * 60 }
+                        if (total > MAX_LENGTH_SEC) return null
                     }
                     total
                 }
             }
-            return if (sec > 0) op to sec else null
+            return if (sec in 1..MAX_LENGTH_SEC) op to sec.toInt() else null
         }
 
         /** A date as typed, or null. */

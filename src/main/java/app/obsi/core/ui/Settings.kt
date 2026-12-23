@@ -3,6 +3,10 @@ package app.obsi.core.ui
 import app.obsi.core.data.AppSettings
 import app.obsi.core.widget.ReviewWidget
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Nfc
+import app.obsi.core.nfc.NfcReader
+import app.obsi.core.nfc.NfcStore
+import app.obsi.core.nfc.NfcTagsScreen
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.NewReleases
@@ -211,6 +215,8 @@ fun SettingsScreen(
     val isTube = Brand.app.timed
     val isYouTube = Brand.app == ObsiApp.Tube
     val tubeOnly = setOf("playback", "lock", "advanced")
+    // NFC tags only on a phone that has NFC: hidden everywhere else, in the menu and in search.
+    val hasNfc = remember { NfcReader.has(ctx) }
     val menu = listOf(
         SettingsEntry("look", "Look", "App icon, theme, home layout", Icons.Rounded.Palette),
         SettingsEntry("reading", "Reading", if (isTube) "Font, text size, the player" else "Font, text size, width", Icons.Rounded.MenuBook),
@@ -227,11 +233,12 @@ fun SettingsScreen(
         SettingsEntry("private", "Private", "Things only you can open, with a PIN", Icons.Rounded.Lock),
         SettingsEntry("ai", "AI service", if (clips) "Optional. Tag ideas, fill in fields, word notes" else "Optional. Tag ideas", Icons.Rounded.Key),
         SettingsEntry("permissions", "Permissions", "What Android lets the app do", Icons.Rounded.Lock),
+        SettingsEntry("nfc", "NFC tags", "Tap a sticker to start, play or open things", Icons.Rounded.Nfc),
         SettingsEntry("updates", "Updates", "Check for and install new versions", Icons.Rounded.SystemUpdate),
         SettingsEntry("whatsnew", "What's new", "What changed in each version", Icons.Rounded.NewReleases),
         SettingsEntry("advanced", "Advanced", "Caption client versions", Icons.Rounded.Tune),
         SettingsEntry("obsiapps", "Obsi apps and plugins", "ObsiTube, ObsiRead, ObsiLearn, ObsiTime, Hours…", Icons.Rounded.Apps),
-    ).filter { (isTube || it.id !in tubeOnly) && (isYouTube || it.id != "advanced") && (clips || it.id !in clipOnly) }
+    ).filter { (isTube || it.id !in tubeOnly) && (isYouTube || it.id != "advanced") && (clips || it.id !in clipOnly) && (hasNfc || it.id != "nfc") }
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
@@ -282,6 +289,7 @@ fun SettingsScreen(
     if (page == "whatsnew") { WhatsNewScreen { page = null }; return }
     if (page == "private") { PrivatePlace(onBack = { page = null }); return }
     if (page == "vocabulary") { VocabularyScreen(onBack = { page = null }, onOpenUrl = { openInBrowser(ctx, it) }); return }
+    if (page == "nfc") { NfcTagsScreen(onBack = { page = null }); return }
     androidx.compose.runtime.CompositionLocalProvider(LocalGroupTitles provides query.isNotBlank()) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -305,6 +313,7 @@ fun SettingsScreen(
                 if (query.isNotBlank() && !listOf(
                         SettingsKeys.look, SettingsKeys.updates, SettingsKeys.obsidian, SettingsKeys.sync, SettingsKeys.backup, SettingsKeys.ai,
                         SettingsKeys.gitsync, SettingsKeys.obsiApps,
+                        *(if (hasNfc) arrayOf(NFC_WORDS) else emptyArray()),
                         *(if (clips) arrayOf(SettingsKeys.reading, SettingsKeys.highlights, SettingsKeys.review, SettingsKeys.vocabulary, PRIVATE_WORDS) else emptyArray()),
                         *(if (isTube) arrayOf(SettingsKeys.lock, SettingsKeys.playback, *(if (isYouTube) arrayOf(SettingsKeys.advanced) else emptyArray())) else emptyArray()),
                     ).any { hit(it) }
@@ -321,6 +330,10 @@ fun SettingsScreen(
             if (clips && query.isNotBlank() && hit(SettingsKeys.vocabulary)) item("vocab-hit") {
                 Section("Vocabulary") { ListRow("Your words", "Words you saved, in every Obsi app", icon = Icons.Rounded.School, onClick = { query = ""; page = "vocabulary" }) }
             }
+            // NFC tags are a page of their own too.
+            if (hasNfc && query.isNotBlank() && hit(NFC_WORDS)) item("nfc-hit") {
+                Section("NFC tags") { ListRow("NFC tags", "Tap a sticker to start, play or open things", icon = Icons.Rounded.Nfc, onClick = { query = ""; page = "nfc" }) }
+            }
             // The other Obsi apps and the Obsidian plugins sit behind one row near the end (About), not on top.
 
             // ---------- the menu ----------
@@ -333,7 +346,7 @@ fun SettingsScreen(
                     "Your notes" to listOf("obsidian", "highlights", "vocabulary", "review", "weekly"),
                     "Look and reading" to listOf("look", "reading", "playback", "lock"),
                     "Your data" to listOf("gitsync", "sync", "backup", "private", "ai"),
-                    "App" to listOf("updates", "whatsnew", "permissions", "advanced"),
+                    "App" to listOf("updates", "whatsnew", "permissions", "nfc", "advanced"),
                     "About" to listOf("obsiapps"),
                 ).map { (label, ids) -> label to ids.mapNotNull { byId[it] } }.filter { it.second.isNotEmpty() }
                 // Every entry shows once, in its group, or at the end if no group names it.
@@ -1042,6 +1055,7 @@ fun SettingsScreen(
 
 /** A row in the Settings menu. An app passes its own as [SettingsScreen]'s appPages; they open the app's own screen. */
 /** What finds Settings › Private in the search box. */
+private const val NFC_WORDS = "nfc tag tags sticker stickers card key fob tap near field shortcut automate automation routine recipe"
 private const val PRIVATE_WORDS = "private privacy hide hidden secret lock pin password fingerprint face biometric whole app"
 
 class SettingsEntry(val id: String, val title: String, val hint: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
@@ -1443,6 +1457,7 @@ private fun MenuRow(e: SettingsEntry, s: AppSettings, onClick: () -> Unit) {
             "gitsync" -> gitSyncValue
             "backup" -> if (s.autoBackup) "Auto" else "Off"
             "private" -> app.obsi.core.lock.PrivateMarks.count().let { n -> if (!app.obsi.core.lock.PrivateLock.setup.value.isSet) "Off" else if (n == 0) "On" else n.toString() }
+            "nfc" -> if (!NfcReader.on(ctx)) "NFC off" else NfcStore.value(ctx).tags.size.takeIf { it > 0 }?.toString()
             "ai" -> app.obsi.core.ai.AiAuto.menuValue(app.obsi.core.ai.AiAuto.flag(ctx), app.obsi.core.ai.Ai.readyNow, worksWithoutAi = !Brand.app.clips)
             else -> null
         })

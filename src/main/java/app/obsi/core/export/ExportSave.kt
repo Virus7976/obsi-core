@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Where exported files go, and how they are handed on. The plumbing under [ExportSheet] and [ExportJobs]; call it
@@ -105,6 +106,19 @@ object ExportSave {
     /** A file in this app's cache for work in progress (downloads, joins). The folder is cleared of day-old files. */
     fun workFile(context: Context, name: String): File =
         File(File(context.cacheDir, "obsi-export/work").apply { mkdirs() }, ExportNames.fileName(name.substringBeforeLast('.'), name.substringAfterLast('.', "")))
+
+    private val jobs = AtomicLong()
+
+    /**
+     * A [workFile] for one job alone: [name] with a suffix no other job has, so two exports of the same clip at
+     * once never write into one file. Delete it when the job ends (the day-old sweep catches the rest).
+     */
+    fun jobFile(context: Context, name: String): File {
+        val ext = name.substringAfterLast('.', "")
+        val base = if (ext.isEmpty()) name else name.substringBeforeLast('.')
+        val tag = (System.currentTimeMillis() % 1_000_000_000L).toString(36) + "-" + jobs.incrementAndGet()
+        return workFile(context, if (ext.isEmpty()) "$base-$tag" else "$base-$tag.$ext")
+    }
 
     /** Deletes share and work files older than a day. Kept pieces of a stopped download count as work. */
     fun sweep(context: Context) {

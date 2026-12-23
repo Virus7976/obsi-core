@@ -374,7 +374,7 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                 }
             }
         }
-        MovieQuoteLayer(openQuote, { openQuote = it }, snack)
+        MovieQuoteLayer(openQuote, { openQuote = it }, snack, rememberCoroutineScope())
         androidx.compose.material3.SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { ObsiSnackbar(it) }
     }
 

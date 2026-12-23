@@ -1,5 +1,6 @@
 package app.obsi.core
 
+import app.obsi.core.nfc.Nfc
 import app.obsi.core.obsidian.GitSync
 import app.obsi.core.data.StoreFiles
 import app.obsi.core.lock.PrivateLock
@@ -34,6 +35,8 @@ object ObsiStart {
         AutoBackup.later(app)
         // The vault in step with git: GitSync pulls when the app comes to the front and pushes after it writes.
         GitSync.start(app)
+        // NFC tags: the actions every app has, and reading tags while the app is open. Nothing on a phone without NFC.
+        Nfc.start(app)
         warnWhenSavesFail(app)
     }
 

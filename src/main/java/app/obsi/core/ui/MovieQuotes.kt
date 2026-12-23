@@ -178,9 +178,12 @@ fun rememberQuoteHandlers(
     notices: SnackbarHostState,
     onOpen: (Movie, Highlight) -> Unit,
     onDeleted: (Movie, Highlight) -> Unit = { _, _ -> },
+    noticeScope: CoroutineScope? = null,
 ): QuoteHandlers {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    // Notices run in the host's scope when given: a page that closes (a delete steps away) keeps its Undo.
+    val own = rememberCoroutineScope()
+    val scope = noticeScope ?: own
     val share = rememberQuoteShare(notices)
     // The latest callbacks: a page that steps to another quote keeps these handlers.
     val opener by androidx.compose.runtime.rememberUpdatedState(onOpen)
@@ -189,7 +192,7 @@ fun rememberQuoteHandlers(
     noting?.let { (m, h) ->
         TextDialog("Note", h.note, onDone = { t -> editQuote(ctx, m.id, h.id) { it.copy(note = t.trim()) } }, onDismiss = { noting = null }, help = "Why this line?", lines = 3)
     }
-    return remember(notices, share) {
+    return remember(notices, share, scope) {
         QuoteHandlers(
             open = { m, h -> opener(m, h) },
             edit = { m, h -> share.menu(QuoteShares.ofMovie(m, h), QuoteShares.movieActions(ctx, m.id, h)) },
@@ -433,10 +436,11 @@ fun quoteKey(movieId: String, quoteId: String): String = movieId + "\n" + quoteI
 
 /**
  * The quote page over a screen, when [open] (see [quoteKey]) names one. It slides in from the side, or appears
- * at once with "Remove animations" on. [onOpen] changes it: another quote, or null to close.
+ * at once with "Remove animations" on. [onOpen] changes it: another quote, or null to close. [noticeScope] is the
+ * host's scope (where [notices] is drawn): Undo notices run there, so they outlive the page that made them.
  */
 @Composable
-fun MovieQuoteLayer(open: String?, onOpen: (String?) -> Unit, notices: SnackbarHostState) {
+fun MovieQuoteLayer(open: String?, onOpen: (String?) -> Unit, notices: SnackbarHostState, noticeScope: CoroutineScope? = null) {
     val still = reduceMotion()
     if (open != null) BackHandler { onOpen(null) }
     AnimatedContent(
@@ -456,7 +460,7 @@ fun MovieQuoteLayer(open: String?, onOpen: (String?) -> Unit, notices: SnackbarH
         label = "quote",
     ) { key ->
         if (key != null) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            MovieQuotePage(key.substringBefore('\n'), key.substringAfter('\n'), onOpen, notices)
+            MovieQuotePage(key.substringBefore('\n'), key.substringAfter('\n'), onOpen, notices, noticeScope)
         }
     }
 }
@@ -467,7 +471,7 @@ fun MovieQuoteLayer(open: String?, onOpen: (String?) -> Unit, notices: SnackbarH
  * sideways swipe on the quote.
  */
 @Composable
-fun MovieQuotePage(movieId: String, quoteId: String, onOpen: (String?) -> Unit, notices: SnackbarHostState) {
+fun MovieQuotePage(movieId: String, quoteId: String, onOpen: (String?) -> Unit, notices: SnackbarHostState, noticeScope: CoroutineScope? = null) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val movies by Movies.store(ctx).movies.collectAsState()
@@ -489,13 +493,16 @@ fun MovieQuotePage(movieId: String, quoteId: String, onOpen: (String?) -> Unit, 
     val handlers = rememberQuoteHandlers(
         notices, onOpen = { w, q -> onOpen(quoteKey(w.id, q.id)) },
         onDeleted = { _, _ -> if (next != null) go(next) else if (prev != null) go(prev) else onOpen(null) },
+        noticeScope = noticeScope,
     )
     val order = remember(all) { all.filterNot { it.picture && it.text.isBlank() }.sortedBy { app.obsi.core.movie.quoteOrder(it.startSec) } }
     val place = order.indexOfFirst { it.id == quoteId }
     val cues by produceState(emptyList<app.obsi.core.data.Cue>(), m.id, m.subs, m.shiftSec) {
         value = withContext(Dispatchers.IO) { runCatching { MovieMarker.cues(ctx, m.id) }.getOrDefault(emptyList()) }
     }
-    val pageScope = rememberCoroutineScope()
+    // Undo of a reshaped line runs in the host's scope: closing the page must not take the notice with it.
+    val ownScope = rememberCoroutineScope()
+    val pageScope = noticeScope ?: ownScope
     var wider by remember(quoteId) { mutableIntStateOf(0) }
     val scene = remember(cues, h, m.shiftSec, wider) { QuoteContext.scene(cues, h, m.shiftSec, before = 3 + wider, after = 3 + wider) }
 

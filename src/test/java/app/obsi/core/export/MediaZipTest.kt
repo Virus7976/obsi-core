@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -51,6 +52,24 @@ class MediaZipTest {
                 }
             } finally { f.delete() }
         } finally { video.delete() }
+    }
+
+    @Test fun aMissingFileIsNeverAnEmptyEntry() = runBlocking {
+        val gone = File.createTempFile("gone", ".mp4").apply { delete() }
+        val out = ByteArrayOutputStream()
+        val report = ExportZip.write(out, listOf(
+            ExportZip.Entry.text("index.md", "# Course"),
+            ExportZip.Entry.file("Lesson 1/video.mp4", gone).optional("l1"),
+        ))
+        assertEquals(listOf("index.md"), report.written)
+        assertEquals(listOf("l1"), report.skippedTags)
+        val f = File.createTempFile("course", ".zip").apply { writeBytes(out.toByteArray()) }
+        try {
+            ZipFile(f).use { z -> assertEquals(listOf("index.md"), z.entries().toList().map { it.name }) }
+        } finally { f.delete() }
+        // Not optional: the zip stops with an error.
+        val failed = runCatching { ExportZip.write(ByteArrayOutputStream(), listOf(ExportZip.Entry.file("notes.md", gone))) }
+        assertTrue(failed.exceptionOrNull() is FileNotFoundException)
     }
 
     @Test fun cleanPaths() {

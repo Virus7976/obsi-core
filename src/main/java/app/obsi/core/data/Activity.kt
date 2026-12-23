@@ -50,6 +50,8 @@ class ActivityLog(context: Context) : JsonFileStore<ActivityData>(File(context.f
         d.copy(sec = d.sec + sec, hours = d.hours + (h to (d.hours[h] ?: 0) + sec), items = items)
     }
     fun finished() = change { it.copy(finished = it.finished + 1) }
+    /** Undo of [finished], [n] times: today's count goes back down, never below none. */
+    fun unfinished(n: Int = 1) { if (n > 0) change { it.copy(finished = (it.finished - n).coerceAtLeast(0)) } }
 
     private fun change(block: (DayActivity) -> DayActivity) {
         val day = Activity.today()

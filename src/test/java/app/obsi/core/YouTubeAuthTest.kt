@@ -75,7 +75,14 @@ class YouTubeAuthTest {
 
     @Test fun aLostSessionIsFound() {
         assertTrue(YouTubeAuth.sessionLost(401, ""))
-        assertTrue(YouTubeAuth.sessionLost(403, null))
+        // A bare 403 is not a sign-out by itself: it is checked first.
+        assertFalse(YouTubeAuth.sessionLost(403, null))
+        assertTrue(YouTubeAuth.maybeLost(403, null))
+        assertTrue(YouTubeAuth.maybeLost(403, """{"error":{"code":403,"status":"PERMISSION_DENIED"}}"""))
+        assertTrue(YouTubeAuth.sessionLost(403, """{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
+        assertTrue(YouTubeAuth.sessionLost(403, """{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}}}"""))
+        assertFalse(YouTubeAuth.maybeLost(403, """{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}}}"""))
+        assertFalse(YouTubeAuth.maybeLost(401, null))
         assertTrue(YouTubeAuth.sessionLost(200, """{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}}}"""))
         assertFalse(YouTubeAuth.sessionLost(200, """{"responseContext":{"mainAppWebResponseContext":{"loggedOut":false}}}"""))
         assertFalse(YouTubeAuth.sessionLost(200, """{"contents":{}}"""))

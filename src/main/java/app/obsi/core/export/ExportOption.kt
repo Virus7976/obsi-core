@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.ui.graphics.vector.ImageVector
 import app.obsi.core.data.PdfStyle
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -201,12 +202,15 @@ class ExportOption(
             measure = if (bytes == null) suspend { ExportPictures.length(http, source) } else null,
         ) { ctx, out, progress ->
             val tmp = ExportSave.workFile(ctx, "dl-${workKey(name, source.url)}-$id.$ext")
+            var saved = false
             try {
-                ChunkDownload.download(http, source, tmp) { d, t -> if (t > 0) progress(d.toFloat() / t * 0.95f) }
+                // A stop during the copy left the whole download here: it is used again, not fetched again.
+                if (!finished(tmp)) ChunkDownload.download(http, source, tmp) { d, t -> if (t > 0) progress(d.toFloat() / t * 0.95f) }
                 copy(tmp, out) { progress(0.95f + it * 0.05f) }
-                ChunkDownload.discard(tmp)
+                saved = true
             } finally {
-                tmp.delete()
+                // Only a saved file lets the download go; a stopped one keeps what it has, to go on from there.
+                if (saved) { ChunkDownload.discard(tmp); tmp.delete() }
             }
         }
 
@@ -227,17 +231,32 @@ class ExportOption(
                 val w = workKey(name, video.url)
                 val v = ExportSave.workFile(ctx, "v-$w-$id.${kind.ext}")
                 val a = ExportSave.workFile(ctx, "a-$w-$id.${kind.audioExt}")
-                val joined = ExportSave.workFile(ctx, "j-$w-$id.${kind.ext}")
+                val joined = ExportSave.jobFile(ctx, "j-$w-$id.${kind.ext}")
+                var saved = false
+                var badJoin = false
                 try {
                     val dl = 0.9f
-                    ChunkDownload.download(http, video, v) { d, t -> if (t > 0) progress(d.toFloat() / t * vShare * dl) }
-                    ChunkDownload.download(http, audio, a) { d, t -> if (t > 0) progress((vShare + d.toFloat() / t * (1 - vShare)) * dl) }
-                    withContext(Dispatchers.IO) { MediaJoin.join(v, a, joined) { progress(dl + it * 0.07f) } }
+                    // A stream finished on an earlier tap is used as it is; only what is missing is fetched.
+                    if (!finished(v)) ChunkDownload.download(http, video, v) { d, t -> if (t > 0) progress(d.toFloat() / t * vShare * dl) }
+                    else progress(vShare * dl)
+                    if (!finished(a)) ChunkDownload.download(http, audio, a) { d, t -> if (t > 0) progress((vShare + d.toFloat() / t * (1 - vShare)) * dl) }
+                    else progress(dl)
+                    try {
+                        withContext(Dispatchers.IO) { MediaJoin.join(v, a, joined, active = { isActive }) { progress(dl + it * 0.07f) } }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (e: Exception) {
+                        // The streams would not join: fetch them fresh next time rather than fail on them again.
+                        badJoin = true
+                        throw e
+                    }
                     copy(joined, out) { progress(0.97f + it * 0.03f) }
-                    listOf(v, a).forEach { ChunkDownload.discard(it) }
+                    saved = true
                 } finally {
-                    // Finished files go; a stopped download keeps its pieces, so the next tap goes on from there.
-                    listOf(v, a, joined).forEach { it.delete() }
+                    joined.delete()
+                    // Saved (or broken): the streams go. Stopped: every finished stream and the pieces of the one in
+                    // progress stay, so the next tap goes on from there instead of starting again.
+                    if (saved || badJoin) listOf(v, a).forEach { ChunkDownload.discard(it); it.delete() }
                 }
             }
         }
@@ -253,13 +272,13 @@ class ExportOption(
             icon: ImageVector = Icons.Rounded.ContentCut, deleteInput: Boolean = false,
         ) = ExportOption(id, label, about, icon, ext, name = name, group = group) { ctx, out, progress ->
             val whole = input(ctx) { progress(it * 0.8f) }
-            val cut = ExportSave.workFile(ctx, "clip-$id.${if (ext == "m4a") "mp4" else ext}")
-            val sound = ExportSave.workFile(ctx, "clip-$id-audio.$ext")
+            val cut = ExportSave.jobFile(ctx, "clip-$id.${if (ext == "m4a") "mp4" else ext}")
+            val sound = ExportSave.jobFile(ctx, "clip-$id-audio.$ext")
             try {
                 withContext(Dispatchers.IO) {
-                    MediaJoin.clip(whole, cut, fromSec, toSec) { progress(0.8f + it * 0.1f) }
+                    MediaJoin.clip(whole, cut, fromSec, toSec, active = { isActive }) { progress(0.8f + it * 0.1f) }
                     if (ext == "m4a" || ext == "opus" || (ext == "webm" && whole.extension == "webm" && !hasVideo(whole))) {
-                        MediaJoin.audioOnly(cut, sound) { progress(0.9f + it * 0.05f) }
+                        MediaJoin.audioOnly(cut, sound, active = { isActive }) { progress(0.9f + it * 0.05f) }
                         copy(sound, out) { progress(0.95f + it * 0.05f) }
                     } else copy(cut, out) { progress(0.9f + it * 0.1f) }
                 }
@@ -296,8 +315,8 @@ class ExportOption(
             },
         ) { ctx, out, progress ->
             val tag = workKey(name, streams.firstOrNull()?.key ?: id)
-            val cut = ExportSave.workFile(ctx, "rclip-$tag-$id.mp4")
-            val sound = ExportSave.workFile(ctx, "rclip-$tag-$id-audio.$ext")
+            val cut = ExportSave.jobFile(ctx, "rclip-$tag-$id.mp4")
+            val sound = ExportSave.jobFile(ctx, "rclip-$tag-$id-audio.$ext")
             val parts = ArrayList<File>()
             try {
                 val ranged = streams.isNotEmpty() && try {
@@ -305,12 +324,12 @@ class ExportOption(
                     val total = (RangeClip.bytes(plans, fromSec, toSec) ?: throw RangeClip.NoIndex("No part covers this clip.")).coerceAtLeast(1)
                     var before = 0L
                     val fetched = streams.mapIndexed { i, s ->
-                        val f = ExportSave.workFile(ctx, "rpart-$tag-$id-$i.mp4").also { parts += it }
+                        val f = ExportSave.jobFile(ctx, "rpart-$tag-$id-$i.mp4").also { parts += it }
                         val got = RangeClip.fetch(http, s, fromSec, toSec, f) { d, _ -> progress((before + d).toFloat() / total * 0.85f) }
                         before += plans[i].bytes(fromSec, toSec) ?: 0L
                         got
                     }
-                    withContext(Dispatchers.IO) { MediaJoin.clipParts(fetched.map { it.toPart() }, cut, fromSec, toSec) { progress(0.85f + it * 0.07f) } }
+                    withContext(Dispatchers.IO) { MediaJoin.clipParts(fetched.map { it.toPart() }, cut, fromSec, toSec, active = { isActive }) { progress(0.85f + it * 0.07f) } }
                     true
                 } catch (e: CancellationException) {
                     throw e
@@ -323,14 +342,14 @@ class ExportOption(
                 if (!ranged) {
                     val w = whole?.invoke(ctx) { progress(it * 0.85f) } ?: throw IOException("This clip cannot be cut without the whole file.")
                     try {
-                        withContext(Dispatchers.IO) { MediaJoin.clip(w, cut, fromSec, toSec) { progress(0.85f + it * 0.07f) } }
+                        withContext(Dispatchers.IO) { MediaJoin.clip(w, cut, fromSec, toSec, active = { isActive }) { progress(0.85f + it * 0.07f) } }
                     } finally {
                         if (deleteWhole) w.delete()
                     }
                 }
                 withContext(Dispatchers.IO) {
                     if (ext == "m4a") {
-                        MediaJoin.audioOnly(cut, sound) { progress(0.92f + it * 0.04f) }
+                        MediaJoin.audioOnly(cut, sound, active = { isActive }) { progress(0.92f + it * 0.04f) }
                         copy(sound, out) { progress(0.96f + it * 0.04f) }
                     } else copy(cut, out) { progress(0.92f + it * 0.08f) }
                 }
@@ -372,6 +391,9 @@ class ExportOption(
          * Names a download's work files after the item ([name]) so a stopped download resumes on the next tap, and
          * two items never share pieces. With no name, the link itself (no resume once the link changes, but safe).
          */
+        /** A download that came out whole on an earlier tap: [ChunkDownload] only makes [f] once every piece is in. */
+        private fun finished(f: File): Boolean = f.isFile && f.length() > 0 && !File(f.path + ".part").exists()
+
         private fun workKey(name: String?, url: String): String =
             Integer.toHexString((name?.takeIf { it.isNotBlank() } ?: url).hashCode())
 

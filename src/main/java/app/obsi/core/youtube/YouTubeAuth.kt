@@ -98,14 +98,20 @@ object YouTubeAuth {
     }
 
     /**
-     * True when an answer says the session is gone: 401 or 403, or YouTube answered as if no one were signed in
-     * although cookies were sent (responseContext … "loggedOut": true).
+     * True when an answer says the session is gone: 401, or YouTube answered as if no one were signed in although
+     * cookies were sent (responseContext … "loggedOut": true, or a LOGIN_REQUIRED status). A bare 403 is not enough:
+     * YouTube also says 403 for a video it will not rate or a busy check; [maybeLost] tells those apart from a sign-out
+     * (the caller asks who is signed in before it signs anyone out).
      */
     fun sessionLost(code: Int, body: String?): Boolean {
-        if (code == 401 || code == 403) return true
+        if (code == 401) return true
         if (body.isNullOrBlank()) return false
+        if (code == 403 && body.contains("LOGIN_REQUIRED")) return true
         return loggedOut(YtJson.parse(body))
     }
+
+    /** A 403 that does not say why: maybe the session ended, maybe not. Check with the account menu before signing out. */
+    fun maybeLost(code: Int, body: String?): Boolean = code == 403 && !sessionLost(code, body)
 
     /** The "loggedOut" flag in an answer's responseContext. */
     fun loggedOut(e: JsonElement?): Boolean {

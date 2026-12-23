@@ -28,11 +28,26 @@ object PickUp {
     /**
      * Where to start a lesson saved at [positionSec], last heard at [lastAtMs] (0 when never). A place in
      * the first 20 seconds, or one never heard, stays as it is. Never before the start.
+     * With [id], a start that went back is remembered, so [watch] does not go back a second time for the same
+     * pause when that lesson, still loaded and paused, is opened again.
      */
-    fun startSec(positionSec: Double, lastAtMs: Long, nowMs: Long): Double {
+    fun startSec(positionSec: Double, lastAtMs: Long, nowMs: Long, id: String? = null): Double {
         if (positionSec < 20.0 || lastAtMs <= 0L || nowMs <= lastAtMs) return positionSec
-        return (positionSec - rewindSec(nowMs - lastAtMs)).coerceAtLeast(0.0)
+        val back = rewindSec(nowMs - lastAtMs)
+        if (back > 0.0 && id != null) synchronized(this) { rewoundId = id; rewoundAt = nowMs }
+        return (positionSec - back).coerceAtLeast(0.0)
     }
+
+    /** The lesson whose start last went back, and when: the one mark both kinds of going back share. */
+    private var rewoundId: String? = null
+    private var rewoundAt = 0L
+
+    /**
+     * True when lesson [id], paused at [pausedAt], already went back for this pause: a start for it went back
+     * ([markId] at [markAt]) after it was paused.
+     */
+    fun alreadyRewound(markId: String?, markAt: Long, id: String?, pausedAt: Long): Boolean =
+        id != null && markId == id && pausedAt > 0L && markAt >= pausedAt
 
     /**
      * The same for a lesson left loaded in the player: paused, then played again much later. Call once
@@ -48,7 +63,12 @@ object PickUp {
                     if (id != null) { pausedId = id; pausedAt = now }
                     return@collect
                 }
-                val back = if (id != null && id == pausedId && pausedAt > 0L) rewindSec(now - pausedAt) else 0.0
+                var back = if (id != null && id == pausedId && pausedAt > 0L) rewindSec(now - pausedAt) else 0.0
+                // Opened again with a start that already went back for this pause: once is enough.
+                val done = synchronized(this@PickUp) {
+                    alreadyRewound(rewoundId, rewoundAt, id, pausedAt).also { if (it) { rewoundId = null; rewoundAt = 0L } }
+                }
+                if (done) back = 0.0
                 pausedId = null; pausedAt = 0L
                 if (back > 0.0 && enabled()) {
                     val at = player.exo.currentPosition / 1000.0

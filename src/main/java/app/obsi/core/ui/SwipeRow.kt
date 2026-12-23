@@ -169,6 +169,9 @@ fun SwipeDone(
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
     background: Color = Color.Unspecified,
+    hint: Color = Color.Unspecified,
+    inset: Dp = 16.dp,
+    shape: Shape = RoundedCornerShape(26.dp),
     content: @Composable () -> Unit,
 ) = SwipeRow(
     start = SwipeAction(if (done) "Not done" else "Done", if (done) Icons.Rounded.Close else Icons.Rounded.Check, onToggle),
@@ -176,6 +179,9 @@ fun SwipeDone(
     modifier = modifier,
     enabled = enabled,
     background = background,
+    hint = hint,
+    inset = inset,
+    shape = shape,
     content = content,
 )
 

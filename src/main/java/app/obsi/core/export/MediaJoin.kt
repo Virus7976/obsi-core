@@ -5,6 +5,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.Build
+import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -93,7 +94,7 @@ object MediaJoin {
      * file comes from the tracks ([container]): name [out] with its [Container.ext]. Returns the kind made. The
      * rotation of the video is kept. [progress] goes from 0 to 1.
      */
-    fun join(video: File, audio: File, out: File, progress: (Float) -> Unit = {}): Container {
+    fun join(video: File, audio: File, out: File, active: () -> Boolean = { true }, progress: (Float) -> Unit = {}): Container {
         val ve = MediaExtractor()
         val ae = MediaExtractor()
         try {
@@ -112,7 +113,7 @@ object MediaJoin {
                 rotation(vf)?.let { mux.setOrientationHint(it) }
                 val sources = listOf(Track(ve, vi, mux.addTrack(vf)), Track(ae, ai, mux.addTrack(af)))
                 mux.start()
-                copy(mux, sources, 0L, Long.MAX_VALUE, maxOf(duration(vf), duration(af)), progress)
+                copy(mux, sources, 0L, Long.MAX_VALUE, maxOf(duration(vf), duration(af)), active, progress)
                 ok = true
             } finally {
                 runCatching { if (ok) mux.stop() }
@@ -132,7 +133,7 @@ object MediaJoin {
      * clip starts at the key frame at or before [fromSec] (a cut without re-encoding can only start on one), so it may
      * begin up to a few seconds early. Times start at 0 in the clip. Returns the kind made.
      */
-    fun clip(input: File, out: File, fromSec: Double, toSec: Double, progress: (Float) -> Unit = {}): Container {
+    fun clip(input: File, out: File, fromSec: Double, toSec: Double, active: () -> Boolean = { true }, progress: (Float) -> Unit = {}): Container {
         if (toSec <= fromSec) throw IOException("The clip ends before it starts.")
         val probe = MediaExtractor()
         try {
@@ -146,9 +147,15 @@ object MediaJoin {
                 ?: throw IOException("This file cannot be cut here.")
             val keep = listOfNotNull(v, a)
             // One extractor per track, so each reads at its own pace.
-            val ex = keep.map { (i, _) -> MediaExtractor().apply { setDataSource(input.path); selectTrack(i) } }
-            out.delete()
-            val mux = MediaMuxer(out.path, format(kind))
+            val ex = ArrayList<MediaExtractor>()
+            val mux = try {
+                keep.forEach { (i, _) -> ex += MediaExtractor().apply { setDataSource(input.path); selectTrack(i) } }
+                out.delete()
+                MediaMuxer(out.path, format(kind))
+            } catch (e: Throwable) {
+                ex.forEach { runCatching { it.release() } }
+                throw e
+            }
             var ok = false
             try {
                 v?.let { rotation(it.second)?.let { r -> mux.setOrientationHint(r) } }
@@ -160,7 +167,7 @@ object MediaJoin {
                 val base = if (v != null) sources.first().ex.sampleTime.coerceAtLeast(0) else fromUs
                 if (v != null) sources.drop(1).forEach { it.ex.seekTo(base, MediaExtractor.SEEK_TO_PREVIOUS_SYNC) }
                 mux.start()
-                copy(mux, sources, base, toUs, toUs - base, progress)
+                copy(mux, sources, base, toUs, toUs - base, active, progress)
                 ok = true
             } finally {
                 runCatching { if (ok) mux.stop() }
@@ -188,7 +195,7 @@ object MediaJoin {
      * (a cut-down fragmented file cannot always seek). With video the clip starts at the key frame at or before
      * [fromSec]. Times start at 0 in the clip. Returns the kind made.
      */
-    fun clipParts(parts: List<Part>, out: File, fromSec: Double, toSec: Double, progress: (Float) -> Unit = {}): Container {
+    fun clipParts(parts: List<Part>, out: File, fromSec: Double, toSec: Double, active: () -> Boolean = { true }, progress: (Float) -> Unit = {}): Container {
         if (toSec <= fromSec) throw IOException("The clip ends before it starts.")
         class Pick(val part: Part, val index: Int, val format: MediaFormat)
         var v: Pick? = null
@@ -217,15 +224,21 @@ object MediaJoin {
         // The clip starts on the picture's key frame at or before the start, so sound and picture stay in step.
         val base = pv?.let { syncAtOrBefore(it.part, it.index, fromUs) } ?: fromUs
         val keep = listOfNotNull(pv, pa)
-        val ex = keep.map { k -> MediaExtractor().apply { setDataSource(k.part.file.path); selectTrack(k.index) } }
-        out.delete()
-        val mux = MediaMuxer(out.path, format(kind))
+        val ex = ArrayList<MediaExtractor>()
+        val mux = try {
+            keep.forEach { k -> ex += MediaExtractor().apply { setDataSource(k.part.file.path); selectTrack(k.index) } }
+            out.delete()
+            MediaMuxer(out.path, format(kind))
+        } catch (e: Throwable) {
+            ex.forEach { runCatching { it.release() } }
+            throw e
+        }
         var ok = false
         try {
             pv?.let { rotation(it.format)?.let { r -> mux.setOrientationHint(r) } }
             val sources = keep.mapIndexed { n, k -> Track(ex[n], k.index, mux.addTrack(k.format), (k.part.shiftSec * 1_000_000).toLong()) }
             mux.start()
-            copy(mux, sources, base, toUs, toUs - base, progress)
+            copy(mux, sources, base, toUs, toUs - base, active, progress)
             ok = true
         } finally {
             runCatching { if (ok) mux.stop() }
@@ -281,7 +294,7 @@ object MediaJoin {
      * The sound of [input] alone into [out]: an M4A from an MP4, a WebM audio file from a WebM. Name [out] with the
      * returned kind's [Container.audioExt].
      */
-    fun audioOnly(input: File, out: File, progress: (Float) -> Unit = {}): Container {
+    fun audioOnly(input: File, out: File, active: () -> Boolean = { true }, progress: (Float) -> Unit = {}): Container {
         val ex = MediaExtractor()
         try {
             ex.setDataSource(input.path)
@@ -294,7 +307,7 @@ object MediaJoin {
             try {
                 val t = Track(ex, ai, mux.addTrack(af))
                 mux.start()
-                copy(mux, listOf(t), 0L, Long.MAX_VALUE, duration(af), progress)
+                copy(mux, listOf(t), 0L, Long.MAX_VALUE, duration(af), active, progress)
                 ok = true
             } finally {
                 runCatching { if (ok) mux.stop() }
@@ -341,10 +354,14 @@ object MediaJoin {
     /**
      * Copies samples from every track into the muxer, the earliest one first each time so the tracks interleave.
      * Samples before [fromUs] are skipped (except the key frame a video starts on, which sets [fromUs]); a track stops
-     * after [toUs]. Times are moved back by [fromUs].
+     * after [toUs]. Times are moved back by [fromUs]. Stops with a [CancellationException] as soon as [active] says
+     * no (checked every few samples), so a cancelled export lets go of its files at once; the caller's finally
+     * releases the muxer and extractors and deletes the half-made file.
      */
-    private fun copy(mux: MediaMuxer, tracks: List<Track>, fromUs: Long, toUs: Long, spanUs: Long, progress: (Float) -> Unit) {
+    private fun copy(mux: MediaMuxer, tracks: List<Track>, fromUs: Long, toUs: Long, spanUs: Long, active: () -> Boolean, progress: (Float) -> Unit) {
         if (tracks.isEmpty()) return
+        if (!active()) throw CancellationException("The export was stopped.")
+        var samples = 0
         var buf = ByteBuffer.allocateDirect(2 * 1024 * 1024)
         val info = MediaCodec.BufferInfo()
         var shown = -1f
@@ -362,6 +379,7 @@ object MediaJoin {
             return pick
         }
         while (true) {
+            if (++samples % CHECK_EVERY == 0 && !active()) throw CancellationException("The export was stopped.")
             val i = next() ?: break
             val t = tracks[i]
             val time = t.time()
@@ -391,4 +409,7 @@ object MediaJoin {
             }
         }
     }
+
+    /** How many samples [copy] writes between looks at whether the export was stopped. */
+    private const val CHECK_EVERY = 64
 }

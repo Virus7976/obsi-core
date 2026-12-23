@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -62,7 +63,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,7 +78,6 @@ import app.obsi.core.ai.AnalysisJournal
 import app.obsi.core.ai.AnalysisPlan
 import app.obsi.core.ai.SafVault
 import app.obsi.core.obsidian.Sender
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -160,12 +159,21 @@ private fun AnalysesScreen(itemKey: String?, startRun: String?, onClose: () -> U
     var open by remember { mutableStateOf(startRun) }
     var onlyItem by remember { mutableStateOf(itemKey != null) }
     val run = open?.let { id -> book.runs.firstOrNull { it.id == id } }
+    val working by AnalysisJournal.working.collectAsState()
 
-    BackHandler { if (run != null && startRun == null) open = null else onClose() }
+    // While a run is being written or taken back, Back stays here (the work goes on regardless) and says so.
+    fun back(id: String?) {
+        when {
+            id != null && id in working -> Toast.makeText(ctx, "Writing notes\u2026", Toast.LENGTH_SHORT).show()
+            id != null && startRun == null -> open = null
+            else -> onClose()
+        }
+    }
+    BackHandler { back(run?.id) }
 
     AnimatedContent(targetState = run?.id, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "analysis screen") { id ->
         val shown = id?.let { k -> book.runs.firstOrNull { it.id == k } }
-        if (shown != null) RunScreen(shown, onBack = { if (startRun == null) open = null else onClose() })
+        if (shown != null) RunScreen(shown, busy = shown.id in working, onBack = { back(shown.id) })
         else Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Header("Analyses", onBack = onClose)
             val list = book.runs.filter { !onlyItem || it.itemKey == itemKey }
@@ -196,24 +204,22 @@ private fun AnalysesScreen(itemKey: String?, startRun: String?, onClose: () -> U
 }
 
 @Composable
-private fun RunScreen(run: AnalysisJournal.Run, onBack: () -> Unit) {
+private fun RunScreen(run: AnalysisJournal.Run, busy: Boolean, onBack: () -> Unit) {
     when (run.state) {
-        AnalysisJournal.PLANNED -> ReviewScreen(run, onBack)
-        else -> DoneScreen(run, onBack)
+        AnalysisJournal.PLANNED -> ReviewScreen(run, busy, onBack)
+        else -> DoneScreen(run, busy, onBack)
     }
 }
 
 /** The review: every note it will make and every note it will add to, each ticked; nothing is written before "Create". */
 @Composable
-private fun ReviewScreen(run: AnalysisJournal.Run, onBack: () -> Unit) {
+private fun ReviewScreen(run: AnalysisJournal.Run, writing: Boolean, onBack: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     val plan = run.plan
     val ticks = remember(run.id) { mutableStateMapOf<String, Boolean>().apply { plan.items.forEach { put(it.id, it.on) } } }
     val asks = remember(run.id) { mutableStateMapOf<String, Boolean>().apply { plan.asks.forEach { put(it.kind, false) } } }
     var peek by remember { mutableStateOf<AnalysisPlan.Item?>(null) }
     var peekAsk by remember { mutableStateOf<AnalysisPlan.TemplateAsk?>(null) }
-    var writing by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf<String?>(null) }
     val count = plan.items.count { ticks[it.id] == true }
 
@@ -269,24 +275,26 @@ private fun ReviewScreen(run: AnalysisJournal.Run, onBack: () -> Unit) {
         HorizontalDivider()
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = Space.gutter, vertical = Space.m)) {
             failed?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = Space.s)) }
-            if (writing) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = Space.s))
+            if (writing) WritingNow()
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = onBack, enabled = !writing) { Text("Not now") }
                 Spacer(Modifier.weight(1f))
                 Button(
                     enabled = count > 0 && !writing,
                     onClick = {
-                        writing = true; failed = null
-                        scope.launch {
-                            val vault = SafVault.of(ctx)
-                            if (vault == null) { failed = "Pick your Obsidian vault in Settings first."; writing = false; return@launch }
-                            val st = AnalysisJournal.store(ctx)
+                        failed = null
+                        val vault = SafVault.of(ctx)
+                        if (vault == null) { failed = "Pick your Obsidian vault in Settings first." }
+                        else {
+                            val app = ctx.applicationContext
+                            val st = AnalysisJournal.store(app)
                             st.change(run.id) { r -> r.copy(plan = r.plan.copy(items = r.plan.items.map { it.copy(on = ticks[it.id] == true) })) }
-                            val fresh = st.run(run.id) ?: return@launch
                             val yes = plan.asks.filter { asks[it.kind] == true }
                             val no = plan.asks.filter { asks[it.kind] != true }.map { it.kind }
-                            AnalysisJournal.apply(ctx, vault, fresh, yes, no)
-                            writing = false
+                            AnalysisJournal.work(run.id) {
+                                val fresh = st.run(run.id) ?: return@work
+                                AnalysisJournal.apply(app, vault, fresh, yes, no)
+                            }
                         }
                     },
                 ) { Text(if (count == 1) "Create 1 note" else "Create $count notes") }
@@ -316,10 +324,8 @@ private fun PlanRow(item: AnalysisPlan.Item, on: Boolean, onTick: (Boolean) -> U
 
 /** A run that was written or undone: what it made, and Open, Undo, Write again, Delete. */
 @Composable
-private fun DoneScreen(run: AnalysisJournal.Run, onBack: () -> Unit) {
+private fun DoneScreen(run: AnalysisJournal.Run, busy: Boolean, onBack: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
     var askDelete by remember { mutableStateOf(false) }
     val written = run.state == AnalysisJournal.WRITTEN
 
@@ -357,20 +363,25 @@ private fun DoneScreen(run: AnalysisJournal.Run, onBack: () -> Unit) {
         }
         HorizontalDivider()
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = Space.gutter, vertical = Space.m)) {
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = Space.s))
+            if (busy) WritingNow()
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { askDelete = true }, enabled = !busy) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                 Spacer(Modifier.weight(1f))
                 if (written) {
                     OutlinedButton(enabled = !busy, onClick = {
-                        busy = true
-                        scope.launch { SafVault.of(ctx)?.let { AnalysisJournal.undo(ctx, it, run) }; busy = false }
+                        val app = ctx.applicationContext
+                        SafVault.of(app)?.let { vault -> AnalysisJournal.work(run.id) { AnalysisJournal.undo(app, vault, run) } }
                     }) { Text("Undo") }
                     Button(enabled = !busy, onClick = { openNote(ctx, run, run.plan.mapPath) }) { Text("Open map") }
                 } else {
                     Button(enabled = !busy, onClick = {
-                        busy = true
-                        scope.launch { SafVault.of(ctx)?.let { AnalysisJournal.apply(ctx, it, run, emptyList(), emptyList()) }; busy = false }
+                        val app = ctx.applicationContext
+                        SafVault.of(app)?.let { vault ->
+                            AnalysisJournal.work(run.id) {
+                                val fresh = AnalysisJournal.store(app).run(run.id) ?: return@work
+                                AnalysisJournal.apply(app, vault, fresh, emptyList(), emptyList())
+                            }
+                        }
                     }) { Text("Write again") }
                 }
             }
@@ -384,6 +395,13 @@ private fun DoneScreen(run: AnalysisJournal.Run, onBack: () -> Unit) {
         confirmButton = { TextButton(onClick = { askDelete = false; AnalysisJournal.store(ctx).delete(run.id); onBack() }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { askDelete = false }) { Text("Keep") } },
     )
+}
+
+/** The bar shown while notes are written or taken back: Back waits for it. */
+@Composable
+private fun WritingNow() {
+    LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = Space.xs))
+    Text("Writing notes\u2026", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = Space.s))
 }
 
 /** Opens a note in Obsidian. Right after writing, only the vault: Obsidian has not seen the file yet. */

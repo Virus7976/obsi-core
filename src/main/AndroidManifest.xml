@@ -60,6 +60,11 @@
          prompt, like F-Droid. A normal permission: nothing is asked. The first update still asks once. -->
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
+    <!-- Settings, NFC tags: a tap on a sticker runs what you set up. Phones without NFC still install the apps;
+         the Tags screen stays hidden on them. -->
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+
     <application>
         <!-- Analyze: the review of an analysis before anything is written, the list of analyses, and AI setup.
              Not exported: only the app opens it. -->
@@ -150,6 +155,45 @@
             android:taskAffinity=""
             android:windowSoftInputMode="adjustResize"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- NFC tags. A tap on a tag written by an Obsi app (obsi://nfc/<id>) opens the app the tag names (its
+             Android Application Record), with no chooser, even when it is closed. Shows nothing while the tag runs;
+             a tag that is not set up gets a small sheet. ObsiTube also answers here for stickers with nothing
+             written on them (TECH_DISCOVERED, in its own manifest), so only one app ever answers those. -->
+        <activity
+            android:name="app.obsi.core.nfc.NfcTapActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="obsi" android:host="nfc" />
+            </intent-filter>
+        </activity>
+        <!-- NFC tags: another Obsi app hands this one the steps that need it on screen. Only the Obsi apps may open it. -->
+        <activity
+            android:name="app.obsi.core.nfc.NfcRunActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:permission="${applicationId}.permission.OBSI_SHARE"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="app.obsi.NFC_RUN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <!-- NFC tags: the Tags screen on its own, for Set it up after a tap. Not exported. -->
+        <activity
+            android:name="app.obsi.core.nfc.NfcTagsActivity"
+            android:exported="false"
+            android:label="NFC tags"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
         <!-- The phone's graphics chip runs an AI model much faster. Not every phone has these. -->
         <uses-native-library android:name="libvndksupport.so" android:required="false" />

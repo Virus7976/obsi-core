@@ -26,6 +26,18 @@ class SearchQueryTest {
 
     // ---- reading the box
 
+    @Test fun aHugeLengthIsNoLengthAndNeverCrashes() {
+        assertNull(SearchQuery.lengthOf(">11111111111m"))
+        assertNull(SearchQuery.lengthOf(">99999999999999999999h"))
+        assertNull(SearchQuery.lengthOf("<9999999:00:00"))
+        assertNull(SearchQuery.lengthOf(">10001h"))
+        assertEquals(">" to 36_000_000, SearchQuery.lengthOf(">10000h"))
+        assertEquals("<" to 5400, SearchQuery.lengthOf("<1:30"))
+        assertEquals(">" to 1200, SearchQuery.lengthOf(">20"))
+        // As a filter in a whole query too: no crash.
+        SearchQuery.parse("talk length:>11111111111m")
+    }
+
     @Test fun filtersComeOutAndWordsStay() {
         val s = q("sleep by:huberman is:new >20m")
         assertEquals("sleep", s.text)

@@ -8,6 +8,8 @@ import android.database.MatrixCursor
 import android.net.Uri
 import app.obsi.core.Brand
 import app.obsi.core.ObsiApp
+import app.obsi.core.nfc.NfcActions
+import app.obsi.core.nfc.NfcStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -104,6 +106,9 @@ class SharedHighlightsProvider : ContentProvider() {
         if (uri.lastPathSegment == "vocab") return context?.let { SharedVocab.cursor(it) }
         if (uri.lastPathSegment == "activity") return context?.let { app.obsi.core.data.SharedActivity.cursor(it) }
         if (uri.lastPathSegment == "search") return SharedSearch.cursor(selectionArgs?.firstOrNull().orEmpty())
+        // NFC tags: this app's copy of the tags, and the actions it offers for them.
+        if (uri.lastPathSegment == NfcStore.PATH) return context?.let { NfcStore.cursor(it) }
+        if (uri.lastPathSegment == NfcActions.PATH) return NfcActions.cursor()
         // GitSync: when this app last wrote to the vault and asked for a sync, so the apps make one request between them.
         if (uri.lastPathSegment == app.obsi.core.obsidian.GitSync.PATH) return context?.let { app.obsi.core.obsidian.GitSync.cursor(it) }
         // ObsiTime: what it is tracking now, for the time chip in the other apps.
@@ -127,6 +132,9 @@ class SharedHighlightsProvider : ContentProvider() {
         ctx.enforceCallingPermission(ctx.packageName + ".permission.OBSI_SHARE", "Only the Obsi apps may do this.")
         // The shared Now playing and Continue widgets: what another app plays, or a host asking for it.
         app.obsi.core.widget.NowShare.call(ctx, method, arg, extras, callingPackage)?.let { return it }
+        // NFC tags: another app's copy of the tags, the choices of one of this app's actions, or steps to run here.
+        if (method == NfcStore.PUT) { NfcStore.put(ctx, arg); return null }
+        NfcActions.call(ctx, method, arg)?.let { return it }
         if (method == "review" && arg != null) SharedReview.act?.invoke(arg, extras?.getString("action") ?: "later")
         // ObsiTime: "Track this" and Stop from the time chip in another app.
         // Also Auto track: what another app shows now. The caller's package says which app it is.

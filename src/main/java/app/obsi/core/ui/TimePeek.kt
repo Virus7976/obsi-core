@@ -166,6 +166,14 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
         ?: if (state.running) scheme.primary else scheme.outline
     val pillColour = if (onPicture) Color(0x99000000) else scheme.surfaceContainerHighest
     val joined by androidx.compose.animation.animateColorAsState(if (active && state.out) pillColour else Color.Transparent, label = "join")
+    // Turned inactive with the menu or pill out (the picture took over, a page closed): both go back, so neither
+    // is stuck open, hidden, waiting for the next time this ⋮ is active. Only on the change, never on first show,
+    // since another anchor may share this state.
+    var wasActive by remember { mutableStateOf(active) }
+    LaunchedEffect(active) {
+        if (wasActive && !active) { state.menu = false; state.out = false }
+        wasActive = active
+    }
     // The ring's fill: minutes into the current hour, moved on once a minute.
     var nowMs by remember { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
     val ringOn = active && !state.out && state.running && state.startMs > 0L

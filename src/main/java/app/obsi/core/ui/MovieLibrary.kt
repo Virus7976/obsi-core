@@ -55,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -378,7 +379,7 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
             }
         }
         // The quote page over the Quotes view, and its notices with Undo.
-        MovieQuoteLayer(openQuote, { openQuote = it }, notices)
+        MovieQuoteLayer(openQuote, { openQuote = it }, notices, rememberCoroutineScope())
         androidx.compose.material3.SnackbarHost(notices, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { ObsiSnackbar(it) }
     }
     if (keyDialog) KeyDialog(MovieKey.TMDB, onDismiss = { keyDialog = false })
@@ -956,7 +957,7 @@ private fun FilmPage(
             }
         }
     }
-    MovieQuoteLayer(openQuote, { openQuote = it }, snack)
+    MovieQuoteLayer(openQuote, { openQuote = it }, snack, rememberCoroutineScope())
     androidx.compose.material3.SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { ObsiSnackbar(it) }
     }
     editingViewing?.let { v ->

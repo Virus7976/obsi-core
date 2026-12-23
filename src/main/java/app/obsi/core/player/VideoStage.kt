@@ -197,7 +197,8 @@ class VideoStage internal constructor() {
     /** Full screen and Auto-rotate off: offer a button that turns the video. */
     val offerRotate: Boolean get() = full && !autoRotate
 
-    fun enter() { full = true; byTurn = false }
+    // Entering full screen ends any wait to be held upright: a stale hold would pin the screen upright in full screen.
+    fun enter() { full = true; byTurn = false; holdUpright = false }
 
     /** Leave full screen for the reader. Sideways, the screen turns upright and waits for the phone to follow. */
     fun leave() {

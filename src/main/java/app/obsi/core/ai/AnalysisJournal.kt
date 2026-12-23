@@ -2,6 +2,10 @@ package app.obsi.core.ai
 
 import android.content.Context
 import app.obsi.core.data.JsonFileStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -72,27 +76,51 @@ object AnalysisJournal {
     /**
      * Writes the ticked items of [plan]: new notes are made (never over a note that exists: that is said), sections are
      * added at the end of their notes. [templates] are template asks you said yes to; they are saved too (not undone).
+     *
+     * Safe to run again after it was stopped half way: a note that is already there word for word, or a section already
+     * in its note word for word, is not written twice; it is counted as done. [onDone] hears each thing as soon as it is
+     * written (or found already written), so the caller can keep it at once.
      */
-    suspend fun write(vault: AnalysisVault, plan: AnalysisPlan.Plan, templates: List<AnalysisPlan.TemplateAsk> = emptyList()): Outcome {
+    suspend fun write(
+        vault: AnalysisVault,
+        plan: AnalysisPlan.Plan,
+        templates: List<AnalysisPlan.TemplateAsk> = emptyList(),
+        onDone: suspend (Done) -> Unit = {},
+    ): Outcome {
         val done = ArrayList<Done>()
         val problems = ArrayList<String>()
+        suspend fun record(d: Done) { done += d; onDone(d) }
         templates.forEach { t -> if (!vault.create(t.path, t.text) && vault.read(t.path) == null) { problems += "Could not save the template ${t.path}." } }
         plan.chosen().forEach { item ->
             when (item.action) {
                 AnalysisPlan.CREATE -> {
-                    if (vault.create(item.path, item.text)) done += Done(item.path, AnalysisPlan.CREATE, item.text)
-                    else problems += if (vault.read(item.path) != null) "${item.title} is already there, so it was left as it is." else "Could not make ${item.title}."
+                    if (vault.create(item.path, item.text)) record(Done(item.path, AnalysisPlan.CREATE, item.text))
+                    else {
+                        val there = vault.read(item.path)
+                        when {
+                            there != null && same(there, item.text) -> record(Done(item.path, AnalysisPlan.CREATE, item.text)) // Written by an earlier try.
+                            there != null -> problems += "${item.title} is already there, so it was left as it is."
+                            else -> problems += "Could not make ${item.title}."
+                        }
+                    }
                 }
                 AnalysisPlan.APPEND -> {
                     val now = vault.read(item.path)
                     if (now == null) { problems += "${item.title} could not be read, so nothing was added."; return@forEach }
+                    if (holds(now, item.text)) { record(Done(item.path, AnalysisPlan.APPEND, item.text)); return@forEach } // Added by an earlier try.
                     val next = appended(now, item.text)
-                    if (vault.replace(item.path, next)) { done += Done(item.path, AnalysisPlan.APPEND, item.text) }
-                    else { problems += "Could not add to ${item.title}." }
+                    if (vault.replace(item.path, next)) record(Done(item.path, AnalysisPlan.APPEND, item.text))
+                    else problems += "Could not add to ${item.title}."
                 }
             }
         }
         return Outcome(done, problems)
+    }
+
+    /** True when [note] already has [section] in it word for word (line endings aside). */
+    fun holds(note: String, section: String): Boolean {
+        val s = section.replace("\r\n", "\n").trim()
+        return s.isNotEmpty() && note.replace("\r\n", "\n").contains(s)
     }
 
     /** [note] with [section] added at its end. */
@@ -114,29 +142,42 @@ object AnalysisJournal {
         return (note.substring(0, i) + note.substring(i + section.length)).trimEnd() + "\n"
     }
 
-    /** Takes back exactly [done], in reverse order. Returns what was taken back (still to redo) and what could not be. */
-    suspend fun undo(vault: AnalysisVault, done: List<Done>): Outcome {
+    /**
+     * Takes back exactly [done], in reverse order. Returns what is left (could not be taken back) and why.
+     * [onTaken] hears each one as soon as it is taken back (or found gone), so the caller can keep that at once.
+     */
+    suspend fun undo(vault: AnalysisVault, done: List<Done>, onTaken: suspend (Done) -> Unit = {}): Outcome {
         val left = ArrayList<Done>()
         val problems = ArrayList<String>()
         done.asReversed().forEach { d ->
             val name = d.path.substringAfterLast('/').removeSuffix(".md")
             val now = vault.read(d.path)
-            when {
-                now == null -> Unit // Gone already: nothing to take back.
-                d.action == AnalysisPlan.CREATE && same(now, d.text) -> if (!vault.delete(d.path)) { problems += "Could not remove $name."; left += d }
+            val taken = when {
+                now == null -> true // Gone already: nothing to take back.
+                d.action == AnalysisPlan.CREATE && same(now, d.text) -> if (vault.delete(d.path)) true else { problems += "Could not remove $name."; false }
                 d.action == AnalysisPlan.CREATE -> {
-                    if (vault.trash(d.path)) { problems += "$name was changed since, so it went to Obsidian's trash instead." }
-                    else { problems += "$name was changed since and could not be moved to the trash."; left += d }
+                    if (vault.trash(d.path)) { problems += "$name was changed since, so it went to Obsidian's trash instead."; true }
+                    else { problems += "$name was changed since and could not be moved to the trash."; false }
                 }
                 else -> {
                     val back = unappend(now, d.text)
-                    if (back == null) { problems += "The section in $name was changed, so it was left."; left += d }
-                    else if (!vault.replace(d.path, back)) { problems += "Could not take the section out of $name."; left += d }
-                    else Unit
+                    if (back == null) { problems += "The section in $name was changed, so it was left."; false }
+                    else if (!vault.replace(d.path, back)) { problems += "Could not take the section out of $name."; false }
+                    else true
                 }
             }
+            if (taken) onTaken(d) else left += d
         }
-        return Outcome(left, problems)
+        return Outcome(left.asReversed(), problems)
+    }
+
+    /** [list] with [d] added, once (a retry finds the same thing again). */
+    internal fun plus(list: List<Done>, d: Done): List<Done> = if (d in list) list else list + d
+
+    /** [list] without one [d]. */
+    internal fun minus(list: List<Done>, d: Done): List<Done> {
+        val i = list.indexOf(d)
+        return if (i < 0) list else list.subList(0, i) + list.subList(i + 1, list.size)
     }
 
     private fun same(a: String, b: String) = a.replace("\r\n", "\n").trimEnd() == b.replace("\r\n", "\n").trimEnd()
@@ -170,20 +211,45 @@ object AnalysisJournal {
 
     // ------------------------------------------------------------------ the steps, for the screens
 
+    /**
+     * Where writing and taking back run: not the screen's, so Back, turning the phone or closing the window never stops
+     * one half way. Each note is kept in the store as it is written, so even a killed app knows what it made.
+     */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _working = MutableStateFlow<Set<String>>(emptySet())
+
+    /** The runs being written or taken back right now, by id. The screens hold Back while theirs is here. */
+    val working: StateFlow<Set<String>> = _working.asStateFlow()
+
+    /** Runs [block] for run [id] where the screen cannot stop it. False (and nothing run) when that run is busy already. */
+    fun work(id: String, block: suspend () -> Unit): Boolean {
+        var took = false
+        _working.update { now -> if (id in now) now else { took = true; now + id } }
+        if (!took) return false
+        scope.launch {
+            try { runCatching { block() } } finally { _working.update { it - id } }
+        }
+        return true
+    }
+
     /** Writes [run]'s plan (as ticked now) and records it. [templates]: asks you said yes to; [declined]: asks you said no to. */
     suspend fun apply(context: Context, vault: AnalysisVault, run: Run, templates: List<AnalysisPlan.TemplateAsk>, declined: List<String>): Outcome {
         val st = store(context)
-        val out = write(vault, run.plan, templates)
+        val out = write(vault, run.plan, templates) { d -> st.change(run.id) { it.copy(done = plus(it.done, d)) } }
         templates.forEach { st.answer(it.kind, it.path) }
         declined.forEach { st.answer(it, "no") }
-        st.change(run.id) { it.copy(state = WRITTEN, done = out.done, problems = out.problems, writtenAt = System.currentTimeMillis(), plan = it.plan.copy(asks = emptyList())) }
+        st.change(run.id) { r ->
+            r.copy(state = WRITTEN, done = out.done.fold(r.done) { acc, d -> plus(acc, d) }, problems = out.problems, writtenAt = System.currentTimeMillis(), plan = r.plan.copy(asks = emptyList()))
+        }
         return out
     }
 
     /** Takes back what [run] wrote. It stays in the app, marked undone. */
     suspend fun undo(context: Context, vault: AnalysisVault, run: Run): Outcome {
-        val out = undo(vault, run.done)
-        store(context).change(run.id) { it.copy(state = if (out.done.isEmpty()) UNDONE else WRITTEN, done = out.done, problems = out.problems, undoneAt = System.currentTimeMillis()) }
+        val st = store(context)
+        val out = undo(vault, st.run(run.id)?.done ?: run.done) { d -> st.change(run.id) { it.copy(done = minus(it.done, d)) } }
+        st.change(run.id) { it.copy(state = if (it.done.isEmpty()) UNDONE else WRITTEN, problems = out.problems, undoneAt = System.currentTimeMillis()) }
         return out
     }
 }

@@ -314,10 +314,44 @@ class AnalysisTest {
         // Write again from the same plan: the same notes, no AI.
         val again = AnalysisJournal.write(v, plan)
         assertEquals(wrote.done.size, again.done.size)
-        // A note already there is never written over.
-        val twice = AnalysisJournal.write(v, plan.copy(items = plan.items.filter { it.action == AnalysisPlan.CREATE }))
+        // A note already there with other words is never written over.
+        val creates = plan.items.filter { it.action == AnalysisPlan.CREATE }
+        creates.forEach { v.files[it.path] = "# Mine\n" }
+        val twice = AnalysisJournal.write(v, plan.copy(items = creates))
         assertTrue(twice.done.isEmpty())
         assertTrue(twice.problems.all { it.contains("already there") })
+        assertTrue(creates.all { v.files[it.path] == "# Mine\n" })
+    }
+
+    @Test fun aRetryAfterAStopWritesNothingTwiceAndRecordsIt() = runBlocking {
+        val v = MapVault(mutableMapOf("Obsi/ObsiTube/Places/London.md" to "# London\nMine.\n", "People/Ada Lovelace.md" to "# Ada\n"))
+        val plan = AnalysisPlan.build(input(v.notes()))
+        val heard = ArrayList<AnalysisJournal.Done>()
+        val first = AnalysisJournal.write(v, plan) { heard += it }
+        assertEquals("each thing is heard as it is written", first.done, heard)
+        val london = v.files.getValue("Obsi/ObsiTube/Places/London.md")
+
+        // The app was stopped before it kept the run: Create again.
+        val again = AnalysisJournal.write(v, plan)
+        assertTrue(again.problems.toString(), again.problems.isEmpty())
+        assertEquals(first.done, again.done)
+        assertEquals("a section is never added twice", london, v.files["Obsi/ObsiTube/Places/London.md"])
+
+        // And Undo still takes it all back, telling each as it goes.
+        val taken = ArrayList<AnalysisJournal.Done>()
+        val undone = AnalysisJournal.undo(v, again.done) { taken += it }
+        assertTrue(undone.done.isEmpty())
+        assertEquals(again.done.reversed(), taken)
+        assertEquals("# London\nMine.\n", v.files["Obsi/ObsiTube/Places/London.md"])
+    }
+
+    @Test fun holdsAndListHelpers() {
+        assertTrue(AnalysisJournal.holds("a\r\n\r\n## S\r\nx\r\n", "\n\n## S\nx\n"))
+        assertFalse(AnalysisJournal.holds("a\n## S\ny\n", "\n\n## S\nx\n"))
+        assertFalse(AnalysisJournal.holds("a", "  \n"))
+        val d = AnalysisJournal.Done("a.md", AnalysisPlan.CREATE, "x")
+        assertEquals(listOf(d), AnalysisJournal.plus(AnalysisJournal.plus(emptyList(), d), d))
+        assertEquals(listOf(d), AnalysisJournal.minus(listOf(d, d), d))
     }
 
     @Test fun journalRoundTrips() {
