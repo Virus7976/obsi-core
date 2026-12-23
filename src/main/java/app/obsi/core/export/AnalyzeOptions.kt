@@ -50,7 +50,18 @@ suspend fun exportProgress(f: Float) {
  */
 fun analyzeOptions(
     context: Context, doc: ExportDoc, itemKey: String, itemNote: String? = null, group: String = "Analyze",
+): List<ExportOption> = analyzeOptions(context, doc, itemKey, itemNote, group, words = null) { doc }
+
+/**
+ * The same rows for an app that loads the full text only when it is needed (a long book): [preview] is the cheap
+ * document the sheet has now (title and highlights, maybe no text), [words] the length of the full text when known
+ * (for the "About 40k words" line), and [full] makes the real document when a row is tapped.
+ */
+fun analyzeOptions(
+    context: Context, preview: ExportDoc, itemKey: String, itemNote: String? = null, group: String = "Analyze",
+    words: Int?, full: suspend () -> ExportDoc,
 ): List<ExportOption> {
+    val doc = preview
     val out = ArrayList<ExportOption>()
     val count = runCatching { AnalysisJournal.store(context).forItem(itemKey) }.getOrDefault(emptyList())
     if (!Analysis.setUp(context)) {
@@ -64,11 +75,12 @@ fun analyzeOptions(
             val n = doc.highlights.size
             val est = Analysis.estimate(doc, Analysis.Mode.Highlights)
             val about = listOfNotNull(if (n == 1) "Your highlight, with the words around it" else "Your $n highlights, with the words around them", "about ${Analysis.time(est.seconds)}").joinToString(" · ")
-            out += row("analyze-highlights", "Analyze my highlights", about, Analysis.Mode.Highlights, doc, itemKey, itemNote, group, Icons.Rounded.Highlight)
+            out += row("analyze-highlights", "Analyze my highlights", about, Analysis.Mode.Highlights, full, itemKey, itemNote, group, Icons.Rounded.Highlight)
         }
-        if (doc.blocks.isNotEmpty()) {
-            val about = listOfNotNull(Analysis.estimate(doc, Analysis.Mode.Deep).said(), service).joinToString(" · ")
-            out += row("analyze-deep", "Deep analysis", about, Analysis.Mode.Deep, doc, itemKey, itemNote, group, Icons.Rounded.AccountTree)
+        if (doc.blocks.isNotEmpty() || (words ?: 0) > 0) {
+            val est = if (doc.blocks.isNotEmpty() || words == null) Analysis.estimate(doc, Analysis.Mode.Deep) else Analysis.estimateWords(words)
+            val about = listOfNotNull(est.said(), service).joinToString(" · ")
+            out += row("analyze-deep", "Deep analysis", about, Analysis.Mode.Deep, full, itemKey, itemNote, group, Icons.Rounded.AccountTree)
         }
     }
     if (count.isNotEmpty()) {
@@ -82,11 +94,11 @@ fun analyzeOptions(
 }
 
 private fun row(
-    id: String, label: String, about: String, mode: Analysis.Mode, doc: ExportDoc, itemKey: String, itemNote: String?, group: String,
+    id: String, label: String, about: String, mode: Analysis.Mode, full: suspend () -> ExportDoc, itemKey: String, itemNote: String?, group: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
 ) = ExportOption.action(id, label, about, icon, group) { ctx ->
     val report = currentCoroutineContext()[ExportProgress]?.report ?: { _: Float -> }
-    val run = AnalysisFlow.plan(ctx, doc, mode, itemKey, itemNote) { report(it) }
+    val run = AnalysisFlow.plan(ctx, full(), mode, itemKey, itemNote) { report(it) }
     AnalysisUi.openReview(ctx, run.id)
     val n = run.plan.creates() + run.plan.appends()
     "Ready to review: $n ${if (n == 1) "note" else "notes"}"

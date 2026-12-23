@@ -214,6 +214,13 @@ object Analysis {
         }
     }
 
+    /** The deep estimate from a word count alone, for a text not loaded yet. */
+    fun estimateWords(words: Int): Estimate {
+        val n = ceil(words / PART_WORDS.toDouble()).toInt().coerceAtLeast(1)
+        val joins = if (n <= 1) 0 else joinCalls(n)
+        return Estimate(words, n, n + joins + 1, 40 * ceil(n / AT_ONCE.toDouble()).toInt() + 60 * joins + 15)
+    }
+
     internal fun joinCalls(n: Int): Int {
         var left = n; var calls = 0
         while (left > 1) { val groups = ceil(left / JOIN_GROUP.toDouble()).toInt(); calls += groups; left = groups }
