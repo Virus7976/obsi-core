@@ -158,7 +158,7 @@
 
         <!-- NFC tags. A tap on a tag written by an Obsi app (obsi://nfc/<id>) opens the app the tag names (its
              Android Application Record), with no chooser, even when it is closed. Shows nothing while the tag runs;
-             a tag that is not set up gets a small sheet. ObsiTube also answers here for stickers with nothing
+             a tag that is not set up gets a small sheet (NfcAskActivity). Runs only intents that carry a real tag. ObsiTube also answers here for stickers with nothing
              written on them (TECH_DISCOVERED, in its own manifest), so only one app ever answers those. -->
         <activity
             android:name="app.obsi.core.nfc.NfcTapActivity"
@@ -173,6 +173,15 @@
                 <data android:scheme="obsi" android:host="nfc" />
             </intent-filter>
         </activity>
+        <!-- NFC tags: the "not set up" sheet after a tap this app read itself. Not exported, so no other app can
+             open it (or the Tags screen behind it) with a made-up tag. -->
+        <activity
+            android:name="app.obsi.core.nfc.NfcAskActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- NFC tags: another Obsi app hands this one the steps that need it on screen. Only the Obsi apps may open it. -->
         <activity
             android:name="app.obsi.core.nfc.NfcRunActivity"

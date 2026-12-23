@@ -127,6 +127,8 @@ object NfcActions {
 
     /** This app's own actions, for another app's Tags screen. The ones any app runs are left out: it has them. */
     internal fun cursor(): Cursor = MatrixCursor(arrayOf("json"), 1).apply {
+        // A cold start: the app's own actions are registered at the end of its onCreate.
+        Nfc.awaitReady()
         val mine = own().map { it.def }.filter { it.app == Brand.app.name }
         addRow(arrayOf<Any>(NfcModel.json.encodeToString(defsSerializer, mine)))
     }
@@ -158,6 +160,8 @@ object NfcActions {
 
     /** The share provider's [OPTIONS] and [RUN] calls. Null for any other call. */
     internal fun call(context: Context, method: String, arg: String?): Bundle? {
+        // A tap in another app can start this one with the call: wait until its onCreate registered its actions.
+        if (method == OPTIONS || method == RUN) Nfc.awaitReady()
         if (method == OPTIONS) {
             val id = arg?.substringBefore('\u001f').orEmpty()
             val param = arg?.substringAfter('\u001f', "").orEmpty()

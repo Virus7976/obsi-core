@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Style as StyleOutlined
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
@@ -48,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -67,6 +69,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -76,10 +79,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.obsi.core.ObsiHost
 import app.obsi.core.data.Highlight
 import app.obsi.core.data.HighlightColors
 import app.obsi.core.data.OmniKind
 import app.obsi.core.data.ReviewCards
+import app.obsi.core.data.WritingFor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -125,8 +130,13 @@ fun HighlightNoteBar(
     // The menu keeps the focus, so a tap on ⋮ while it is open closes it first (a tap outside) and would open it again.
     var moreShut by remember(h.id) { mutableStateOf(0L) }
     var tagFocus by remember(h.id) { mutableStateOf(false) }
-    // Playback stays paused for the whole note: the box, the tag entry and the link picker. Only leaving all of them lets it go on.
-    LaunchedEffect(noteFocus, tagMode, linking) { onTyping(noteFocus || tagMode || linking) }
+    // For: the note you write this highlight is for (WritingFor). The picker, and the last change with its Undo.
+    var forPicking by remember(h.id) { mutableStateOf(false) }
+    var forUndo by remember(h.id) { mutableStateOf<Pair<String, List<String>>?>(null) }
+    val settings = LocalSettings.current
+    val host = LocalContext.current.applicationContext as? ObsiHost
+    // Playback stays paused for the whole note: the box, the tag entry and the pickers. Only leaving all of them lets it go on.
+    LaunchedEffect(noteFocus, tagMode, linking, forPicking) { onTyping(noteFocus || tagMode || linking || forPicking) }
     // True when the picker was opened by typing [[, so the typed brackets are replaced and not doubled.
     var linkTyped by remember(h.id) { mutableStateOf(false) }
     fun addTag(raw: String) {
@@ -134,6 +144,21 @@ fun HighlightNoteBar(
         if (t.isNotEmpty() && tags.none { it.equals(t, true) }) onTags(tags + t)
         newTag = ""
     }
+    fun forName(tag: String) = WritingFor.nameFor(tag, settings.writingFor)
+    // A note's For tag is set from ⋮, so it is never offered as a tag idea.
+    val tagIdeas = remember(suggestTags) { suggestTags.filterNot(WritingFor::isForTag) }
+    /** Saves the highlight For the note at [path], or for none, remembers the note for next time, and offers Undo. */
+    fun saveFor(path: String?) {
+        val before = tags
+        val now = WritingFor.of(tags)
+        val next = if (path == null) WritingFor.clear(tags) else WritingFor.set(tags, path)
+        if (path != null) host?.settings?.update { s -> s.copy(writingFor = WritingFor.remember(s.writingFor, path)) }
+        if (next == tags) return
+        onTags(next)
+        forUndo = (if (path == null) "Not for ${now?.let(::forName).orEmpty()}" else "For ${WritingFor.noteName(path)}") to before
+    }
+    // The Undo line goes after a few seconds, as a notice would.
+    LaunchedEffect(forUndo) { if (forUndo != null) { delay(6000); forUndo = null } }
     key(h.id) { NoteSaveWhenIdle(text, h.note, onNote) }
     // Closed some other way (back, a tap outside): a tag typed but not yet added is kept.
     val pendingTag by rememberUpdatedState(newTag)
@@ -199,10 +224,22 @@ fun HighlightNoteBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 tags.forEach { t ->
-                    InputChip(
+                    // The note it is For reads as a name, not as a tag. Taking it off has Undo.
+                    if (WritingFor.isForTag(t)) InputChip(
+                        selected = false, onClick = { saveFor(null) },
+                        label = { Text("For ${forName(t)}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = { Icon(Icons.Rounded.EditNote, null, Modifier.size(16.dp)) },
+                        trailingIcon = { Icon(Icons.Rounded.Close, "Not for ${forName(t)}", Modifier.size(16.dp)) },
+                    ) else InputChip(
                         selected = false, onClick = { onTags(tags - t) },
                         label = { Text("#$t") }, trailingIcon = { Icon(Icons.Rounded.Close, "Remove $t", Modifier.size(16.dp)) },
                     )
+                }
+            }
+            forUndo?.let { (said, before) ->
+                Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(said, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    TextButton(onClick = { onTags(before); forUndo = null }) { Text("Undo") }
                 }
             }
             if (tagMode) {
@@ -214,13 +251,13 @@ fun HighlightNoteBar(
                     trailing = { if (newTag.isNotBlank()) IconButton(onClick = { addTag(newTag) }) { Icon(Icons.Rounded.Check, "Add tag") } },
                 )
                 // Fuzzy, like the quick switcher: "mtl" finds #mental-models.
-                val near = suggestFor(suggestTags.filter { s -> tags.none { it.equals(s, true) } }, newTag.trim().removePrefix("#"), 8)
+                val near = suggestFor(tagIdeas.filter { s -> tags.none { it.equals(s, true) } }, newTag.trim().removePrefix("#"), 8)
                 if (near.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(near, key = { "nt$it" }) { s -> FilterChip(selected = false, onClick = { addTag(s) }, label = { Text("#$s") }) }
                 }
             }
             TagIdeasRow(
-                h.text, suggestTags, tags, { addTag(it) }, open = tagMode, note = text, writing = (noteFocus && imeUp) || linking,
+                h.text, tagIdeas, tags, { addTag(it) }, open = tagMode, note = text, writing = (noteFocus && imeUp) || linking,
                 onAutoAdd = { more -> onTags((tags + more).distinctBy { it.lowercase() }) },
                 onUndo = { back -> onTags(tags.filterNot { t -> back.any { it.equals(t, true) } }) },
             )
@@ -266,10 +303,33 @@ fun HighlightNoteBar(
                     // The rare ones (Find the source, Remove highlight) sit in one menu that unrolls out of ⋮.
                     // It keeps the focus, so the keyboard stays up under it.
                     Box {
-                        BarButton(btn, "More", { if (System.currentTimeMillis() - moreShut > 300) more = !more }) {
-                            Icon(Icons.Rounded.MoreVert, null, tint = scheme.onSurfaceVariant)
+                        val forNow = WritingFor.of(tags)
+                        // Saved For a note: the ⋮ it is set from takes the accent, so the state sits on the button.
+                        BarButton(btn, if (forNow != null) "More, for ${forName(forNow)}" else "More", { if (System.currentTimeMillis() - moreShut > 300) more = !more }) {
+                            Icon(Icons.Rounded.MoreVert, null, tint = if (forNow != null) scheme.primary else scheme.onSurfaceVariant)
                         }
                         DrawerMenu(expanded = more, onDismissRequest = { more = false; moreShut = System.currentTimeMillis() }, keepFocus = true) {
+                            // For: the note you write that this highlight is for. The last note picked is one tap.
+                            if (vault != null) {
+                                val last = settings.writingFor.firstOrNull { WritingFor.tagFor(it) != null }
+                                when {
+                                    forNow != null -> MenuItem(
+                                        text = { Text("Not for ${forName(forNow)}") },
+                                        onClick = { more = false; saveFor(null) },
+                                        leadingIcon = { Icon(Icons.Rounded.EditNote, null) },
+                                    )
+                                    last != null -> MenuItem(
+                                        text = { Text("For ${WritingFor.noteName(last)}") },
+                                        onClick = { more = false; saveFor(last) },
+                                        leadingIcon = { Icon(Icons.Rounded.EditNote, null) },
+                                    )
+                                }
+                                MenuItem(
+                                    text = { Text(if (forNow != null || last != null) "For another note" else "For a note") },
+                                    onClick = { more = false; forPicking = true },
+                                    leadingIcon = { Icon(Icons.Rounded.EditNote, null) },
+                                )
+                            }
                             // Who first said it: the person, show or film, not the mix it was heard in.
                             if (canFind) MenuItem(
                                 text = { Text(if (h.source != null) "Source" else "Find the source") },
@@ -289,6 +349,15 @@ fun HighlightNoteBar(
     }
 
     if (finding) FindSourceSheet(itemId, h, onDismiss = { finding = false })
+
+    // The notes you saved for lately come first; the apps' own clip notes are left out, as they are not writing.
+    if (forPicking && vault != null) OmniSheet(
+        vault = vault, title = "For which note?",
+        kinds = setOf(OmniKind.Note),
+        first = settings.writingFor, outside = settings.obsiFolder,
+        onPick = { item -> forPicking = false; saveFor(item.value) },
+        onDismiss = { forPicking = false },
+    )
 
     if (linking && vault != null) OmniSheet(
         vault = vault, title = "Link a note",

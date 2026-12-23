@@ -71,7 +71,8 @@ object NfcRunner {
 
     /** A tap, from the reader of an open app or from the tap screen Android opened. */
     suspend fun tap(context: Context, read: TagRead): Outcome {
-        val doc = NfcStore.value(context)
+        // The store reads and saves a file: never on the main thread (the tap screen runs taps from there).
+        val doc = withContext(Dispatchers.IO) { NfcStore.value(context) }
         val tag = NfcModel.find(doc, read.obsiId, read.uid) ?: return Outcome(null, false, "", unknown = true).also { _last.value = it }
         val now = System.currentTimeMillis()
         val before = lastTap[tag.id]
@@ -79,7 +80,9 @@ object NfcRunner {
         lastTap[tag.id] = now
         // A written tag read by its link learns its hardware id too, so it still works if its link cannot be read.
         if (read.uid.isNotBlank() && tag.uids.none { it.equals(read.uid, true) }) {
-            NfcStore.edit(context) { d -> d.tags.firstOrNull { it.id == tag.id }?.let { NfcModel.put(d, it.copy(uids = it.uids + read.uid), now) } ?: d }
+            withContext(Dispatchers.IO) {
+                NfcStore.edit(context) { d -> d.tags.firstOrNull { it.id == tag.id }?.let { NfcModel.put(d, it.copy(uids = it.uids + read.uid), now) } ?: d }
+            }
         }
         if (tag.paused) return Outcome(tag, false, "${tag.name} is paused.").also { feedback(context, tag, it) }
         return runTag(context, tag, test = false)
@@ -89,10 +92,10 @@ object NfcRunner {
     suspend fun runTag(context: Context, tag: NfcTag, test: Boolean, depth: Int = 0, feedback: Boolean = true): Outcome {
         val now = System.currentTimeMillis()
         val today = java.time.LocalDate.now().toString()
-        val state = NfcStore.value(context).taps[tag.id] ?: NfcTapState()
+        val state = withContext(Dispatchers.IO) { NfcStore.value(context) }.taps[tag.id] ?: NfcTapState()
         val facts = facts(context, tag, state, today)
         val pick = NfcModel.pick(tag, state, facts, now)
-        if (!test) NfcStore.edit(context) { d -> d.copy(taps = d.taps + (tag.id to NfcModel.tapped(tag, state, pick, now, today))) }
+        if (!test) withContext(Dispatchers.IO) { NfcStore.edit(context) { d -> d.copy(taps = d.taps + (tag.id to NfcModel.tapped(tag, state, pick, now, today))) } }
         val out = if (pick == null || pick.steps.isEmpty()) {
             Outcome(tag, true, if (tag.recipes.all { it.steps.isEmpty() }) "Does nothing yet" else "Nothing to do now")
         } else {

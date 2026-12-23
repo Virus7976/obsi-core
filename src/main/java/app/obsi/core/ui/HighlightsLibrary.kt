@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Palette
@@ -305,6 +306,40 @@ fun HighlightsLibrary(
         es.forEach { e -> f(e.video.id, e.h.id, change) }
     }
 
+    // For: the note you write these highlights are for (WritingFor). The note picker, for one card or the selection.
+    val settingsNow = LocalSettings.current
+    var forPick by remember { mutableStateOf<List<Entry>?>(null) }
+    val forVault = settingsNow.linkedVault(settingsNow.vault) ?: settingsNow.vaultFolders.keys.firstOrNull()
+    fun forName(tag: String) = WritingFor.nameFor(tag, settingsNow.writingFor)
+    /** Saves [es] For the note at [path], or for none, with Undo that puts each one's tags back. */
+    fun saveFor(es: List<Entry>, path: String?) {
+        val f = onEdit ?: return
+        if (es.isEmpty()) return
+        val before = es.associate { it.key to it.h.tags }
+        val was = es.firstNotNullOfOrNull { WritingFor.of(it.h.tags) }
+        edit(es) { h -> h.copy(tags = if (path == null) WritingFor.clear(h.tags) else WritingFor.set(h.tags, path)) }
+        if (path != null) host?.settings?.update { s -> s.copy(writingFor = WritingFor.remember(s.writingFor, path)) }
+        selected = emptySet()
+        scope.launch {
+            val said = when {
+                path == null -> "Not for ${was?.let(::forName).orEmpty()}"
+                es.size == 1 -> "For ${WritingFor.noteName(path)}"
+                else -> "${es.size} highlights for ${WritingFor.noteName(path)}"
+            }
+            val r = snackbar.showSnackbar(said, actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Short)
+            if (r == SnackbarResult.ActionPerformed) es.forEach { e -> before[e.key]?.let { tags -> f(e.video.id, e.h.id, { h -> h.copy(tags = tags) }) } }
+        }
+    }
+    if (forVault != null) forPick?.let { es ->
+        OmniSheet(
+            vault = forVault, title = if (es.size == 1) "For which note?" else "${es.size} highlights for which note?",
+            kinds = setOf(OmniKind.Note),
+            first = settingsNow.writingFor, outside = settingsNow.obsiFolder,
+            onPick = { item -> forPick = null; saveFor(es, item.value) },
+            onDismiss = { forPick = null },
+        )
+    }
+
     fun toggle(e: Entry) { selected = if (e.key in selected) selected - e.key else selected + e.key }
     fun startSelect(e: Entry) {
         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
@@ -374,6 +409,11 @@ fun HighlightsLibrary(
                             ListRow(Icons.Rounded.Notes, if (e.h.note.isBlank()) "Add a note" else "Edit note") { sheet = LibSheet.Note(e) }
                             ListRow(Icons.Rounded.Tag, "Tags") { sheet = LibSheet.Tags(listOf(e)) }
                             ListRow(Icons.Rounded.Palette, "Colour") { sheet = LibSheet.Colour(listOf(e)) }
+                            if (forVault != null) {
+                                val forNow = WritingFor.of(e.h.tags)
+                                if (forNow != null) ListRow(Icons.Rounded.EditNote, "Not for ${forName(forNow)}") { sheet = null; saveFor(listOf(e), null) }
+                                ListRow(Icons.Rounded.EditNote, if (forNow != null) "For another note" else "For a note") { sheet = null; forPick = listOf(e) }
+                            }
                         }
                         ListRow(Icons.Rounded.ContentCopy, "Copy") { sheet = null; copy(e, false) }
                         ListRow(Icons.Rounded.FormatQuote, "Copy as a quote") { sheet = null; copy(e, true) }
@@ -442,6 +482,7 @@ fun HighlightsLibrary(
                     }
                     if (onEdit != null) {
                         MenuItem(text = { Text("Add tags") }, onClick = { close(); sheet = LibSheet.Tags(chosen) })
+                        if (forVault != null) MenuItem(text = { Text("For a note") }, onClick = { close(); forPick = chosen })
                         MenuItem(text = { Text("Colour") }, onClick = { close(); sheet = LibSheet.Colour(chosen) })
                     }
                     MenuItem(text = { Text("Copy") }, onClick = { close(); copyText(chosen.joinToString("\n\n") { quote(it) }); selected = emptySet() })
@@ -560,6 +601,7 @@ fun HighlightsLibrary(
                 onMemorize = { memorize(listOf(e), !memorized(e.h)) },
                 onEditNote = if (onEdit != null) ({ sheet = LibSheet.Note(e) }) else null,
                 onTags = if (onEdit != null) ({ sheet = LibSheet.Tags(listOf(e)) }) else null,
+                onFor = if (onEdit != null && forVault != null) ({ forPick = listOf(e) }) else null,
                 onColour = if (onEdit != null) ({ sheet = LibSheet.Colour(listOf(e)) }) else null,
                 onPickColour = if (onEdit != null) ({ i -> edit(listOf(e)) { it.copy(color = i) } }) else null,
                 context = context?.let { f -> suspend { f(e.video, e.h) } },
@@ -670,6 +712,8 @@ private fun HighlightCard(
     onEditNote: (() -> Unit)?,
     onTags: (() -> Unit)?,
     onColour: (() -> Unit)?,
+    /** Picks the note you write that this highlight is For. Null hides it. */
+    onFor: (() -> Unit)? = null,
     /** A tap on the colour bar re-colours it at once. Null: the bar is only a bar. */
     onPickColour: ((Int) -> Unit)? = null,
     context: (suspend () -> Pair<String, String>?)? = null,
@@ -737,8 +781,10 @@ private fun HighlightCard(
                     modifier = Modifier.padding(top = if (e.h.text.isNotBlank()) 8.dp else 0.dp, end = 12.dp),
                 )
                 HighlightAbout(e.video.id, e.h, Modifier.padding(top = 8.dp, end = 12.dp), all = e.video.highlights, lines = 2, quiet = true)
+                // The note it is For reads as "For My essay", not as a tag.
+                val recentFor = LocalSettings.current.writingFor
                 if (e.h.tags.isNotEmpty()) Text(
-                    e.h.tags.joinToString("  ") { "#$it" },
+                    e.h.tags.joinToString("  ") { if (WritingFor.isForTag(it)) "For " + WritingFor.nameFor(it, recentFor) else "#$it" },
                     style = MaterialTheme.typography.labelMedium, color = scheme.primary,
                     modifier = Modifier.padding(top = 8.dp, end = 12.dp),
                 )
@@ -763,6 +809,7 @@ private fun HighlightCard(
                             if (memorized != null) MenuItem(text = { Text(if (memorized) "Stop memorizing" else "Memorize") }, onClick = { menu = false; onMemorize() })
                             onEditNote?.let { f -> MenuItem(text = { Text(if (e.h.note.isBlank()) "Add a note" else "Edit note") }, onClick = { menu = false; f() }) }
                             onTags?.let { f -> MenuItem(text = { Text("Tags") }, onClick = { menu = false; f() }) }
+                            onFor?.let { f -> MenuItem(text = { Text(if (WritingFor.of(e.h.tags) != null) "For another note" else "For a note") }, onClick = { menu = false; f() }) }
                             onColour?.let { f -> MenuItem(text = { Text("Colour") }, onClick = { menu = false; f() }) }
                             MenuItem(text = { Text("Copy") }, onClick = { menu = false; onCopy(false) })
                             MenuItem(text = { Text("Copy as a quote") }, onClick = { menu = false; onCopy(true) })

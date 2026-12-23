@@ -35,15 +35,40 @@ import app.obsi.core.ui.PillButton
 import app.obsi.core.ui.PillTone
 import app.obsi.core.ui.SheetHeader
 import app.obsi.core.ui.SmoothSheet
+import android.os.Handler
+import android.os.Looper
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Starts NFC for the app: the reader for open screens, and the actions every app has. From ObsiStart. */
 object Nfc {
+    /** Longest a share-provider call waits for the app to finish starting. */
+    private const val READY_WAIT_MS = 3_000L
+
+    /**
+     * Done once the app's Application.onCreate has finished, so every app action is registered. A tap in another app
+     * can start this one through the share provider, and Android serves provider calls before (and while)
+     * Application.onCreate runs; a step that arrived then would say "needs a newer app".
+     */
+    val ready = CompletableDeferred<Unit>()
+
     fun start(app: Application) {
         runCatching { NfcDefaults.register(app) }
         runCatching { NfcReader.start(app) }
+        // ObsiStart runs early in each app's onCreate; the main thread gets to this only once that onCreate returned.
+        Handler(Looper.getMainLooper()).post { ready.complete(Unit) }
+    }
+
+    /** For share-provider calls (a binder thread): waits up to [READY_WAIT_MS] for [ready]. Never waits on the main thread. */
+    internal fun awaitReady() {
+        if (ready.isCompleted || Looper.myLooper() == Looper.getMainLooper()) return
+        runCatching { runBlocking { withTimeoutOrNull(READY_WAIT_MS) { ready.await() } } }
     }
 }
 
@@ -65,7 +90,9 @@ internal object TagExtras {
 /**
  * What Android opens for a tap on a tag while no Obsi app is on screen: an Obsi tag (by its link), or, in the app
  * that answers for all of them, any sticker or card. Shows nothing while it runs the tag, then closes. A tag that is
- * not set up gets a small sheet: Set it up, open the link it holds, or Not now.
+ * not set up gets a small sheet ([NfcAskActivity]): Set it up, open the link it holds, or Not now. Exported for
+ * Android's NFC dispatch, so it runs only an intent that carries a real tag: an obsi://nfc link sent by another app
+ * does nothing.
  */
 class NfcTapActivity : ComponentActivity() {
     private val scope = MainScope()
@@ -84,15 +111,17 @@ class NfcTapActivity : ComponentActivity() {
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
 
     private fun handle(intent: Intent?, restored: Boolean) {
-        val asking = intent?.getBooleanExtra(EXTRA_ASK, false) == true
-        val read = if (asking) TagExtras.get(intent) else readOf(intent)
+        val read = readOf(intent)
         if (read == null) { finish(); return }
-        if (asking) { ask(read); return }
         // Turned while it ran: the tap was already run.
         if (restored) { finish(); return }
+        // The same tag found again a moment later is not a second tap.
+        if (!NfcReader.fresh(read.uid)) { finish(); return }
         scope.launch {
             val out = NfcRunner.tap(this@NfcTapActivity, read)
-            if (out.unknown && NfcStore.value(this@NfcTapActivity).answerUnknown) ask(read) else finish()
+            val doc = withContext(Dispatchers.IO) { NfcStore.value(this@NfcTapActivity) }
+            if (out.unknown && NfcRules.askUnknown(doc)) NfcAskActivity.ask(this@NfcTapActivity, read)
+            finish()
         }
     }
 
@@ -100,23 +129,46 @@ class NfcTapActivity : ComponentActivity() {
         intent ?: return null
         val nfc = intent.action == NfcAdapter.ACTION_NDEF_DISCOVERED || intent.action == NfcAdapter.ACTION_TECH_DISCOVERED || intent.action == NfcAdapter.ACTION_TAG_DISCOVERED
         if (!nfc) return null
-        @Suppress("DEPRECATION")
-        val tag: Tag? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(NfcAdapter.EXTRA_TAG, Tag::class.java) else intent.getParcelableExtra(NfcAdapter.EXTRA_TAG)
+        // Only Android's NFC service puts a Tag in: a bare obsi://nfc intent from another app is ignored.
+        val tag: Tag = NfcReader.tagOf(intent) ?: return null
         @Suppress("DEPRECATION")
         val messages = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES, NdefMessage::class.java)?.toList()
             else intent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES)?.mapNotNull { it as? NdefMessage }
         val bytes = messages?.firstOrNull()?.let { runCatching { it.toByteArray() }.getOrNull() }
-        val fromTag = tag?.let { NfcReader.readOf(it) }
-        val fromIntent = TagRead.of(tag?.id, bytes)
+        val fromTag = NfcReader.readOf(tag)
+        val fromIntent = TagRead.of(tag.id, bytes)
         val byLink = NdefCodec.idOf(intent.dataString)
-        return when {
-            fromTag != null -> fromTag.copy(obsiId = fromTag.obsiId ?: fromIntent.obsiId ?: byLink, link = fromTag.link ?: fromIntent.link)
-            byLink != null || fromIntent.obsiId != null -> fromIntent.copy(obsiId = fromIntent.obsiId ?: byLink)
-            else -> null
-        }
+        return fromTag.copy(obsiId = fromTag.obsiId ?: fromIntent.obsiId ?: byLink, link = fromTag.link ?: fromIntent.link)
     }
 
-    private fun ask(read: TagRead) {
+    companion object {
+        /** Opens the "not set up" sheet over whatever is on screen. Kept for older callers: see [NfcAskActivity.ask]. */
+        fun ask(context: Context, read: TagRead) = NfcAskActivity.ask(context, read)
+    }
+}
+
+/**
+ * The "not set up" sheet for a tag: Set it up, open the link it holds, Not now, or stop asking. Not exported: only
+ * this app opens it, from a tap it read itself, so no other app can open the Tags screen with a made-up tag.
+ */
+class NfcAskActivity : ComponentActivity() {
+    private val scope = MainScope()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        show(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        show(intent)
+    }
+
+    override fun onDestroy() { scope.cancel(); super.onDestroy() }
+
+    private fun show(intent: Intent?) {
+        val read = TagExtras.get(intent) ?: run { finish(); return }
         val host = application as? ObsiHost ?: run { finish(); return }
         setContent {
             val s by host.settings.state.collectAsState()
@@ -129,9 +181,12 @@ class NfcTapActivity : ComponentActivity() {
                         finish()
                     },
                     onStopAsking = {
-                        NfcStore.edit(this) { it.copy(answerUnknown = false, settingsAt = System.currentTimeMillis()) }
-                        Toast.makeText(applicationContext, "New tags are left alone now. Turn it back on in Settings, NFC tags.", Toast.LENGTH_LONG).show()
-                        finish()
+                        val ctx = applicationContext
+                        scope.launch {
+                            withContext(Dispatchers.IO) { NfcStore.edit(ctx) { it.copy(answerUnknown = false, settingsAt = System.currentTimeMillis()) } }
+                            Toast.makeText(ctx, "New tags are left alone now. Turn it back on in Settings, NFC tags.", Toast.LENGTH_LONG).show()
+                            finish()
+                        }
                     },
                     onDismiss = { finish() },
                 )
@@ -140,11 +195,9 @@ class NfcTapActivity : ComponentActivity() {
     }
 
     companion object {
-        const val EXTRA_ASK = "app.obsi.nfc.ASK"
-
         /** Opens the "not set up" sheet over whatever is on screen. */
         fun ask(context: Context, read: TagRead) {
-            val i = TagExtras.put(Intent(context, NfcTapActivity::class.java), read).putExtra(EXTRA_ASK, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val i = TagExtras.put(Intent(context, NfcAskActivity::class.java), read).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { context.startActivity(i) }
         }
     }

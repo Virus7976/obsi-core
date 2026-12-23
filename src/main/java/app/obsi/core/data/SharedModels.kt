@@ -321,6 +321,8 @@ data class AppSettings(
     /** Ask again, each time the app opens, for a permission that is still off. */
     val askPermissions: Boolean = true,
     val recentTags: List<String> = emptyList(),
+    /** The notes you saved highlights For lately (WritingFor), as vault paths, newest first. Every Obsi app shares them. */
+    val writingFor: List<String> = emptyList(),
     /** Added to every clip, whatever the template says. */
     val autoTags: List<String> = emptyList(),
     /** Properties added to every clip. A template value that is already filled in wins. */

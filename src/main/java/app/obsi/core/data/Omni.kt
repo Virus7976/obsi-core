@@ -104,6 +104,10 @@ object Omni {
         recentTags: List<String> = emptyList(),
         hide: Set<String> = emptySet(),
         limit: Int = 60,
+        /** Note paths to put first, in this order, like the notes you saved highlights For lately. */
+        first: List<String> = emptyList(),
+        /** A folder whose notes are left out, like the Obsi apps' own folder of clip notes. Notes in [first] still show. */
+        outside: String = "",
     ): List<OmniItem> {
         // A vault not read yet (or no folder linked) still offers the tags you used before and a new one.
         val index = index ?: VaultIndex("")
@@ -148,6 +152,8 @@ object Omni {
         if ((only == null) && OmniKind.Note in kinds) {
             for (n in index.notes) {
                 if (n.path in hide) continue
+                val pin = first.indexOf(n.path)
+                if (pin < 0 && outside.isNotEmpty() && n.path.startsWith("$outside/")) continue
                 var total = 0.0
                 var titleHit: Fuzzy? = null
                 var snippet: Pair<String, IntRange>? = null
@@ -179,6 +185,8 @@ object Omni {
                 if (!ok) continue
                 // Of two equal matches, the note changed lately comes first.
                 if (tokens.isNotEmpty()) total += app.obsi.core.search.SearchRank.recency(n.mtime)
+                // Picked lately: on top with nothing typed, and ahead of an equal match when something is.
+                if (pin >= 0) total += if (tokens.isEmpty()) 1e6 - pin else 40.0 - pin
                 val name = n.name
                 val matched = if (titleHit != null && tokens.size == 1) titleHit.at else emptyList()
                 out += OmniItem(

@@ -85,10 +85,14 @@ fun OmniSheet(
     startWith: String = "",
     /** Only notes in this folder, when it has any. */
     within: String = "",
+    /** Note paths to put first, like the notes picked lately. */
+    first: List<String> = emptyList(),
+    /** A folder whose notes are left out (those in [first] still show). */
+    outside: String = "",
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
-        OmniPanel(vault, title, kinds, onPick, onDismiss, multi, selected, startWith, within, ready = { sheet.awaitOpen() })
+        OmniPanel(vault, title, kinds, onPick, onDismiss, multi, selected, startWith, within, ready = { sheet.awaitOpen() }, first = first, outside = outside)
     }
 }
 
@@ -109,6 +113,10 @@ fun OmniPanel(
     /** A back arrow in the header, when this is a step inside another sheet. */
     onBack: (() -> Unit)? = null,
     ready: suspend () -> Unit = { kotlinx.coroutines.delay(350) },
+    /** Note paths to put first, like the notes picked lately. */
+    first: List<String> = emptyList(),
+    /** A folder whose notes are left out (those in [first] still show). */
+    outside: String = "",
 ) {
     val host = androidx.compose.ui.platform.LocalContext.current.applicationContext as app.obsi.core.ObsiHost
     val recentTags by host.recentTags.collectAsState()
@@ -132,7 +140,7 @@ fun OmniPanel(
         value = withContext(Dispatchers.Default) {
             val inside = index?.notes?.filter { within.isNotBlank() && it.path.startsWith("$within/") }.orEmpty()
             val searched = if (inside.isEmpty()) index else index?.copy(notes = inside)
-            Omni.search(searched, query, shownKinds, recentTags, hide = if (multi) selected else emptySet())
+            Omni.search(searched, query, shownKinds, recentTags, hide = if (multi) selected else emptySet(), first = first, outside = outside)
         }
     }
 

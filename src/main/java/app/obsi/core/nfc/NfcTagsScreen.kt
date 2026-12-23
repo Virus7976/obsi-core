@@ -127,7 +127,11 @@ import app.obsi.core.ui.SwipeRow
 import app.obsi.core.ui.TextDialog
 import app.obsi.core.ui.reduceMotion
 import app.obsi.core.ui.undoNotice
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /*
  * Settings › NFC tags, the same screen in every Obsi app: the tags, what each one does, and adding one by holding the
@@ -558,7 +562,7 @@ private fun TagEditor(tag: NfcTag, doc: NfcDoc, catalog: List<NfcActionDef>, sna
                         if (tag.written && !tag.locked) ListRow("Opens in", null, Icons.Rounded.Apps, value = NfcFile.ownerOf(ctx, tag).title, onClick = { ask = Ask.OpensIn })
                         SwitchRow("Quiet", "Only a buzz after a tap, no notice", tag.quiet) { save(tag.copy(quiet = it)) }
                         if (tag.locked) ListRow("Locked", "Opens ${NfcFile.ownerOf(ctx, tag).title}. It can never be written again.", Icons.Rounded.Lock)
-                        else if (tag.written) ListRow("Lock the tag", "So nothing can change it. It keeps working.", Icons.Rounded.Lock, onClick = { ask = Ask.ConfirmLock })
+                        else if (tag.written) ListRow("Lock the tag", "So nothing can change it. It keeps working.", Icons.Rounded.Lock, onClick = { ask = Ask.Write(true) })
                     }
                 }
             }
@@ -863,7 +867,14 @@ private fun DaysSheet(days: List<Int>, onDone: (List<Int>) -> Unit, onDismiss: (
 
 // ---------------------------------------------------------------------------------------------- the tag itself
 
-/** Writes the tag's link (and locks it with [lock]). Listens until a tag is written or the sheet is closed. */
+/** A tag read while writing that needs a yes first: it holds something else ([foreign]), or it is about to be locked. */
+private class WriteAsk(val read: TagRead, val tag: Tag, val foreign: Boolean)
+
+/**
+ * Writes the tag's link (and locks it with [lock]). Listens until one tag is written, then stops, so a second tag
+ * held to the phone is left alone. A tag that holds something else (not an Obsi id this phone knows) is written over
+ * only after a yes, and in lock mode each tag is locked only after a yes for that tag.
+ */
 @Composable
 private fun WriteSheet(tag: NfcTag, lock: Boolean, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
@@ -871,19 +882,35 @@ private fun WriteSheet(tag: NfcTag, lock: Boolean, onDismiss: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var said by remember { mutableStateOf<String?>(null) }
     var done by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf<WriteAsk?>(null) }
     val owner = remember(tag.opensIn) { NfcFile.ownerOf(ctx, tag) }
+    // Read on the reader's thread too: written once, then every later read is ignored.
+    val finished = remember(tag.id, lock) { AtomicBoolean(false) }
+    val writing = remember(tag.id, lock) { AtomicBoolean(false) }
+    // The hardware id the yes was given for. Only that tag is written over or locked without asking again.
+    val approved = remember(tag.id, lock) { AtomicReference<String?>(null) }
+    val listener = remember(tag.id, lock) { AtomicReference<((TagRead, Tag) -> Unit)?>(null) }
     DisposableEffect(tag.id, lock) {
-        val l: (TagRead, Tag) -> Unit = { read, t ->
-            val other = NfcModel.find(NfcStore.value(ctx), read.obsiId, read.uid)?.takeIf { it.id != tag.id }
-            if (other != null) scope.launch { said = "That tag runs ${other.name}. Use another tag, or delete ${other.name} first." }
-            else {
-                val w = NfcWriter.write(t, NdefCodec.obsiMessage(tag.id, owner.pkg), lock)
-                scope.launch {
-                    said = w.text
-                    val wrote = w.ok || w is Written.CannotLock
-                    if (wrote) {
-                        done = true
-                        val cur = NfcStore.value(ctx).tags.firstOrNull { it.id == tag.id } ?: tag
+        val l: (TagRead, Tag) -> Unit = l@{ read, t ->
+            if (finished.get()) return@l
+            val doc = NfcStore.value(ctx)
+            val other = NfcModel.find(doc, read.obsiId, read.uid)?.takeIf { it.id != tag.id }
+            if (other != null) { scope.launch { said = "That tag runs ${other.name}. Use another tag, or delete ${other.name} first." }; return@l }
+            val foreign = NfcRules.holdsOther(read, tag.id, doc)
+            val yes = approved.get()?.equals(read.uid, true) == true
+            if ((foreign || lock) && !yes) { scope.launch { if (!finished.get()) asking = WriteAsk(read, t, foreign) }; return@l }
+            if (!writing.compareAndSet(false, true)) return@l
+            val w = try { NfcWriter.write(t, NdefCodec.obsiMessage(tag.id, owner.pkg), lock) } finally { writing.set(false) }
+            val wrote = w.ok || w is Written.CannotLock
+            if (wrote) finished.set(true)
+            scope.launch {
+                said = w.text
+                if (wrote) {
+                    done = true
+                    asking = null
+                    listener.get()?.let { NfcReader.stopListening(it) }
+                    val cur = NfcStore.value(ctx).tags.firstOrNull { it.id == tag.id } ?: tag
+                    withContext(Dispatchers.IO) {
                         NfcStore.edit(ctx) {
                             NfcModel.put(it, cur.copy(
                                 written = true, locked = cur.locked || w is Written.Locked, opensIn = owner.name,
@@ -894,11 +921,32 @@ private fun WriteSheet(tag: NfcTag, lock: Boolean, onDismiss: () -> Unit) {
                 }
             }
         }
+        listener.set(l)
         NfcReader.listen(l)
         onDispose { NfcReader.stopListening(l) }
     }
     SmoothSheet(onDismissRequest = onDismiss, sheetState = sheet) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        val a = asking
+        if (a != null && !done) {
+            val where = if (a.read.uid.isNotBlank()) "tag ${NdefCodec.pretty(a.read.uid)}" else "this tag"
+            val whereCap = where.replaceFirstChar { it.uppercase() }
+            ConfirmStep(
+                if (a.foreign) "This tag holds something else. Write over it?" else "Lock this tag?",
+                listOfNotNull(
+                    if (a.foreign) "$whereCap has a link or another app's data on it. Writing replaces it with ${tag.name}." else null,
+                    if (lock) "After this, no app can change what is written on $where, ever. It keeps opening ${owner.title}, and you can still change what a tap does here." else null,
+                ).joinToString(" "),
+                if (lock) (if (a.foreign) "Write over and lock" else "Lock it") else "Write over it",
+                noLabel = if (a.foreign) "Keep it" else "Not now",
+                onBack = { asking = null },
+                yes = {
+                    asking = null
+                    approved.set(a.read.uid)
+                    // The tag is usually still against the phone: write now. If it moved, holding it again writes.
+                    scope.launch(Dispatchers.IO) { listener.get()?.invoke(a.read, a.tag) }
+                },
+            )
+        } else Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             SheetHeader(if (lock) "Write and lock" else "Write to a tag", subtitle = "${tag.name} · opens ${owner.title}")
             ListenRing(!done, dim = 72)
             Text(
