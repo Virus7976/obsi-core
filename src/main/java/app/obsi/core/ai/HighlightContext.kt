@@ -287,22 +287,31 @@ object HighlightContext {
         if (!allowed(context)) error("AI is not set up for big jobs. See Settings, AI service.")
         working.value = working.value + item.id
         try {
+            // What people write about the work (its Wikipedia page). When there is one, it stands in for the
+            // whole text: only the words around each highlight are sent, which costs far less.
+            val lore = if (item.kind in WebLore.KINDS) {
+                report("Reading what others write about it", 0, 0)
+                WebLore.about(context, item.title, item.author, item.kind)
+            } else ""
             report("Reading the ${what(item.kind)}", 0, 0)
-            val doc = h.doc(item.id) ?: error("The text of this ${what(item.kind)} is not on the phone. Open it once, then try again.")
-            val text = doc.text
+            val doc = h.doc(item.id)
+            if (doc == null && lore.isBlank()) error("The text of this ${what(item.kind)} is not on the phone. Open it once, then try again.")
+            val text = doc?.text.orEmpty()
             val all = item.highlights.filter { it.text.isNotBlank() }
-            val placed = all
+            // A film with no subtitles: its quotes in time order, read with the page alone.
+            val placed = if (doc == null) all.sortedBy { it.startSec }.map { it to IntRange.EMPTY } else all
                 .mapNotNull { x -> Highlights.charRange(doc, x)?.let { x to it } }
                 .sortedBy { it.second.first }
             if (placed.isEmpty()) error("The highlights were not found in the text.")
             val label = placed.mapIndexed { i, (x, _) -> x.id to "H${i + 1}" }.toMap()
             val byLabel = label.entries.associate { (k, v) -> v to k }
-            val whole = text.length <= WHOLE
-            val parts = if (whole) 0 else (text.length + PART - 1) / PART
+            val lean = lore.isNotBlank()
+            val whole = !lean && text.length <= WHOLE
+            val parts = if (whole || lean) 0 else (text.length + PART - 1) / PART
             val groups = placed.chunked(GROUP)
             // Steps: each part summed up, each group of highlights, then the overview.
             val steps = parts + groups.size + 1
-            val story = if (whole) "" else storySoFar(context, item, text, parts) { i -> report("Summing up part ${i + 1} of $parts", i, steps) }
+            val story = if (whole || lean) "" else storySoFar(context, item, text, parts) { i -> report("Summing up part ${i + 1} of $parts", i, steps) }
             val colours = colourMode(context) != "off"
             val list = listing(placed.map { it.first }, label, text.length, placed.map { it.second.first }, colours)
             val known = h.knownTags().distinct().take(150)
@@ -314,11 +323,11 @@ object HighlightContext {
                     if (placed.size == 1) "Reading the highlight" else if (placed.size <= GROUP) "Linking ${placed.size} highlights" else "Linking highlights $from to ${from + group.size - 1} of ${placed.size}",
                     parts + g, steps,
                 )
-                val windows = if (whole) emptyList() else group.map { (x, r) -> label.getValue(x.id) to window(text, r) }
+                val windows = if (whole || doc == null) emptyList() else group.map { (x, r) -> label.getValue(x.id) to window(text, r) }
                 val reply = runCatching {
                     Ai.ask(
-                        context, webSystem(item.kind, colours), webAsk(item, if (whole) text else "", story, list, group.map { label.getValue(it.first.id) }, windows, known),
-                        jsonOut = true, maxTokens = 400 * group.size + 300, big = true,
+                        context, webSystem(item.kind, colours, lean), webAsk(item, if (whole) text else "", story, list, group.map { label.getValue(it.first.id) }, windows, known, lore),
+                        jsonOut = true, maxTokens = 750 * group.size + 400, big = true,
                     )
                 }.onFailure { lastError = it }.getOrNull() ?: continue
                 parse(reply, byLabel).forEach { (id, m) ->
@@ -331,7 +340,7 @@ object HighlightContext {
             report("Writing how they fit together", steps - 1, steps)
             // The overview reads what was just written, so it costs little.
             val overview = runCatching {
-                tidy(Ai.ask(context, overviewSystem(item.kind), overviewAsk(item, story, placed.map { it.first }, label, linked), maxTokens = 600, big = true))
+                tidyLines(Ai.ask(context, overviewSystem(item.kind, lean), overviewAsk(item, story, placed.map { it.first }, label, linked, lore), maxTokens = 1_200, big = true))
             }.getOrDefault("")
             h.saveWeb(item.id, linked)
             val tokens = byLabel.entries.fold(overview) { acc, (lab, id) -> acc.replace(Regex("""\b$lab\b"""), "{{$id}}") }
@@ -370,7 +379,10 @@ object HighlightContext {
         for (e in arr) {
             val o = e as? JsonObject ?: continue
             val id = byLabel[o.str("h")] ?: continue
-            val about = unlabel(tidy(o.str("context")))
+            val points = runCatching { o["points"]!!.jsonArray }.getOrDefault(emptyList())
+                .mapNotNull { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
+                .map { unlabel(tidy(it)).removePrefix("-").removePrefix("•").trim() }.filter { it.isNotBlank() }.take(6)
+            val about = unlabel(tidy(o.str("context"))).let { c -> if (c.isBlank() || points.isEmpty()) c else c + points.joinToString("") { "\n- $it" } }
             val links = runCatching { o["links"]!!.jsonArray }.getOrDefault(emptyList()).mapNotNull { l ->
                 val lo = l as? JsonObject ?: return@mapNotNull null
                 val to = byLabel[lo.str("to")] ?: return@mapNotNull null
@@ -446,7 +458,8 @@ object HighlightContext {
     internal fun listing(hs: List<Highlight>, label: Map<String, String>, length: Int, at: List<Int>, colours: Boolean = false): String =
         hs.mapIndexed { i, x ->
             val pct = if (length > 0) (100L * at[i] / length).toInt() else 0
-            label.getValue(x.id) + " ($pct% in" + (if (colours) ", " + (HighlightColors.getOrNull(x.color)?.name ?: "Yellow") else "") + "): \"" +
+            val where = if (length > 0) "$pct% in" else if (x.startSec >= 0) app.obsi.core.movie.movieTime(x.startSec) else "place not known"
+            label.getValue(x.id) + " ($where" + (if (colours) ", " + (HighlightColors.getOrNull(x.color)?.name ?: "Yellow") else "") + "): \"" +
                 x.text.trim().replace(Regex("""\s+"""), " ").take(300) + "\"" +
                 (if (x.note.isNotBlank()) "\n   Reader's note: " + x.note.trim().replace(Regex("""\s+"""), " ").take(300) else "")
         }.joinToString("\n")
@@ -466,7 +479,7 @@ object HighlightContext {
             "Orange = the reader's own question or doubt (keep Orange when they wrote a note). Check the others before Yellow. " +
             "Change it only when another colour clearly fits better.\n"
 
-    internal fun webSystem(kind: String, colours: Boolean = false) =
+    internal fun webSystem(kind: String, colours: Boolean = false, lore: Boolean = false) =
         "A reader finished a ${what(kind)} and highlighted passages in it. Much later, maybe a year from now, they will look at a highlight " +
             "without the ${what(kind)} in front of them. They need to know what it was about and how it connects to their other highlights. " +
             "For each highlight you are asked about, give:\n" +
@@ -476,6 +489,11 @@ object HighlightContext {
             "If the reader wrote a note, keep their thought in mind, but do not repeat the note. Do not repeat the passage. " +
             "They will search for it later, so make it easy to find: name every person, place and thing in full (never only he, she, it or this), " +
             "and say what the passage is about in the plain everyday words a person would type to find it, like jealousy, power or how habits form.\n" +
+            "- points: 3 to 5 short bullet points, one sentence each, that make the highlight worth looking at again: the theme or idea it carries, " +
+            "how people read it or argue about it, what it sets up or pays off later, and a fact about the person who says it or the making of it. " +
+            "Each point says something new: never repeat the context. " +
+            (if (lore) "Use what others write about the ${what(kind)} when it speaks to this highlight, and say so plainly (\"Critics read this as…\"). Never make up a critic, a quote or a fact. " else "") +
+            "\n" +
             "- links: other highlights from the list that this one clearly connects to. Link only when the text shows the connection: " +
             "one answers, repeats, contradicts, develops, causes or results from the other, or both name the same event, person or idea in a specific way. " +
             "A shared general theme is not enough. If you are not sure, do not link. Most highlights have no link or one; never more than 3. " +
@@ -483,26 +501,34 @@ object HighlightContext {
             "- tags: 0 to 3 short tags for the topic of the highlight, the way a person files ideas (habits, leadership), not words from the passage. " +
             "Use the reader's own tags when one fits; make a new one only when none does.\n" +
             (if (colours) COLOUR_RULES else "") +
-            "Use only what you are given. Plain English. Answer with JSON only, like this: " +
-            "{\"highlights\":[{\"h\":\"H1\",\"title\":\"...\",\"context\":\"...\",\"links\":[{\"to\":\"H4\",\"why\":\"...\"}],\"tags\":[\"...\"]" +
+            (if (lore) "Use only what you are given, and what is widely known about this ${what(kind)}. " else "Use only what you are given. ") +
+            "Plain English. Answer with JSON only, like this: " +
+            "{\"highlights\":[{\"h\":\"H1\",\"title\":\"...\",\"context\":\"...\",\"points\":[\"...\",\"...\"],\"links\":[{\"to\":\"H4\",\"why\":\"...\"}],\"tags\":[\"...\"]" +
             (if (colours) ",\"colour\":\"Red\"" else "") + "}]}"
 
-    internal fun webAsk(item: Item, full: String, story: String, list: String, want: List<String>, windows: List<Pair<String, String>>, known: List<String>): String =
+    internal fun webAsk(item: Item, full: String, story: String, list: String, want: List<String>, windows: List<Pair<String, String>>, known: List<String>, lore: String = ""): String =
         "Title: ${item.title}" + (if (item.author.isNotBlank()) "\nBy: ${item.author}" else "") +
-            (if (full.isNotBlank()) "\n\nThe whole text:\n$full" else "\n\nA summary of the whole ${what(item.kind)}:\n$story") +
+            (if (full.isNotBlank()) "\n\nThe whole text:\n$full" else if (story.isNotBlank()) "\n\nA summary of the whole ${what(item.kind)}:\n$story" else "") +
+            (if (lore.isNotBlank()) "\n\nWhat others write about it (Wikipedia):\n$lore" else "") +
             "\n\nAll the reader's highlights, in order:\n$list" +
             windows.joinToString("") { (lab, w) -> "\n\nThe text around $lab:\n$w" } +
             (if (known.isNotEmpty()) "\n\nThe reader's tags: " + known.joinToString(", ") else "") +
             "\n\nWrite the title, context, links and tags for: " + want.joinToString(", ")
 
-    internal fun overviewSystem(kind: String) =
-        "A reader finished a ${what(kind)}. You get their highlights, each with its context and its links. " +
-            "Write \"How these fit together\": 3 to 6 plain sentences on the main ideas their highlights trace through the ${what(kind)}, " +
-            "and how they connect. Name a highlight as H1, H2 and so on where it helps. Only what you are given. No heading, no preamble."
+    internal fun overviewSystem(kind: String, lore: Boolean = false) =
+        "A reader finished a ${what(kind)}. You get their highlights, each with its context and its links" +
+            (if (lore) ", and what others write about the ${what(kind)}" else "") + ". " +
+            "Write \"How these fit together\" in two parts. First, 3 to 6 plain sentences on the main ideas their highlights trace through the ${what(kind)}, " +
+            "and how they connect. Name a highlight as H1, H2 and so on where it helps. " +
+            "Then 4 to 6 lines, each starting with \"- \": the big ideas of the ${what(kind)} and " +
+            (if (lore) "how people read it (critics, its makers, the debate around it), " else "what the reader could take from it, ") +
+            "each one short sentence that says something the first part did not. " +
+            "Never make up a critic, a quote or a fact. No heading, no preamble."
 
-    internal fun overviewAsk(item: Item, story: String, hs: List<Highlight>, label: Map<String, String>, made: Map<String, Made>): String =
+    internal fun overviewAsk(item: Item, story: String, hs: List<Highlight>, label: Map<String, String>, made: Map<String, Made>, lore: String = ""): String =
         "Title: ${item.title}" + (if (item.author.isNotBlank()) "\nBy: ${item.author}" else "") +
             (if (story.isNotBlank()) "\n\nA summary of the whole ${what(item.kind)}:\n$story" else "") +
+            (if (lore.isNotBlank()) "\n\nWhat others write about it (Wikipedia):\n" + lore.take(8_000) else "") +
             "\n\nThe highlights:\n" + hs.joinToString("\n\n") { x ->
                 val m = made[x.id]
                 label.getValue(x.id) + ": \"" + x.text.trim().take(300) + "\"" +
@@ -538,16 +564,27 @@ object HighlightContext {
             if (src.isEmpty()) return ""
             return if (style == "box") "> [!context] Source\n> $src\n\n^${blockId(h)}" else "$SOURCE_LINE$src ^${blockId(h)}"
         }
-        val one = h.about.trim().replace(Regex("""\s*\n\s*"""), " ")
+        val (one, points) = splitPoints(h.about)
         val links = linkLine(h, all)
         val head = h.headline.replace(Regex("""\s+"""), " ").trim()
         return if (style == "text") {
-            "**Context:** " + (if (head.isNotEmpty()) "**$head.** " else "") + one + (if (src.isNotEmpty()) " Source: $src" else "") + " ^${blockId(h)}" +
+            // One line, so a later update finds and replaces it whole: the points join it.
+            "**Context:** " + (if (head.isNotEmpty()) "**$head.** " else "") + one + points.joinToString("") { " · $it" } + (if (src.isNotEmpty()) " Source: $src" else "") + " ^${blockId(h)}" +
                 (if (links.isNotBlank()) "\n\n**Linked:** $links" else "")
         } else {
-            "> [!context] ${head.ifEmpty { "Context" }}\n> $one" + (if (src.isNotEmpty()) "\n>\n> Source: $src" else "") +
+            "> [!context] ${head.ifEmpty { "Context" }}\n> $one" +
+                (if (points.isNotEmpty()) "\n>\n" + points.joinToString("\n") { "> - $it" } else "") +
+                (if (src.isNotEmpty()) "\n>\n> Source: $src" else "") +
                 (if (links.isNotBlank()) "\n>\n> **Linked:** $links" else "") + "\n\n^${blockId(h)}"
         }
+    }
+
+    /** Context words and their bullet points ("- " lines), each on one line. */
+    internal fun splitPoints(about: String): Pair<String, List<String>> {
+        val lines = about.trim().split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+        val points = lines.filter { it.startsWith("- ") || it.startsWith("• ") }.map { it.drop(2).trim() }.filter { it.isNotEmpty() }
+        val words = lines.filterNot { it.startsWith("- ") || it.startsWith("• ") }.joinToString(" ")
+        return words to points
     }
 
     /** How a highlight's source starts when it has no context: a context line, so Clips reads it as context, not as your note. */
@@ -561,8 +598,9 @@ object HighlightContext {
         val linked = Regex("""\{\{([^}]+)\}\}""").replace(o) { m ->
             val to = all.firstOrNull { it.id == m.groupValues[1] }
             if (to == null) "a highlight" else "[[#^${blockId(to)}|${short(to).replace("|", "/").replace("]", "")}]]"
-        }.replace(Regex("""\s*\n\s*"""), " ")
-        return "> [!abstract] How these fit together\n> $linked"
+        }
+        val (words, points) = splitPoints(linked)
+        return "> [!abstract] How these fit together\n> $words" + (if (points.isNotEmpty()) "\n>\n" + points.joinToString("\n") { "> - $it" } else "")
     }
 
     /** The overview as plain words, for the app's own screens. */
@@ -702,6 +740,15 @@ object HighlightContext {
         if (before < 0 || before > lines.size) return body to 0
         lines.addAll(before, over.split("\n") + "")
         return lines.joinToString("\n") to 1
+    }
+
+    /** AI's words, tidy like [tidy], but "- " bullet lines stay on their own lines. */
+    internal fun tidyLines(s: String): String {
+        val lines = s.trim().split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+        val bullet = Regex("""^[-*•]\s+""")
+        val points = lines.filter { bullet.containsMatchIn(it) }.map { "- " + tidy(it.replace(bullet, "")) }
+        val words = tidy(lines.filterNot { bullet.containsMatchIn(it) }.joinToString(" "))
+        return (listOf(words).filter { it.isNotBlank() } + points).joinToString("\n").take(4000)
     }
 
     /** AI's words, tidy: no heading, no quotes around it, one paragraph. */

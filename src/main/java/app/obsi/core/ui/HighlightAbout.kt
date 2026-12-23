@@ -54,7 +54,7 @@ fun HighlightAbout(
             color = if (head) scheme.onSurface else scheme.onSurfaceVariant,
         )
         Text(
-            h.about, style = MaterialTheme.typography.bodyMedium, color = if (quiet) scheme.onSurfaceVariant else scheme.onSurface,
+            h.about.replace(Regex("""(?m)^- """), "\u2022 "), style = MaterialTheme.typography.bodyMedium, color = if (quiet) scheme.onSurfaceVariant else scheme.onSurface,
             maxLines = if (open) Int.MAX_VALUE else lines, overflow = TextOverflow.Ellipsis,
         )
         HighlightColourLine(itemId, h)

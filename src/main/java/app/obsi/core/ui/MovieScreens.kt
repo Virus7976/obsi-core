@@ -358,6 +358,13 @@ fun MovieScreen(id: String, onBack: () -> Unit) {
                 if (m.quotes.isNotEmpty()) item("note") {
                     val s = (ctx.applicationContext as app.obsi.core.ObsiHost).settings.value
                     Column(Modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = Space.m)) {
+                        // Context for the quotes: what each one means, how people read it, and how they fit together.
+                        if (app.obsi.core.ai.HighlightContext.allowed(ctx)) {
+                            val filmId = remember(m.id) { app.obsi.core.movie.MovieNotes.filmItemId(ctx, m.id) }
+                            val cr = contextRow(filmId)
+                            PillButton(cr.label, enabled = cr.enabled, tone = PillTone.Quiet, onClick = { app.obsi.core.ai.HighlightContext.makeNow(ctx, filmId) })
+                            Spacer(Modifier.height(Space.s))
+                        }
                         if (VaultNotes.hasVault(s)) {
                             PillButton("Open note in Obsidian", tone = PillTone.Quiet, onClick = {
                                 scope.launch {
