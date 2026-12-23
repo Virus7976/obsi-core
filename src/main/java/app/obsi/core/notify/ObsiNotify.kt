@@ -173,6 +173,8 @@ object NoticeIds {
     const val MARKED = 7460
     /** Sync with GitSync: "Syncing with GitSync…", then "Synced" or "Not synced. Tap to sync". One for all. */
     const val SYNC = 7470
+    /** Export (app.obsi.core.export): the running exports (one, untagged), and each finished one (tag "export:<key>"). */
+    const val EXPORT = 7480
 }
 
 /** The rules behind the notifications, with no Android in them so they can be tested. */

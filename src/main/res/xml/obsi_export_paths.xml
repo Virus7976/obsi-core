@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Save and share: the only files the export provider hands to other apps, the ones it made in its own cache. -->
+<paths>
+    <cache-path name="obsi-export" path="obsi-export/" />
+</paths>

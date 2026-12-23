@@ -40,6 +40,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Read aloud keeps playing with the screen off, with controls on the lock screen. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Save and share: a long export (a video download) keeps going with the app out of sight, with a notification. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- A buzz says a shake added time to the sleep timer. -->
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -194,5 +196,26 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/obsi_widget_continue_info" />
         </receiver>
+
+        <!-- Save and share (app.obsi.core.export). The files it hands to other apps: only cache/obsi-export. Its own
+             class and authority, so it never clashes with an app's own file provider. -->
+        <provider
+            android:name="app.obsi.core.export.ExportFiles"
+            android:authorities="${applicationId}.obsiexport"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/obsi_export_paths" />
+        </provider>
+        <!-- Keeps a long export going out of sight. Started only once an export takes more than a moment. -->
+        <service
+            android:name="app.obsi.core.export.ExportService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <!-- The Cancel button of the running export notification. Not exported. -->
+        <receiver
+            android:name="app.obsi.core.export.ExportReceiver"
+            android:exported="false" />
     </application>
 </manifest>
