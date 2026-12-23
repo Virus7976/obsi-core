@@ -47,6 +47,9 @@ object HighlightReview {
 
 /** An app's review schedule (review.json, shared format), with its own highlights to pick from. */
 open class HighlightReviews<S>(context: Context, val source: ReviewSource<S>) : ReviewCards(context) {
+    /** More cards on the same schedule, from outside [source]: the quotes saved in films. Null: none. */
+    @Volatile var extra: (() -> List<app.obsi.core.ui.ReviewEntry>)? = null
+
     /** Every highlight that can be reviewed, due or not. Review picks from these with the schedule and the daily limits. */
     fun all(items: List<S>): List<ReviewDue<S>> = HighlightReview.all(items, source)
 
@@ -59,6 +62,9 @@ open class HighlightReviews<S>(context: Context, val source: ReviewSource<S>) : 
         today(items, settings.reviewNewPerDay, settings.reviewMaxPerDay, now)
 
     /** How many cards Review has today: highlights and saved words together. */
-    fun todayCount(items: List<S>, words: List<VocabWord>, newPerDay: Int, maxPerDay: Int, now: Long = System.currentTimeMillis()): Int =
-        HighlightReview.todayCount(items, source, words, cards.value, newPerDay, maxPerDay, now)
+    fun todayCount(items: List<S>, words: List<VocabWord>, newPerDay: Int, maxPerDay: Int, now: Long = System.currentTimeMillis()): Int {
+        val more = extra?.invoke().orEmpty().map { ReviewQueue.Item(it.highlight.id, it.highlight.createdAt, Unit) }
+        val queue = HighlightReview.all(items, source).map { ReviewQueue.Item(it.highlight.id, it.madeAt, Unit) } + more + VocabReview.items(words) { Unit }
+        return ReviewQueue.build(queue, cards.value + VocabReview.cards(words), now, newPerDay, maxPerDay).total
+    }
 }

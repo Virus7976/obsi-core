@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.FilterChip
@@ -132,6 +133,9 @@ class QuoteActions(
     /** The Review row's words, like "Review · 4 due", and what it opens. */
     val review: String? = null,
     val onReview: (() -> Unit)? = null,
+    /** True when it is picked to memorize, for the Memorize row; [onMemorize] picks it or takes it out of Review. */
+    val memorizing: Boolean = false,
+    val onMemorize: ((Boolean) -> Unit)? = null,
 )
 
 /** Opens the quote sheets of one screen. Made by [rememberQuoteShare]. */
@@ -220,6 +224,8 @@ object QuoteShares {
             tags = h.tags, onTags = { t -> change { l -> l.map { if (it.id == h.id) it.copy(tags = t) else it } } },
             onDelete = { change { l -> l.filterNot { it.id == h.id } } },
             onUndo = { change { l -> if (l.any { it.id == h.id }) l else l + h } },
+            memorizing = app.obsi.core.movie.MovieReview.memorizing(h.id),
+            onMemorize = app.obsi.core.movie.MovieReview.cards?.let { r -> { on: Boolean -> r.choose(h.id, on) } },
         )
     }
 
@@ -320,8 +326,9 @@ private fun QuoteMenu(
             a.onReview?.let { go -> ListRow(Icons.Rounded.Replay, a.review ?: "Review") { go(); close() } }
         }
         val find = a.findSource?.takeIf { SourceFinder.host != null }
-        if (find != null || a.onNote != null || a.onTags != null) GroupCard {
+        if (find != null || a.onNote != null || a.onTags != null || a.onMemorize != null) GroupCard {
             if (find != null) ListRow(Icons.Rounded.TravelExplore, "Find the source") { onFind(find) }
+            a.onMemorize?.let { pick -> ListRow(Icons.Rounded.Style, if (a.memorizing) "Stop memorizing" else "Memorize") { pick(!a.memorizing); close() } }
             if (a.onNote != null) ListRow(Icons.AutoMirrored.Rounded.Notes, if (a.note.isNullOrBlank()) "Add a note" else "Edit note") { onPage(QuotePage.Note) }
             if (a.onTags != null) ListRow(Icons.Rounded.Tag, "Tags") { onPage(QuotePage.Tags) }
         }

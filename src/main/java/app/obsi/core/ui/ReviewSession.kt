@@ -133,6 +133,8 @@ class ReviewEntry(
     val word: VocabWord? = null,
     /** Set when the card is a note you write about in the Spaced Writing plugin. */
     val topic: WritingTopic? = null,
+    /** Set when the highlight is a quote saved in a film: the movie's id. Core opens, edits and deletes it. */
+    val movieId: String? = null,
 ) {
     companion object {
         /** A saved word, as a card. */

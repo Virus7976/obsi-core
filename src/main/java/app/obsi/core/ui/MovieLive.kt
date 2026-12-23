@@ -444,7 +444,7 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
                         },
                         onPlay = null,
                         onClose = { editingId = null },
-                        reviews = null,
+                        reviews = app.obsi.core.movie.MovieReview.cards,
                         emptyLabel = "Note at ${movieTime(h.startSec)}",
                     )
                 }

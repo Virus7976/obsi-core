@@ -42,20 +42,29 @@ fun <S> HighlightReviewScreen(
         withContext(Dispatchers.IO) { app.obsi.core.phone.ShortcutRank.use(context, app.obsi.core.phone.ShortcutRank.REVIEW, app.obsi.core.widget.AppShortcuts.REVIEW) }
     }
     val settings by remember { host.settings.state }.collectAsState()
+    // Quotes saved in films come up too, when the app reviews them (ObsiTube).
+    val more = reviews.extra
+    val films = if (more != null) remember { app.obsi.core.movie.Movies.store(context).movies }.collectAsState().value else null
     ReviewSession(
         onBack = onBack,
         cards = reviews,
         batchSize = settings.reviewBatch,
-        changes = items,
+        changes = items to films,
         due = {
             reviews.all(items).map {
                 ReviewEntry(it.highlight.copy(createdAt = it.madeAt), itemId(it.item), itemTitle(it.item), place(it))
-            }
+            } + more?.invoke().orEmpty()
         },
-        onOpen = onOpen,
-        onEditNote = onEditNote,
-        onDelete = onDelete,
-        onRestore = onRestore,
+        onOpen = { e -> if (e.movieId != null) app.obsi.core.movie.MovieReview.open(e) else onOpen(e) },
+        onEditNote = if (onEditNote == null && more == null) null else { e, t ->
+            if (e.movieId != null) app.obsi.core.movie.MovieReview.editNote(context, e, t) else onEditNote?.invoke(e, t)
+        },
+        onDelete = if (onDelete == null && more == null) null else { e ->
+            if (e.movieId != null) app.obsi.core.movie.MovieReview.delete(context, e) else onDelete?.invoke(e)
+        },
+        onRestore = if (onRestore == null && more == null) null else { e ->
+            if (e.movieId != null) app.obsi.core.movie.MovieReview.restore(context, e) else onRestore?.invoke(e)
+        },
         state = state,
     )
 }
