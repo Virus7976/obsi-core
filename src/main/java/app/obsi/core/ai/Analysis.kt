@@ -850,7 +850,7 @@ object Analysis {
     }
 
     /** A name safe as a note name and link: brackets, hash, caret, pipe, slashes, colon, star, question mark, quotes and angle brackets taken out. */
-    fun cleanName(s: String): String = s.replace(Regex("[\\[\\]#^|\\\\/:*?\"<>\\u0000-\\u001F]+"), " ").replace(WS, " ").trim().trim('.').trim()
+    fun cleanName(s: String): String = s.replace(Regex("(?<=\\p{L})''(?=\\p{L})"), "'").replace(Regex("[\\[\\]#^|\\u2502\\\\/:*?\"<>\\u0000-\\u001F]+"), " ").replace(WS, " ").trim().trim('.').trim()
 
     // ------------------------------------------------------------------ running it
 
@@ -1087,7 +1087,7 @@ object Analysis {
         val shape2 = if (compiled) top.shape2.takeIf { it != shape }.orEmpty() else ""
         val extras = if (compiled) cleanExtras(top.extras, shape, shape2, points, dupes) else emptyList()
         val inExtras = extras.flatMap { e -> e.items.flatMap { it.refs } }.toSet()
-        val topics = if (!compiled) emptyList() else order(cleanTopics(top.topics, points, dupes, inExtras).ifEmpty { topicsFrom(points, dupes) }, shape)
+        val topics = if (!compiled) emptyList() else order(bookTopics(cleanTopics(top.topics, points, dupes, inExtras).ifEmpty { topicsFrom(points, dupes) }, doc.author), shape)
         return exact.copy(
             summary = top.summary.ifBlank { exact.summary },
             // The topics' gists are the work's ideas once there are topics (Ask and search read them as ideas).
@@ -1226,6 +1226,54 @@ object Analysis {
         }
         if (more.isNotEmpty() || moreEx.isNotEmpty()) out += Topic("More points", "", more, moreEx)
         return out
+    }
+
+    /** [cleanTopics], then every gist and point written like a book ([bookVoice]): the claim, never "Gary says". */
+    internal fun bookTopics(topics: List<Topic>, author: String = ""): List<Topic> {
+        val all = topics.flatMap { t -> sentences(t.gist) + t.points.map { it.text } }
+        val speakers = speakersIn(all) + author.split(',', '&').map { it.trim() }.filter { it.isNotEmpty() }
+        return topics.map { t -> t.copy(gist = bookVoice(t.gist, speakers), points = t.points.map { it.copy(text = bookVoice(it.text, speakers)) }) }
+    }
+
+    private const val SAYS_WORDS = "says|said|argues|claims|believes|thinks|states|admits|explains|notes|insists|maintains|adds|stresses|asserts|contends|points out|feels|warns|predicts|suggests"
+    private val ATTRIBUTION = Regex(
+        "^(?:According to ([A-Z][\\w'’.-]*(?:\\s+[A-Z][\\w'’.-]*){0,2}),\\s+(.+)|" +
+            "([A-Z][\\w'’.-]*(?:\\s+[A-Z][\\w'’.-]*){0,2}|[Hh]e|[Ss]he|[Tt]hey|[Tt]he (?:speaker|host|guest|author|narrator|presenter))" +
+            "\\s+(?:also\\s+|further\\s+|then\\s+)?($SAYS_WORDS)\\s+(that\\s+)?(.+))$",
+        RegexOption.DOT_MATCHES_ALL,
+    )
+    private val NOT_A_CLAUSE = Regex("^(?:how|why|what|where|when|who|whether|to|his|her|their|him|them|about|it to|this to)\\b", RegexOption.IGNORE_CASE)
+    private val PRONOUNS = setOf("he", "she", "they", "the speaker", "the host", "the guest", "the author", "the narrator", "the presenter")
+
+    private fun sentences(text: String): List<String> = text.split(Regex("(?<=[.!?])\\s+")).filter { it.isNotBlank() }
+
+    /** Names used as the subject of "says" three times or more: the speakers, not a study or a bank quoted once. */
+    internal fun speakersIn(lines: List<String>): Set<String> {
+        val n = HashMap<String, Int>()
+        lines.forEach { l -> ATTRIBUTION.find(l.trim())?.let { m -> (m.groups[1] ?: m.groups[3])?.value?.let { who -> if (who.lowercase() !in PRONOUNS) n[who] = (n[who] ?: 0) + 1 } } }
+        return n.filterValues { it >= 3 }.keys
+    }
+
+    /**
+     * Writes [text] like a book on the subject: "Gary says the crash is near." becomes "The crash is near." Only a
+     * speaker ([speakers]) or a pronoun is dropped, so "The Fed says rates will rise" keeps its source. "Warns" and
+     * "predicts" go only before "that", and a sentence whose rest is not a clause ("explains how...") stays.
+     */
+    internal fun bookVoice(text: String, speakers: Collection<String>): String {
+        if (text.isBlank()) return text
+        val names = speakers.map { it.lowercase() }.toHashSet()
+        return sentences(text.trim()).joinToString(" ") { s ->
+            val m = ATTRIBUTION.find(s) ?: return@joinToString s
+            val g = m.groups
+            val who = (g[1] ?: g[3])?.value ?: return@joinToString s
+            val key = who.lowercase()
+            if (key !in PRONOUNS && key !in names && names.none { it.split(' ').first() == key }) return@joinToString s
+            val rest = (g[2] ?: g[6])?.value ?: return@joinToString s
+            val verb = g[4]?.value
+            if (g[1] == null && (verb == "warns" || verb == "predicts" || verb == "suggests") && g[5] == null) return@joinToString s
+            if (NOT_A_CLAUSE.containsMatchIn(rest)) return@joinToString s
+            rest.replaceFirstChar { it.uppercase() }
+        }
     }
 
     /**

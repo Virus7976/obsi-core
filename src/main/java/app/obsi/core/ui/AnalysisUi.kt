@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Book
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
@@ -256,7 +257,21 @@ private fun RunScreen(run: AnalysisJournal.Run, busy: Boolean, onBack: () -> Uni
 private fun ReviewScreen(run: AnalysisJournal.Run, writing: Boolean, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val plan = run.plan
-    val ticks = remember(run.id) { mutableStateMapOf<String, Boolean>().apply { plan.items.forEach { put(it.id, it.on) } } }
+    // What to save, remembered from last time: the analysis note on, one note per person, place and idea off, the book off.
+    val saved = remember { ctx.getSharedPreferences("analysis-save", 0) }
+    val isMain = { i: AnalysisPlan.Item -> i.role == "analysis" }
+    val isEach = { i: AnalysisPlan.Item -> !isMain(i) && !i.yours }
+    var each by remember(run.id) { mutableStateOf(saved.getBoolean("each", false)) }
+    var toBook by remember(run.id) { mutableStateOf(AnalysisBooks.has(run) && saved.getBoolean("book", false)) }
+    var pickEach by remember(run.id) { mutableStateOf(false) }
+    val ticks = remember(run.id) {
+        mutableStateMapOf<String, Boolean>().apply {
+            plan.items.forEach { put(it.id, when { isMain(it) -> saved.getBoolean("note", true); isEach(it) -> each; else -> false }) }
+        }
+    }
+    val scope = rememberCoroutineScope()
+    val eachRows = plan.items.filter(isEach)
+    val eachCreates = eachRows.count { it.action == AnalysisPlan.CREATE && it.role != "map" }
     val asks = remember(run.id) { mutableStateMapOf<String, Boolean>().apply { plan.asks.forEach { put(it.kind, false) } } }
     var peek by remember { mutableStateOf<AnalysisPlan.Item?>(null) }
     var peekAsk by remember { mutableStateOf<AnalysisPlan.TemplateAsk?>(null) }
@@ -277,10 +292,33 @@ private fun ReviewScreen(run: AnalysisJournal.Run, writing: Boolean, onBack: () 
                     val adds = plan.items.count { ticks[it.id] == true && it.action == AnalysisPlan.APPEND }
                     Text(
                         "It will make $creates ${if (creates == 1) "note" else "notes"}" + (if (adds > 0) " and add a section to $adds" else "") +
-                            ". Nothing is written until you tap Create. You can undo it all later.",
+                            ". Nothing is written until you tap Save. You can undo it all later.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text("In ${plan.folder}", style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            item(key = "save") {
+                Section("What to save") {
+                    plan.items.firstOrNull(isMain)?.let { m ->
+                        ListRow(
+                            "Analysis note", "Everything in one note, with links to every place", Icons.Rounded.Description,
+                            onClick = { peek = m },
+                            trailing = { Switch(checked = ticks[m.id] == true, onCheckedChange = { v -> ticks[m.id] = v }) },
+                        )
+                    }
+                    if (eachRows.isNotEmpty()) ListRow(
+                        "A note for each person, place and idea",
+                        "$eachCreates notes and a map that links them" + if (each) ". Tap to pick which" else "",
+                        Icons.Rounded.AccountTree,
+                        onClick = { if (each) pickEach = !pickEach else { each = true; eachRows.forEach { ticks[it.id] = true } } },
+                        trailing = { Switch(checked = each, onCheckedChange = { v -> each = v; if (!v) pickEach = false; eachRows.forEach { ticks[it.id] = v } }) },
+                    )
+                    if (AnalysisBooks.has(run)) ListRow(
+                        AnalysisBooks.label(ctx), "The analysis as a book, every point linked to its place", Icons.Rounded.Book,
+                        onClick = { toBook = !toBook },
+                        trailing = { Switch(checked = toBook, onCheckedChange = { v -> toBook = v }) },
+                    )
                 }
             }
             foundItems(plan.found) { openPlace(ctx, it) }
@@ -297,8 +335,9 @@ private fun ReviewScreen(run: AnalysisJournal.Run, writing: Boolean, onBack: () 
                     }
                 }
             }
-            val groups = listOf("Main notes" to plan.items.filter { it.role == "analysis" || it.role == "map" }) +
-                Analysis.KINDS.map { k -> AnalysisPlan.headOf(k) to plan.items.filter { it.role == k && !it.yours } } +
+            // The single notes show only when asked for: the switch above stands for them all.
+            val groups = (if (each && pickEach) listOf("Map" to plan.items.filter { it.role == "map" }) +
+                Analysis.KINDS.map { k -> AnalysisPlan.headOf(k) to plan.items.filter { it.role == k && !it.yours } } else emptyList()) +
                 listOf("Your own notes" to plan.items.filter { it.yours })
             groups.filter { it.second.isNotEmpty() }.forEach { (title, rows) ->
                 item(key = title) {
@@ -321,11 +360,15 @@ private fun ReviewScreen(run: AnalysisJournal.Run, writing: Boolean, onBack: () 
                 OutlinedButton(onClick = onBack, enabled = !writing) { Text("Not now") }
                 Spacer(Modifier.weight(1f))
                 Button(
-                    enabled = count > 0 && !writing,
+                    enabled = (count > 0 || toBook) && !writing,
                     onClick = {
                         failed = null
-                        val vault = SafVault.of(ctx)
-                        if (vault == null) { failed = "Pick your Obsidian vault in Settings first." }
+                        saved.edit().putBoolean("each", each).putBoolean("book", toBook)
+                            .putBoolean("note", plan.items.firstOrNull(isMain)?.let { ticks[it.id] == true } ?: true).apply()
+                        if (toBook) scope.launch { AnalysisBooks.send(ctx, run) }
+                        val vault = if (count == 0) null else SafVault.of(ctx)
+                        if (count == 0) onBack()
+                        else if (vault == null) { failed = "Pick your Obsidian vault in Settings first." }
                         else {
                             val app = ctx.applicationContext
                             val st = AnalysisJournal.store(app)
@@ -338,7 +381,10 @@ private fun ReviewScreen(run: AnalysisJournal.Run, writing: Boolean, onBack: () 
                             }
                         }
                     },
-                ) { Text(if (count == 1) "Create 1 note" else "Create $count notes") }
+                ) {
+                    val notes = if (count == 1) "1 note" else "$count notes"
+                    Text(when { count == 0 -> "Add the book"; toBook -> "Save $notes and book"; else -> "Save $notes" })
+                }
             }
         }
     }

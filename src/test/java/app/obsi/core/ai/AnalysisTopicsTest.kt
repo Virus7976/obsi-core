@@ -420,4 +420,39 @@ class AnalysisTopicsTest {
         // The point no topic cited is kept, under its own topic name or at the end.
         assertTrue(found.result.topics.any { t -> t.examples.any { it.refs == listOf("p2") } })
     }
+
+    // ------------------------------------------------------------------ written like a book
+
+    @Test fun pointsReadLikeABookNotAReportAboutTheSpeaker() {
+        val gary = listOf("Gary")
+        assertEquals("The crash is 90 to 180 days away.", Analysis.bookVoice("Gary says the crash is 90 to 180 days away.", gary))
+        assertEquals("The timing is around May next year.", Analysis.bookVoice("He says that the timing is around May next year.", gary))
+        assertEquals("Cash goes digital in 33 days.", Analysis.bookVoice("According to Gary, cash goes digital in 33 days.", gary))
+        // A gist keeps its other sentences; each one is cleaned on its own.
+        assertEquals("AI stocks fall first. It could slip to 2033.", Analysis.bookVoice("AI stocks fall first. He admits it could slip to 2033.", gary))
+    }
+
+    @Test fun aSourceThatIsNotTheSpeakerIsKept() {
+        val gary = listOf("Gary")
+        assertEquals("The Fed says rates will rise.", Analysis.bookVoice("The Fed says rates will rise.", gary))
+        assertEquals("Moody's says debt is too high.", Analysis.bookVoice("Moody's says debt is too high.", gary))
+        // Not a clause after the verb: dropping the name would leave half a sentence.
+        assertEquals("He explains how the reset works.", Analysis.bookVoice("He explains how the reset works.", gary))
+        assertEquals("Gary predicts the worst crash since 1929.", Analysis.bookVoice("Gary predicts the worst crash since 1929.", gary))
+        assertEquals("Banks close in May.", Analysis.bookVoice("Gary predicts that banks close in May.", gary))
+    }
+
+    @Test fun theSpeakerIsFoundFromHowOftenTheyAreQuoted() {
+        val lines = listOf("Gary says a.", "Gary says b.", "Gary argues c.", "The Fed says d.")
+        assertEquals(setOf("Gary"), Analysis.speakersIn(lines))
+        val topics = listOf(Analysis.Topic("Crash", "Gary says a. Gary says b.", listOf(Analysis.Said("Gary argues c."), Analysis.Said("The Fed says d."))))
+        val out = Analysis.bookTopics(topics).single()
+        assertEquals("A. B.", out.gist)
+        assertEquals(listOf("C.", "The Fed says d."), out.points.map { it.text })
+    }
+
+    @Test fun aTypedDoubleApostropheIsOneInNames() {
+        assertEquals("You'll Have 33 Days!", Analysis.cleanName("You''ll Have 33 Days!"))
+        assertEquals("Cash Gary", Analysis.cleanName("Cash \u2502 Gary"))
+    }
 }
