@@ -23,6 +23,8 @@ object KnowledgeSearch {
     fun kindWord(kind: String): String = when (kind) {
         "summary" -> "Summary"
         "idea" -> "Key idea"
+        "topic" -> "Topic"
+        "point" -> "Point"
         "part" -> "Part summary"
         "claim" -> "Claim"
         "quote" -> "Quote"

@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material3.LinearProgressIndicator
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.obsi.core.Brand
 import app.obsi.core.youtube.YouTubeAccount
+import app.obsi.core.youtube.YouTubeCheck
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
@@ -67,6 +69,8 @@ fun YouTubeAccountPage(
     val ctx = LocalContext.current
     val account = remember { YouTubeAccount.get(ctx) }
     val st by account.state.collectAsState()
+    val check = remember { YouTubeCheck.get(ctx) }
+    val checked by check.state.collectAsState()
     var signing by remember { mutableStateOf(startSignIn && !account.signedIn) }
     val scope = rememberCoroutineScope()
     // Who it is, read once the page opens signed in and nothing is known yet.
@@ -117,6 +121,12 @@ fun YouTubeAccountPage(
                         onClick = { signing = true },
                     )
                 }
+            }
+        }
+        // Cookies from "Check with YouTube" (YouTube's bot check, passed on its own page). Sign out forgets them too.
+        if (checked.saved) item("check") {
+            Section("YouTube check", footer = "Kept from Check with YouTube, so videos YouTube held back can play.") {
+                ListRow("Forget the check", subtitle = checked.said, icon = Icons.Rounded.Shield, onClick = { check.clear() })
             }
         }
         item("extra") { extra() }

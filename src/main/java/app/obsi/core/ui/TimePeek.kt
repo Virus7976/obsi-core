@@ -40,7 +40,11 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import app.obsi.core.time.TimeClient
@@ -55,6 +59,12 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
+
+/** The least a title beside the peek keeps: below it, the pill stays in (see [TimePeekAnchor]). */
+val PEEK_MIN_TITLE = 128.dp
+
+/** The pill's width past its words: the gap, padding, dot and space. */
+private val PEEK_PILL_EXTRA = 44.dp
 
 /**
  * What the running-timer peek shows now. One per screen, made by [rememberTimePeek]; a screen with two ⋮ buttons
@@ -154,10 +164,14 @@ fun rememberTimePeek(suggest: String? = null, busy: Boolean = false, trackThis: 
  * the peek and its menu back. While out it takes room from the title beside it, then gives it back. A tap on it: Stop, Switch, Open ObsiTime
  * (or, for an offer, starts tracking it), and "Always track this as…" when the screen said what it shows.
  * [onPicture] draws it dark, for over a video. [active] false hides it here, for the twin of a screen's two ⋮
- * buttons that is out of sight.
+ * buttons that is out of sight. [titleRoom] is how wide the title beside it is with the pill in: when the pill
+ * would leave the title less than [PEEK_MIN_TITLE], it stays in and the ring round ⋮ carries the timer alone.
  */
 @Composable
-fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPicture: Boolean = false, active: Boolean = true, content: @Composable () -> Unit) {
+fun TimePeekAnchor(
+    state: TimePeekState, modifier: Modifier = Modifier, onPicture: Boolean = false, active: Boolean = true,
+    titleRoom: Dp = Dp.Unspecified, content: @Composable () -> Unit,
+) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     // "Remove animations" on: the pill fades instead of sliding (see Motion.kt).
@@ -165,7 +179,16 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
     val dotColour = state.colour.takeIf { it.isNotBlank() }?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() }
         ?: if (state.running) scheme.primary else scheme.outline
     val pillColour = if (onPicture) Color(0x99000000) else scheme.surfaceContainerHighest
-    val joined by androidx.compose.animation.animateColorAsState(if (active && state.out) pillColour else Color.Transparent, label = "join")
+    // Too little room beside a title: the pill stays in and the ring alone shows the timer, so the title keeps its words.
+    val measurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelLarge
+    val density = LocalDensity.current
+    val pillNeed = if (!titleRoom.isSpecified || state.text.isEmpty()) 0.dp else with(density) {
+        measurer.measure(state.text, labelStyle, maxLines = 1).size.width.toDp()
+    } + PEEK_PILL_EXTRA
+    val tight = titleRoom.isSpecified && TimePeekRules.tight(titleRoom.value, minOf(pillNeed.value, 220f), PEEK_MIN_TITLE.value)
+    val pillOut = active && state.out && !tight
+    val joined by androidx.compose.animation.animateColorAsState(if (pillOut) pillColour else Color.Transparent, label = "join")
     // Turned inactive with the menu or pill out (the picture took over, a page closed): both go back, so neither
     // is stuck open, hidden, waiting for the next time this ⋮ is active. Only on the change, never on first show,
     // since another anchor may share this state.
@@ -176,7 +199,7 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
     }
     // The ring's fill: minutes into the current hour, moved on once a minute.
     var nowMs by remember { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
-    val ringOn = active && !state.out && state.running && state.startMs > 0L
+    val ringOn = active && !pillOut && state.running && state.startMs > 0L
     LaunchedEffect(ringOn) { while (ringOn) { nowMs = System.currentTimeMillis(); delay(60_000) } }
     val hourPart = if (state.startMs > 0L) (((nowMs - state.startMs) / 1000L) % 3600L) / 3600f else 0f
     // How wide the pill is right now (it grows and shrinks), so the one capsule starts where it does.
@@ -206,7 +229,7 @@ fun TimePeekAnchor(state: TimePeekState, modifier: Modifier = Modifier, onPictur
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AnimatedVisibility(
-            visible = active && state.out,
+            visible = pillOut,
             modifier = Modifier.onSizeChanged { pillW = it.width },
             enter = if (still) fadeIn() else expandHorizontally(expandFrom = Alignment.End) + fadeIn(),
             exit = if (still) fadeOut() else shrinkHorizontally(shrinkTowards = Alignment.End) + fadeOut(),

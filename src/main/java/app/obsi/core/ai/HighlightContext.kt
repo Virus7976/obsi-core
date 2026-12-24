@@ -9,7 +9,9 @@ import app.obsi.core.search.MeaningIndex
 import app.obsi.core.data.HighlightColors
 import app.obsi.core.data.HighlightLink
 import app.obsi.core.data.Highlights
+import app.obsi.core.data.SpeakerNames
 import app.obsi.core.data.TranscriptDoc
+import app.obsi.core.data.TranscriptTurns
 import app.obsi.core.obsidian.NoteMerge
 import app.obsi.core.share.ReviewShare
 import kotlinx.coroutines.CoroutineScope
@@ -303,6 +305,8 @@ object HighlightContext {
             val doc = h.doc(item.id)
             if (doc == null && lore.isBlank()) error("The text of this ${what(item.kind)} is not on the phone. Open it once, then try again.")
             val text = doc?.text.orEmpty()
+            // What AI reads of the whole text: each turn starting with who speaks it. Places stay in [text].
+            val said = doc?.let { TranscriptTurns.labelled(it, SpeakerNames.get(context).of(item.id)) }?.ifBlank { null } ?: text
             val all = item.highlights.filter { it.text.isNotBlank() }
             // A film with no subtitles: its quotes in time order, read with the page alone.
             val placed = if (doc == null) all.sortedBy { it.startSec }.map { it to IntRange.EMPTY } else all
@@ -312,7 +316,7 @@ object HighlightContext {
             val label = placed.mapIndexed { i, (x, _) -> x.id to "H${i + 1}" }.toMap()
             val byLabel = label.entries.associate { (k, v) -> v to k }
             val lean = lore.isNotBlank()
-            val whole = !lean && text.length <= WHOLE
+            val whole = !lean && said.length <= WHOLE
             val parts = if (whole || lean) 0 else (text.length + PART - 1) / PART
             // A highlight a deep analysis already explained keeps that take: AI is not asked about it again.
             val record = runCatching { Knowledge.read(context, Knowledge.keyOf(item.id)) }.getOrNull()
@@ -339,7 +343,7 @@ object HighlightContext {
                 val windows = if (whole || doc == null) emptyList() else group.map { (x, r) -> label.getValue(x.id) to window(text, r) }
                 val reply = runCatching {
                     Ai.ask(
-                        context, webSystem(item.kind, colours, lean), webAsk(item, if (whole) text else "", story, list, group.map { label.getValue(it.first.id) }, windows, known, lore),
+                        context, webSystem(item.kind, colours, lean), webAsk(item, if (whole) said else "", story, list, group.map { label.getValue(it.first.id) }, windows, known, lore),
                         jsonOut = true, maxTokens = 750 * group.size + 400, big = true,
                     )
                 }.onFailure { lastError = it }.getOrNull() ?: continue

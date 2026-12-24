@@ -37,9 +37,9 @@ object AnalysisFlow {
             AnalysisPlan.Input(
                 doc = doc, result = found.result, mode = mode, model = model, date = now, appFolder = v.appFolder,
                 notes = notes, templates = templates, templateFolder = v.templateFolder(), answered = st.value.templates.keys,
-                itemNote = itemNote, parts = found.parts, missed = found.missed, knowledge = knowledge,
+                itemNote = itemNote, parts = found.parts, missed = found.missed, knowledge = knowledge, itemKey = itemKey,
             ),
-        )
+        ).let { p -> AnalysisBooks.keepCover(context, doc, itemKey)?.let { c -> p.copy(book = p.book.copy(cover = c)) } ?: p }
         val run = AnalysisJournal.Run(
             id = AnalysisJournal.newId(), at = now, app = doc.app, itemKey = itemKey, itemTitle = doc.shownTitle, itemNote = itemNote,
             mode = mode.id, model = model, vault = v.vaultName, plan = plan, usage = found.usage, reused = found.reused,

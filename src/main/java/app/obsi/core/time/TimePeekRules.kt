@@ -62,4 +62,10 @@ object TimePeekRules {
         Why.Offer -> "Track ${TimePaths.leafOf(offer.orEmpty())}?"
         else -> now?.let { TimePaths.leafOf(it.path) + " · " + shortText(((nowMs - it.startMs) / 60_000L).toInt()) }.orEmpty()
     }
+
+    /**
+     * True when the pill, [pill] wide, would leave the title beside it (now [titleRoom] wide) less than [minTitle]:
+     * then the pill stays in and the ring round ⋮ shows the timer. Unknown room (NaN) is never tight.
+     */
+    fun tight(titleRoom: Float, pill: Float, minTitle: Float): Boolean = !titleRoom.isNaN() && titleRoom - pill < minTitle
 }

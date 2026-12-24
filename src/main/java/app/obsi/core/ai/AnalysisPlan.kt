@@ -59,6 +59,10 @@ object AnalysisPlan {
         val mapPath: String,
         val items: List<Item>,
         val asks: List<TemplateAsk> = emptyList(),
+        /** What it found, by topic, with links to every place: shown in the app's review ([compile]). */
+        val found: Compiled = Compiled(),
+        /** The analysis as a book for ObsiRead Books ([AnalysisBook]); empty for plans made before books. */
+        val book: AnalysisBook.Book = AnalysisBook.Book(),
     ) {
         fun chosen(): List<Item> = items.filter { it.on }
         fun creates(): Int = items.count { it.on && it.action == CREATE }
@@ -67,6 +71,119 @@ object AnalysisPlan {
 
     const val CREATE = "create"
     const val APPEND = "append"
+
+    // ------------------------------------------------------------------ what it found, by topic, with its places
+
+    /**
+     * One place a point is said: [label] ("12:04", "40%"), [url] the link the vault note uses (a video's own page at
+     * that second, or the app's link), [open] the app's own link, for a tap in the app. A text with no link has only
+     * [quote]: the words where it is said, to find it by.
+     */
+    @Serializable
+    data class Place(val label: String = "", val url: String = "", val open: String = "", val quote: String = "")
+
+    /** One line under a topic: a merged point, or an example with its [lesson]; at most [MAX_PLACES] [places], then [more]. */
+    @Serializable
+    data class Line(val text: String, val lesson: String = "", val example: Boolean = false, val places: List<Place> = emptyList(), val more: Int = 0, val lead: String = "")
+
+    @Serializable
+    data class TopicView(val topic: String, val gist: String = "", val lines: List<Line> = emptyList())
+
+    /**
+     * One section of the topic layout: a shape's topics, numbered ([extra] false), or an extra section (Ingredients,
+     * Common mistakes) whose one unnamed topic holds its lines.
+     */
+    @Serializable
+    data class SectionView(val title: String, val topics: List<TopicView> = emptyList(), val extra: Boolean = false)
+
+    /**
+     * The topics of a deep analysis as the note and the app show them: [title] and [topics] are the main shape's
+     * ("Claims by topic", "Steps"); [sections] every section in the order written, extras and a second shape included.
+     */
+    @Serializable
+    data class Compiled(val title: String = "", val shape: String = "", val topics: List<TopicView> = emptyList(), val sections: List<SectionView> = emptyList())
+
+    /** Links shown per line; more places are counted ("+3"). */
+    const val MAX_PLACES = 4
+
+    /** The topics of [r] with every ref made a place in [doc]. Empty when the analysis made no topics. */
+    fun compile(doc: ExportDoc, r: Analysis.Result): Compiled {
+        if (r.topics.isEmpty()) return Compiled()
+        val placesOf = placer(doc, r)
+        fun line(text: String, lesson: String, example: Boolean, refs: List<String>, lead: String = ""): Line {
+            val (shown, more) = placesOf(refs)
+            return Line(text.trim(), lesson.trim(), example, shown, more, lead.trim())
+        }
+        fun view(t: Analysis.Topic) =
+            TopicView(t.topic, t.gist.trim(), t.points.map { line(it.text, "", false, it.refs, it.lead) } + t.examples.map { line(it.example, it.lesson, true, it.refs) })
+        val second = r.shape2.takeIf { it.isNotBlank() && it != r.shape }
+        val main = r.topics.filter { second == null || it.shape != second }.map { view(it) }
+        val more = if (second == null) emptyList() else r.topics.filter { it.shape == second }.map { view(it) }
+        val specs = listOfNotNull(Analysis.spec(r.shape), second?.let { Analysis.spec(it) })
+        fun extras(names: List<String>) = names.mapNotNull { n ->
+            r.extras.firstOrNull { it.section.equals(n, true) }?.let { e -> SectionView(n, listOf(TopicView("", "", e.items.map { line(it.text, "", false, it.refs, it.lead) })), extra = true) }
+        }
+        val sections = extras(specs.flatMap { it.before }) +
+            listOfNotNull(SectionView(Analysis.shapeTitle(r.shape), main).takeIf { main.isNotEmpty() }, second?.let { SectionView(Analysis.shapeTitle(it), more) }?.takeIf { more.isNotEmpty() }) +
+            extras(specs.flatMap { it.after })
+        return Compiled(Analysis.shapeTitle(r.shape), r.shape, main, sections)
+    }
+
+    /** Point ids to the places shown (at most [MAX_PLACES], one per time or place) and how many more there are. */
+    internal fun placer(doc: ExportDoc, r: Analysis.Result): (List<String>) -> Pair<List<Place>, Int> {
+        val byId = r.points.associateBy { it.id }
+        val total by lazy { Analysis.words(Analysis.fullText(doc)) }
+        fun place(p: Analysis.Point): Place? {
+            val at = p.at
+            return when {
+                at != null -> {
+                    val url = doc.timeLink?.invoke(at).orEmpty()
+                    Place(ExportNames.clock(at), url, doc.openAt?.invoke(at).orEmpty().ifBlank { url })
+                }
+                p.w >= 0 && doc.openAt != null -> {
+                    val link = doc.openAt.invoke(p.w.toDouble())
+                    Place(if (total > 0) "${(p.w * 100L / total).coerceIn(0L, 100L)}%" else "Open", link, link)
+                }
+                p.anchor.isNotBlank() -> Place(quote = p.anchor)
+                else -> null
+            }
+        }
+        return { refs ->
+            val all = refs.mapNotNull { byId[it] }.mapNotNull { place(it) }.distinctBy { it.label + "|" + it.quote }
+            all.take(MAX_PLACES) to (all.size - MAX_PLACES).coerceAtLeast(0)
+        }
+    }
+
+    /** One bullet: a short **bold label.**, the line, and its places. */
+    private fun StringBuilder.bullet(l: Line, md: (String) -> String) {
+        append("- ")
+        if (l.lead.isNotBlank()) append("**").append(ExportDoc.mdInline(sentence(l.lead))).append("** ")
+        append(md(l.text)).append(placesMd(l)).append('\n')
+    }
+
+    /** [s] ending in a full stop (or the mark it has). */
+    // Side sections stay short: the topics hold the substance, these are for looking things up.
+    internal const val MAX_NUMBERS = 30
+    internal const val MAX_DATES = 20
+    internal const val MAX_NAMES = 40
+    internal const val MAX_TERMS = 20
+    internal const val MAX_QUOTES = 12
+
+    private fun sentence(s: String): String = s.trim().let { if (it.isEmpty() || it.last() in ".!?\u2026") it else "$it." }
+
+    /** Places as Markdown after a line: " [12:04](...) [31:40](...) +2 more", or "" when there are none. */
+    internal fun placesMd(places: List<Place>, more: Int): String {
+        val each = places.map { p ->
+            when {
+                p.url.isNotBlank() -> "[${p.label}](${ExportDoc.mdUrl(p.url)})"
+                p.label.isNotBlank() -> "**${p.label}**"
+                else -> "\u201c" + ExportDoc.mdInline(p.quote) + "\u201d"
+            }
+        } + if (more > 0) listOf("+$more more") else emptyList()
+        return if (each.isEmpty()) "" else " " + each.joinToString(" ")
+    }
+
+    internal fun placesMd(l: Line): String = placesMd(l.places, l.more)
 
     /** A note in the vault: its path (with `.md`) and its aliases, when they were read. */
     data class VaultNote(val path: String, val aliases: List<String> = emptyList()) {
@@ -285,6 +402,8 @@ object AnalysisPlan {
         val maxEntities: Int = 150,
         /** The vault path of the item's knowledge file (see [Knowledge]), for the analysis note's frontmatter. Null: none. */
         val knowledge: String? = null,
+        /** The app's key for the item, so its analysis book keeps one identifier ([AnalysisBook.identifier]). */
+        val itemKey: String = "",
     )
 
     fun build(input: Input): Plan {
@@ -327,11 +446,12 @@ object AnalysisPlan {
         val linkNames = ents.flatMap { listOf(it.e.name) + it.e.aliases }.distinctBy { it.lowercase(Locale.ROOT) }
 
         val itemLink = input.itemNote?.let { "[[${Analysis.cleanName(it)}]]" }
+        val compiled = compile(doc, r)
         val items = ArrayList<Item>()
         items += Item(
             "analysis", CREATE, "analysis", "$folder/$analysisName.md", analysisName,
             preview = r.summary.take(160).ifBlank { "${r.keyIdeas.size} key ideas, ${r.claims.size} claims, ${ents.size} people, places and ideas" },
-            text = analysisNote(input, analysisName, mapName, ents.map { it.e to it.name }, linker, linkNames),
+            text = analysisNote(input, analysisName, mapName, ents.map { it.e to it.name }, linker, linkNames, compiled),
         )
         items += Item(
             "map", CREATE, "map", "$folder/$mapName.md", mapName,
@@ -360,7 +480,8 @@ object AnalysisPlan {
         val asks = ents.filter { !it.exists }.map { it.e.kind }.distinct()
             .filter { it !in input.templates && it !in input.answered }
             .map { kind -> TemplateAsk(kind, "$tf/${kind.replaceFirstChar { it.uppercase() }}.md", defaultTemplate(kind)) }
-        return Plan(title, folder, "$folder/$analysisName.md", "$folder/$mapName.md", items, asks)
+        val book = runCatching { AnalysisBook.from(doc, r, input.itemKey, compiled) }.getOrDefault(AnalysisBook.Book())
+        return Plan(title, folder, "$folder/$analysisName.md", "$folder/$mapName.md", items, asks, compiled, book)
     }
 
     // ------------------------------------------------------------------ the notes
@@ -409,6 +530,7 @@ object AnalysisPlan {
     /** The analysis note. [ents] pairs each entity with its note's name. */
     internal fun analysisNote(
         input: Input, analysisName: String, mapName: String, ents: List<Pair<Analysis.Entity, String>>, linker: Linker, linkNames: List<String>,
+        compiled: Compiled = compile(input.doc, input.result),
     ): String = buildString {
         val doc = input.doc
         val r = input.result
@@ -428,6 +550,9 @@ object AnalysisPlan {
         if (input.missed > 0) append("> [!warning] Not complete\n> ").append(input.missed).append(if (input.missed == 1) " part" else " parts")
             .append(" of the text could not be read by AI and are not covered here.\n\n")
 
+        // A deep analysis compiled by topic has its own layout (see docs/deep-analysis-target.md).
+        if (compiled.sections.isNotEmpty()) { shapedBody(input, compiled, ents, ::md); return@buildString }
+
         // Contents, so a long note is easy to move around in.
         val heads = buildList {
             if (r.summary.isNotBlank()) add("Summary")
@@ -446,7 +571,6 @@ object AnalysisPlan {
         if (heads.size > 2) append(heads.joinToString(" · ") { "[[#$it]]" }).append("\n\n")
 
         if (r.summary.isNotBlank()) append("## Summary\n\n").append(md(r.summary)).append("\n\n")
-
         if (r.keyIdeas.isNotEmpty()) {
             append("## Key ideas\n\n")
             r.keyIdeas.forEach { append("- ").append(md(it)).append('\n') }
@@ -568,6 +692,149 @@ object AnalysisPlan {
         }
     }.trimEnd() + "\n"
 
+    /**
+     * The analysis note of a deep analysis compiled by topic, in the locked layout (docs/deep-analysis-target.md):
+     * the summary as a callout, the ad reads skipped on one line, the topics under the shape's heading, then claims
+     * and their support, numbers and dates, who and what is named, quotes, your highlights, questions worth checking
+     * and the timeline.
+     */
+    private fun StringBuilder.shapedBody(
+        input: Input, compiled: Compiled, ents: List<Pair<Analysis.Entity, String>>, md: (String) -> String,
+    ) {
+        val doc = input.doc
+        val r = input.result
+        if (r.summary.isNotBlank()) append("> [!summary]\n").append(ExportDoc.quoteLines(md(r.summary))).append("\n\n")
+        // Ad reads are left out of everything; listed once, so it is clear what was skipped.
+        if (r.sponsors.isNotEmpty()) {
+            append("Sponsor segments (skip): ")
+            append(r.sponsors.joinToString(" · ") { a -> ExportDoc.mdInline(a.name) + (a.at?.let { " " + timeMd(doc, it) }.orEmpty()) })
+            append("\n\n")
+        }
+
+        // Everything said on each topic, from every place, with links back; extra sections as the shape has them.
+        compiled.sections.forEach { sec ->
+            append("## ").append(sec.title).append("\n\n")
+            if (sec.extra) {
+                sec.topics.flatMap { it.lines }.forEach { l -> bullet(l, md) }
+                append('\n')
+                return@forEach
+            }
+            sec.topics.forEachIndexed { i, t ->
+                append("### ").append(i + 1).append(". ").append(ExportDoc.mdInline(t.topic.replace(Regex("\\s+"), " ").trim())).append("\n\n")
+                if (t.gist.isNotBlank()) append(md(t.gist)).append("\n\n")
+                val (examples, said) = t.lines.partition { it.example }
+                said.forEach { l -> bullet(l, md) }
+                if (said.isNotEmpty()) append('\n')
+                // Each example with the point it is used to prove.
+                if (examples.isNotEmpty()) {
+                    append("Examples:\n")
+                    examples.forEach { l ->
+                        append("- ")
+                        if (l.lesson.isBlank()) append(md(sentence(l.text)))
+                        else append(md(l.text.trim().trimEnd('.', ':'))).append(": used to show ").append(md(sentence(l.lesson)))
+                        append(placesMd(l)).append('\n')
+                    }
+                    append('\n')
+                }
+            }
+        }
+
+        val specs = listOfNotNull(Analysis.spec(r.shape), r.shape2.takeIf { it.isNotBlank() }?.let { Analysis.spec(it) })
+        val spec = specs.first()
+        fun cell(s: String) = s.replace("|", "\\|").replace("\n", " ").trim()
+        if (r.claims.isNotEmpty() && specs.any { it.claims }) {
+            // With topics, each claim links to where it is said, in one table, as the support it has in the work itself.
+            val placesOf = placer(doc, r)
+            append("## Claims and support\n\n")
+            append("Support describes only what the work itself offers.\n\n")
+            append("| Claim | What it offers as evidence | Support |\n|---|---|---|\n")
+            r.claims.forEach { c ->
+                val (shown, more) = placesOf(c.refs)
+                val word = when (c.support) { "strong" -> "Strong"; "moderate" -> "Moderate"; "weak" -> "Weak"; "none" -> "None"; else -> "" }
+                append("| ").append(cell(md(c.claim) + placesMd(shown, more))).append(" | ")
+                append(cell(md(c.evidence.trim().trimEnd('.')) + if (c.counterpoints.isNotBlank()) ". Missing: " + md(c.counterpoints) else "")).append(" | ").append(word).append(" |\n")
+            }
+            append('\n')
+        }
+
+        if (r.numbers.isNotEmpty() || r.dates.isNotEmpty()) {
+            append("## Numbers and dates\n\n| Number or date | What it means | Where |\n|---|---|---|\n")
+            r.numbers.sortedBy { it.at ?: Double.MAX_VALUE }.take(MAX_NUMBERS).forEach { f -> append("| ").append(cell(ExportDoc.mdInline(f.value))).append(" | ").append(cell(md(f.meaning))).append(" | ").append(f.at?.let { timeMd(doc, it) }.orEmpty()).append(" |\n") }
+            r.dates.take(MAX_DATES).forEach { d -> append("| ").append(cell(ExportDoc.mdInline(d.date))).append(" | ").append(cell(md(d.event))).append(" |  |\n") }
+            append('\n')
+        }
+
+        if (ents.isNotEmpty()) {
+            append("## ").append(spec.names).append("\n\n")
+            ents.sortedByDescending { it.first.mentions }.take(MAX_NAMES).forEach { (e, note) ->
+                append("- **").append(if (note == e.name) "[[$note]]" else "[[$note|${e.name}]]").append(":**")
+                if (e.about.isNotBlank()) append(' ').append(ExportDoc.mdInline(sentence(e.about)))
+                val times = e.quotes.mapNotNull { it.at }.distinct().sorted()
+                times.take(MAX_PLACES).forEach { append(' ').append(timeMd(doc, it)) }
+                if (times.size > MAX_PLACES) append(" +").append(times.size - MAX_PLACES).append(" more")
+                append('\n')
+            }
+            append('\n')
+        }
+
+        if (r.definitions.isNotEmpty()) {
+            append("## ").append(spec.terms).append("\n\n")
+            r.definitions.take(MAX_TERMS).forEach { d ->
+                append("- **").append(ExportDoc.mdInline(d.term)).append(":**")
+                if (d.meaning.isNotBlank()) append(' ').append(ExportDoc.mdInline(d.meaning))
+                append('\n')
+            }
+            append('\n')
+        }
+
+        if (r.quotes.isNotEmpty()) {
+            append("## Quotes\n\n")
+            // The points already carry what was said; keep only the lines worth reading word for word.
+            r.quotes.sortedByDescending { it.why.isNotBlank() }.take(MAX_QUOTES).sortedBy { it.at ?: Double.MAX_VALUE }.forEach { q ->
+                append("> [!quote]").append(q.at?.let { " " + timeMd(doc, it) }.orEmpty()).append('\n')
+                append(ExportDoc.quoteLines(ExportDoc.mdInline(q.text))).append('\n')
+                if (q.why.isNotBlank()) append(">\n").append(ExportDoc.quoteLines("*" + ExportDoc.mdInline(q.why.trim()) + "*")).append('\n')
+                append('\n')
+            }
+        }
+
+        if (doc.highlights.isNotEmpty()) {
+            append("## Your highlights\n\n")
+            val labels = Analysis.label(doc)
+            doc.highlights.forEachIndexed { i, m ->
+                val at = m.at
+                val head = if (at != null) timeMd(doc, at, m.link) else m.place.takeIf { it.isNotBlank() }?.let { pl ->
+                    if (m.link.isNotBlank()) "[${ExportDoc.mdInline(pl)}](${ExportDoc.mdUrl(m.link)})" else ExportDoc.mdInline(pl)
+                }.orEmpty()
+                append("> [!quote]").append(if (head.isNotBlank()) " $head" else "").append('\n')
+                append(ExportDoc.quoteLines("==" + ExportDoc.mdInline(m.text.trim()).replace("\n", "==\n==") + "==")).append('\n')
+                if (m.note.isNotBlank()) append(">\n").append(ExportDoc.quoteLines("*Your note:* " + ExportDoc.mdInline(m.note.trim()))).append('\n')
+                val back = input.itemNote?.let { n -> ExportDoc.blockId(m.id)?.let { "[[${Analysis.cleanName(n)}#^$it|In the note]]" } }
+                if (back != null) append(">\n> ").append(back).append('\n')
+                append('\n')
+                r.takes[labels.getValue(i)]?.takeIf { it.isNotBlank() }?.let { append(md(it)).append("\n\n") }
+            }
+        }
+
+        if (r.questions.isNotEmpty()) {
+            append("## ").append(spec.ask).append("\n\n")
+            r.questions.forEach { append("- ").append(md(it)).append('\n') }
+            append('\n')
+        }
+
+        if (r.sections.isNotEmpty()) {
+            append(if (r.sections.any { it.at != null }) "## Timeline\n\n" else "## Sections\n\n")
+            r.sections.forEach { sct ->
+                append("- ")
+                sct.at?.let { append(timeMd(doc, it)).append(' ') }
+                append("**").append(ExportDoc.mdInline(sct.title.trim())).append("**")
+                if (sct.summary.isNotBlank()) append(": ").append(md(sct.summary))
+                append('\n')
+            }
+            append('\n')
+        }
+    }
+
     /** The map: one page that links everything the analysis made. */
     internal fun mapNote(input: Input, analysisName: String, mapName: String, ents: List<Pair<Analysis.Entity, String>>, linker: Linker): String = buildString {
         val r = input.result
@@ -582,7 +849,12 @@ object AnalysisPlan {
         append("- [[").append(analysisName).append("]]: the full analysis\n")
         input.itemNote?.let { append("- [[").append(Analysis.cleanName(it)).append("]]: your note, with your highlights\n") }
         append('\n')
-        val parts = listOf("Summary" to r.summary.isNotBlank(), "Key ideas" to r.keyIdeas.isNotEmpty(), "Arguments" to r.arguments.isNotEmpty(),
+        // The headings the analysis note has: the topic layout's when it was compiled by topic.
+        val specs = listOfNotNull(Analysis.spec(r.shape), r.shape2.takeIf { it.isNotBlank() }?.let { Analysis.spec(it) })
+        val parts = if (r.topics.isNotEmpty()) compile(input.doc, r).sections.map { it.title } + listOf("Claims and support" to (r.claims.isNotEmpty() && specs.any { it.claims }),
+            "Numbers and dates" to (r.numbers.isNotEmpty() || r.dates.isNotEmpty()), "Quotes" to r.quotes.isNotEmpty(),
+            "Your highlights" to input.doc.highlights.isNotEmpty(), specs.first().ask to r.questions.isNotEmpty()).filter { it.second }.map { it.first }
+        else listOf("Summary" to r.summary.isNotBlank(), "Key ideas" to r.keyIdeas.isNotEmpty(), "Arguments" to r.arguments.isNotEmpty(),
             "Critical claims and evidence" to r.claims.isNotEmpty(), "Numbers" to r.numbers.isNotEmpty(), "Dates" to r.dates.isNotEmpty(),
             "Definitions" to r.definitions.isNotEmpty(), "Quotes" to r.quotes.isNotEmpty(), "Your highlights" to input.doc.highlights.isNotEmpty(),
             "Questions to think about" to r.questions.isNotEmpty()).filter { it.second }.map { it.first }

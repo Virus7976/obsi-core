@@ -2,6 +2,8 @@ package app.obsi.core.export
 
 import app.obsi.core.data.Highlight
 import app.obsi.core.data.HighlightColors
+import app.obsi.core.data.Line
+import app.obsi.core.data.TranscriptTurns
 import java.text.SimpleDateFormat
 import java.util.Base64
 import java.util.Date
@@ -41,6 +43,8 @@ import java.util.TimeZone
  * @property properties more frontmatter lines for Markdown, in order (key to value). Keys are used as given.
  * @property timeLink makes the link for a time in seconds, so `12:04` in a transcript or a highlight opens the
  *   video there. Null: times show as plain text.
+ * @property openAt makes the app's own link to a place in the item: a second in a video or lesson, the word number
+ *   in an article or book. A deep analysis links each point it found to where it is said with it. Null: none.
  */
 class ExportDoc(
     val title: String,
@@ -59,6 +63,7 @@ class ExportDoc(
     val summary: String = "",
     val properties: Map<String, String> = emptyMap(),
     val timeLink: ((Double) -> String)? = null,
+    val openAt: ((Double) -> String)? = null,
 ) {
     /** A picture held in memory: its bytes and type (`image/jpeg`). */
     class Picture(val bytes: ByteArray, val mime: String) {
@@ -75,12 +80,19 @@ class ExportDoc(
     sealed class Block {
         /** A heading. [level] 1 to 6; 1 is the size of a chapter title. */
         data class Heading(val text: String, val level: Int = 2) : Block()
-        /** A paragraph. [spans] are highlights inside it. [at] is its time in seconds, for a transcript. */
-        data class Para(val text: String, val spans: List<Span> = emptyList(), val at: Double? = null) : Block()
+        /**
+         * A paragraph. [spans] are highlights inside it. [at] is its time in seconds, for a transcript. [who] is who
+         * starts speaking here, in a transcript with speaker changes: a name, or "Speaker 2" when [named] is false.
+         * The Markdown and HTML show it in bold only when [named]; AI reads it as "[Gary]" or "[Speaker 2]".
+         */
+        data class Para(val text: String, val spans: List<Span> = emptyList(), val at: Double? = null, val who: String? = null, val named: Boolean = false) : Block()
         /** Words quoted from someone else. */
         data class Quote(val text: String) : Block()
-        /** One line of a list. [number] is its place in a numbered list, null for a bulleted one. */
-        data class Bullet(val text: String, val number: Int? = null) : Block()
+        /**
+         * One line of a list. [number] is its place in a numbered list, null for a bulleted one. [links] (label to
+         * address) follow the words, like the times a point is said at; only the e-book shows them as links.
+         */
+        data class Bullet(val text: String, val number: Int? = null, val links: List<Pair<String, String>> = emptyList()) : Block()
         /** A picture: [src] is its web address (or a name), [picture] its bytes once fetched ([withPictures]). */
         class Image(val src: String, val alt: String = "", val caption: String = "", val picture: Picture? = null) : Block()
         /** Text kept exactly as it is, in a fixed-width font. */
@@ -121,7 +133,7 @@ class ExportDoc(
     fun copy(
         title: String = this.title, blocks: List<Block> = this.blocks, highlights: List<Mark> = this.highlights,
         cover: Picture? = this.cover, summary: String = this.summary, tags: List<String> = this.tags,
-    ) = ExportDoc(title, author, url, site, date, kind, app, cover, blocks, highlights, tags, link, language, summary, properties, timeLink)
+    ) = ExportDoc(title, author, url, site, date, kind, app, cover, blocks, highlights, tags, link, language, summary, properties, timeLink, openAt)
 
     /** Only the highlights, no body: "Highlights only". */
     fun onlyHighlights(): ExportDoc = copy(blocks = emptyList())
@@ -200,6 +212,7 @@ class ExportDoc(
                 is Block.Heading -> append("#".repeat(b.level.coerceIn(1, 6).coerceAtLeast(2))).append(' ').append(mdInline(b.text)).append("\n\n")
                 is Block.Para -> {
                     b.at?.let { t -> append(timeMd(t)).append(' ') }
+                    if (b.who != null && b.named) append("**").append(mdInline(b.who)).append(":** ")
                     append(mdSpans(b.text, b.spans)).append("\n\n")
                 }
                 is Block.Quote -> append(quoteLines(mdInline(b.text))).append("\n\n")
@@ -290,6 +303,7 @@ class ExportDoc(
                 is Block.Para -> {
                     append("<p>")
                     b.at?.let { t -> timeHtml(t) }
+                    if (b.who != null && b.named) append("<b>").append(esc(b.who)).append(":</b> ")
                     append(htmlSpans(b.text, b.spans)).append("</p>\n")
                 }
                 is Block.Quote -> append("<blockquote><p>").append(escBr(b.text)).append("</p></blockquote>\n")
@@ -378,7 +392,11 @@ class ExportDoc(
         blocks.forEach { b ->
             when (b) {
                 is Block.Heading -> append(b.text.trim()).append('\n').append("-".repeat(b.text.trim().length.coerceIn(3, 60))).append("\n\n")
-                is Block.Para -> { b.at?.let { append('[').append(ExportNames.clock(it)).append("] ") }; append(b.text.trim()).append("\n\n") }
+                is Block.Para -> {
+                    b.at?.let { append('[').append(ExportNames.clock(it)).append("] ") }
+                    if (b.who != null && b.named) append(b.who).append(": ")
+                    append(b.text.trim()).append("\n\n")
+                }
                 is Block.Quote -> append(b.text.trim().lines().joinToString("\n") { "    $it" }).append("\n\n")
                 is Block.Bullet -> append(if (b.number != null) "${b.number}. " else "• ").append(b.text.trim()).append('\n')
                 is Block.Image -> if (b.caption.isNotBlank() || b.alt.isNotBlank()) append("[Picture: ").append(b.caption.ifBlank { b.alt }).append("]\n\n")
@@ -518,23 +536,43 @@ class ExportDoc(
          * Timed lines (a transcript) as paragraphs of about [every] seconds each: a paragraph ends at the first line
          * that closes a sentence after [every] seconds, or at twice [every] whatever comes. Each keeps its start
          * time, so the Markdown and HTML show a `12:04` that opens the video there.
+         *
+         * With [speakers], each change of voice (">>", a dialogue dash, "JOHN:") starts a new paragraph that says
+         * who speaks ([Block.Para.who]), named from [names] (see [TranscriptTurns]). Lines with no turn marks come
+         * out as before.
          */
-        fun timedParagraphs(lines: List<Captions.Line>, every: Double = 30.0): List<Block.Para> {
+        fun timedParagraphs(lines: List<Captions.Line>, every: Double = 30.0, names: Map<String, String> = emptyMap(), speakers: Boolean = true): List<Block.Para> =
+            timedPieces(voicePieces(lines.map { Line(it.start, it.end, it.text) }, names, speakers), every)
+
+        /**
+         * [lines] as [TranscriptTurns.Piece]s: cut at each change of voice when [speakers] is on and there are turn
+         * marks, else one piece per line with nobody named. Sorted by time.
+         */
+        fun voicePieces(lines: List<Line>, names: Map<String, String> = emptyMap(), speakers: Boolean = true): List<TranscriptTurns.Piece> {
+            val sorted = lines.sortedBy { it.start }.map { it.copy(text = it.text.replace('\n', ' ')) }
+            val pieces = if (speakers) TranscriptTurns.pieces(sorted, names) else emptyList()
+            return if (pieces.any { it.turn }) pieces else sorted.map { TranscriptTurns.Piece(it.start, it.end, it.text, null, false) }
+        }
+
+        /** [pieces] as paragraphs of about [every] seconds; a new voice always starts a new one (see [timedParagraphs]). */
+        fun timedPieces(pieces: List<TranscriptTurns.Piece>, every: Double = 30.0): List<Block.Para> {
             val out = ArrayList<Block.Para>()
             var start = -1.0
+            var who: TranscriptTurns.Who? = null
             val sb = StringBuilder()
             fun flush() {
                 val t = sb.toString().replace(Regex("\\s+"), " ").trim()
-                if (t.isNotEmpty()) out += Block.Para(t, at = start.coerceAtLeast(0.0))
-                sb.setLength(0); start = -1.0
+                if (t.isNotEmpty()) out += Block.Para(t, at = start.coerceAtLeast(0.0), who = who?.label, named = who?.name != null)
+                sb.setLength(0); start = -1.0; who = null
             }
-            for (l in lines.sortedBy { it.start }) {
-                val words = l.text.replace('\n', ' ').trim()
+            for (p in pieces) {
+                val words = p.text.replace('\n', ' ').trim()
                 if (words.isEmpty()) continue
-                if (start < 0) start = l.start
+                if (p.turn) flush()
+                if (start < 0) { start = p.start; if (p.turn) who = p.who }
                 if (sb.isNotEmpty()) sb.append(' ')
                 sb.append(words)
-                val long = l.end - start
+                val long = p.end - start
                 val ends = words.lastOrNull()?.let { it in ".!?…\"”" } == true
                 if ((long >= every && ends) || long >= every * 2) flush()
             }

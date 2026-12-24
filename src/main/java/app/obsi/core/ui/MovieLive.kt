@@ -93,7 +93,9 @@ import app.obsi.core.ObsiHost
 import app.obsi.core.data.Cue
 import app.obsi.core.data.Highlight
 import app.obsi.core.data.Highlights
+import app.obsi.core.data.SpeakerNames
 import app.obsi.core.data.TranscriptDoc
+import app.obsi.core.data.TranscriptTurns
 import app.obsi.core.data.Para
 import app.obsi.core.movie.LiveFollow
 import app.obsi.core.movie.LiveWords
@@ -101,6 +103,7 @@ import app.obsi.core.movie.MediaNow
 import app.obsi.core.movie.Movie
 import app.obsi.core.movie.MovieClock
 import app.obsi.core.movie.MovieMarker
+import app.obsi.core.movie.MovieNote
 import app.obsi.core.movie.MovieSync
 import app.obsi.core.movie.Movies
 import app.obsi.core.movie.QuoteFinder
@@ -152,11 +155,17 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
     BackHandler(enabled = editingId == null, onBack = onList)
 
     // The subtitles, moved by the movie's line-up, so every word's time is a movie time. Songs are set apart.
-    val doc by produceState<TranscriptDoc?>(null, cues, m.shiftSec, s.lineLength, s.showTimestamps) {
+    val doc by produceState<TranscriptDoc?>(null, cues, m.shiftSec, s.lineLength, s.showTimestamps, s.showSpeakers) {
         value = withContext(Dispatchers.Default) {
-            TranscriptDoc.build(cues.map { it.copy(start = it.start + m.shiftSec) }, emptyList(), s.lineLength, s.showTimestamps, musicApart = true)
+            TranscriptDoc.build(cues.map { it.copy(start = it.start + m.shiftSec) }, emptyList(), s.lineLength, s.showTimestamps, musicApart = true, speakers = s.showSpeakers)
         }
     }
+    // The names you gave the voices in this film ("- " dashes, "JOHN:"), and the speaker mark being named.
+    val speakerId = MovieNote.itemId(m)
+    val speakerStore = remember { SpeakerNames.get(ctx) }
+    val allSpeakers by speakerStore.state.collectAsState()
+    val speakers = allSpeakers[speakerId].orEmpty()
+    var namingTurn by remember(m.id) { mutableIntStateOf(-1) }
     val started = rememberStarted()
     val running = m.clockSince > 0
     var tick by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -385,7 +394,7 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
                             }
                         }
                         tv.onPaint = { a, b, color ->
-                            val next = Highlights.apply(m.quotes, d.words, d::plainText, a, b, color, s.highlightStyle)
+                            val next = Highlights.apply(m.quotes, d.words, { x, y -> TranscriptTurns.text(d, x, y, speakers) }, a, b, color, s.highlightStyle)
                             keep { next }
                             host.settings.update { x -> x.copy(highlightColor = color) }
                             // Open the note bar on the quote just made, like in a video.
@@ -395,17 +404,31 @@ private fun MovieLivePage(m: Movie, cues: List<Cue>, onList: () -> Unit) {
                             justMade = made?.id
                             if (made != null) tv.post { tv.startResize(made.id, made.w0..made.w1) }
                         }
-                        tv.onResize = { id, a, b -> keep { Highlights.resize(it, d.words, d::plainText, id, a, b) } }
+                        tv.onResize = { id, a, b -> keep { Highlights.resize(it, d.words, { x, y -> TranscriptTurns.text(d, x, y, speakers) }, id, a, b) } }
                         tv.onErase = { a, b -> keep { Highlights.erase(it, d.words, d::plainText, a, b) } }
                         tv.onNote = { a, b -> tv.onPaint(a, b, s.highlightColor) }
                         tv.onShareText = { t -> share.menu(QuoteShares.ofLine(m, t)) }
                         textTools.attach(tv)
                         tv.currentColor = s.highlightColor
                         tv.bind(d, style)
+                        tv.onSpeakerHold = { t -> namingTurn = t }
+                        tv.speakerNames = speakers
                         colors?.let { tv.applyHighlights(it, runs.orEmpty()) }
                         noted?.let { tv.applyNotes(it) }
                         val p = d.paras.getOrNull(activePara)
                         if (p != null) tv.setActiveRange(p.firstWord, p.lastWord) else tv.setActiveRange(-1, -1)
+                    },
+                )
+            }
+            // Hold a speaker mark: name that voice. The film's characters are offered first after the subtitles' own names.
+            doc?.let { d ->
+                if (namingTurn >= 0) SpeakerNamePick(
+                    speakerId, d, namingTurn, "", "", m.title, "",
+                    onDismiss = { namingTurn = -1 },
+                    more = m.film?.cast.orEmpty().flatMap { c ->
+                        val role = c.character.substringBefore('/').replace(Regex("\\(.*?\\)"), "").trim()
+                            .takeIf { it.isNotBlank() && it.lowercase() !in setOf("self", "himself", "herself") }
+                        listOfNotNull(role?.let { it to "Played by " + c.name }, c.name to "In the cast")
                     },
                 )
             }

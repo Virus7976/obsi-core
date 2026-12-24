@@ -301,8 +301,12 @@ fun ReaderHeader(
 
         Box(Modifier.fillMaxWidth().height(lerp(open, SmallRow, t) + extra)) {
             val rowAlpha by animateFloatAsState(if (!picture) 1f else t, tween(220), label = "rowAlpha")
+            // The bar's width, so the timer peek knows how much room the title has beside it (TimePeekAnchor).
+            var barW by remember { mutableIntStateOf(0) }
+            val density = LocalDensity.current
             if (rowAlpha > 0f) Row(
-                Modifier.fillMaxWidth().height(lerp(TopRow, SmallRow, t)).graphicsLayer { alpha = rowAlpha }.padding(horizontal = 4.dp),
+                Modifier.fillMaxWidth().height(lerp(TopRow, SmallRow, t)).onSizeChanged { barW = it.width }
+                    .graphicsLayer { alpha = rowAlpha }.padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
@@ -357,7 +361,10 @@ fun ReaderHeader(
                     SpeedPlay(ps, host, 40.dp, open = speedFrom == "bar", onOpen = { speedFrom = if (it) "bar" else null })
                 }
                 // Over the picture its own ⋮ has the peek; this one only while the bar is what you see.
-                app.obsi.core.ui.TimePeekAnchor(peek, active = !picture || t >= 0.5f) {
+                // The title's room with the pill in: the bar less the back arrow, the gap, the play button and ⋮.
+                val titleRoom = if (barW == 0) Dp.Unspecified else with(density) { barW.toDp() } -
+                    8.dp - 48.dp - lerp(0.dp, 84.dp, t) - 8.dp - (if (folded && !controlsOpen) 40.dp else 0.dp) - 48.dp
+                app.obsi.core.ui.TimePeekAnchor(peek, active = !picture || t >= 0.5f, titleRoom = titleRoom) {
                     // Remembers where this ⋮ is, so a sheet opened from its menu grows out of it (ReaderMenuOrigin).
                     val more = app.obsi.core.ui.rememberSheetOrigin()
                     Box(Modifier.sheetOrigin(more)) {

@@ -73,4 +73,13 @@ class TimePeekRulesTest {
         assertEquals("Stopped · Math", TimePeekRules.text(Why.Stopped, null, math, null, 0L))
         assertEquals("Track Veritasium?", TimePeekRules.text(Why.Offer, null, null, "Watching/Veritasium", 0L))
     }
+
+    @Test fun thePillStaysInWhenItWouldSqueezeTheTitle() {
+        // A folded player bar: 175dp for the title, a 134dp pill would leave it 41dp ("Sq…").
+        assertEquals(true, TimePeekRules.tight(175f, 134f, 128f))
+        // The open bar: room for both.
+        assertEquals(false, TimePeekRules.tight(299f, 134f, 128f))
+        // Room not known: the pill comes out as before.
+        assertEquals(false, TimePeekRules.tight(Float.NaN, 134f, 128f))
+    }
 }

@@ -31,6 +31,12 @@ object ExportEpub {
      * chapters are written. Pictures with no bytes (web pictures not fetched with [ExportDoc.withPictures]) are left
      * out, with their caption kept.
      */
+    /** A doc property that seeds the book's identifier in place of its address and author. */
+    const val ID_SEED = "epub-id"
+
+    /** A doc property marking the book as an analysis of one item (its key), written to the OPF as `obsi:analysis`. */
+    const val ANALYSIS = "obsi-analysis"
+
     fun write(doc: ExportDoc, out: OutputStream, progress: (Float) -> Unit = {}) {
         val zip = ZipOutputStream(out)
         // The first entry must be "mimetype", stored, not compressed, so readers know what the file is.
@@ -144,13 +150,16 @@ object ExportEpub {
                         if (href.isNotBlank()) append("<a class=\"t\" href=\"").append(xa(href)).append("\">").append(ExportNames.clock(t)).append("</a> ")
                         else append("<span class=\"t\">").append(ExportNames.clock(t)).append("</span> ")
                     }
+                    if (b.who != null && b.named) append("<b>").append(x(b.who)).append(":</b> ")
                     append(spans(b.text, b.spans)).append("</p>")
                 }
                 is ExportDoc.Block.Quote -> append("<blockquote><p>").append(xBr(b.text)).append("</p></blockquote>")
                 is ExportDoc.Block.Bullet -> {
                     val want = if (b.number != null) "ol" else "ul"
                     if (list != want) { close(); append("<$want>"); list = want }
-                    append("<li>").append(xBr(b.text)).append("</li>")
+                    append("<li>").append(xBr(b.text))
+                    b.links.forEach { (label, href) -> append(" <a class=\"t\" href=\"").append(xa(href)).append("\">").append(x(label)).append("</a>") }
+                    append("</li>")
                 }
                 is ExportDoc.Block.Image -> {
                     val name = pictures[b]
@@ -251,6 +260,7 @@ $body
         ExportDoc.cleanTags(doc.tags).forEach { append("<dc:subject>").append(x(it)).append("</dc:subject>\n") }
         append("<meta property=\"dcterms:modified\">").append(modified).append("</meta>\n")
         if (cover != null) append("<meta name=\"cover\" content=\"cover-image\"/>\n")
+        doc.properties[ANALYSIS]?.let { append("<meta name=\"obsi:analysis\" content=\"").append(xa(it)).append("\"/>\n") }
         append("</metadata>\n<manifest>\n")
         append("<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n")
         append("<item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>\n")
@@ -269,7 +279,14 @@ $body
 
     /** A stable id for the book, so a second export of the same thing is the same book to a reader app. */
     private fun id(doc: ExportDoc): String {
-        val h = MessageDigest.getInstance("SHA-1").digest((doc.url.ifBlank { doc.shownTitle } + "|" + doc.author).toByteArray())
+        // A doc may name its own seed (an analysis book, by its item), so a new edition replaces the old one in a reader.
+        val seed = doc.properties[ID_SEED]?.ifBlank { null } ?: (doc.url.ifBlank { doc.shownTitle } + "|" + doc.author)
+        return uuid(seed)
+    }
+
+    /** The `urn:uuid:` a book made from [seed] gets: the same seed, the same id. */
+    fun uuid(seed: String): String {
+        val h = MessageDigest.getInstance("SHA-1").digest(seed.toByteArray())
         val hex = h.joinToString("") { "%02x".format(it) }
         return "urn:uuid:${hex.substring(0, 8)}-${hex.substring(8, 12)}-5${hex.substring(13, 16)}-a${hex.substring(17, 20)}-${hex.substring(20, 32)}"
     }

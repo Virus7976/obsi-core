@@ -144,6 +144,13 @@ class FolderSpace(
         }
     }
 
+    /** True when [path] has no item and no folder in it, so taking it away loses nothing. */
+    fun isEmpty(path: String): Boolean {
+        val p = FolderTree.clean(path)
+        if (p.isEmpty()) return false
+        return read().none { FolderTree.isIn(it.path, p) } && paths().none { !it.equals(p, true) && FolderTree.isIn(it, p) }
+    }
+
     /** Moves the items [ids] into [to] ("" for the top), making the folder first when it is new. */
     fun moveItems(ids: Collection<String>, to: String) {
         if (ids.isEmpty()) return

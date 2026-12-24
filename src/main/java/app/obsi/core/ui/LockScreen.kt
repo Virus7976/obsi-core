@@ -241,10 +241,10 @@ private fun OpenLockScreen(host: LockScreenHost, onUnlock: () -> Unit, touches: 
     var layout by remember(s.lockStyle) { mutableStateOf(s.lockStyle) }
     val showText = layout != "minimal"
 
-    val doc by produceState<TranscriptDoc?>(null, id, showText, s.lineLength, s.showTimestamps, video?.chapters) {
+    val doc by produceState<TranscriptDoc?>(null, id, showText, s.lineLength, s.showTimestamps, s.showSpeakers, video?.chapters) {
         value = if (!showText) null else withContext(Dispatchers.Default) {
             id?.let { host.cues(it) }?.let { cues ->
-                TranscriptDoc.build(cues, video?.chapters.orEmpty(), s.lineLength, s.showTimestamps)
+                TranscriptDoc.build(cues, video?.chapters.orEmpty(), s.lineLength, s.showTimestamps, speakers = s.showSpeakers)
             }
         }
     }

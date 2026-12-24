@@ -2,6 +2,7 @@ package app.obsi.core.ui
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -29,7 +30,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,10 +41,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Book
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -63,11 +70,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,10 +84,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.obsi.core.ai.AiLedger
 import app.obsi.core.ai.Analysis
+import app.obsi.core.ai.AnalysisBooks
 import app.obsi.core.ai.AnalysisJournal
 import app.obsi.core.ai.AnalysisPlan
 import app.obsi.core.ai.SafVault
 import app.obsi.core.obsidian.Sender
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -219,7 +230,10 @@ private fun AnalysesScreen(itemKey: String?, startRun: String?, onClose: () -> U
                                 title = r.itemTitle,
                                 subtitle = listOf(Analysis.Mode.of(r.mode).title, r.stateWord, whenText(r.at), notesText(r)).joinToString(" · "),
                                 onClick = { open = r.id },
-                                trailing = { StateDot(r.state) },
+                                trailing = {
+                                    StateDot(r.state)
+                                    if (AnalysisBooks.has(r)) BookMenu(r)
+                                },
                             )
                         }
                     }
@@ -269,6 +283,7 @@ private fun ReviewScreen(run: AnalysisJournal.Run, writing: Boolean, onBack: () 
                     Text("In ${plan.folder}", style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            foundItems(plan.found) { openPlace(ctx, it) }
             if (plan.asks.isNotEmpty()) item {
                 Section("Templates", footer = "Saved once in your templates folder, then used for every new note of that kind. Off: the plain layout is used, and you are not asked again.") {
                     plan.asks.forEach { a ->
@@ -375,6 +390,16 @@ private fun DoneScreen(run: AnalysisJournal.Run, busy: Boolean, onBack: () -> Un
             if (run.problems.isNotEmpty()) item {
                 Section("Said when it ran") { run.problems.forEach { ListRow(it) } }
             }
+            foundItems(run.plan.found) { openPlace(ctx, it) }
+            if (AnalysisBooks.has(run)) item {
+                val scope = rememberCoroutineScope()
+                Section("Book") {
+                    ListRow(
+                        AnalysisBooks.label(ctx), "Every topic with its links, as a book to read in ObsiRead.", Icons.Rounded.Book,
+                        onClick = { scope.launch { AnalysisBooks.send(ctx, run) } },
+                    )
+                }
+            }
             if (written && run.done.isNotEmpty()) item {
                 Section("Written") {
                     run.done.forEach { d ->
@@ -421,6 +446,64 @@ private fun DoneScreen(run: AnalysisJournal.Run, busy: Boolean, onBack: () -> Un
         confirmButton = { TextButton(onClick = { askDelete = false; AnalysisJournal.store(ctx).delete(run.id); onBack() }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { askDelete = false }) { Text("Keep") } },
     )
+}
+
+// ---------------------------------------------------------------------- what it found, by topic
+
+/**
+ * The topics of a deep analysis, as the note has them: each topic's gist, then each thing said on it with a link to
+ * every place it is said (a time in a video or lesson, a place in a text). A tap opens the item there.
+ */
+private fun LazyListScope.foundItems(c: AnalysisPlan.Compiled, onOpen: (String) -> Unit) {
+    val sections = c.sections.ifEmpty { if (c.topics.isEmpty()) emptyList() else listOf(AnalysisPlan.SectionView(c.title, c.topics)) }
+    sections.forEachIndexed { s, sec ->
+        item(key = "found:$s") {
+            Column(Modifier.padding(start = Space.xs, end = Space.xs, top = Space.m, bottom = Space.xs)) {
+                Text(sec.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                if (s == 0) Text(
+                    "Everything said on each topic, from every place it comes up. Tap a time or place to go there.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        items(sec.topics.size, key = { "found:$s:$it" }) { i -> TopicCard(sec.topics[i], onOpen) }
+    }
+}
+
+@Composable
+private fun TopicCard(t: AnalysisPlan.TopicView, onOpen: (String) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    GroupCard(Modifier.padding(vertical = Space.xs)) {
+        Column(Modifier.padding(horizontal = Space.m, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            if (t.topic.isNotBlank()) Text(t.topic, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            if (t.gist.isNotBlank()) Text(t.gist, style = MaterialTheme.typography.bodyMedium)
+            t.lines.forEach { l ->
+                Column(Modifier.padding(top = Space.xs)) {
+                    Text(
+                        (if (l.example) "Example: " else "\u2022 ") + (if (l.lead.isNotBlank()) l.lead.trimEnd('.') + ": " else "") + l.text +
+                            if (l.lesson.isNotBlank()) "\nUsed to show: " + l.lesson else "",
+                        style = MaterialTheme.typography.bodyMedium, color = if (l.example) scheme.onSurfaceVariant else scheme.onSurface,
+                    )
+                    if (l.places.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                        l.places.forEach { p ->
+                            when {
+                                p.open.isNotBlank() -> TextButton(onClick = { onOpen(p.open) }, contentPadding = PaddingValues(horizontal = Space.s)) { Text(p.label) }
+                                p.label.isNotBlank() -> Text(p.label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = Space.s))
+                                else -> Text("\u201c${p.quote}\u201d", style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = scheme.onSurfaceVariant, modifier = Modifier.padding(end = Space.s))
+                            }
+                        }
+                        if (l.more > 0) Text("+${l.more}", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = Space.xs))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Opens a place in its app: the player at a second, the reader at a word. */
+private fun openPlace(context: Context, link: String) {
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        .onFailure { Toast.makeText(context, "Could not open that place.", Toast.LENGTH_SHORT).show() }
 }
 
 /** The bar shown while notes are written or taken back: Back waits for it. */
@@ -474,6 +557,23 @@ private fun Header(title: String, onBack: () -> Unit) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
         Spacer(Modifier.width(Space.xs))
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The ⋮ on an analysis in the list: its book, for ObsiRead Books. */
+@Composable
+private fun BookMenu(run: AnalysisJournal.Run) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(AnalysisBooks.label(ctx)) }, leadingIcon = { Icon(Icons.Rounded.Book, null) },
+                onClick = { open = false; scope.launch { AnalysisBooks.send(ctx, run) } },
+            )
+        }
     }
 }
 

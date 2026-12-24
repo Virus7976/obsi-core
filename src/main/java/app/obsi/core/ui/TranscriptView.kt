@@ -86,6 +86,36 @@ internal class HiddenSpan : ReplacementSpan() {
     override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {}
 }
 
+/**
+ * The quiet mark at the start of a new voice, drawn over its caption mark (">>", a dash, "JOHN:"). A named voice
+ * shows its name, small and in its tone; an unnamed one a short rule. Two tones take turns, so a talk between two
+ * people reads as a dialogue. [turn] is the turn's place in [TranscriptDoc.turns], for a hold.
+ */
+internal class SpeakerSpan(val turn: Int, private val name: String?, private val color: Int, private val density: Float) : ReplacementSpan() {
+    private fun labelPaint(paint: Paint) = Paint(paint).apply {
+        textSize = paint.textSize * 0.74f
+        typeface = Typeface.create(paint.typeface, Typeface.BOLD)
+        letterSpacing = 0.04f
+        color = this@SpeakerSpan.color
+    }
+
+    override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+        val gap = 7 * density
+        return if (name != null) Math.round(labelPaint(paint).measureText(name) + gap) else Math.round(14 * density + gap)
+    }
+
+    override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+        if (name != null) {
+            canvas.drawText(name, x, y.toFloat(), labelPaint(paint))
+            return
+        }
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = this@SpeakerSpan.color }
+        val h = 3 * density
+        val mid = y - paint.textSize * 0.32f
+        canvas.drawRoundRect(x, mid - h / 2, x + 14 * density, mid + h / 2, h / 2, h / 2, p)
+    }
+}
+
 /** A piece of a book that is not laid out yet: it takes no room, so it costs almost nothing. */
 internal class Waiting(val index: Int) : ReplacementSpan() {
     override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
@@ -148,6 +178,25 @@ private class PageText(context: Context) : TextView(context) {
         litColor = color
         lit = layout?.let { l -> chars?.let { lineRects(l, it.first, it.last + 1) } }.orEmpty()
         invalidate()
+    }
+
+    private var litFade: android.animation.ValueAnimator? = null
+
+    /** Tints [chars] in [rgb], then lets the tint fade away over [ms]. A tint set from elsewhere meanwhile wins. */
+    fun fadeLit(chars: IntRange, rgb: Int, ms: Long) {
+        litFade?.cancel()
+        val base = rgb and 0x00FFFFFF
+        setLit(chars, base or 0x38000000)
+        litFade = android.animation.ValueAnimator.ofFloat(1f, 0f).apply {
+            duration = ms
+            startDelay = 900
+            addUpdateListener { a ->
+                if (litChars != chars) return@addUpdateListener
+                val alpha = ((a.animatedValue as Float) * 0x38).toInt()
+                if (alpha <= 0) setLit(null, 0) else setLit(chars, base or (alpha shl 24))
+            }
+            start()
+        }
     }
     private val mover = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 150
@@ -667,7 +716,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
                     startHold(ev.x, ev.y)
                 }
                 android.view.MotionEvent.ACTION_MOVE ->
-                    if (holdAt >= 0 && (kotlin.math.abs(ev.x - holdX) > dp(14) || kotlin.math.abs(ev.y - holdY) > dp(14))) cancelHold()
+                    if ((holdAt >= 0 || holdTurn >= 0) && (kotlin.math.abs(ev.x - holdX) > dp(14) || kotlin.math.abs(ev.y - holdY) > dp(14))) cancelHold()
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> cancelHold()
             }
             tapDetector.onTouchEvent(ev)
@@ -683,7 +732,22 @@ class TranscriptView(context: Context) : ScrollView(context) {
     private var holdX = 0f
     private var holdY = 0f
 
+    /** The speaker mark under the finger, by its turn, or -1. */
+    private var holdTurn = -1
+
     private val holdTimer = Runnable {
+        val turn = holdTurn
+        holdTurn = -1
+        if (turn >= 0) {
+            holdAt = -1
+            holdUrl = null
+            tv.cancelLongPress()
+            (tv.text as? Spannable)?.let { Selection.removeSelection(it) }
+            tv.clearFocus()
+            tv.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            onSpeakerHold?.invoke(turn)
+            return@Runnable
+        }
         val at = holdAt
         val url = holdUrl
         holdAt = -1
@@ -699,6 +763,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
 
     /** Starts the timer when the finger goes down on a picture that is on the page. */
     private fun startHold(x: Float, y: Float) {
+        if (startSpeakerHold(x, y)) return
         if (onImageLongPress == null) return
         val t = tv.text as? Spannable ?: return
         val off = tv.getOffsetForPosition(x, y)
@@ -721,10 +786,32 @@ class TranscriptView(context: Context) : ScrollView(context) {
         postDelayed(holdTimer, 380)
     }
 
+    /** Starts the timer when the finger goes down on a speaker mark. True when it did. */
+    private fun startSpeakerHold(x: Float, y: Float): Boolean {
+        if (onSpeakerHold == null || doc?.turns.isNullOrEmpty()) return false
+        val t = tv.text as? Spannable ?: return false
+        val l = tv.layout ?: return false
+        val off = tv.getOffsetForPosition(x, y)
+        val span = t.getSpans((off - 2).coerceAtLeast(0), (off + 1).coerceAtMost(t.length), SpeakerSpan::class.java).firstOrNull() ?: return false
+        // Only on the mark itself, or a finger's width past it, never on the first words after it.
+        val end = t.getSpanEnd(span)
+        val right = l.getPrimaryHorizontal(end) + tv.totalPaddingLeft + dp(8)
+        val line = l.getLineForOffset(t.getSpanStart(span))
+        val yy = y - tv.totalPaddingTop
+        if (x > right || yy < l.getLineTop(line) - dp(6) || yy > l.getLineBottom(line) + dp(6)) return false
+        holdTurn = span.turn
+        holdX = x
+        holdY = y
+        removeCallbacks(holdTimer)
+        postDelayed(holdTimer, 380)
+        return true
+    }
+
     private fun cancelHold() {
         removeCallbacks(holdTimer)
         holdAt = -1
         holdUrl = null
+        holdTurn = -1
     }
 
     /** True while the page is in a window. */
@@ -781,7 +868,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
         lastStyles = styles
         lastImages = images
         lastImageUrls = imageUrls
-        if (docChanged || styleChanged) {
+        if (docChanged || styleChanged || respan) {
+            respan = false
             // The text is built again from the pictures as they are now.
             waitingPictures.clear()
             picturesTotal = 0
@@ -805,8 +893,33 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 base.setSpan(RelativeSizeSpan(0.68f), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 base.setSpan(ForegroundColorSpan(s.mutedColor), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
+            // A change of voice: its caption mark becomes a quiet speaker mark, not nothing.
+            val marks = newDoc.turns.filter { !it.mark.isEmpty() }.map { it.mark }
+            val markStarts = IntArray(marks.size) { marks[it].first }
+            fun inMark(r: IntRange): Boolean {
+                if (marks.isEmpty()) return false
+                var k = java.util.Arrays.binarySearch(markStarts, r.first)
+                if (k < 0) k = -k - 2
+                for (j in maxOf(0, k)..minOf(marks.lastIndex, k + 1)) if (r.first <= marks[j].last && marks[j].first <= r.last) return true
+                return false
+            }
             for (r in newDoc.hidden) {
+                if (inMark(r)) continue
                 base.setSpan(HiddenSpan(), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            if (newDoc.turns.isNotEmpty()) {
+                val voices = TranscriptTurns.voices(newDoc.turns)
+                val density = resources.displayMetrics.density
+                // Two tones: the first voice heard takes the accent, the next a softer one, and so on in turn.
+                val second = blend(s.accent, s.mutedColor, 0.55f)
+                val order = HashMap<String, Int>()
+                for (v in voices) if (v !in order) order[v] = order.size
+                newDoc.turns.forEachIndexed { t, turn ->
+                    if (turn.mark.isEmpty() || turn.mark.last >= newDoc.text.length) return@forEachIndexed
+                    val who = TranscriptTurns.who(newDoc.turns, voices, t, speakerNames)
+                    val tone = if ((order[who.voice] ?: 0) % 2 == 0) s.accent else second
+                    base.setSpan(SpeakerSpan(t, who.name, tone, density), turn.mark.first, turn.mark.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
             }
             // Song lyrics in a film: quieter and slanted, so they never read as someone speaking.
             for (r in newDoc.music) {
@@ -1297,6 +1410,27 @@ class TranscriptView(context: Context) : ScrollView(context) {
      * to say it was handled, so the words under the finger are not picked. */
     var onImageLongPress: ((at: Int, url: String?) -> Boolean)? = null
 
+    /** Called when a speaker mark is held, with the turn's place in [TranscriptDoc.turns]: "Name this speaker". */
+    var onSpeakerHold: ((Int) -> Unit)? = null
+
+    /**
+     * The names given to the voices of this item (see [TranscriptTurns]). The marks show them, and a copy that
+     * spans a change of voice puts "Name: " in front of each part.
+     */
+    var speakerNames: Map<String, String> = emptyMap()
+        set(v) {
+            if (v == field) return
+            field = v
+            val d = doc ?: return
+            val s = style ?: return
+            if (d.turns.isEmpty()) return
+            respan = true
+            bind(d, s, lastStyles, lastImages, lastImageWidth, lastImageUrls)
+        }
+
+    /** Set when the speaker marks must be drawn again on the same text. */
+    private var respan = false
+
     /** Set to offer Note on picked words: highlight them and open the note. Gets the first and last word. */
     var onNote: ((Int, Int) -> Unit)? = null
 
@@ -1628,6 +1762,19 @@ class TranscriptView(context: Context) : ScrollView(context) {
         activeIdx = word
         val w = d.words.getOrNull(word)
         tv.setSpoken(w?.let { it.charStart until it.charEnd }, (s.accent and 0x00FFFFFF) or 0x66000000)
+    }
+
+    /**
+     * You were here: a soft tint over the paragraph of [word] that fades away, so the eye finds the place a page
+     * opened at. Nothing when the text is not laid out yet.
+     */
+    fun markPlace(word: Int, ms: Long = 2_400L) {
+        val d = doc ?: return
+        val s = style ?: return
+        if (!textReady || word !in d.words.indices) return
+        val p = d.paras.firstOrNull { word in it.firstWord..it.lastWord }
+        val w = d.words[word]
+        tv.fadeLit(if (p != null && p.charEnd > p.charStart) p.charStart until p.charEnd else w.charStart until w.charEnd, s.accent, ms)
     }
 
     /** Tints words [first]..[last] softly, as one passage; -1 clears it. The lit word is cleared too. */
@@ -2227,10 +2374,10 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 ID_COPY -> {
                     if (range != null) {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("Picked text", d.plainText(range.first, range.last)))
+                        cm.setPrimaryClip(ClipData.newPlainText("Picked text", TranscriptTurns.text(d, range.first, range.last, speakerNames)))
                     }
                 }
-                ID_SHARE -> range?.let { onShareText?.invoke(d.plainText(it.first, it.last).trim()) }
+                ID_SHARE -> range?.let { onShareText?.invoke(TranscriptTurns.text(d, it.first, it.last, speakerNames).trim()) }
                 ID_ERASE -> range?.let { onErase(it.first, it.last) }
                 ID_PLAY -> range?.let { r -> d.words.getOrNull(heldWord.takeIf { it in r } ?: r.first)?.let { w -> onSeek(w.start) } }
                 ID_LISTEN -> range?.let { r -> d.words.getOrNull(r.first)?.let { w -> onListenFrom?.invoke(w.charStart) } }

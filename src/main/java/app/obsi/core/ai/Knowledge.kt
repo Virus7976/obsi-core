@@ -115,6 +115,17 @@ object Knowledge {
     @Serializable
     data class Section(val t: String, val at: At = At(), val sum: String = "")
 
+    /**
+     * One line of a [Topic]: a merged point ([t]), or an example ([ex]) with what it teaches ([l]), and every place it
+     * is said ([at], reading order), so Ask can cite it and open the right place without analysing again.
+     */
+    @Serializable
+    data class TopicPt(val t: String, val at: List<At> = emptyList(), val l: String = "", val ex: Boolean = false)
+
+    /** Everything the item says on one topic: [gist] compiled from every place, then its lines. */
+    @Serializable
+    data class Topic(val t: String, val gist: String = "", val pts: List<TopicPt> = emptyList())
+
     /** What is known about one highlight: AI's take on it, the highlights it links to (block ids), who it names, its context. */
     @Serializable
     data class Take(val take: String = "", val links: List<String> = emptyList(), val ents: List<String> = emptyList(), val context: String = "", val title: String = "")
@@ -147,6 +158,9 @@ object Knowledge {
         val hl: Map<String, Take> = emptyMap(),
         val questions: List<String> = emptyList(),
         val tags: List<String> = emptyList(),
+        /** The work's shape ("talk", "how-to", see [Analysis.SHAPES]) and its [topics], from a deep analysis. */
+        val shape: String = "",
+        val topics: List<Topic> = emptyList(),
         val basis: String = "",
         val mirror: String = "",
     )
@@ -330,11 +344,26 @@ object Knowledge {
             val ch = allHeads.indexOf(key(s.title)).takeIf { it >= 0 && lay.hasHeads }
             Section(s.title, At(ch = ch, sec = s.at), s.summary)
         }
+        // Every topic's lines with the places of the points they cite.
+        val byId = r.points.associateBy { it.id }
+        fun placeOf(p: Analysis.Point): At {
+            val n = ps.indexOfFirst { it.index == p.part }
+            if (n >= 0 && p.start >= 0) return lay.at(n, p.start).let { a -> if (p.at != null) a.copy(sec = p.at) else a }
+            return At(off = p.pos.takeIf { it >= 0 }, sec = p.at, w = p.w.takeIf { it >= 0 })
+        }
+        fun places(refs: List<String>) = refs.mapNotNull { byId[it] }.map { placeOf(it) }.distinct()
+        fun pt(x: Analysis.Said) = TopicPt(if (x.lead.isBlank()) x.text else "${x.lead.trimEnd('.')}: ${x.text}", places(x.refs))
+        // The extra sections (Ingredients, Common mistakes) are kept as topics named for them.
+        val topics = r.topics.map { t -> Topic(t.topic, t.gist, t.points.map { pt(it) } + t.examples.map { TopicPt(it.example, places(it.refs), it.lesson, ex = true) }) } +
+            r.extras.map { e -> Topic(e.section, "", e.items.map { pt(it) }) }
         return Record(
             v = VERSION, id = recordId(input.itemKey), app = appOf(input.itemKey), itemKey = input.itemKey, updatedAt = input.now,
+            shape = r.shape, topics = topics,
+            // A claim the join cited gets the place it is first said.
             parts = parts, summary = r.summary, ideas = r.keyIdeas,
             args = r.arguments.map { a -> if (a.reasoning.isBlank()) a.point else "${a.point}: ${a.reasoning}" },
-            claims = claims, quotes = quotes, entities = entities,
+            claims = claims.mapIndexed { i, c -> r.claims[i].refs.firstNotNullOfOrNull { byId[it] }?.let { p -> c.copy(at = placeOf(p), part = p.part.takeIf { it >= 0 } ?: c.part) } ?: c },
+            quotes = quotes, entities = entities,
             numbers = r.numbers.map { Figure(it.value, it.meaning, At(sec = it.at)) },
             dates = r.dates.map { Dated(it.date, it.event) }, defs = r.definitions.map { Def(it.term, it.meaning) },
             sections = sections, questions = r.questions, tags = r.tags,
@@ -374,6 +403,11 @@ object Knowledge {
             },
             questions = r.questions.take(10).map { chars(it, 300) },
             tags = r.tags.take(30).map { chars(it, 60) },
+            topics = r.topics.take(n(40)).map { t ->
+                t.copy(t = chars(t.t, 80), gist = chars(t.gist, if (level >= 3) 300 else 700), pts = t.pts.take(n(16)).map { p ->
+                    p.copy(t = chars(p.t, if (level >= 2) 200 else 360), l = chars(p.l, 240), at = p.at.take(if (level >= 2) 2 else 4))
+                })
+            },
             source = r.source.let { s ->
                 s.copy(title = chars(s.title, 300), author = chars(s.author, 200), url = chars(s.url, 600), link = chars(s.link, 600), note = chars(s.note, 400))
             },
@@ -395,11 +429,14 @@ object Knowledge {
             val cut = last.copy(hl = last.hl.entries.take(keep).associate { it.key to it.value })
             val s = encode(cut)
             if (s.toByteArray(Charsets.UTF_8).size <= max) return s
-            if (keep == 0 && cut.entities.isEmpty() && cut.sections.isEmpty() && cut.claims.isEmpty() && cut.quotes.isEmpty()) {
+            if (keep == 0 && cut.entities.isEmpty() && cut.sections.isEmpty() && cut.claims.isEmpty() && cut.quotes.isEmpty() && cut.topics.isEmpty()) {
                 return encode(cut.copy(summary = chars(cut.summary, 200), ideas = emptyList(), numbers = emptyList(), dates = emptyList(), defs = emptyList(), questions = emptyList(), tags = emptyList()))
             }
             if (keep > 0) keep /= 2
-            else last = last.copy(entities = last.entities.take(last.entities.size / 2), sections = last.sections.take(last.sections.size / 2), claims = last.claims.take(last.claims.size / 2), quotes = last.quotes.take(last.quotes.size / 2))
+            else last = last.copy(
+                entities = last.entities.take(last.entities.size / 2), sections = last.sections.take(last.sections.size / 2), claims = last.claims.take(last.claims.size / 2),
+                quotes = last.quotes.take(last.quotes.size / 2), topics = last.topics.take(last.topics.size / 2),
+            )
         }
     }
 

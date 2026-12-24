@@ -31,6 +31,8 @@ class TranscriptDoc(
     val skip: List<IntRange> = emptyList(),
     /** Character ranges of sung lines (song lyrics in a film's subtitles), drawn apart from speech. */
     val music: List<IntRange> = emptyList(),
+    /** Where each new voice starts, in order (see [TranscriptTurns]). Empty when speakers are not shown. */
+    val turns: List<Turn> = emptyList(),
 ) {
     /** The word that contains [c], or the next one after it. -1 if there is none. */
     fun wordAtChar(c: Int): Int {
@@ -85,7 +87,13 @@ class TranscriptDoc(
             val end = if (w.charEnd < text.length && text[w.charEnd] == ' ') w.charEnd + 1 else w.charEnd
             if (end > w.charStart) out += w.charStart until end
         }
-        out
+        // A paragraph of marks also holds its marks: merge overlaps so no character is hidden twice.
+        val merged = ArrayList<IntRange>()
+        for (r in out.sortedBy { it.first }) {
+            val last = merged.lastOrNull()
+            if (last != null && r.first <= last.last + 1) merged[merged.size - 1] = last.first..maxOf(last.last, r.last) else merged += r
+        }
+        merged
     }
 
     fun paraOfWord(i: Int): Int = paras.indexOfLast { it.firstWord <= i }
@@ -140,17 +148,23 @@ class TranscriptDoc(
         /**
          * [musicApart] sets sung cues (song lyrics) apart: each song gets its own block, one cue per line, with a
          * note in front, and never shares a paragraph with speech. Films use it; videos do not.
+         * [speakers] starts a new paragraph at each change of voice (">>", a dialogue dash, "JOHN:") and keeps
+         * where in [turns]. The word list is the same either way, so saved highlights never move.
          */
-        fun build(cues: List<Cue>, chapters: List<Chapter>, lengthSetting: Int, showStamps: Boolean, musicApart: Boolean = false): TranscriptDoc {
+        fun build(cues: List<Cue>, chapters: List<Chapter>, lengthSetting: Int, showStamps: Boolean, musicApart: Boolean = false, speakers: Boolean = true): TranscriptDoc {
             val (target, max) = when (lengthSetting) {
                 0 -> 90 to 150
                 2 -> 300 to 480
                 else -> 170 to 280
             }
             // 1. every word with its time
-            class W(val text: String, val t: Double, val noise: Boolean = false, val music: Boolean = false, val cueFirst: Boolean = false)
+            class W(
+                val text: String, val t: Double, val noise: Boolean = false, val music: Boolean = false, val cueFirst: Boolean = false,
+                val turn: Boolean = false, val speaker: String? = null, val mark: Boolean = false, val dash: Boolean = false,
+            )
             val all = ArrayList<W>(cues.size * 6)
             val sung = if (musicApart) MusicCues.split(cues) else cues.map { MusicCues.Sung(it, false) }
+            var prevEnded = true
             for ((c, sungCue) in sung) {
                 val tokens = c.text.split(spaces).filter { it.isNotEmpty() }
                 if (tokens.isEmpty()) continue
@@ -161,15 +175,23 @@ class TranscriptDoc(
                     if (inTag || tk.startsWith("[")) { inTag = !tk.contains("]"); true }
                     else tk.all { it == '>' }
                 }
+                // A change of voice: ">>", a dialogue dash, a name like "JOHN:". Its marks are not speech either.
+                val m = if (speakers) TranscriptTurns.marks(tokens, prevEnded) else null
+                if (m != null) for (i in tokens.indices) if (m.mark[i]) noise[i] = true
+                prevEnded = TranscriptTurns.endsSentence(tokens.last())
+                fun word(i: Int, t: Double) = W(
+                    tokens[i], t, noise[i], sungCue, i == 0,
+                    turn = m?.starts?.get(i) == true, speaker = m?.speaker?.get(i), mark = m?.mark?.get(i) == true, dash = m?.dash?.get(i) == true,
+                )
                 val offs = c.offs?.takeIf { it.size == tokens.size }
                 if (offs != null) {
-                    tokens.forEachIndexed { i, tk -> all += W(tk, c.start + offs[i], noise[i], sungCue, i == 0) }
+                    tokens.indices.forEach { i -> all += word(i, c.start + offs[i]) }
                 } else {
                     val total = tokens.sumOf { it.length + 1 }.toDouble()
                     var cum = 0
                     val span = if (c.dur > 0) c.dur else tokens.size * 0.35
                     tokens.forEachIndexed { i, tk ->
-                        all += W(tk, c.start + span * (cum / total), noise[i], sungCue, i == 0)
+                        all += word(i, c.start + span * (cum / total))
                         cum += tk.length + 1
                     }
                 }
@@ -191,6 +213,13 @@ class TranscriptDoc(
             var paraLen = 0
             var lastT = -100.0
             var lastText = ""
+            // Turns as they are found: first word, name, and where the mark starts and ends.
+            val turnWord = ArrayList<Int>()
+            val turnSpeaker = ArrayList<String?>()
+            val markFrom = ArrayList<Int>()
+            val markTo = ArrayList<Int>()
+            var markOpen = false
+            val dashes = ArrayList<IntRange>()
 
             fun closePara() {
                 if (paraFirst >= 0 && words.size > paraFirst) {
@@ -211,7 +240,9 @@ class TranscriptDoc(
                 val long = paraFirst >= 0 && ((paraLen >= target && sentenceEnd.containsMatchIn(lastText)) || paraLen >= max)
                 // Song and speech never share a paragraph.
                 val turn = paraFirst >= 0 && w.music != paraMusic
-                if (paraFirst >= 0 && (newChapter || silence || long || turn)) closePara()
+                // A new voice starts a new paragraph.
+                val voice = paraFirst >= 0 && w.turn
+                if (paraFirst >= 0 && (newChapter || silence || long || turn || voice)) closePara()
                 if (newChapter) {
                     chapter = ci
                     val h0 = sb.length
@@ -237,6 +268,15 @@ class TranscriptDoc(
                 } else sb.append(if (paraMusic && w.cueFirst) '\n' else ' ')
                 val c0 = sb.length
                 sb.append(w.text)
+                if (w.turn) {
+                    turnWord += words.size
+                    turnSpeaker += w.speaker
+                    markFrom += c0
+                    markTo += if (w.dash) c0 + 1 else sb.length
+                    markOpen = !w.dash && w.mark
+                    if (w.dash) dashes += c0..c0
+                } else if (markOpen && w.mark) markTo[markTo.lastIndex] = sb.length
+                else markOpen = false
                 words += Word(w.t, c0, sb.length, w.noise)
                 paraLen += w.text.length + 1
                 lastT = w.t
@@ -244,7 +284,20 @@ class TranscriptDoc(
             }
             closePara()
             val text = sb.toString().trimEnd()
-            return TranscriptDoc(text, words, paras, headings, stamps, music = music)
+            val turns = ArrayList<Turn>(turnWord.size + 1)
+            for (k in turnWord.indices) {
+                val w0 = turnWord[k]
+                // A paragraph that holds only marks is drawn as nothing, mark and all.
+                val p = paras.lastOrNull { it.firstWord <= w0 }
+                val onlyMarks = p != null && (p.firstWord..p.lastWord).all { words[it].noise }
+                var to = markTo[k]
+                if (to < text.length && text[to] == ' ') to++
+                val mark = if (onlyMarks || markFrom[k] >= text.length) IntRange.EMPTY else markFrom[k] until to.coerceAtMost(text.length)
+                turns += Turn(w0, turnSpeaker[k], mark)
+            }
+            // The opening voice, before the first mark, is a turn too, so the voices take turns from the start.
+            if (turns.isNotEmpty() && turns[0].word > 0 && (0 until turns[0].word).any { !words[it].noise }) turns.add(0, Turn(0))
+            return TranscriptDoc(text, words, paras, headings, stamps, skip = dashes, music = music, turns = turns)
         }
     }
 }

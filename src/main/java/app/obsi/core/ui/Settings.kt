@@ -483,6 +483,7 @@ fun SettingsScreen(
                 SwitchRow("Follow along", "Scroll the transcript as the video plays.", s.autoScroll) { v -> set { it.copy(autoScroll = v) } }
                 SwitchRow("Tap a word to play from it", "Off: hold a word, then tap Play here.", s.tapWordToPlay) { v -> set { it.copy(tapWordToPlay = v) } }
                 SwitchRow("Show timestamps", null, s.showTimestamps) { v -> set { it.copy(showTimestamps = v) } }
+                SwitchRow("Show speaker changes", if (s.showSpeakers) "On: a new voice starts a new paragraph. Hold its mark to name it." else "Off: the text runs on.", s.showSpeakers) { v -> set { it.copy(showSpeakers = v) } }
                 }
             } }
 
@@ -1057,7 +1058,7 @@ class SettingsEntry(val id: String, val title: String, val hint: String, val ico
 private object SettingsKeys {
     const val vocabulary = "vocabulary words word dictionary look up lookup meaning define definition learn learning known practise practice"
     const val look = "look app icon logo purple amethyst ruby sapphire emerald amber classic theme palette palettes make colour color appearance auto light dusk dark oled accent home tabs add library layout list grid compact pull refresh pixel ghost heart star invader motion calm lively playful corner roundness timer obsitime pill tracking"
-    const val reading = "reading font serif sans system custom own text size line height width length short medium long pin player mark current line follow along scroll timestamps"
+    const val reading = "reading font serif sans system custom own text size line height width length short medium long pin player mark current line follow along scroll timestamps speaker speakers voice dialogue who"
     const val highlights = "highlights highlight highlighter always show replace content holding word selects sentence paragraph in the note obsidian plain text syntax layout each quote callout bullet inline"
     const val updates = "updates update version install installer android shizuku wireless adb pair pairing code port check on its own sources github repo token mirror skip release"
     const val obsidian = "obsidian obsi folder root where when i tap clip open save file copy share vaults vault folder reindex index tags notes search fill prefill existing already saved always every automatic auto properties property templates template new import export presets clipper settings reset quick note idea capture daily heading time"

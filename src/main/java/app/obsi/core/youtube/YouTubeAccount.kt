@@ -132,6 +132,8 @@ class YouTubeAccount private constructor(context: Context) {
         // The account key stays, so signing in as someone else later is noticed.
         prefs.edit().remove(K_COOKIES).remove(K_NAME).remove(K_HANDLE).remove(K_PHOTO)
             .putBoolean(K_IN, false).putBoolean(K_LOST, false).apply()
+        // The cookies kept from "Check with YouTube" go too: they may hold the same session.
+        YouTubeCheck.get(app).clear()
         clearWebView()
         _state.value = read()
     }

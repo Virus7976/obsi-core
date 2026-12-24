@@ -80,6 +80,11 @@ object AskIndex {
         add("item", 0, listOf(title, r.source.author, r.source.channel, r.source.course, r.source.publisher, r.source.year).filter { it.isNotBlank() }.joinToString(" · "))
         add("summary", 0, r.summary)
         r.ideas.forEachIndexed { i, s -> add("idea", i, s) }
+        // Each topic, and each thing said on it, with the first place it is said, so an answer cites and opens it.
+        r.topics.forEachIndexed { i, t ->
+            add("topic", i, if (t.gist.isBlank()) t.t else "${t.t}: ${t.gist}", t.pts.firstNotNullOfOrNull { it.at.firstOrNull() } ?: Knowledge.At())
+            t.pts.forEachIndexed { j, p -> add("point", "$i.$j", if (p.l.isBlank()) "${t.t}: ${p.t}" else "${t.t}: ${p.t} (${p.l})", p.at.firstOrNull() ?: Knowledge.At()) }
+        }
         r.parts.forEachIndexed { i, p -> add("part", i, p.digest, p.from, p.i) }
         r.claims.forEachIndexed { i, c -> add("claim", i, if (c.ev.isBlank()) c.c else "${c.c} (${c.ev})", c.at, c.part) }
         r.quotes.forEachIndexed { i, q -> add("quote", i, if (q.why.isBlank()) "\"${q.t}\"" else "\"${q.t}\" (${q.why})", q.at, q.part) }
@@ -135,7 +140,7 @@ object AskIndex {
 
     /** A claim or summary answers more often than a heading. */
     private fun kindBoost(kind: String) = when (kind) {
-        "summary", "claim", "entity", "take" -> 0.3
+        "summary", "claim", "entity", "take", "topic", "point" -> 0.3
         "part", "quote", "section" -> 0.15
         else -> 0.0
     }

@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -94,7 +95,11 @@ object Analysis {
 
     /** One claim, how well it is backed ([support]: strong, moderate, weak, none), and the best objection. */
     @Serializable
-    data class Claim(val claim: String, val evidence: String = "", val support: String = "", val counterpoints: String = "")
+    data class Claim(val claim: String, val evidence: String = "", val support: String = "", val counterpoints: String = "", val refs: List<String> = emptyList())
+
+    /** An ad read: what it is for, and the time it starts. Left out of everything else and listed on one line. */
+    @Serializable
+    data class Sponsor(val name: String, val at: Double? = null)
 
     /** A line of reasoning: what is argued and how the work gets there. */
     @Serializable
@@ -118,7 +123,42 @@ object Analysis {
     @Serializable
     data class Section(val title: String, val at: Double? = null, val summary: String = "")
 
-    /** Everything found. [takes]: highlight id as sent ("H3") to what AI makes of it. */
+    /**
+     * One piece of critical information as a part found it. The app sets [id] ("p12", numbered across the whole work
+     * in reading order), [part] (which part, from 0), [pos] (where in the whole text, as [fullText] gives it) and [w]
+     * (how many words come before it there: the word number ObsiRead opens at). [type] is one of [TYPES]; [lesson] what
+     * an example or story teaches; [at] its time in seconds (a transcript); [anchor] the short quote AI gave for where it
+     * is said (a text with no times); [start] where that is in the part's own text. -1 when not known.
+     */
+    @Serializable
+    data class Point(
+        val point: String, val topic: String = "", val type: String = "fact", val lesson: String = "", val at: Double? = null,
+        val anchor: String = "", val start: Int = -1, val id: String = "", val part: Int = -1, val pos: Int = -1, val w: Int = -1,
+    )
+
+    /** One merged claim in a [Topic], with a short [lead] naming it ("Timing"), and the [refs] (point ids) of every place it is said. */
+    @Serializable
+    data class Said(val text: String, val refs: List<String> = emptyList(), val lead: String = "")
+
+    /** An example or story in a [Topic]: what happens, the critical information it teaches, and where ([refs]). */
+    @Serializable
+    data class Example(val example: String, val lesson: String = "", val refs: List<String> = emptyList())
+
+    /** Everything the work says on one topic, from every place it comes up: [gist] compiled, [points] merged, [examples]. */
+    @Serializable
+    data class Topic(
+        val topic: String, val gist: String = "", val points: List<Said> = emptyList(), val examples: List<Example> = emptyList(), val shape: String = "",
+    )
+
+    /** One extra section a shape has ([ShapeSpec.before], [ShapeSpec.after]): its name and its lines. */
+    @Serializable
+    data class Extra(val section: String, val items: List<Said> = emptyList())
+
+    /**
+     * Everything found. [takes]: highlight id as sent ("H3") to what AI makes of it. [points]: every piece of critical
+     * information, numbered; [topics]: those points compiled by topic, in the order that suits the work's [shape] (one
+     * of [SHAPES]).
+     */
     @Serializable
     data class Result(
         val summary: String = "",
@@ -134,13 +174,95 @@ object Analysis {
         val takes: Map<String, String> = emptyMap(),
         val questions: List<String> = emptyList(),
         val tags: List<String> = emptyList(),
+        val points: List<Point> = emptyList(),
+        val shape: String = "",
+        val topics: List<Topic> = emptyList(),
+        val sponsors: List<Sponsor> = emptyList(),
+        val shape2: String = "",
+        val extras: List<Extra> = emptyList(),
     ) {
-        val isEmpty: Boolean get() = summary.isBlank() && keyIdeas.isEmpty() && claims.isEmpty() && entities.isEmpty() && takes.isEmpty() && quotes.isEmpty()
+        val isEmpty: Boolean get() = summary.isBlank() && keyIdeas.isEmpty() && claims.isEmpty() && entities.isEmpty() && takes.isEmpty() && quotes.isEmpty() &&
+            points.isEmpty() && topics.isEmpty()
     }
 
     /** The kinds of entity, in the order notes list them. */
     val KINDS = listOf("person", "place", "work", "organisation", "concept")
     private val SUPPORT = listOf("strong", "moderate", "weak", "none")
+
+    /** The kinds of [Point]. */
+    val TYPES = listOf("fact", "principle", "step", "example", "warning", "definition", "number", "story")
+
+    /**
+     * One form a work can take, and how its note is laid out: [title] heads its topics; [before] and [after] are the
+     * extra sections AI may fill for it (Ingredients before a recipe's Method, Common mistakes after a how-to's Steps);
+     * [claims] shows the claims table; [ask], [names] and [terms] head the questions, the people named and the
+     * definitions. Every note shares one style: summary callout, skipped ads, numbered topics, links to every place.
+     */
+    class ShapeSpec(
+        val id: String, val title: String, val before: List<String> = emptyList(), val after: List<String> = emptyList(), val claims: Boolean = false,
+        val ask: String = "Questions to think about", val names: String = "People, works and organisations named", val terms: String = "Definitions",
+    )
+
+    /** Every shape, with its sections. The model picks the shape (and a second one for a mixed work); the app the sections. */
+    val CATALOG = listOf(
+        ShapeSpec("talk", "Claims by topic", claims = true, ask = "Questions worth checking"),
+        ShapeSpec("how-to", "Steps", after = listOf("Tools and materials", "Common mistakes")),
+        ShapeSpec("recipe", "Method", before = listOf("Ingredients"), after = listOf("Tips")),
+        ShapeSpec("lecture", "Concepts", ask = "Check yourself", terms = "Key terms"),
+        ShapeSpec("argument", "The argument", claims = true, ask = "Questions worth checking"),
+        ShapeSpec("debate", "The debate", claims = true, ask = "Questions worth checking"),
+        ShapeSpec("news", "What happened", after = listOf("What is disputed"), claims = true, ask = "Questions worth checking", names = "Who is involved"),
+        ShapeSpec("review", "Verdict", after = listOf("Pros and cons", "Compared with"), claims = true, ask = "Questions worth checking"),
+        ShapeSpec("lessons", "Lessons"),
+        ShapeSpec("short", "Themes", after = listOf("Notable lines")),
+        ShapeSpec("reference", "Terms"),
+    )
+
+    /** The forms a work can take ([CATALOG]). */
+    val SHAPES = CATALOG.map { it.id }
+
+    /** The layout of [shape]; a plain one ("What it covers") for none. */
+    fun spec(shape: String): ShapeSpec = CATALOG.firstOrNull { it.id == shape } ?: ShapeSpec("", "What it covers")
+
+    /** A point's type as the model wrote it, as one of [TYPES]. */
+    internal fun typeOf(s: String): String = when (val t = s.trim().lowercase(Locale.ROOT)) {
+        "rule", "tip", "advice", "lesson", "idea", "insight" -> "principle"
+        "claim", "prediction", "opinion" -> "fact"
+        "statistic", "figure", "stat", "amount" -> "number"
+        "anecdote", "event", "case" -> "story"
+        "caution", "risk", "danger", "mistake" -> "warning"
+        "instruction", "how-to", "howto", "action" -> "step"
+        "term", "meaning" -> "definition"
+        else -> if (t in TYPES) t else "fact"
+    }
+
+    /** A shape as the model wrote it, as one of [SHAPES], or "" when it is none of them. */
+    internal fun shapeOf(s: String): String = when (val t = s.trim().lowercase(Locale.ROOT)) {
+        "howto", "how to", "tutorial", "guide", "steps", "walkthrough", "diy" -> "how-to"
+        "cooking", "food" -> "recipe"
+        "interview", "conversation", "podcast", "discussion", "speech", "panel" -> "talk"
+        "explainer", "lesson", "course", "class", "science", "education" -> "lecture"
+        "essay", "case", "opinion", "commentary" -> "argument"
+        "debate", "versus" -> "debate"
+        "story", "narrative", "history", "biography", "memoir", "documentary", "report", "update" -> "news"
+        "comparison", "unboxing", "versus review" -> "review"
+        "advice", "teaching", "self-help", "motivational", "sermon" -> "lessons"
+        "music", "song", "poem", "poetry", "sketch", "comedy", "entertainment", "trailer" -> "short"
+        "glossary", "manual", "encyclopedia" -> "reference"
+        else -> if (t in SHAPES) t else ""
+    }
+
+    /** The heading the topics go under in the notes, by [shape]: "Steps" for a how-to, "Claims by topic" for a talk. */
+    fun shapeTitle(shape: String): String = if (shape == "story") "What happened" else spec(shape).title
+
+    /** The shape to use when AI gave none, from what the item is. */
+    internal fun shapeFor(kind: String): String = when (kind.lowercase(Locale.ROOT)) {
+        "video", "transcript", "episode", "podcast" -> "talk"
+        "lesson", "course" -> "lecture"
+        "book" -> "lessons"
+        "article" -> "argument"
+        else -> ""
+    }
 
     // ------------------------------------------------------------------ the text, in parts
 
@@ -152,6 +274,9 @@ object Analysis {
      * transcript) lose their rolling caption repeats ([dropRepeats]), so the model never pays to read a line twice.
      */
     fun lines(doc: ExportDoc): List<Pair<String, Double?>> {
+        // Speaker turns: a paragraph with a "who" (ObsiTube and ObsiLearn set it from TranscriptTurns) reads as
+        // "[m:ss] [Gary] ...". Every step reads the text from this one place ([fullText], [parts]), and [isTurn] cuts
+        // parts at those labels.
         var lastTimed = ""
         return doc.blocks.mapNotNull { b -> line(b, lastTimed)?.also { if (b is ExportDoc.Block.Para && b.at != null) lastTimed = it.third } }
             .map { it.first to it.second }
@@ -161,7 +286,8 @@ object Analysis {
     private fun line(b: ExportDoc.Block, lastTimed: String): Triple<String, Double?, String>? = when (b) {
         is ExportDoc.Block.Para -> {
             val t = b.text.trim().let { if (b.at != null) dropRepeats(it, lastTimed) else it }
-            t.takeIf { it.isNotEmpty() }?.let { Triple(b.at?.let { at -> "[${ExportNames.clock(at)}] " }.orEmpty() + it, b.at, it) }
+            // Who starts speaking here ("[Gary]", "[Speaker 2]"), right after the time, so AI can say who said it.
+            t.takeIf { it.isNotEmpty() }?.let { Triple(b.at?.let { at -> "[${ExportNames.clock(at)}] " }.orEmpty() + b.who?.let { w -> "[$w] " }.orEmpty() + it, b.at, it) }
         }
         else -> plainLine(b)?.let { Triple(it.first, it.second, "") }
     }
@@ -169,7 +295,7 @@ object Analysis {
     private fun plainLine(b: ExportDoc.Block): Pair<String, Double?>? =
         when (b) {
             is ExportDoc.Block.Heading -> b.text.trim().takeIf { it.isNotEmpty() }?.let { "## $it" to null }
-            is ExportDoc.Block.Para -> b.text.trim().takeIf { it.isNotEmpty() }?.let { t -> (b.at?.let { "[${ExportNames.clock(it)}] " }.orEmpty() + t) to b.at }
+            is ExportDoc.Block.Para -> b.text.trim().takeIf { it.isNotEmpty() }?.let { t -> (b.at?.let { "[${ExportNames.clock(it)}] " }.orEmpty() + b.who?.let { w -> "[$w] " }.orEmpty() + t) to b.at }
             is ExportDoc.Block.Quote -> b.text.trim().takeIf { it.isNotEmpty() }?.let { "> $it" to null }
             is ExportDoc.Block.Bullet -> b.text.trim().takeIf { it.isNotEmpty() }?.let { "- $it" to null }
             is ExportDoc.Block.Code -> b.text.trim().takeIf { it.isNotEmpty() }?.let { it to null }
@@ -252,23 +378,57 @@ object Analysis {
             else split(t, maxWords).forEachIndexed { i, s -> pieces += s to if (i == 0) at else null }
         }
         val out = ArrayList<Part>()
-        val cur = StringBuilder()
-        var n = 0
-        var from: Double? = null
-        fun flush() {
-            if (cur.isNotBlank()) out += Part(out.size, cur.toString().trim(), n, from)
-            cur.setLength(0); n = 0; from = null
+        var cur = ArrayList<Pair<String, Double?>>()
+        val counts = ArrayList<Int>()
+        fun emit(list: List<Pair<String, Double?>>, ws: List<Int>) {
+            val text = list.joinToString("\n\n") { it.first }.trim()
+            if (text.isNotBlank()) out += Part(out.size, text, ws.sum(), list.firstNotNullOfOrNull { it.second })
         }
         pieces.forEach { (t, at) ->
             val w = words(t)
-            if (n > 0 && n + w > maxWords) flush()
-            if (cur.isNotEmpty()) cur.append("\n\n")
-            cur.append(t); n += w
-            if (from == null && at != null) from = at
+            if (counts.isNotEmpty() && counts.sum() + w > maxWords) {
+                // A conversation is cut where a speaker starts, so no answer is split from its question.
+                val cut = turnCut(cur, counts, maxWords)
+                emit(cur.subList(0, cut), counts.subList(0, cut))
+                cur = ArrayList(cur.subList(cut, cur.size))
+                val rest = counts.subList(cut, counts.size).toList()
+                counts.clear(); counts.addAll(rest)
+                if (counts.isNotEmpty() && counts.sum() + w > maxWords) { emit(cur, counts); cur = ArrayList(); counts.clear() }
+            }
+            cur += t to at; counts += w
         }
-        flush()
+        emit(cur, counts)
         return out
     }
+
+    /** True when [line] starts a new speaker's turn: `>>` as captions mark it, after its time mark. */
+    internal fun isTurn(line: String): Boolean {
+        val t = line.replace(LEAD_MARK, "").trimStart()
+        if (t.startsWith(">>")) return true
+        // A speaker label at the start ("[Gary]", "[Speaker 2]"), as labelled transcripts have; never "[Music]" and the like.
+        val label = SPEAKER.find(t)?.groupValues?.get(1) ?: return false
+        return label.lowercase(Locale.ROOT) !in NOT_SPEAKERS
+    }
+
+    private val LEAD_MARK = Regex("^\\[\\d{1,3}(?::\\d{2}){1,2}\\]\\s*")
+    private val SPEAKER = Regex("^\\[((?:Speaker \\d{1,2})|(?:\\p{Lu}[\\p{L} .'-]{0,38}))\\]\\s")
+    private val NOT_SPEAKERS = setOf("music", "applause", "laughter", "laughs", "cheering", "silence", "inaudible", "noise", "picture")
+
+    /**
+     * Where to end a full part: at the last speaker turn ([isTurn]) in its final [TURN_SHARE] of words, so the turn
+     * starts the next part; at its end when there is none.
+     */
+    private fun turnCut(cur: List<Pair<String, Double?>>, counts: List<Int>, maxWords: Int): Int {
+        var tail = 0
+        for (i in cur.indices.reversed()) {
+            tail += counts[i]
+            if (tail > maxWords * TURN_SHARE) break
+            if (i > 0 && isTurn(cur[i].first)) return i
+        }
+        return cur.size
+    }
+
+    private const val TURN_SHARE = 0.3
 
     /** A paragraph too long for one part, cut between sentences, or between words when it must. */
     internal fun split(text: String, maxWords: Int): List<String> {
@@ -441,7 +601,7 @@ object Analysis {
             arguments = o.objects("arguments").mapNotNull { a -> a.str("point").ifBlank { null }?.let { Argument(it, a.str("reasoning")) } },
             claims = o.objects("claims").mapNotNull { c ->
                 val claim = c.str("claim").ifBlank { return@mapNotNull null }
-                Claim(claim, c.str("evidence"), c.str("support").lowercase().takeIf { it in SUPPORT }.orEmpty(), c.str("counterpoints"))
+                Claim(claim, c.str("evidence"), c.str("support").lowercase().takeIf { it in SUPPORT }.orEmpty(), c.str("counterpoints"), refs(c))
             },
             numbers = o.objects("numbers").mapNotNull { n -> n.str("value").ifBlank { null }?.let { Figure(it, n.str("meaning"), seconds(n.str("at"))) } },
             dates = o.objects("dates").mapNotNull { d -> d.str("date").ifBlank { null }?.let { Dated(it, d.str("event")) } },
@@ -471,8 +631,65 @@ object Analysis {
             }.toMap(),
             questions = o.strings("questions"),
             tags = ExportDoc.cleanTags(o.strings("tags").map { it.lowercase() }),
+            points = o.objects("points").mapNotNull { p -> point(p, source) },
+            shape = shapeOf(o.str("shape")),
+            topics = o.objects("topics").mapNotNull { t -> topic(t) },
+            shape2 = shapeOf(o.str("shape2")),
+            extras = o.objects("extras").mapNotNull { e -> e.str("section").ifBlank { null }?.let { Extra(it.take(60), saids(e["items"])) }?.takeIf { it.items.isNotEmpty() } },
+            sponsors = o.objects("sponsors").mapNotNull { a ->
+                val name = a.str("name").ifBlank { return@mapNotNull null }
+                Sponsor(name.take(80), seconds(a.str("at"))?.let { t -> if (source != null) snapTime(source, t) else t })
+            },
         )
         return r.takeUnless { it.isEmpty }
+    }
+
+    /**
+     * One point as the model wrote it. With [source]: a time is kept only as one of the text's own marks (a time
+     * between marks goes back to the mark before it); a text's anchor is found in it ([locate]), which gives the point
+     * its place, and its time when the text has marks.
+     */
+    private fun point(p: JsonObject, source: String?): Point? {
+        val text = p.str("point").ifBlank { return null }
+        val anchor = p.str("anchor").trim('"', '“', '”').trim()
+        val hit = if (source != null && anchor.isNotEmpty()) locate(source, anchor) else null
+        val said = seconds(p.str("at"))
+        val at = when {
+            source == null -> said
+            said != null -> snapTime(source, said)
+            else -> null
+        } ?: hit?.let { timeBefore(source!!, it.first) }
+        val start = hit?.first ?: at?.let { t -> source?.indexOf("[${ExportNames.clock(t)}]")?.takeIf { it >= 0 } } ?: -1
+        return Point(text, p.str("topic").take(80), typeOf(p.str("type")), p.str("lesson"), at, anchor.take(200), start)
+    }
+
+    /** One compiled topic as the model wrote it. Its refs are cleaned later, against the points that exist ([cleanTopics]). */
+    private fun topic(t: JsonObject): Topic? {
+        val name = t.str("topic").ifBlank { return null }
+        val examples = t.objects("examples").mapNotNull { e -> e.str("example").ifBlank { null }?.let { Example(it, e.str("lesson"), refs(e)) } }
+        return Topic(name, t.str("gist"), saids(t["points"]), examples, shapeOf(t.str("shape")))
+            .takeIf { it.gist.isNotBlank() || it.points.isNotEmpty() || it.examples.isNotEmpty() }
+    }
+
+    private fun refs(o: JsonObject): List<String> = (o["refs"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.let { r -> refId(r) } }
+
+    /** Merged lines as the model wrote them: {"lead", "text", "refs"}, or plain strings. */
+    private fun saids(e: JsonElement?): List<Said> = (e as? JsonArray).orEmpty().mapNotNull { x ->
+        when (x) {
+            is JsonObject -> x.str("text").ifBlank { x.str("point") }.ifBlank { null }?.let { Said(it, refs(x), x.str("lead").take(60)) }
+            is JsonPrimitive -> x.contentOrNull?.trim()?.ifBlank { null }?.let { Said(it) }
+            else -> null
+        }
+    }
+
+    /** "p12", "P12", "12" or "[p12]" as "p12"; null for anything else. */
+    internal fun refId(s: String): String? = Regex("^\\[?\\s*[pP]?(\\d{1,5})\\s*\\]?$").find(s.trim())?.let { "p" + it.groupValues[1].toInt() }
+
+    /** [t] when it is one of the time marks in [source]; else the last mark before it (within two minutes); else null. */
+    internal fun snapTime(source: String, t: Double): Double? {
+        val marks = TIME_MARK.findAll(source).mapNotNull { seconds(it.groupValues[1]) }.toList()
+        if (marks.isEmpty() || t in marks) return if (marks.isEmpty()) null else t
+        return marks.filter { it <= t }.maxOrNull()?.takeIf { t - it <= 120 }
     }
 
     /** Most characters a "first words … last words" quote may cover. */
@@ -560,9 +777,10 @@ object Analysis {
         TIME_MARK.findAll(text.substring(0, pos.coerceIn(0, text.length))).lastOrNull()?.let { seconds(it.groupValues[1]) }
 
     /** The [Result] as compact JSON, for the join step (only what it needs). */
-    internal fun forJoin(r: Result): String = buildJsonObject {
+    internal fun forJoin(r: Result, ideas: Boolean = true): String = buildJsonObject {
         put("summary", r.summary)
-        put("key_ideas", buildJsonArray { r.keyIdeas.forEach { add(JsonPrimitive(it)) } })
+        // With the points sent as their own lines, the part's ideas would only say them again.
+        if (ideas) put("key_ideas", buildJsonArray { r.keyIdeas.forEach { add(JsonPrimitive(it)) } })
         put("arguments", buildJsonArray { r.arguments.forEach { a -> add(buildJsonObject { put("point", a.point); put("reasoning", a.reasoning) }) } })
         put("claims", buildJsonArray {
             r.claims.forEach { c -> add(buildJsonObject { put("claim", c.claim); put("evidence", c.evidence); put("support", c.support); put("counterpoints", c.counterpoints) }) }
@@ -588,6 +806,12 @@ object Analysis {
         takes = rs.fold(emptyMap()) { acc, r -> acc + r.takes.filterKeys { it !in acc } },
         questions = rs.flatMap { it.questions }.distinctBy { key(it) },
         tags = rs.flatMap { it.tags }.distinct(),
+        points = rs.flatMap { it.points },
+        shape = rs.firstNotNullOfOrNull { it.shape.ifBlank { null } }.orEmpty(),
+        topics = rs.flatMap { it.topics },
+        sponsors = rs.flatMap { it.sponsors }.distinctBy { key(it.name) + "@" + (it.at?.toLong() ?: -1L) },
+        shape2 = rs.firstNotNullOfOrNull { it.shape2.ifBlank { null } }.orEmpty(),
+        extras = rs.flatMap { it.extras },
     )
 
     private fun key(s: String) = s.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
@@ -658,8 +882,11 @@ object Analysis {
         return c.ready || c.route(AiJob.Big) != null || (c.onPhone != "off" && OnPhone.state.value.ready)
     }
 
-    /** Most tokens one part's answer may take. A cap, not a cost: a full part answer is about 3–4k; DeepSeek allows 8k. */
-    const val PART_TOKENS = 6000
+    /**
+     * Most tokens one part's answer may take. A cap, not a cost: a full part answer is about 4–6k with its points;
+     * DeepSeek allows 8192 without thinking, so this stays under it.
+     */
+    const val PART_TOKENS = 8000
 
     /**
      * What a run found: the [result], how many [parts] it read, how many it [missed] (AI failed twice), how many came
@@ -812,13 +1039,16 @@ object Analysis {
                 }
             }.awaitAll()
         }
-        val ok = outs.mapNotNull { it.result }
         val failed = outs.count { it.failed }
+        // Every point numbered across the whole work and given its place there, so the join only cites ids.
+        val points = number(ps.indices.mapNotNull { i -> outs[i].result?.let { i to it } }, starts, full)
+        val ok = outs.mapNotNull { it.result }
         // More than half lost: the notes would mislead. Say why instead.
         if (ok.isEmpty() || failed * 2 > ps.size) throw firstError ?: AiException("AI could not read this text. Try again.")
-        val joined = if (ok.size == 1) ok.first() else {
+        // One part with points is still joined: the join compiles them by topic and gives the shape, questions and tags.
+        val joined = if (ok.size == 1 && points.isEmpty()) ok.first() else {
             val taken = ok.flatMap { it.takes.keys }.toSet()
-            join(doc, ask, ok, doc.highlights.indices.filter { labels.getValue(it) !in taken }, labels, spent, big = true)
+            join(doc, ask, ok, doc.highlights.indices.filter { labels.getValue(it) !in taken }, labels, spent, big = true, points = points)
         }
         progress(0.9f)
         return Found(
@@ -834,6 +1064,7 @@ object Analysis {
      */
     internal suspend fun join(
         doc: ExportDoc, ask: AnalysisAsker, rs: List<Result>, unplaced: List<Int>, labels: Map<Int, String>, spent: Spent? = null, big: Boolean = false,
+        points: List<Point> = emptyList(),
     ): Result {
         val exact = merge(rs)
         var level = rs
@@ -845,16 +1076,33 @@ object Analysis {
             }
         }
         val list = highlightListing(doc, labels, unplaced)
+        val compiled = points.isNotEmpty()
+        val (lines, dupes) = pointLines(points)
         val top = try {
-            ask(AnalysisAsk(sys, AnalysisPrompts.joinAsk(doc.shownTitle, doc.author, notes(level), list), 12000, true, null)).also { spent?.add(it.usage) }.result
-        } catch (e: AiException) { merge(level) }
+            val s = if (compiled) AnalysisPrompts.joinSystem(doc.kind, points = true) else sys
+            val u = AnalysisPrompts.joinAsk(doc.shownTitle, doc.author, notes(level, ideas = !compiled), list, lines)
+            ask(AnalysisAsk(s, u, 12000, true, null)).also { spent?.add(it.usage) }.result
+        } catch (e: AiException) { merge(level).copy(topics = emptyList(), shape = "") }
+        val shape = if (compiled) top.shape.ifBlank { shapeFor(doc.kind) } else ""
+        val shape2 = if (compiled) top.shape2.takeIf { it != shape }.orEmpty() else ""
+        val extras = if (compiled) cleanExtras(top.extras, shape, shape2, points, dupes) else emptyList()
+        val inExtras = extras.flatMap { e -> e.items.flatMap { it.refs } }.toSet()
+        val topics = if (!compiled) emptyList() else order(cleanTopics(top.topics, points, dupes, inExtras).ifEmpty { topicsFrom(points, dupes) }, shape)
         return exact.copy(
             summary = top.summary.ifBlank { exact.summary },
-            keyIdeas = top.keyIdeas.ifEmpty { exact.keyIdeas }.take(15),
+            // The topics' gists are the work's ideas once there are topics (Ask and search read them as ideas).
+            keyIdeas = top.keyIdeas.ifEmpty { topics.map { it.gist }.filter { it.isNotBlank() } }.ifEmpty { exact.keyIdeas }.take(if (compiled) 40 else 15),
+            points = points,
+            shape = shape,
+            shape2 = shape2,
+            extras = extras,
+            topics = topics,
             arguments = top.arguments.ifEmpty { exact.arguments }.take(10),
-            claims = top.claims.ifEmpty { exact.claims }.take(12),
+            claims = top.claims.ifEmpty { exact.claims }.take(if (compiled) 15 else 12).let { cs ->
+                if (!compiled) cs else { val ids = points.withIndex().associate { it.value.id to it.index }; cs.map { c -> c.copy(refs = expandRefs(c.refs, ids, dupes)) } }
+            },
             takes = exact.takes + top.takes.filterKeys { it !in exact.takes },
-            questions = top.questions.ifEmpty { exact.questions }.take(6),
+            questions = top.questions.ifEmpty { exact.questions }.take(if (compiled) 12 else 6),
             tags = top.tags.ifEmpty { exact.tags },
         )
     }
@@ -875,7 +1123,149 @@ object Analysis {
         return r.copy(takes = r.takes + more.filterKeys { it !in r.takes })
     }
 
-    private fun notes(rs: List<Result>) = rs.mapIndexed { i, r -> "Part ${i + 1}: ${forJoin(r)}" }.joinToString("\n")
+    private fun notes(rs: List<Result>, ideas: Boolean = true) = rs.mapIndexed { i, r -> "Part ${i + 1}: ${forJoin(r, ideas)}" }.joinToString("\n")
+
+    // ------------------------------------------------------------------ points, compiled by topic
+
+    /** At most this many point lines go to the join (about 25 tokens each); a bigger work keeps an even share per part. */
+    const val POINT_LINES = 1200
+
+    /**
+     * Every part's points, numbered "p1", "p2" in reading order across the whole work, with their part, their place in
+     * [full] ([Point.pos]: the part's start in [starts] plus the place in the part) and the word number there ([Point.w]).
+     * [rs] pairs each part's index with its result; a part that failed is left out and its points with it.
+     */
+    internal fun number(rs: List<Pair<Int, Result>>, starts: List<Int>, full: String): List<Point> {
+        var n = 0
+        val ps = rs.flatMap { (i, r) ->
+            val base = starts.getOrElse(i) { -1 }
+            r.points.map { p -> p.copy(id = "p${++n}", part = i, pos = if (base >= 0 && p.start >= 0) base + p.start else -1) }
+        }
+        val ws = wordNumbers(full, ps.map { it.pos })
+        return ps.mapIndexed { k, p -> if (ws[k] >= 0) p.copy(w = ws[k]) else p }
+    }
+
+    /** How many words come before each of [positions] in [full] (-1 for a position not known), in one pass. */
+    internal fun wordNumbers(full: String, positions: List<Int>): List<Int> {
+        val out = MutableList(positions.size) { -1 }
+        var at = 0; var count = 0; var inWord = false
+        positions.indices.filter { positions[it] >= 0 }.sortedBy { positions[it] }.forEach { i ->
+            val target = positions[i].coerceAtMost(full.length)
+            while (at < target) { val space = full[at].isWhitespace(); if (!space && !inWord) count++; inWord = !space; at++ }
+            out[i] = count
+        }
+        return out
+    }
+
+    /**
+     * The points as the join reads them, one line each: `p12 [topic] type: point | lesson`. A point said in the same
+     * words as an earlier one is not sent again; [dupes] maps the earlier id to the ids it stands for, so a topic that
+     * cites it links every place.
+     */
+    internal fun pointLines(points: List<Point>, cap: Int = POINT_LINES): Pair<String, Map<String, List<String>>> {
+        val first = LinkedHashMap<String, Point>()
+        val dupes = HashMap<String, MutableList<String>>()
+        points.forEach { p ->
+            val k = key(p.point)
+            val was = first[k]
+            if (was == null) first[k] = p else dupes.getOrPut(was.id) { ArrayList() } += p.id
+        }
+        var kept = first.values.toList()
+        if (kept.size > cap) {
+            val parts = kept.groupBy { it.part }
+            val each = maxOf(1, cap / parts.size.coerceAtLeast(1))
+            kept = parts.values.flatMap { it.take(each) }.take(cap)
+        }
+        val lines = kept.joinToString("\n") { p ->
+            buildString {
+                append(p.id).append(" [").append(p.topic.ifBlank { "general" }).append("] ").append(p.type).append(": ").append(p.point.replace(WS, " "))
+                if (p.lesson.isNotBlank()) append(" | ").append(p.lesson.replace(WS, " "))
+            }
+        }
+        return lines to dupes
+    }
+
+    /** [refs] with ids that do not exist dropped and each id's same-worded repeats ([dupes]) added, in reading order. */
+    internal fun expandRefs(refs: List<String>, ids: Map<String, Int>, dupes: Map<String, List<String>>): List<String> =
+        refs.filter { it in ids }.flatMap { listOf(it) + dupes[it].orEmpty() }.distinct().sortedBy { ids[it] ?: Int.MAX_VALUE }
+
+    /** Most points kept in the last topic, "More points": points the join left out, so nothing found is lost. */
+    private const val MORE_POINTS = 40
+
+    /**
+     * The join's topics made safe: refs only to points that exist (with their repeats), merged lines and examples with
+     * nothing in them dropped. A point no topic cites goes under the topic with its own topic name, else into a last
+     * "More points" topic (at most [MORE_POINTS]), so nothing a part found is lost.
+     */
+    internal fun cleanTopics(topics: List<Topic>, points: List<Point>, dupes: Map<String, List<String>>, alsoCited: Set<String> = emptySet()): List<Topic> {
+        if (topics.isEmpty()) return emptyList()
+        val ids = points.withIndex().associate { it.value.id to it.index }
+        val out = topics.map { t ->
+            t.copy(
+                topic = t.topic.trim(),
+                points = t.points.filter { it.text.isNotBlank() }.map { it.copy(refs = expandRefs(it.refs, ids, dupes)) },
+                examples = t.examples.filter { it.example.isNotBlank() }.map { it.copy(refs = expandRefs(it.refs, ids, dupes)) },
+            )
+        }.filter { it.gist.isNotBlank() || it.points.isNotEmpty() || it.examples.isNotEmpty() }.toMutableList()
+        val cited = (out.flatMap { t -> t.points.flatMap { it.refs } + t.examples.flatMap { it.refs } } + alsoCited).toHashSet()
+        val dupeIds = dupes.values.flatten().toHashSet()
+        val left = points.filter { it.id !in cited && it.id !in dupeIds }
+        if (left.isEmpty()) return out
+        val more = ArrayList<Said>()
+        val moreEx = ArrayList<Example>()
+        left.forEach { p ->
+            val refs = expandRefs(listOf(p.id), ids, dupes)
+            val i = out.indexOfFirst { key(it.topic) == key(p.topic) }
+            val story = p.type == "example" || p.type == "story"
+            when {
+                i >= 0 && story -> out[i] = out[i].copy(examples = out[i].examples + Example(p.point, p.lesson, refs))
+                i >= 0 -> out[i] = out[i].copy(points = out[i].points + Said(p.point, refs))
+                story -> if (moreEx.size + more.size < MORE_POINTS) moreEx += Example(p.point, p.lesson, refs)
+                else -> if (moreEx.size + more.size < MORE_POINTS) more += Said(p.point, refs)
+            }
+        }
+        if (more.isNotEmpty() || moreEx.isNotEmpty()) out += Topic("More points", "", more, moreEx)
+        return out
+    }
+
+    /**
+     * Topics in the order a talk needs: the one the speaker comes back to most (most places cited) first. Other shapes
+     * keep AI's order (steps, reasoning, time). "Views as stated" and "More points" always go last.
+     */
+    internal fun order(topics: List<Topic>, shape: String): List<Topic> {
+        fun last(t: Topic) = key(t.topic).let { it == "more points" || it.startsWith("views as stated") }
+        val (tail, head) = topics.partition { last(it) }
+        // AI's own order stands: it weighs what matters most, which a count of points does not (a long list of
+        // number meanings outweighed the crash a whole podcast was about).
+        return head + tail.sortedBy { key(it.topic) == "more points" }
+    }
+
+    /**
+     * The extra sections AI filled, kept only where the work's shapes have them ([ShapeSpec.before], [ShapeSpec.after]),
+     * named as the catalog names them, one per name, with refs cleaned as in [cleanTopics]. Empty ones go.
+     */
+    internal fun cleanExtras(extras: List<Extra>, shape: String, shape2: String, points: List<Point>, dupes: Map<String, List<String>>): List<Extra> {
+        val names = listOf(shape, shape2).filter { it.isNotBlank() }.flatMap { spec(it).before + spec(it).after }.associateBy { key(it) }
+        val ids = points.withIndex().associate { it.value.id to it.index }
+        return extras.mapNotNull { e -> names[key(e.section)]?.let { n -> n to e.items } }
+            .groupBy({ it.first }, { it.second }).map { (n, lists) ->
+                Extra(n, lists.flatten().filter { it.text.isNotBlank() }.map { it.copy(refs = expandRefs(it.refs, ids, dupes)) }.distinctBy { key(it.lead + " " + it.text) })
+            }.filter { it.items.isNotEmpty() }
+    }
+
+    /** Topics without AI: the points grouped by the topic each part gave them, in reading order. When the join failed. */
+    internal fun topicsFrom(points: List<Point>, dupes: Map<String, List<String>>): List<Topic> {
+        val ids = points.withIndex().associate { it.value.id to it.index }
+        val dupeIds = dupes.values.flatten().toHashSet()
+        return points.filter { it.id !in dupeIds }.groupBy { key(it.topic).ifBlank { "other" } }.values.map { g ->
+            val (stories, rest) = g.partition { it.type == "example" || it.type == "story" }
+            Topic(
+                g.first().topic.trim().ifBlank { "Other" }, "",
+                rest.map { Said(it.point, expandRefs(listOf(it.id), ids, dupes)) },
+                stories.map { Example(it.point, it.lesson, expandRefs(listOf(it.id), ids, dupes)) },
+            )
+        }
+    }
 
     // ------------------------------------------------------------------ JSON helpers
 

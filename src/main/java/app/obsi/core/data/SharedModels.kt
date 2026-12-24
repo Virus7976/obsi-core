@@ -16,12 +16,20 @@ data class Line(val start: Double, val end: Double, val text: String)
 @Serializable
 data class Chapter(val start: Double, val title: String)
 
+/**
+ * [videoId] is the video these words were fetched for, checked against YouTube's own answer. Blank on a
+ * transcript saved before 2.105 (not checked yet) and on words that belong to no video (a book, subtitles).
+ */
 @Serializable
 data class TranscriptData(
     val lang: String = "",
     val auto: Boolean = false,
     val cues: List<Cue> = emptyList(),
-)
+    val videoId: String = "",
+) {
+    /** False when these words were fetched for another video. Blank (unchecked) passes. */
+    fun isFor(id: String): Boolean = videoId.isBlank() || videoId == id
+}
 
 /**
  * A highlight is stored by time range, not by line number, so changing the
@@ -216,6 +224,8 @@ data class AppSettings(
     /** A tap on a word plays from it. Off: hold the word and pick Play here. */
     val tapWordToPlay: Boolean = false,
     val showTimestamps: Boolean = true,
+    /** A new voice starts a new paragraph with a small mark: ">>" on YouTube, a dash or a name in subtitles. */
+    val showSpeakers: Boolean = true,
     // highlighting
     val highlighterEnabled: Boolean = true,
     val alwaysShowHighlights: Boolean = true,
