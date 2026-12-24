@@ -203,6 +203,7 @@ internal fun AskScreen(question: String, onBack: () -> Unit) {
                             SelectionContainer { Text(a.text, style = MaterialTheme.typography.bodyLarge) }
                             Text(
                                 when {
+                                    a.aiFree && a.sources.isEmpty() -> "Nothing to send, so no AI was used. Analyze a book or video to give Ask more to go on."
                                     a.aiFree -> "Found in what you know. No AI used."
                                     a.cached -> "Asked before. No new cost."
                                     else -> listOf(a.model, if (a.tokens > 0) AiLedger.tokens(a.tokens) else "", AiLedger.money(a.usd)).filter { it.isNotBlank() }.joinToString(" · ")
