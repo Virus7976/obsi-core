@@ -57,7 +57,7 @@ fun LazyListScope.otherAppsResults(hits: List<SharedHit>, query: String, limit: 
     }
     items(hits.take(limit), key = { "obsi-" + it.app.name + it.kind + it.itemId + it.at + it.snippet.hashCode() }) { h ->
         val context = LocalContext.current
-        SharedHitRow(h, query) { Links.openIn(context, h.app, h.itemId, h.at) }
+        SharedHitRow(h, query) { Links.openHit(context, h) }
     }
 }
 

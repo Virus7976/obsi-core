@@ -7,6 +7,8 @@ import android.net.Uri
 import android.widget.Toast
 import app.obsi.core.Brand
 import app.obsi.core.ObsiApp
+import app.obsi.core.share.SharedHit
+import app.obsi.core.ui.AnalysisUi
 
 /**
  * Sends a shared link or file to the app that reads it. A YouTube link goes to ObsiTube, a podcast or a
@@ -20,6 +22,9 @@ object Links {
     /** Opens one saved thing in a sibling app: its id, and a place in it (seconds, word or verse). */
     const val EXTRA_OPEN_ID = "app.obsi.OPEN_ID"
     const val EXTRA_OPEN_AT = "app.obsi.OPEN_AT"
+
+    /** Opens a sibling app at its Ask answer for this question (an "ask" search hit from that app). */
+    const val EXTRA_OPEN_ASK = "app.obsi.OPEN_ASK"
 
     private val url = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
 
@@ -125,6 +130,33 @@ object Links {
             open.putExtra(EXTRA_OPEN_ID, id).putExtra(EXTRA_OPEN_AT, at).putExtra(EXTRA_FROM, Brand.app.pkg)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         )
+    }
+
+    /** Opens a sibling app at the answer it keeps for [question], as its own search would. */
+    fun openAsk(context: Context, to: ObsiApp, question: String) {
+        val open = context.packageManager.getLaunchIntentForPackage(to.pkg)
+        if (open == null) { getApp(context, to, "Get ${to.title} to open this."); return }
+        context.startActivity(
+            open.putExtra(EXTRA_OPEN_ASK, question).putExtra(EXTRA_FROM, Brand.app.pkg)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        )
+    }
+
+    /** Opens a search hit from another app where it belongs: an answer you asked for at its Ask page, the rest at their place. */
+    fun openHit(context: Context, h: SharedHit) {
+        if (h.kind == "ask" && h.title.isNotBlank()) openAsk(context, h.app, h.title) else openIn(context, h.app, h.itemId, h.at)
+    }
+
+    /**
+     * In the app [openAsk] opened: shows the Ask answer for the question it carries. True when the intent asked for
+     * one, so the caller stops there; call it first in the code that reads [EXTRA_OPEN_ID].
+     */
+    fun takeAsk(context: Context, intent: Intent?): Boolean {
+        val q = intent?.getStringExtra(EXTRA_OPEN_ASK)?.takeIf { it.isNotBlank() } ?: return false
+        intent.removeExtra(EXTRA_OPEN_ASK)
+        intent.removeExtra(EXTRA_OPEN_ID)
+        AnalysisUi.openAsk(context, q)
+        return true
     }
 
     // ---------- Links in a note that open one thing in an Obsi app, at its place ----------

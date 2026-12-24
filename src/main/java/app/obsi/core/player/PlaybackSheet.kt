@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.obsi.core.data.Transcripts
+import app.obsi.core.data.Usual
 import app.obsi.core.ui.SmoothSheet
 import kotlinx.coroutines.delay
 
@@ -101,14 +102,19 @@ fun PlaybackSheet(host: PlayerHost, onDismiss: () -> Unit, noun: String = "video
                 if (sleepAt != 0L) Text(sleepText(sleepAt, now, noun), style = MaterialTheme.typography.labelLarge, color = scheme.primary)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val picks = listOf(0 to "Off", 10 to "10 min", 15 to "15 min", 20 to "20 min", 30 to "30 min", 45 to "45 min", 60 to "1 hour", PlayerHost.SLEEP_AT_END to "End of $noun")
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val all = listOf(0 to "Off", 10 to "10 min", 15 to "15 min", 20 to "20 min", 30 to "30 min", 45 to "45 min", 60 to "1 hour", PlayerHost.SLEEP_AT_END to "End of $noun")
+                // The timer you set last comes right after Off, so the usual one is the first tap.
+                val last = remember { Usual.get(ctx, Usual.SLEEP)?.toIntOrNull() }
+                val usual = all.firstOrNull { it.first == last && it.first != 0 }
+                val picks = if (usual == null) all else listOf(all.first(), usual) + all.drop(1).filter { it != usual }
                 picks.forEach { (m, label) ->
                     val on = when (m) {
                         0 -> sleepAt == 0L
                         PlayerHost.SLEEP_AT_END -> sleepAt == PlayerHost.SLEEP_AT_END.toLong()
                         else -> sleepAt > 0L && sleepMinutes == m
                     }
-                    FilterChip(selected = on, onClick = { host.setSleep(m) }, label = { Text(label) })
+                    FilterChip(selected = on, onClick = { host.setSleep(m); if (m != 0) Usual.set(ctx, Usual.SLEEP, m.toString()) }, label = { Text(label) })
                 }
             }
             Spacer(Modifier.size(6.dp))

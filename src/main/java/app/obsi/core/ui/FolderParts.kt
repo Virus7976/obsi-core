@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import app.obsi.core.data.Usual
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -188,11 +189,15 @@ fun FolderPickPanel(
     onBack: (() -> Unit)? = null,
     newIn: String = "",
     moving: String? = null,
+    /** A [Usual] key: the folder picked last under it comes first, so the usual one is the first row; a pick is kept under it. */
+    usualKey: String? = null,
 ) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val items = remember(paths, now, moving) {
+        val last = usualKey?.let { Usual.get(ctx, it) }
         val offered = paths.filter { p ->
             (now == null || !FolderTree.same(p, now)) && (moving == null || !FolderTree.isIn(p, moving))
-        }
+        }.sortedByDescending { p -> last != null && FolderTree.same(p, last) }
         (if (now != null && FolderTree.clean(now).isNotEmpty()) listOf(PickItem(TOP, "Top", "In no folder")) else emptyList()) +
             offered.map { p -> PickItem(FOLDER + p, FolderTree.name(p), FolderTree.where(FolderTree.parent(p)).ifEmpty { "At the top" }) }
     }
@@ -201,13 +206,13 @@ fun FolderPickPanel(
         items = items,
         selected = now?.let { if (FolderTree.clean(it).isEmpty()) TOP else FOLDER + it },
         onPick = { pick ->
-            onPick(
-                when {
-                    pick.id == TOP -> ""
-                    pick.id.startsWith(FOLDER) -> pick.id.removePrefix(FOLDER)
-                    else -> FolderTree.join(newIn, pick.id)
-                },
-            )
+            val to = when {
+                pick.id == TOP -> ""
+                pick.id.startsWith(FOLDER) -> pick.id.removePrefix(FOLDER)
+                else -> FolderTree.join(newIn, pick.id)
+            }
+            if (usualKey != null && to.isNotBlank()) Usual.used(ctx, usualKey, to)
+            onPick(to)
         },
         placeholder = "Find a folder, or type a new one",
         empty = "No folders yet. Type a name to make one.",
@@ -231,9 +236,10 @@ fun FolderPickSheet(
     onPick: (String) -> Unit,
     newIn: String = "",
     moving: String? = null,
+    usualKey: String? = null,
 ) {
     SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
-        FolderPickPanel(title, paths, now, onPick = { onPick(it); onDismiss() }, onBack = null, newIn = newIn, moving = moving)
+        FolderPickPanel(title, paths, now, onPick = { onPick(it); onDismiss() }, onBack = null, newIn = newIn, moving = moving, usualKey = usualKey)
     }
 }
 

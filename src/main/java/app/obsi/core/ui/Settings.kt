@@ -1058,7 +1058,8 @@ fun SettingsScreen(
 private const val NFC_WORDS = "nfc tag tags sticker stickers card key fob tap near field shortcut automate automation routine recipe"
 private const val PRIVATE_WORDS = "private privacy hide hidden secret lock pin password fingerprint face biometric whole app"
 
-class SettingsEntry(val id: String, val title: String, val hint: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
+/** One row of the Settings menu. [value] is how it is set now, shown at the right ("Signed in", "3 courses"). */
+class SettingsEntry(val id: String, val title: String, val hint: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val value: String? = null)
 
 /** Every setting name in each section, so the search box can find a section by what is inside it. */
 private object SettingsKeys {
@@ -1448,7 +1449,7 @@ private fun MenuRow(e: SettingsEntry, s: AppSettings, onClick: () -> Unit) {
                 ) else RowValue(host.updates.currentVersion, Modifier.padding(end = Space.s))
             })
         }
-        else -> ListRow(e.title, icon = e.icon, onClick = onClick, value = when (e.id) {
+        else -> ListRow(e.title, icon = e.icon, onClick = onClick, value = e.value ?: when (e.id) {
             "obsidian" -> s.vault.ifBlank { "Not set" }
             "look" -> paletteOf(s.themePreset, s.customPalettes).label
             "reading" -> when (s.readerFont) { "sans" -> "Sans"; "system" -> "System"; "custom" -> s.customFontName.ifBlank { "Your font" }; else -> "Serif" }
@@ -1459,6 +1460,9 @@ private fun MenuRow(e: SettingsEntry, s: AppSettings, onClick: () -> Unit) {
             "private" -> app.obsi.core.lock.PrivateMarks.count().let { n -> if (!app.obsi.core.lock.PrivateLock.setup.value.isSet) "Off" else if (n == 0) "On" else n.toString() }
             "nfc" -> if (!NfcReader.on(ctx)) "NFC off" else NfcStore.value(ctx).tags.size.takeIf { it > 0 }?.toString()
             "ai" -> app.obsi.core.ai.AiAuto.menuValue(app.obsi.core.ai.AiAuto.flag(ctx), app.obsi.core.ai.Ai.readyNow, worksWithoutAi = !Brand.app.clips)
+            "playback" -> if (s.backgroundPlay) "Background on" else "Background off"
+            // How many Obsi apps are on this phone, this one too.
+            "obsiapps" -> "${Brand.others.count { it.installed(ctx) } + 1} installed"
             else -> null
         })
     }
