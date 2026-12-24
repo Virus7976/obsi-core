@@ -311,11 +311,11 @@ fun HighlightsLibrary(
     var forPick by remember { mutableStateOf<List<Entry>?>(null) }
     val forVault = settingsNow.linkedVault(settingsNow.vault) ?: settingsNow.vaultFolders.keys.firstOrNull()
     fun forName(tag: String) = WritingFor.nameFor(tag, settingsNow.writingFor)
-    /** Saves [es] For the note at [path], or for none, with Undo that puts each one's tags back. */
+    /** Saves [es] For the note at [path], or for none, with Undo that puts each one's For tag back, and only that. */
     fun saveFor(es: List<Entry>, path: String?) {
         val f = onEdit ?: return
         if (es.isEmpty()) return
-        val before = es.associate { it.key to it.h.tags }
+        val before = es.map { it to WritingFor.of(it.h.tags) }
         val was = es.firstNotNullOfOrNull { WritingFor.of(it.h.tags) }
         edit(es) { h -> h.copy(tags = if (path == null) WritingFor.clear(h.tags) else WritingFor.set(h.tags, path)) }
         if (path != null) host?.settings?.update { s -> s.copy(writingFor = WritingFor.remember(s.writingFor, path)) }
@@ -327,7 +327,8 @@ fun HighlightsLibrary(
                 else -> "${es.size} highlights for ${WritingFor.noteName(path)}"
             }
             val r = snackbar.showSnackbar(said, actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Short)
-            if (r == SnackbarResult.ActionPerformed) es.forEach { e -> before[e.key]?.let { tags -> f(e.video.id, e.h.id, { h -> h.copy(tags = tags) }) } }
+            // Against the tags as they are now, so a tag added meanwhile stays.
+            if (r == SnackbarResult.ActionPerformed) before.forEach { (e, wasFor) -> f(e.video.id, e.h.id, { h -> h.copy(tags = WritingFor.restore(h.tags, wasFor)) }) }
         }
     }
     if (forVault != null) forPick?.let { es ->

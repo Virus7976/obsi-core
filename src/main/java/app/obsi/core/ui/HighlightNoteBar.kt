@@ -132,7 +132,8 @@ fun HighlightNoteBar(
     var tagFocus by remember(h.id) { mutableStateOf(false) }
     // For: the note you write this highlight is for (WritingFor). The picker, and the last change with its Undo.
     var forPicking by remember(h.id) { mutableStateOf(false) }
-    var forUndo by remember(h.id) { mutableStateOf<Pair<String, List<String>>?>(null) }
+    // What the Undo line says, and the For tag before the change (null: saved for none).
+    var forUndo by remember(h.id) { mutableStateOf<Pair<String, String?>?>(null) }
     val settings = LocalSettings.current
     val host = LocalContext.current.applicationContext as? ObsiHost
     // Playback stays paused for the whole note: the box, the tag entry and the pickers. Only leaving all of them lets it go on.
@@ -149,13 +150,12 @@ fun HighlightNoteBar(
     val tagIdeas = remember(suggestTags) { suggestTags.filterNot(WritingFor::isForTag) }
     /** Saves the highlight For the note at [path], or for none, remembers the note for next time, and offers Undo. */
     fun saveFor(path: String?) {
-        val before = tags
         val now = WritingFor.of(tags)
         val next = if (path == null) WritingFor.clear(tags) else WritingFor.set(tags, path)
         if (path != null) host?.settings?.update { s -> s.copy(writingFor = WritingFor.remember(s.writingFor, path)) }
         if (next == tags) return
         onTags(next)
-        forUndo = (if (path == null) "Not for ${now?.let(::forName).orEmpty()}" else "For ${WritingFor.noteName(path)}") to before
+        forUndo = (if (path == null) "Not for ${now?.let(::forName).orEmpty()}" else "For ${WritingFor.noteName(path)}") to now
     }
     // The Undo line goes after a few seconds, as a notice would.
     LaunchedEffect(forUndo) { if (forUndo != null) { delay(6000); forUndo = null } }
@@ -236,10 +236,11 @@ fun HighlightNoteBar(
                     )
                 }
             }
-            forUndo?.let { (said, before) ->
+            forUndo?.let { (said, wasFor) ->
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(said, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                    TextButton(onClick = { onTags(before); forUndo = null }) { Text("Undo") }
+                    // Only the For tag goes back: a tag added since stays.
+                    TextButton(onClick = { onTags(WritingFor.restore(tags, wasFor)); forUndo = null }) { Text("Undo") }
                 }
             }
             if (tagMode) {

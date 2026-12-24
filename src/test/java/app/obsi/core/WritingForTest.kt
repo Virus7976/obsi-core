@@ -47,6 +47,19 @@ class WritingForTest {
         assertEquals(listOf("idea"), WritingFor.set(listOf("idea"), "🔥.md"))
     }
 
+    @Test fun undoPutsBackOnlyTheForTag() {
+        // Saved for Essay, then a tag added, then Undo: the new tag stays, the For tag goes back to none.
+        val saved = WritingFor.set(listOf("time"), "Writing/Essay.md")
+        val meanwhile = saved + "idea"
+        assertEquals(listOf("time", "idea"), WritingFor.restore(meanwhile, null))
+        // Moved from Talk to Essay, then Undo: back to Talk, with the tag added since.
+        val before = listOf("time", "for/Talk")
+        val moved = WritingFor.set(before, "Essay.md") + "idea"
+        assertEquals(listOf("time", "idea", "for/Talk"), WritingFor.restore(moved, WritingFor.of(before)))
+        // Taken off, then Undo: the For tag comes back, whatever case it had.
+        assertEquals(listOf("time", "For/Talk"), WritingFor.restore(listOf("time"), "For/Talk"))
+    }
+
     @Test fun recentNotesPutTheLatestFirst() {
         assertEquals(listOf("c", "a", "b"), WritingFor.remember(listOf("a", "b", "c"), "c", 3))
         assertEquals(listOf("d", "a", "b"), WritingFor.remember(listOf("a", "b", "c"), "d", 3))

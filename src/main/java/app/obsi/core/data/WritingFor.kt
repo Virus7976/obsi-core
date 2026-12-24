@@ -47,6 +47,13 @@ object WritingFor {
     /** [tags] saved for no note. */
     fun clear(tags: List<String>): List<String> = tags.filterNot(::isForTag)
 
+    /**
+     * Undo of a For change: the [current] tags with the For tag put back to [previous] (the note tag before the
+     * change, from [of]; null for none). Only the For tag changes, so a tag added since the change stays.
+     */
+    fun restore(current: List<String>, previous: String?): List<String> =
+        if (previous == null) clear(current) else clear(current) + previous
+
     /** The notes saved for lately, newest first, with [path] first. At most [max]. */
     fun remember(recent: List<String>, path: String, max: Int = 12): List<String> =
         (listOf(path) + recent.filterNot { it == path }).take(max)
