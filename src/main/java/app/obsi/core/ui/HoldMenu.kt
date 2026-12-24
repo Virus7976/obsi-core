@@ -2,6 +2,7 @@ package app.obsi.core.ui
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -59,7 +60,7 @@ fun LibraryHoldMenu(
         }
         if (onSelect != null) {
             MenuDivider()
-            MenuItem(text = { Text("Select several") }, leadingIcon = { Icon(Icons.Rounded.CheckCircle, null) }, onClick = { onDismiss(); onSelect() })
+            MenuItem(text = { Text("Select several") }, leadingIcon = { Icon(Icons.Rounded.Checklist, null) }, onClick = { onDismiss(); onSelect() })
         }
     }
 }

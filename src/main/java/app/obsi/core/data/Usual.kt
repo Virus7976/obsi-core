@@ -40,8 +40,21 @@ object Usual {
      */
     fun guess(c: Context, key: String, choices: List<String>): String? {
         if (choices.isEmpty()) return null
+        forgetGone(c, key, choices)
         get(c, key)?.takeIf { it in choices }?.let { return it }
         return choices.map { it to count(c, key, it) }.filter { it.second > 0 }.maxByOrNull { it.second }?.first
+    }
+
+    /** Drops the counts of picks no longer among [choices] (a deleted list), once there are a few, so the prefs do not grow for ever. */
+    private fun forgetGone(c: Context, key: String, choices: List<String>) {
+        val p = prefs(c)
+        val prefix = "n:$key:"
+        val have = choices.toHashSet()
+        val gone = p.all.keys.filter { it.startsWith(prefix) && it.removePrefix(prefix) !in have }
+        if (gone.size < 20) return
+        val e = p.edit()
+        gone.forEach { e.remove(it) }
+        e.apply()
     }
 
     /** The speed last used for [who] (a channel, a podcast, a course), or null. */
