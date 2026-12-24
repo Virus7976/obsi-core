@@ -121,7 +121,8 @@ object Knowledge {
 
     /**
      * One item's record. [basis]: "deep" once a deep analysis made it (a later highlights analysis then only adds
-     * takes); [mirror]: the vault path of its copy. Both are kept in the master only.
+     * takes); [mirror]: the vault path of its copy, kept once set (a later title change never makes a second copy,
+     * and every analysis note's `knowledge:` link stays good). Both are kept in the master only.
      */
     @Serializable
     data class Record(
@@ -239,7 +240,9 @@ object Knowledge {
             v = VERSION, id = base.id, app = base.app, itemKey = key, updatedAt = input.now,
             source = merge(base.source, input.source), runs = runs, hl = hl,
             basis = if (fresh && input.mode == "deep") "deep" else base.basis.ifBlank { if (fresh) input.mode else "" },
-            mirror = input.mirror.ifBlank { base.mirror },
+            // The vault copy keeps the name it was first given: an update named from another title (the highlight
+            // context uses the app's own) used to move it, leaving a stale second file for Clips to find.
+            mirror = base.mirror.ifBlank { input.mirror },
         )
         return out
     }
@@ -362,15 +365,18 @@ object Knowledge {
             claims = r.claims.take(n(CLAIMS)).map { it.copy(c = chars(it.c, 400), ev = if (level >= 1) "" else chars(it.ev, 300)) },
             quotes = r.quotes.take(n(QUOTES)).map { it.copy(t = chars(it.t, 600), why = chars(it.why, 200)) },
             entities = r.entities.take(n(ENTITIES)).map { it.copy(about = chars(it.about, (400 * f).toInt().coerceAtLeast(80)), al = it.al.take(8), parts = it.parts.take(40)) },
-            numbers = r.numbers.take(n(60)),
-            dates = r.dates.take(n(60)),
+            numbers = r.numbers.take(n(60)).map { it.copy(v = chars(it.v, 80), m = chars(it.m, 200)) },
+            dates = r.dates.take(n(60)).map { it.copy(d = chars(it.d, 60), e = chars(it.e, 200)) },
             defs = r.defs.take(n(60)).map { it.copy(m = chars(it.m, 300)) },
             sections = r.sections.take(n(200)).map { it.copy(sum = words(it.sum, digest)) },
             hl = r.hl.entries.take(400).associate { (k, t) ->
                 k to t.copy(take = chars(t.take, (400 * f).toInt().coerceAtLeast(120)), context = if (level >= 1) "" else chars(t.context, 300), title = chars(t.title, 80), links = t.links.take(3))
             },
-            questions = r.questions.take(10),
-            tags = r.tags.take(30),
+            questions = r.questions.take(10).map { chars(it, 300) },
+            tags = r.tags.take(30).map { chars(it, 60) },
+            source = r.source.let { s ->
+                s.copy(title = chars(s.title, 300), author = chars(s.author, 200), url = chars(s.url, 600), link = chars(s.link, 600), note = chars(s.note, 400))
+            },
             basis = "", mirror = "",
         )
     }
@@ -381,8 +387,20 @@ object Knowledge {
             val s = encode(trimmed(r, level))
             if (s.toByteArray(Charsets.UTF_8).size <= max) return s
         }
-        // Still too big (thousands of highlights): only what search needs most.
-        return encode(trimmed(r, 6).copy(parts = emptyList(), hl = trimmed(r, 6).hl.entries.take(100).associate { it.key to it.value }, runs = emptyList()))
+        // Still too big (thousands of highlights): only what search needs most, halved until it fits. Never over [max],
+        // or Clips would skip the file.
+        var last = trimmed(r, 6).copy(parts = emptyList(), runs = emptyList())
+        var keep = 100
+        while (true) {
+            val cut = last.copy(hl = last.hl.entries.take(keep).associate { it.key to it.value })
+            val s = encode(cut)
+            if (s.toByteArray(Charsets.UTF_8).size <= max) return s
+            if (keep == 0 && cut.entities.isEmpty() && cut.sections.isEmpty() && cut.claims.isEmpty() && cut.quotes.isEmpty()) {
+                return encode(cut.copy(summary = chars(cut.summary, 200), ideas = emptyList(), numbers = emptyList(), dates = emptyList(), defs = emptyList(), questions = emptyList(), tags = emptyList()))
+            }
+            if (keep > 0) keep /= 2
+            else last = last.copy(entities = last.entities.take(last.entities.size / 2), sections = last.sections.take(last.sections.size / 2), claims = last.claims.take(last.claims.size / 2), quotes = last.quotes.take(last.quotes.size / 2))
+        }
     }
 
     // ------------------------------------------------------------------ where it comes from
@@ -425,6 +443,9 @@ object Knowledge {
 
     private fun dir(c: Context) = File(c.filesDir, "knowledge")
     private fun file(c: Context, id: String) = File(dir(c), "$id.json")
+
+    /** The vault path the copy of [itemKey] has, or "" when it has none yet: an analysis links its notes to it. */
+    fun mirrorOf(context: Context, itemKey: String): String = read(context, itemKey)?.mirror.orEmpty()
 
     /** The master record of [itemKey], or null. */
     fun read(context: Context, itemKey: String): Record? = runCatching { decode(file(context, recordId(itemKey)).readText(Charsets.UTF_8)) }.getOrNull()
@@ -521,18 +542,18 @@ object Knowledge {
     }
 
     /**
-     * Writes the vault copy of [r]: made when it is not there, written over when it changed, left when it is the
-     * same. A copy under an older name (the title changed) is taken out. Returns its path, or null when it failed.
+     * Writes the vault copy of [r] at [Record.mirror] (named from its title the first time): made when it is not
+     * there, written over when it changed, left when it is the same. Returns its path, or null when it failed.
      */
     suspend fun publish(context: Context, r: Record, vault: AnalysisVault): String? {
         val path = r.mirror.ifBlank { mirrorPath(vault.appFolder, r.source.title, r.itemKey) }
         val text = mirror(r)
         val there = vault.read(path)
-        if (there == text) return path
-        val ok = if (there == null) vault.create(path, text) else vault.replace(path, text)
-        if (!ok) return null
-        if (r.mirror.isNotBlank() && r.mirror != path) runCatching { vault.delete(r.mirror) }
-        if (r.mirror != path) synchronized(lock) { read(context, r.itemKey)?.let { save(context, it.copy(mirror = path)) } }
+        if (there != text) {
+            val ok = if (there == null) vault.create(path, text) else vault.replace(path, text)
+            if (!ok) return null
+        }
+        if (r.mirror != path) synchronized(lock) { read(context, r.itemKey)?.let { if (it.mirror.isBlank()) save(context, it.copy(mirror = path)) } }
         return path
     }
 

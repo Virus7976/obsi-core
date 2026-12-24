@@ -69,4 +69,24 @@ class AskIndexTest {
         assertEquals(2, groups.size)
         assertTrue(groups.any { g -> g.quotes.any { it.t.contains("worm") } })
     }
+
+    @Test fun whoCitesTheItemItQuotes() {
+        // The longest line came from the second item, yet [1] pointed at the first.
+        val short = rec("tube:v2", "A short clip", Knowledge.Entity("Paul Atreides", "person", about = "A boy"))
+        val l = AskIndex.lookup("Who is Paul Atreides?", listOf(short, dune))!!
+        assertTrue(l.text, l.text.startsWith("Paul Atreides: The heir of House Atreides [1]"))
+        assertEquals("read:dune", l.sources.first().itemKey)
+        assertEquals("tube:v2", l.sources[1].itemKey)
+        assertTrue(l.text, l.text.contains("A short clip [2]"))
+    }
+
+    @Test fun aSavedAnswerKeepsItsPropertiesReadable() {
+        // A backslash or a "quote" in the question broke the note's YAML (Obsidian showed no properties).
+        val a = Ask.Answer("Is C:\\Users a \"path\"?\nreally", "Yes [1].", listOf(Ask.Source(1, "read", "b1", "Dune", "", "words")), model = "DeepSeek deepseek-chat")
+        val note = Ask.noteText(a, 0L)
+        val q = note.lines().first { it.startsWith("question: ") }
+        assertEquals("question: \"Is C:\\\\Users a \\\"path\\\"? really\"", q)
+        assertTrue(note.contains("\n# Is C:\\Users a \"path\"? really\n"))
+        assertTrue(note.contains("  - ai-made\n"))
+    }
 }

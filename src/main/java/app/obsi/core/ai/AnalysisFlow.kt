@@ -31,7 +31,8 @@ object AnalysisFlow {
         val model = Analysis.modelName(context, mode)
         val now = System.currentTimeMillis()
         // Where everything found is kept in the vault, for Clips and later questions (see Knowledge).
-        val knowledge = Knowledge.mirrorPath(v.appFolder, doc.shownTitle, itemKey)
+        // Where it already is when it has been written before (its name never moves), else named from the title.
+        val knowledge = runCatching { Knowledge.mirrorOf(context, itemKey) }.getOrDefault("").ifBlank { Knowledge.mirrorPath(v.appFolder, doc.shownTitle, itemKey) }
         val plan = AnalysisPlan.build(
             AnalysisPlan.Input(
                 doc = doc, result = found.result, mode = mode, model = model, date = now, appFolder = v.appFolder,

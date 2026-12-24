@@ -6,6 +6,7 @@ import app.obsi.core.ObsiApp
 import app.obsi.core.ai.Ai
 import app.obsi.core.ai.AiLedger
 import app.obsi.core.ai.AiMeter
+import app.obsi.core.ai.Analysis
 import app.obsi.core.ai.Knowledge
 import app.obsi.core.ai.SafVault
 import app.obsi.core.link.Links
@@ -50,7 +51,9 @@ object Ask {
     /** The index of this app's records, made again only when a record changed. */
     fun index(context: Context): AskIndex.Index {
         val stamp = Knowledge.changed.value
-        built?.takeIf { it.first == stamp && stamp != 0L }?.let { return it.second }
+        // Kept until a record is saved (the stamp is 0 until the first save after start, and that is a stamp too:
+        // reading every record again on each search letter was the cost).
+        built?.takeIf { it.first == stamp }?.let { return it.second }
         val all = Knowledge.all(context)
         recs = all
         return AskIndex.index(all).also { built = stamp to it }
@@ -108,7 +111,11 @@ object Ask {
         // 3. The everyday model, with only those snippets.
         val (system, user) = AskIndex.prompt(q, docs)
         val single = docs.map { it.itemKey }.distinct().singleOrNull().orEmpty()
-        val got = withContext(AiMeter("ask", single, q.take(80))) { Ai.askFull(context, system, user, fast = true, maxTokens = 500) }
+        // With only a Big-jobs service set up, ask it (without thinking) rather than fail.
+        val big = Analysis.bigOnly(context)
+        val got = withContext(AiMeter("ask", single, q.take(80))) {
+            Ai.askFull(context, system, user, fast = true, maxTokens = 500, big = big, think = if (big) false else null)
+        }
         val service = got.model.substringBefore(' ')
         val (usd, _) = AiLedger.costOf(service, got.model.substringAfter(' ', ""), got.usage)
         val a = Answer(q, got.text.trim(), sources(docs), model = got.model, tokens = got.usage.input + got.usage.output, usd = usd, at = System.currentTimeMillis())
@@ -129,13 +136,13 @@ object Ask {
     fun noteText(a: Answer, date: Long = System.currentTimeMillis()): String = buildString {
         val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(date))
         append("---\n")
-        append("question: \"").append(a.question.replace("\"", "'")).append("\"\n")
+        append("question: ").append(yaml(a.question)).append('\n')
         append("asked: ").append(day).append('\n')
-        if (a.model.isNotBlank()) append("model: \"").append(a.model.replace("\"", "'")).append("\"\n")
+        if (a.model.isNotBlank()) append("model: ").append(yaml(a.model)).append('\n')
         append("made-by: \"AI (").append(if (a.aiFree) "no AI, from your notes" else a.model.substringBefore(' ').ifBlank { "AI" }).append(")\"\n")
         append("tags:\n  - ai-made\n  - ask\n")
         append("---\n\n")
-        append("# ").append(a.question.trim()).append("\n\n")
+        append("# ").append(a.question.replace(Regex("\\s+"), " ").trim()).append("\n\n")
         append(a.text.trim()).append("\n\n")
         if (a.sources.isNotEmpty()) {
             append("## Sources\n\n")
@@ -148,6 +155,9 @@ object Ask {
             }
         }
     }
+
+    /** [s] as a double-quoted YAML value on one line: a backslash or a line break would break the note's properties. */
+    internal fun yaml(s: String): String = "\"" + s.replace(Regex("\\s+"), " ").trim().replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
     /** The app's own link to a source's place (the same links its notes use). */
     fun linkOf(s: Source): String {

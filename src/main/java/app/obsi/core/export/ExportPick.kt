@@ -40,6 +40,7 @@ import app.obsi.core.ui.MenuItem
 import app.obsi.core.ui.MenuLabel
 import app.obsi.core.ui.Space
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /*
  * Picking several rows of one group in the Save and share sheet (every clip, every chapter, every highlight file),
@@ -55,6 +56,8 @@ internal fun batchSave(title: String, group: String, rows: List<ExportOption>): 
     ExportOption.action("batch-$group", "$title: ${rows.size} files", "", Icons.Rounded.Download, group) { ctx ->
         val report = currentCoroutineContext()[ExportProgress]?.report ?: { _: Float -> }
         rows.forEachIndexed { i, r ->
+            // Cancel stops before the next file, not only inside one that checks.
+            currentCoroutineContext().ensureActive()
             ExportSave.toDownloads(ctx, r.fileName(title), r.mime) { out -> r.write(ctx, out) { p -> report((i + p.coerceIn(0f, 1f)) / rows.size) } }
             report((i + 1f) / rows.size)
         }

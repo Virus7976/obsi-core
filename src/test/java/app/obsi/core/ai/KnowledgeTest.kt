@@ -128,4 +128,35 @@ class KnowledgeTest {
         assertEquals(1, dir.listFiles()!!.size)
         dir.deleteRecursively()
     }
+
+    @Test fun mirrorNeverGoesOverTheCapEvenWithHugeLines() {
+        // Long questions, tags, numbers and a long title were never cut: the copy grew past what Clips reads.
+        val huge = "x".repeat(20_000)
+        val r = Knowledge.build(input(), null).copy(
+            source = Knowledge.Source(title = huge, url = huge, author = huge),
+            questions = List(10) { huge }, tags = List(30) { huge },
+            numbers = List(60) { Knowledge.Figure(huge, huge) }, dates = List(60) { Knowledge.Dated(huge, huge) },
+            hl = (0 until 2000).associate { "hl-$it" to Knowledge.Take(huge, context = huge, title = huge) },
+        )
+        val m = Knowledge.mirror(r)
+        assertTrue(m.toByteArray().size.toString(), m.toByteArray().size <= Knowledge.MIRROR_MAX)
+        assertEquals("read:b1", Json.parseToJsonElement(m).jsonObject["itemKey"]!!.jsonPrimitive.content)
+        // A tiny cap still gives a file that reads.
+        val small = Knowledge.mirror(r, 4_000)
+        assertTrue(small.toByteArray().size <= 4_000)
+        assertEquals(1, Json.parseToJsonElement(small).jsonObject["v"]!!.jsonPrimitive.int)
+    }
+
+    @Test fun theVaultCopyKeepsItsFirstName() {
+        val first = "Obsi/ObsiRead/Knowledge/The Engine 1a2b3c.json"
+        val deep = Knowledge.build(input().let { Knowledge.Input(it.itemKey, it.source, it.now, it.result, it.mode, it.parts, it.labels, it.highlights, run = it.run, mirror = first) }, null)
+        assertEquals(first, deep.mirror)
+        // The highlight context names the item by the app's own title, which can differ: it used to move the copy,
+        // leaving the old file behind as a second record of the same item.
+        val ctx = Knowledge.build(Knowledge.Input("read:b1", Knowledge.Source(), now + 5, context = mapOf("hl-abc123" to Knowledge.Take("t")), mirror = "Obsi/ObsiRead/Knowledge/Engine 1a2b3c.json"), deep)
+        assertEquals(first, ctx.mirror)
+        val again = Knowledge.build(Knowledge.Input("read:b1", Knowledge.Source(), now + 9, result, "deep", parts, mirror = "Obsi/ObsiRead/Knowledge/Engine 2 1a2b3c.json"), ctx)
+        assertEquals(first, again.mirror)
+        assertFalse("mirror" in Json.parseToJsonElement(Knowledge.mirror(again)).jsonObject)
+    }
 }

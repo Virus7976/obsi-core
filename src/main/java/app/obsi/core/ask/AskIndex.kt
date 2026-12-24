@@ -183,17 +183,17 @@ object AskIndex {
         val name = flat((who ?: where ?: which ?: return null).removePrefix("the ").removePrefix("The "))
         if (name.length < 3) return null
         // Every item's entry for that entity, by name or alias.
+        // The item that says most about it first, so the line quoted is the one [1] cites.
         val hits = records.mapNotNull { r ->
             val i = r.entities.indexOfFirst { e -> (listOf(e.n) + e.al).any { flat(it) == name } }
             if (i < 0) null else r to i
-        }
+        }.sortedByDescending { (r, i) -> r.entities[i].about.length }
         if (hits.isNotEmpty()) {
             val docs = hits.map { (r, i) -> docsOf(r).first { it.kind == "entity" && it.id == "${r.id}:entity:$i" } }
             val first = hits.first().let { (r, i) -> r.entities[i] }
             val text = when {
                 who != null -> {
-                    val about = hits.map { (r, i) -> r.entities[i].about }.filter { it.isNotBlank() }.maxByOrNull { it.length }
-                    if (about == null) return null
+                    val about = first.about.ifBlank { return null }
                     "${first.n}: $about [1]" + if (hits.size > 1) "\n\nAlso in " + hits.drop(1).mapIndexed { n, (r, _) -> "${r.source.title} [${n + 2}]" }.joinToString(", ") + "." else ""
                 }
                 else -> "${first.n} comes up in " + hits.mapIndexed { n, (r, i) ->

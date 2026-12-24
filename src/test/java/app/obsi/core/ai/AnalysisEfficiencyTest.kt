@@ -85,6 +85,23 @@ class AnalysisEfficiencyTest {
         assertNull(Analysis.locate(src, "Nothing is more important ... never said"))
     }
 
+    @Test fun aQuoteWithVeryLongFirstWordsDoesNotCrash() {
+        // First words longer than a short quote may cover left the window backwards, and parse threw.
+        val head = List(200) { "word$it" }.joinToString(" ")
+        val src = "$head and then the end of it all."
+        assertNull(Analysis.locate(src, "$head ... the end of it all."))
+        assertNull(Analysis.parse("""{"quotes":[{"text":"$head ... the end of it all.","why":"x"}],"summary":"s"}""", src)!!.quotes.firstOrNull())
+    }
+
+    @Test fun aBigJobsServiceAloneAlsoAnswersTheSmallAsks() {
+        // DeepSeek set up only for big jobs: Analyze said AI was there, yet highlights and Ask failed with "Set up AI".
+        val bigOnly = AiConfig(keys = mapOf("deepseek" to "k"), jobServices = mapOf("big" to "deepseek"))
+        assertTrue(Analysis.bigOnly(bigOnly, phone = false))
+        assertFalse(Analysis.bigOnly(bigOnly, phone = true))
+        assertFalse(Analysis.bigOnly(AiConfig(provider = "deepseek", keys = mapOf("deepseek" to "k")), phone = false))
+        assertFalse(Analysis.bigOnly(AiConfig(), phone = false))
+    }
+
     @Test fun aPartWithOnlyMusicIsNotSent() {
         assertFalse(Analysis.hasSignal("[0:00] [Music]\n\n[0:30] [Music] [Applause]\n\n[1:00] [Music]"))
         assertTrue(Analysis.hasSignal("[0:00] " + List(25) { "word$it" }.joinToString(" ")))

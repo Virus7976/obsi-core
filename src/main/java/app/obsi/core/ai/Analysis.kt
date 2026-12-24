@@ -491,7 +491,10 @@ object Analysis {
         if (hw.isEmpty()) return null
         val starts = Regex(hw.joinToString("\\s+") { Regex.escape(it) }, RegexOption.IGNORE_CASE).findAll(source).take(8)
         for (a in starts) {
-            val window = source.substring(a.range.last + 1, minOf(source.length, a.range.first + QUOTE_SPAN))
+            // First words longer than the span leave no room for the last ones (and a backwards substring would throw).
+            val end = minOf(source.length, a.range.first + QUOTE_SPAN)
+            if (end <= a.range.last + 1) continue
+            val window = source.substring(a.range.last + 1, end)
             val b = ExportDoc.find(window, tail) ?: continue
             return a.range.first..(a.range.last + 1 + b.last)
         }
@@ -630,9 +633,23 @@ object Analysis {
     /** Who answered, for the notes: "DeepSeek deepseek-chat", or "On the phone". "" when not known. */
     fun modelName(context: Context, mode: Mode): String {
         val c = Ai.store(context).value
-        val (p, m) = c.route(if (mode == Mode.Deep) AiJob.Big else AiJob.Everyday)
-            ?: return if (c.onPhone != "off" && OnPhone.state.value.ready) "On the phone" else ""
+        val phone = c.onPhone != "off" && OnPhone.state.value.ready
+        val (p, m) = c.route(if (mode == Mode.Deep || bigOnly(c, phone)) AiJob.Big else AiJob.Everyday)
+            ?: return if (phone) "On the phone" else ""
         return "${p.title} $m"
+    }
+
+    /**
+     * True when only a Big-jobs service is set up (DeepSeek for big jobs, say, and no everyday service or phone
+     * model): then the small asks (Analyze my highlights, Ask) go to it too, without thinking, instead of failing
+     * with "Set up AI" while [setUp] says AI is there.
+     */
+    fun bigOnly(c: AiConfig, phone: Boolean): Boolean = !phone && c.route(AiJob.Everyday) == null && c.route(AiJob.Big) != null
+
+    /** [bigOnly] for this phone now. */
+    fun bigOnly(context: Context): Boolean {
+        val c = Ai.store(context).value
+        return bigOnly(c, c.onPhone != "off" && OnPhone.state.value.ready)
     }
 
     /** True when some AI is set up (a service with what it needs, or the model on the phone), online or not. A Big-jobs service alone (DeepSeek, say) is enough for Deep analysis. */
@@ -661,7 +678,9 @@ object Analysis {
      * [AnalysisMemory] under [itemKey], so the same part read again costs nothing.
      */
     suspend fun run(context: Context, doc: ExportDoc, mode: Mode, itemKey: String = "", progress: (Float) -> Unit = {}): Found {
-        val ask: AnalysisAsker = { a -> askAi(context, a) }
+        // Only a Big-jobs service: every ask goes there (a small one without thinking), so highlights work too.
+        val up = bigOnly(context)
+        val ask: AnalysisAsker = { a -> askAi(context, if (up && !a.big) AnalysisAsk(a.system, a.user, a.maxTokens, true, a.source, a.cache, a.think ?: false) else a) }
         return when (mode) {
             Mode.Highlights -> highlights(doc, ask, progress)
             Mode.Deep -> deep(doc, ask, AnalysisMemory.book(context, itemKey), modelName(context, Mode.Deep), itemKey, progress)

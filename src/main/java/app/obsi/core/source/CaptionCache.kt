@@ -36,6 +36,17 @@ class CaptionCache(private val dir: File, private val days: Int = 30) {
         }
     }
 
+    /**
+     * The kept captions of [videoId], else what [fetch] gives, kept. A fetch that failed (null: no network, YouTube
+     * said no) is not kept, so one bad moment never hides a video's captions for [days] days.
+     */
+    suspend fun getOrFetch(videoId: String, fetch: suspend () -> List<Cue>?): List<Cue>? {
+        get(videoId)?.let { return it }
+        val got = fetch() ?: return null
+        put(videoId, got)
+        return got
+    }
+
     /** Keeps [cues] for [videoId] (an empty list: it has none). */
     fun put(videoId: String, cues: List<Cue>) {
         runCatching {

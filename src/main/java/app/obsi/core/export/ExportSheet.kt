@@ -78,8 +78,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.obsi.core.ui.GroupCard
@@ -167,9 +171,11 @@ fun ExportPanel(
         }
         // A row's own options, kept while the sheet is open: another quality, a clip nudged to other times, a name
         // you typed. A row that comes in several qualities starts in the one you picked last time for its kind.
-        val spans = remember { mutableStateMapOf<String, Pair<Double, Double>>() }
-        val names = remember { mutableStateMapOf<String, String>() }
-        val picks = remember { mutableStateMapOf<String, String>() }
+        // Keyed by the item, so a sheet that stays open while the item changes never carries one item's choices to
+        // another's rows of the same id.
+        val spans = remember(title) { mutableStateMapOf<String, Pair<Double, Double>>() }
+        val names = remember(title) { mutableStateMapOf<String, String>() }
+        val picks = remember(title) { mutableStateMapOf<String, String>() }
         val qualityOf: (ExportOption) -> String? = { o ->
             picks[o.id] ?: ExportPrefs.quality(ctx, o.ext)?.takeIf { it in o.qualities } ?: o.quality
         }
@@ -180,10 +186,13 @@ fun ExportPanel(
         }
         val base = options.associateBy { it.id }
         // Picking several rows of one group, and the row whose options are open.
-        var selecting by remember { mutableStateOf<String?>(null) }
-        val picked = remember { mutableStateListOf<String>() }
-        var holding by remember { mutableStateOf<String?>(null) }
-        var naming by remember { mutableStateOf<ExportOption?>(null) }
+        var selecting by remember(title) { mutableStateOf<String?>(null) }
+        val picked = remember(title) { mutableStateListOf<String>() }
+        var holding by remember(title) { mutableStateOf<String?>(null) }
+        var naming by remember(title) { mutableStateOf<ExportOption?>(null) }
+        // A row made again (other times, quality or name) is not the file saved before: its Done and Open are let go,
+        // so the next tap saves the new one instead of opening the old.
+        val changed: (String) -> Unit = { id -> ExportJobs.forget("$title|$id") }
         val runs by ExportJobs.runs.collectAsState()
 
         val groups = shown.groupBy { it.group }
@@ -208,11 +217,11 @@ fun ExportPanel(
                         o, open = holding == o.id, onClose = { holding = null },
                         onSaveAs = if (o.isAction) null else ({ saveAs(o) }),
                         onRename = if (o.isAction) null else ({ naming = o }),
-                        onRetime = o.retime?.let { { f: Double, t: Double -> spans[o.id] = f to t } },
+                        onRetime = o.retime?.let { { f: Double, t: Double -> spans[o.id] = f to t; changed(o.id) } },
                         onSelect = if (canPick && !o.isAction) ({ selecting = group; picked.clear(); picked.add(o.id); Unit }) else null,
                         qualities = if (first.requality != null) first.qualities else emptyList(),
                         quality = qualityOf(first),
-                        onQuality = { q -> picks[o.id] = q; ExportPrefs.setQuality(ctx, first.ext, q) },
+                        onQuality = { q -> picks[o.id] = q; ExportPrefs.setQuality(ctx, first.ext, q); changed(o.id) },
                     )
                 }
             }
@@ -263,6 +272,7 @@ fun ExportPanel(
             val old = o.name ?: title
             RenameDialog(old, onDismiss = { naming = null }, start = ExportPrefs.namedLikeLast(ctx, old)) {
                 names[o.id] = it
+                changed(o.id)
                 ExportPrefs.learnName(ctx, old, it)
             }
         }
@@ -353,7 +363,11 @@ private fun ExportRow(
                 onLongClick = if (pick != null) null else onHold,
                 onClick = pick?.toggle ?: click,
             )
-            .semantics { if (running) stateDescription = line }
+            .semantics {
+                if (running) stateDescription = line
+                // While picking, the row says it is a tick box and whether it is ticked (the box itself is not a stop).
+                if (pick != null) { role = Role.Checkbox; toggleableState = ToggleableState(pick.on) }
+            }
             .padding(start = Space.l, end = if (o.isAction) Space.l else Space.xs, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -369,7 +383,7 @@ private fun ExportRow(
         // Saved, but not all of it (a course with a lesson that could not be fetched): Retry fetches the rest.
         val again = run?.takeIf { it.partial }?.retry
         if (again != null) TextButton(onClick = { if (!ExportJobs.retry(ctx, k)) saveAs(again) }) { Text("Retry") }
-        if (pick != null) Checkbox(pick.on, onCheckedChange = { pick.toggle() })
+        if (pick != null) Checkbox(pick.on, onCheckedChange = null)
         else if (!o.isAction) {
             // The one control at the end does double duty: Share, or Cancel while it runs.
             AnimatedContent(

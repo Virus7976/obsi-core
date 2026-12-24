@@ -283,7 +283,7 @@ object SourceFinder {
         for (v in hits.take(3)) {
             // Kept 30 days per video, so the same video's captions are fetched once a month at most.
             val kept = CaptionCache(File(c.cacheDir, "source-captions"))
-            val cues = kept.get(v.id) ?: runCatching { searcher.captionsOf(v.id) }.getOrNull().also { kept.put(v.id, it.orEmpty()) }
+            val cues = kept.getOrFetch(v.id) { runCatching { searcher.captionsOf(v.id) }.getOrNull() }
             if (cues.isNullOrEmpty()) continue
             val at = SourceRules.inCaptions(quote, cues) ?: continue
             val kind = if (Regex("""\b(speech|commencement|address|talk|sermon|lecture)\b""", RegexOption.IGNORE_CASE).containsMatchIn(v.title)) "speech" else ""
