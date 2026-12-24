@@ -14,6 +14,7 @@ import app.obsi.core.ReviewReminders
 import app.obsi.core.link.Links
 import app.obsi.core.player.PlayerApp
 import app.obsi.core.player.PlayerHost
+import app.obsi.core.quick.QuickNote
 import app.obsi.core.quick.QuickNoteActivity
 import app.obsi.core.share.SharedHighlights
 import app.obsi.core.widget.PlayerWidget
@@ -349,6 +350,17 @@ object NfcDefaults {
             val link = "obsidian://open?" + (if (vault.isNotBlank()) "vault=${Uri.encode(vault)}&" else "") + "file=${Uri.encode(file)}"
             val ok = runCatching { call.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
             if (ok) NfcResult.done("Opened ${file.substringAfterLast('/')}") else NfcResult.fail("Obsidian is not on this phone.")
+        }
+        NfcActions.register(
+            "daily", "Open today's daily note", "Opens today's note in Obsidian. Makes it from your template when it is not there yet.",
+            front = true, anyApp = true,
+        ) { call ->
+            val path = withContext(Dispatchers.IO) { QuickNote.todayPath(call.context) }
+                ?: return@register NfcResult.fail("Link a vault in Settings first.")
+            val vault = (call.context.applicationContext as? ObsiHost)?.settings?.value?.vault.orEmpty()
+            val link = "obsidian://open?" + (if (vault.isNotBlank()) "vault=${Uri.encode(vault)}&" else "") + "file=${Uri.encode(path)}"
+            val ok = runCatching { call.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+            if (ok) NfcResult.done("Opened ${path.substringAfterLast('/')}") else NfcResult.fail("Obsidian is not on this phone.")
         }
         NfcActions.register(
             "tag", "Run another tag", "Runs what another tag does, as if you tapped it.",

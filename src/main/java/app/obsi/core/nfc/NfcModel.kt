@@ -277,6 +277,31 @@ object NfcModel {
         createdAt = now, editedAt = now,
     )
 
+    /** [tag] with recipe [index] moved [by] places (−1 up, 1 down), kept inside the list. */
+    fun moveRecipe(tag: NfcTag, index: Int, by: Int): NfcTag {
+        if (index !in tag.recipes.indices) return tag
+        val j = (index + by).coerceIn(0, tag.recipes.lastIndex)
+        if (j == index) return tag
+        val list = tag.recipes.toMutableList()
+        list.add(j, list.removeAt(index))
+        return tag.copy(recipes = list)
+    }
+
+    /**
+     * The turn the next tap tries after recipe [index] moved [by]: it follows the recipe it pointed at, so moving
+     * tap 2 above tap 1 does not change what the next tap does.
+     */
+    fun movedNext(state: NfcTapState, size: Int, index: Int, by: Int): NfcTapState {
+        if (size <= 1 || index !in 0 until size) return state
+        val j = (index + by).coerceIn(0, size - 1)
+        if (j == index) return state
+        val order = (0 until size).toMutableList()
+        order.add(j, order.removeAt(index))
+        val next = order.indexOf(Math.floorMod(state.next, size))
+        val last = if (state.lastRecipe in 0 until size) order.indexOf(state.lastRecipe) else state.lastRecipe
+        return state.copy(next = next, lastRecipe = last)
+    }
+
     /** "Desk" to "Desk copy", "Desk copy" to "Desk copy 2". */
     fun copyName(name: String): String {
         val m = Regex("^(.*) copy(?: (\\d+))?$").find(name.trim()) ?: return "${name.trim()} copy"

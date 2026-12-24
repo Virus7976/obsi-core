@@ -74,6 +74,23 @@ object QuickNote {
         runCatching { context.startActivity(i) }
     }
 
+    /**
+     * Today's daily note, where Obsidian keeps it, made from the daily note template when today has none yet. The
+     * path in the vault, without ".md". Null with no vault linked, or when it cannot be reached. Off the main thread.
+     */
+    fun todayPath(context: Context): String? {
+        val c = context.applicationContext
+        val s = (c as? ObsiHost)?.settings?.value ?: return null
+        val tree = s.vaultFolders[Onboarding.linkedVault(s)]?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return null
+        return runCatching {
+            val store = store(SafTimeIo(c) { tree })
+            val date = TimeDates.ymd(java.time.LocalDate.now())
+            runCatching { GitSync.beforeWrite(c) }
+            if (store.makeDaily(date)) runCatching { GitSync.wrote(c) }
+            store.dailyPathFor(date).removeSuffix(".md")
+        }.getOrNull()
+    }
+
     /** Notes kept on the phone, oldest first. */
     fun waiting(context: Context): List<Waiting> = synchronized(lock) { read(context.applicationContext) }
 

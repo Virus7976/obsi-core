@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Hotel
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Kitchen
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MeetingRoom
@@ -190,6 +191,10 @@ fun NfcTagsScreen(onBack: () -> Unit, found: TagRead? = null) {
     var query by rememberSaveable { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     var nfcOn by remember { mutableStateOf(NfcReader.on(ctx)) }
+    // Starter tags: the ones this phone can run, from every Obsi app's actions.
+    val plans = remember(catalog) { NfcStarters.available(catalog.map { it.key }.toSet()) }
+    var starter by remember { mutableStateOf<StarterPlan?>(null) }
+    var pickingIdea by remember { mutableStateOf(false) }
     fun say(text: String) { scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(text) } }
 
     LaunchedEffect(Unit) {
@@ -238,7 +243,7 @@ fun NfcTagsScreen(onBack: () -> Unit, found: TagRead? = null) {
     AnimatedContent(targetState = open?.id, label = "nfc page") { id ->
         val tag = id?.let { k -> doc.tags.firstOrNull { it.id == k } }
         if (tag != null) {
-            TagEditor(tag, doc, catalog, snackbar, scope, onBack = { openId = null }, onGone = { openId = null })
+            TagEditor(tag, doc, catalog, plans, snackbar, scope, onBack = { openId = null }, onGone = { openId = null })
             return@AnimatedContent
         }
         BackHandler(onBack = onBack)
@@ -267,6 +272,9 @@ fun NfcTagsScreen(onBack: () -> Unit, found: TagRead? = null) {
                                 val t = NfcTag(NfcModel.newId(), NfcModel.nextName(d), recipes = listOf(NfcRecipe(NfcModel.newId())))
                                 NfcStore.edit(ctx) { NfcModel.put(it, t, now()) }
                                 openId = t.id
+                            })
+                            if (plans.isNotEmpty()) MenuItem(text = { Text("Start from an idea") }, leadingIcon = { Icon(Icons.Rounded.Lightbulb, null) }, onClick = {
+                                menu = false; pickingIdea = true
                             })
                             MenuDivider()
                             MenuItem(text = { Text("Save to the vault") }, leadingIcon = { Icon(Icons.Rounded.FileUpload, null) }, onClick = {
@@ -314,7 +322,7 @@ fun NfcTagsScreen(onBack: () -> Unit, found: TagRead? = null) {
                     if (doc.tags.size > 6) item("search") {
                         SearchField(query, { query = it }, "Search tags", Modifier.padding(horizontal = Space.gutter, vertical = 6.dp))
                     }
-                    if (doc.tags.isEmpty()) item("ideas") { Ideas() }
+                    if (doc.tags.isEmpty()) item("ideas") { Ideas(plans) { starter = it } }
                     else if (shown.isEmpty()) item("none") { Text("No tag matches.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     items(shown, key = { it.id }) { t ->
                         val tap = doc.taps[t.id]
@@ -351,6 +359,19 @@ fun NfcTagsScreen(onBack: () -> Unit, found: TagRead? = null) {
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { ObsiSnackbar(it) }
         }
     }
+    if (pickingIdea) QuickPick(
+        "Start from an idea", plans.map { PickItem(it.starter.id, it.starter.name, it.starter.about) }, null,
+        onPick = { p -> pickingIdea = false; starter = plans.firstOrNull { it.starter.id == p.id } },
+        onDismiss = { pickingIdea = false },
+        placeholder = "Desk, Bed, Car…",
+    )
+    starter?.let { p ->
+        StarterFlow(
+            p, catalog, base = null,
+            onMade = { t -> starter = null; openId = t.id; say("Made ${t.name}. Change anything here.") },
+            onDismiss = { starter = null },
+        )
+    }
 }
 
 private fun tagCount(n: Int) = if (n == 1) "1 tag" else "$n tags"
@@ -384,7 +405,17 @@ private fun SwitchRow(title: String, subtitle: String, on: Boolean, onChange: (B
 }
 
 @Composable
-private fun Ideas() {
+private fun Ideas(plans: List<StarterPlan>, onPick: (StarterPlan) -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        IdeasIntro()
+        if (plans.isNotEmpty()) Section("Ideas", footer = "Each one uses only what your apps can do. Change anything after.") {
+            plans.forEach { p -> ListRow(p.starter.name, p.starter.about, iconOf(p.starter.icon), onClick = { onPick(p) }) }
+        }
+    }
+}
+
+@Composable
+private fun IdeasIntro() {
     Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(Icons.Rounded.Nfc, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
         Text("One tap, anything your apps do", Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleMedium)
@@ -410,10 +441,11 @@ private sealed interface Ask {
     data class Write(val lock: Boolean) : Ask
     data object ConfirmLock : Ask
     data object Link : Ask
+    data class Starter(val id: String) : Ask
 }
 
 @Composable
-private fun TagEditor(tag: NfcTag, doc: NfcDoc, catalog: List<NfcActionDef>, snackbar: SnackbarHostState, outer: kotlinx.coroutines.CoroutineScope, onBack: () -> Unit, onGone: () -> Unit) {
+private fun TagEditor(tag: NfcTag, doc: NfcDoc, catalog: List<NfcActionDef>, plans: List<StarterPlan>, snackbar: SnackbarHostState, outer: kotlinx.coroutines.CoroutineScope, onBack: () -> Unit, onGone: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var ask by remember { mutableStateOf<Ask?>(null) }
@@ -427,8 +459,15 @@ private fun TagEditor(tag: NfcTag, doc: NfcDoc, catalog: List<NfcActionDef>, sna
         val out = NfcRunner.runTag(ctx, tag, test = true, feedback = false)
         say(out.said.ifBlank { if (out.ok) "Ran ${tag.name}" else "Could not run ${tag.name}" })
     }
-    // A fresh tag asks for its name first.
-    LaunchedEffect(tag.id) { if (tag.recipes.all { it.steps.isEmpty() } && Regex("^Tag \\d+$").matches(tag.name) && tap == null) ask = Ask.Rename }
+    val fresh = tag.recipes.all { it.steps.isEmpty() }
+    // A fresh tag asks for its name first, unless it offers ideas: picking one names it.
+    LaunchedEffect(tag.id) { if (fresh && plans.isEmpty() && Regex("^Tag \\d+$").matches(tag.name) && tap == null) ask = Ask.Rename }
+    // Moving a recipe moves the turn with it, so the next tap still does what it would have.
+    fun moveRecipe(ri: Int, by: Int) = NfcStore.edit(ctx) { d ->
+        val moved = NfcModel.put(d, NfcModel.moveRecipe(tag, ri, by), now())
+        val st = moved.taps[tag.id]
+        if (st == null) moved else moved.copy(taps = moved.taps + (tag.id to NfcModel.movedNext(st, tag.recipes.size, ri, by)))
+    }
 
     BackHandler(onBack = onBack)
     Box(Modifier.fillMaxSize()) {
@@ -473,6 +512,12 @@ private fun TagEditor(tag: NfcTag, doc: NfcDoc, catalog: List<NfcActionDef>, sna
                 }
             }
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+                if (fresh && plans.isNotEmpty()) item("ideas") {
+                    Section("Start from an idea", footer = "One tap sets it up. Change anything after.") {
+                        plans.forEach { p -> ListRow(p.starter.name, p.starter.about, iconOf(p.starter.icon), onClick = { ask = Ask.Starter(p.starter.id) }) }
+                        ListRow("Start empty", "Name it, then add steps", Icons.Rounded.Edit, onClick = { ask = Ask.Rename })
+                    }
+                }
                 val many = tag.recipes.size > 1
                 tag.recipes.forEachIndexed { ri, r ->
                     item("recipe-${r.id}-$ri") {
@@ -483,11 +528,16 @@ private fun TagEditor(tag: NfcTag, doc: NfcDoc, catalog: List<NfcActionDef>, sna
                                 else -> "Choice ${ri + 1}"
                             },
                             action = {
-                                if (many) IconButton(onClick = {
-                                    val before = tag
-                                    save(tag.copy(recipes = tag.recipes.filterIndexed { k, _ -> k != ri }))
-                                    scope.undoNotice(snackbar, "Removed ${if (tag.mode == TagMode.Turns) "tap ${ri + 1}" else "choice ${ri + 1}"}") { save(before) }
-                                }) { Icon(Icons.Rounded.Close, "Remove") }
+                                if (many) Row(verticalAlignment = Alignment.CenterVertically) {
+                                    val word = if (tag.mode == TagMode.Turns) "tap ${ri + 1}" else "choice ${ri + 1}"
+                                    if (ri > 0) IconButton(onClick = { moveRecipe(ri, -1) }) { Icon(Icons.Rounded.KeyboardArrowUp, "Move $word up") }
+                                    if (ri < tag.recipes.lastIndex) IconButton(onClick = { moveRecipe(ri, 1) }) { Icon(Icons.Rounded.KeyboardArrowDown, "Move $word down") }
+                                    IconButton(onClick = {
+                                        val before = tag
+                                        save(tag.copy(recipes = tag.recipes.filterIndexed { k, _ -> k != ri }))
+                                        scope.undoNotice(snackbar, "Removed $word") { save(before) }
+                                    }) { Icon(Icons.Rounded.Close, "Remove $word") }
+                                }
                             },
                         ) {
                             if (many || r.conditions.isNotEmpty()) ListRow(
@@ -661,6 +711,15 @@ private fun TagEditor(tag: NfcTag, doc: NfcDoc, catalog: List<NfcActionDef>, sna
             }
         }
         Ask.Link -> LinkSheet(tag, onDismiss = { ask = null })
+        is Ask.Starter -> {
+            val p = plans.firstOrNull { it.starter.id == a.id }
+            if (p == null) ask = null
+            else StarterFlow(
+                p, catalog, base = tag,
+                onMade = { t -> ask = null; say("Set up as ${t.name}. Change anything here.") },
+                onDismiss = { ask = null },
+            )
+        }
     }
 }
 
@@ -995,5 +1054,77 @@ private fun LinkSheet(tag: NfcTag, onDismiss: () -> Unit) {
             Text(said ?: "Hold a sticker, card or key fob to the phone. Nothing is written on it.", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
             PillButton(if (linked > 0) "Done" else "Cancel", onDismiss, Modifier.fillMaxWidth(), tone = if (linked > 0) PillTone.Main else PillTone.Quiet)
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- starter tags
+
+/** The one question of a starter, in plain words. */
+private fun askTitle(plan: StarterPlan, q: StarterAct, param: NfcParam?): String = when {
+    q.app == ObsiApp.Time.name && q.ask == "path" -> "What does ${plan.starter.name} track?"
+    q.ask == "playlist" -> "Which playlist?"
+    q.ask == "course" -> "Which course?"
+    else -> param?.label ?: "Pick one"
+}
+
+/**
+ * Makes a tag from [plan], or sets [base] up as it: asks the starter's one question (when it has one) with the best
+ * guess first, guesses every other setting, saves, then calls [onMade]. A question with nothing to pick from is
+ * skipped and left for the editor.
+ */
+@Composable
+private fun StarterFlow(plan: StarterPlan, catalog: List<NfcActionDef>, base: NfcTag?, onMade: (NfcTag) -> Unit, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val defs = remember(catalog) { catalog.associateBy { it.key } }
+    val q = plan.question
+    var made by remember(plan.starter.id) { mutableStateOf(false) }
+    fun finish(first: StarterAnswer?) {
+        if (made) return
+        made = true
+        scope.launch { onMade(makeFromStarter(ctx, plan, defs, base, first)) }
+    }
+    if (q == null) {
+        LaunchedEffect(plan.starter.id) { finish(null) }
+        return
+    }
+    val def = defs[q.key]
+    val param = def?.params?.firstOrNull { it.key == q.ask }
+    var options by remember(plan.starter.id) { mutableStateOf<List<NfcOption>?>(null) }
+    LaunchedEffect(plan.starter.id) {
+        options = if (def == null) emptyList() else NfcStarters.withGuessFirst(runCatching { NfcActions.options(ctx, def, q.ask) }.getOrDefault(emptyList()), q.words)
+    }
+    LaunchedEffect(options) { if (options?.isEmpty() == true && param?.typed != true) finish(null) }
+    if (made) return
+    val guess = options?.let { NfcStarters.guess(it, q.words, orFirst = false) }
+    QuickPick(
+        askTitle(plan, q, param),
+        options.orEmpty().map { o -> PickItem(o.id, o.title, if (o.id == guess?.id) "Best fit" else o.subtitle) },
+        guess?.id ?: options?.firstOrNull()?.id,
+        onPick = { p ->
+            val known = options.orEmpty().firstOrNull { it.id == p.id }
+            finish(StarterAnswer(q.key, q.ask, p.id.trim(), known?.title ?: p.id.trim()))
+        },
+        onDismiss = onDismiss,
+        empty = if (options == null) "Loading…" else "Nothing yet. Type one.",
+        allowTyped = param?.typed == true,
+    )
+}
+
+/** Fills every other setting of [plan] with its best guess, builds the tag and saves it. */
+private suspend fun makeFromStarter(ctx: android.content.Context, plan: StarterPlan, defs: Map<String, NfcActionDef>, base: NfcTag?, first: StarterAnswer?): NfcTag {
+    val answers = listOfNotNull(first).toMutableList()
+    for (a in plan.asks) {
+        if (answers.any { it.key == a.key && it.ask == a.ask }) continue
+        val def = defs[a.key] ?: continue
+        val o = NfcStarters.guess(runCatching { NfcActions.options(ctx, def, a.ask) }.getOrDefault(emptyList()), a.words) ?: continue
+        answers += StarterAnswer(a.key, a.ask, o.id, o.title)
+    }
+    return withContext(Dispatchers.IO) {
+        val doc = NfcStore.value(ctx)
+        val start = base?.let { b -> doc.tags.firstOrNull { it.id == b.id } ?: b } ?: NfcTag(NfcModel.newId(), "")
+        val tag = NfcStarters.apply(start, doc, plan, answers, defs) { NfcModel.newId() }
+        NfcStore.edit(ctx) { NfcModel.put(it, tag, now()) }
+        tag
     }
 }
