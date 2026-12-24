@@ -11,7 +11,9 @@ package app.obsi.core.nfc
 /**
  * One action a starter step can use: [action] of [app] (an [app.obsi.core.ObsiApp] name, blank for any app). [ask]
  * names the setting filled from your own things (a path, a playlist); [words] are what a good choice is called, for
- * the guess ("work", "office"). Empty [words]: the first choice, which each app lists most recent first.
+ * the guess ("work", "office"). Empty [words]: the first choice, which each app lists most recent first. [probe]
+ * names a setting that is left empty but must have choices: with none (no podcasts followed), the step uses its
+ * next action instead, as it does when [ask] has nothing to pick from.
  */
 data class StarterAct(
     val app: String,
@@ -19,6 +21,7 @@ data class StarterAct(
     val args: Map<String, String> = emptyMap(),
     val ask: String = "",
     val words: List<String> = emptyList(),
+    val probe: String = "",
 ) {
     val key: String get() = "$app:$action"
 }
@@ -123,7 +126,7 @@ object NfcStarters {
         ),
         NfcStarter(
             "kitchen", "Kitchen", "kitchen", "Plays your newest podcast episode",
-            listOf(StarterRecipe(listOf(step(StarterAct(LEARN, "podcast"), StarterAct(READ, "upnext", mapOf("how" to "listen")), StarterAct(TUBE, "queue"))))),
+            listOf(StarterRecipe(listOf(step(StarterAct(LEARN, "podcast", probe = "show"), StarterAct(READ, "upnext", mapOf("how" to "listen")), StarterAct(TUBE, "queue"))))),
         ),
         NfcStarter(
             "morning", "Morning", "coffee", "First tap of the day: today's note and something to play",
@@ -155,6 +158,25 @@ object NfcStarters {
 
     /** The starters this phone can run, made for it. */
     fun available(have: Set<String>): List<StarterPlan> = all.mapNotNull { plan(it, have) }
+
+    /** The actions of [plan] whose choices must be looked at before the tag is made ([StarterAct.ask], [StarterAct.probe]). */
+    fun needsChoices(plan: StarterPlan): List<StarterAct> =
+        plan.recipes.flatMap { (_, s) -> s.map { it.act } }.filter { it.ask.isNotBlank() || it.probe.isNotBlank() }.distinctBy { it.key + "\u001f" + it.ask + "\u001f" + it.probe }
+
+    /**
+     * [made] made again without the actions in [empty] (ones with nothing to pick, like Play a playlist with no
+     * playlists), so their step uses its next action or, when optional, is left out. An action that a needed step
+     * cannot do without stays (the editor asks for it later), and no recipe is lost, so turns keep their order.
+     */
+    fun without(made: StarterPlan, have: Set<String>, empty: Set<String>): StarterPlan {
+        if (empty.isEmpty()) return made
+        var now = have
+        for (k in empty) {
+            val p = plan(made.starter, now - k) ?: continue
+            if (p.recipes.size == made.recipes.size) now = now - k
+        }
+        return plan(made.starter, now) ?: made
+    }
 
     // ------------------------------------------------------------------ guessing a choice
 

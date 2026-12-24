@@ -1,5 +1,6 @@
 package app.obsi.core.data
 
+import app.obsi.core.ai.metered
 import android.content.Context
 import app.obsi.core.ai.Ai
 import kotlinx.coroutines.Dispatchers
@@ -114,13 +115,13 @@ object Cloze {
         runCatching {
             val list = todo.mapIndexed { i, (_, t) -> "${i + 1}. ${t.take(300)}" }.joinToString("\n")
             val o: JsonObject = Ai.jsonObject(
-                Ai.ask(
+                metered("cloze") { Ai.ask(
                     context,
                     "You make fill-in-the-blank flashcards from a person's highlights. For each numbered text, pick the one word or short phrase " +
                         "(at most 3 words) that is the key idea worth remembering: a name, a number, a term, or the main concept. Never a common word. " +
                         "Copy it exactly as it appears in the text. Reply with JSON only: {\"1\": \"...\", \"2\": \"...\"}.",
                     list, fast = true, jsonOut = true, maxTokens = 800,
-                ),
+                ) },
             ) ?: return@runCatching
             val e = prefs(context).edit()
             todo.forEachIndexed { i, (id, text) ->

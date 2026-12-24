@@ -40,5 +40,5 @@ object HighlightExport {
 
     /** [o] saved as [name] instead of its document's title. */
     fun named(o: ExportOption, name: String): ExportOption =
-        ExportOption(o.id, o.label, o.about, o.icon, o.ext, o.mime, o.size, name, o.group, o.measure, o.action, o.measureLine, o.write)
+        o.withName(name)
 }

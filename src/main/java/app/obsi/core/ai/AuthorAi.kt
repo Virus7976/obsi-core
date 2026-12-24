@@ -43,7 +43,7 @@ object AuthorAi {
             if (c.hints.isNotEmpty()) append("Clues found so far: ")
                 .append(c.hints.joinToString("; ") { "${it.name} (from ${it.from.label})" }).append('\n')
         }
-        val raw = Ai.ask(
+        val raw = metered("author", Knowledge.keyOf(c.id), c.title) { Ai.ask(
             context,
             "You find who really made a YouTube video: the speaker of a talk, the artist of a song, the host or guest who " +
                 "does most of the talking, or the show it comes from. Often the channel only re-uploaded it. " +
@@ -55,7 +55,7 @@ object AuthorAi {
                 "Reply with JSON only: {\"author\": \"...\", \"sure\": 0}.",
             body,
             fast = true, jsonOut = true, maxTokens = 120,
-        )
+        ) }
         val o = Ai.jsonObject(raw) ?: return@withContext null
         val name = o["author"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
         val sure = o["sure"]?.jsonPrimitive?.intOrNull ?: o["sure"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()?.toInt() ?: 0

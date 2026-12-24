@@ -192,6 +192,8 @@ fun ReaderHeader(
      * "Back to now" that does it ([BackToReadout]). Null: the times as always.
      */
     backTo: BackTo? = null,
+    /** A whole ring on ⋮: something waits behind it, like an analysis to review. The menu row says what. */
+    menuRing: Boolean = false,
     /**
      * The screen's [VideoStage], laid out by [ReaderStage]. With it, full screen upright keeps the transcript under
      * the video and sideways offers it as a side panel: the picture gets the moves for both (swipe up from video
@@ -360,7 +362,7 @@ fun ReaderHeader(
                     val more = app.obsi.core.ui.rememberSheetOrigin()
                     Box(Modifier.sheetOrigin(more)) {
                         // A long job (making context) shows as a ring round ⋮; the menu says what it is.
-                        app.obsi.core.ui.JobsRing { IconButton(onClick = { app.obsi.core.ui.ReaderMenuOrigin.bounds = more.bounds; onMenu(true) }) { Icon(Icons.Rounded.MoreVert, "More") } }
+                        app.obsi.core.ui.JobsRing(ready = menuRing) { IconButton(onClick = { app.obsi.core.ui.ReaderMenuOrigin.bounds = more.bounds; onMenu(true) }) { Icon(Icons.Rounded.MoreVert, "More") } }
                         ReaderMenu(menuOpen, onMenu, items)
                     }
                 }
@@ -489,7 +491,7 @@ fun ReaderHeader(
                         AnimatedVisibility(visible = on, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) {
                             Box(Modifier.fillMaxSize().background(Color(0x55000000)))
                         }
-                        PictureTopButtons(ps, host, onBack, on, full, pinned, onPin, menuOpen, onMenu, items, peek, onPoke = { pokes++ }, stage = stage)
+                        PictureTopButtons(ps, host, onBack, on, full, pinned, onPin, menuOpen, onMenu, items, peek, onPoke = { pokes++ }, stage = stage, menuRing = menuRing)
                         AnimatedVisibility(visible = on, enter = fadeIn(tween(200)), exit = fadeOut(tween(300)), modifier = Modifier.fillMaxSize()) {
                             PictureCentre(
                                 ps, host, chapters, onJump, full, onFull, onPoke = { pokes++ }, backTo = backTo.takeIf { !full || stage?.showsText == true },
@@ -563,6 +565,7 @@ private fun PictureTopButtons(
     peek: app.obsi.core.ui.TimePeekState,
     onPoke: () -> Unit,
     stage: VideoStage? = null,
+    menuRing: Boolean = false,
 ) {
     val speed by remember { derivedStateOf { ps.value.speed } }
     val canWatch by remember { derivedStateOf { ps.value.canWatch } }
@@ -606,7 +609,7 @@ private fun PictureTopButtons(
         if (!full || stage != null) app.obsi.core.ui.TimePeekAnchor(peek, onPicture = true) {
             val more = app.obsi.core.ui.rememberSheetOrigin()
             Box(Modifier.sheetOrigin(more)) {
-                app.obsi.core.ui.JobsRing { OverlayButton("More", { app.obsi.core.ui.ReaderMenuOrigin.bounds = more.bounds; onMenu(true) }) { Icon(Icons.Rounded.MoreVert, null, Modifier.size(22.dp), tint = Color.White) } }
+                app.obsi.core.ui.JobsRing(ready = menuRing) { OverlayButton("More", { app.obsi.core.ui.ReaderMenuOrigin.bounds = more.bounds; onMenu(true) }) { Icon(Icons.Rounded.MoreVert, null, Modifier.size(22.dp), tint = Color.White) } }
                 ReaderMenu(menuOpen, onMenu, menuItems)
             }
         }
@@ -710,8 +713,11 @@ private fun PlayerControls(
         modifier = Modifier.padding(horizontal = 4.dp), loading = ps.value.waiting, chapters = chapters, onTouch = onPoke,
         skips = host.skips.collectAsState().value,
     )
-    Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp)) {
-        BackToReadout(backTo, Modifier.align(Alignment.CenterStart), style = MaterialTheme.typography.labelMedium) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp)) {
+        // "Back to 12:34" is wider than the time it replaces: it keeps to the room left of the skip buttons and
+        // shortens there, so it never sits on (or takes taps from) Back 10 seconds.
+        val room = ((maxWidth - SkipRowWidth) / 2 - 4.dp).coerceAtLeast(0.dp)
+        BackToReadout(backTo, Modifier.align(Alignment.CenterStart).widthIn(max = room), style = MaterialTheme.typography.labelMedium) {
             Text(Transcripts.formatTime(ps.value.positionSec), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
         }
         Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -804,6 +810,9 @@ private fun HoldSkip(
         )
     }
 }
+
+/** The width of [PlayerControls]' middle row: two skip buttons and play, 48 dp each, 20 dp apart. */
+private val SkipRowWidth = 48.dp * 3 + 20.dp * 2
 
 /** The way back's text over the picture: a shadow keeps the accent readable on any frame. */
 private val OnPictureTime: TextStyle

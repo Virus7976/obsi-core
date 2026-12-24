@@ -56,7 +56,7 @@ object CleanTranscript {
         ps.forEachIndexed { n, p ->
             val text = p.joinToString(" ") { it.text }
             val user = (if (topic.isNotBlank()) "Topic: $topic\n\n" else "") + text
-            val answer = runCatching { Ai.ask(context, SYSTEM, user, fast = true, maxTokens = p.size * 3 + 200) }.getOrNull()
+            val answer = runCatching { metered("clean") { Ai.ask(context, SYSTEM, user, fast = true, maxTokens = p.size * 3 + 200) } }.getOrNull()
             out += merge(p, answer) ?: p
             onProgress((n + 1f) / ps.size)
         }

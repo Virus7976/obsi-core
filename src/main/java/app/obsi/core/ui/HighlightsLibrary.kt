@@ -346,11 +346,6 @@ fun HighlightsLibrary(
         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
         toggle(e)
     }
-    /** A hold opens the highlight's actions, like a hold anywhere in the app. Select is the first row. */
-    fun holdActions(e: Entry) {
-        // The row's combinedClickable already ticks for the hold.
-        sheet = LibSheet.Actions(e)
-    }
 
     // What the export holds, made once per change and not on every frame: a choice can read a whole PDF for its pages.
     var exporting by remember { mutableStateOf<List<Entry>?>(null) }
@@ -475,8 +470,12 @@ fun HighlightsLibrary(
                 count = chosen.size,
                 onClose = { selected = emptySet() },
                 onDelete = { delete(chosen) },
+                // All and None in the bar, as in Save and share. None leaves one picked, so you stay picking.
+                allPicked = chosen.size >= shown.size,
+                onAll = {
+                    selected = if (chosen.size >= shown.size) chosen.take(1).map { it.key }.toSet() else shown.map { it.key }.toSet()
+                },
                 menu = { close ->
-                    if (chosen.size < shown.size) MenuItem(text = { Text("Select all") }, onClick = { close(); selected = shown.map { it.key }.toSet() })
                     if (reviews != null) {
                         if (chosen.any { !memorized(it.h) }) MenuItem(text = { Text("Memorize") }, onClick = { close(); memorize(chosen, true) })
                         if (chosen.any { memorized(it.h) }) MenuItem(text = { Text("Stop memorizing") }, onClick = { close(); memorize(chosen, false) })
@@ -594,7 +593,7 @@ fun HighlightsLibrary(
             fun Card(e: Entry, showSource: Boolean) = HighlightCard(
                 e, tokens, showSource = showSource, placeText = place(e.video, e.h),
                 onOpen = { if (selecting) toggle(e) else openAt(e) },
-                onLongPress = { if (selecting) toggle(e) else holdActions(e) },
+                onLongPress = { toggle(e) },
                 selecting = selecting, isSelected = e.key in selected,
                 onCopy = { copy(e, it) }, onShare = { shareText(ctx, quote(e)) }, onShareCard = { shareCard(e) },
                 onDelete = { delete(listOf(e)) },
@@ -659,11 +658,15 @@ fun HighlightsLibrary(
 
 /** The top bar while cards are selected: how many, Delete, and the rest in ⋮. */
 @Composable
-private fun SelectionBar(count: Int, onClose: () -> Unit, onDelete: () -> Unit, menu: @Composable androidx.compose.foundation.layout.ColumnScope.(close: () -> Unit) -> Unit) {
+private fun SelectionBar(
+    count: Int, onClose: () -> Unit, onDelete: () -> Unit, allPicked: Boolean, onAll: () -> Unit,
+    menu: @Composable androidx.compose.foundation.layout.ColumnScope.(close: () -> Unit) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Stop selecting") }
-        Text("$count selected", Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.titleLarge)
+        IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Stop picking") }
+        Text("$count picked", Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.titleLarge)
+        TextButton(onClick = onAll) { Text(if (allPicked) "None" else "All") }
         IconButton(onClick = onDelete) { Icon(Icons.Rounded.Delete, "Delete") }
         Box {
             IconButton(onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, "More") }
@@ -723,6 +726,7 @@ private fun HighlightCard(
     /** Opens Save and share for this highlight, growing from the ⋮ it is given. Null hides it. */
     onSaveShare: ((SheetOrigin) -> Unit)? = null,
 ) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val scheme = MaterialTheme.colorScheme
     // The words around it, read when Context is tapped. Shown faint above and below the highlight.
     var around by remember(e.h.id) { mutableStateOf<Pair<String, String>?>(null) }
@@ -738,7 +742,16 @@ private fun HighlightCard(
         // Picked: the one accent tint, no outline (docs/design-system.md, "Picked and on").
         shape = shape, color = if (isSelected) selectedFill() else scheme.surfaceContainer,
         border = if (isSelected) null else BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
-        modifier = Modifier.clip(shape).combinedClickable(onClick = onOpen, onLongClick = onLongPress, onLongClickLabel = if (selecting) "Select" else "Actions"),
+        // A hold opens the card's options (the same menu as its ⋮), as a hold on a row does everywhere. While
+        // picking, a hold ticks it like a tap.
+        modifier = Modifier.clip(shape).combinedClickable(
+            onClick = onOpen,
+            onLongClick = {
+                if (selecting) onLongPress()
+                else { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true }
+            },
+            onLongClickLabel = if (selecting) "Select" else "Options",
+        ),
     ) {
         Row(Modifier.height(IntrinsicSize.Min)) {
             if (onPickColour != null && !selecting) ColourStrip(e.h.color, onPickColour)
@@ -819,6 +832,8 @@ private fun HighlightCard(
                             MenuItem(text = { Text("Share as text") }, onClick = { menu = false; onShare() })
                             onSaveShare?.let { f -> MenuItem(text = { Text("Save and share…") }, onClick = { menu = false; f(moreFrom) }) }
                             MenuItem(text = { Text("Delete", color = scheme.error) }, onClick = { menu = false; onDelete() })
+                            MenuDivider()
+                            MenuItem(text = { Text("Select several") }, leadingIcon = { Icon(Icons.Rounded.CheckCircle, null) }, onClick = { menu = false; onLongPress() })
                         }
                     }
                 }

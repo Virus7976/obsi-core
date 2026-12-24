@@ -22,6 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,16 +76,22 @@ fun SelectBar(
                 IconButton(onClick = onCancel) { Icon(Icons.Rounded.Close, "Stop picking") }
                 Text(if (shown[0] == 0) "Tap to pick" else "${shown[0]} picked", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 val any = shown[0] > 0
-                actions.filter { it.main }.forEach { a ->
+                // Select all sits in the bar as "All", as in Save and share, not two taps away in ⋮.
+                val all = actions.firstOrNull { it.label == SELECT_ALL }
+                if (all != null) TextButton(onClick = all.onClick) { Text("All") }
+                actions.filter { it.main && it !== all }.forEach { a ->
                     val next = a.playNext
                     if (next != null) QueueMenuButton(any, onPlayNext = next, onAdd = a.onClick)
                     else IconButton(onClick = a.onClick, enabled = any) { Icon(a.icon, a.label) }
                 }
-                MoreActions(actions.filter { !it.main })
+                MoreActions(actions.filter { !it.main && it !== all })
             }
         }
     }
 }
+
+/** The label of the Select all action; a pick bar shows it as "All" in the bar. */
+internal const val SELECT_ALL = "Select all"
 
 /** The ⋮ of a pick bar: [more] as menu rows, in their order. Shows nothing when [more] is empty. */
 @Composable
@@ -108,7 +115,7 @@ internal fun MoreActions(more: List<SelectAction>, enabled: Boolean = true) {
                     onClick = { open = false; a.onClick() },
                     leadingIcon = { Icon(a.icon, null) },
                     // Select all works with nothing picked yet; the rest need something picked.
-                    enabled = enabled || a.label == "Select all",
+                    enabled = enabled || a.label == SELECT_ALL,
                 )
             }
         }

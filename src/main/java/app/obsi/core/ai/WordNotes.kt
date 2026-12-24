@@ -229,7 +229,7 @@ object WordNotes {
         if (VaultNotes.folder(context, s, folder, false)?.findFile(name) != null) return true
         // The dictionary first: it is the source the meanings point to.
         val dict = runCatching { fetchDict(w.word) }.getOrNull()
-        val reply = Ai.ask(context, SYSTEM, ask(w.word, w.meaning, dict), fast = false, jsonOut = true, maxTokens = 1800)
+        val reply = metered("words", itemTitle = w.word) { Ai.ask(context, SYSTEM, ask(w.word, w.meaning, dict), fast = false, jsonOut = true, maxTokens = 1800) }
         val note = parse(reply) ?: return false
         val model = Ai.store(context).state.value.let { c -> c.service?.let { p -> c.model(p) } } ?: "phone"
         val body = text(w.word, w.meaning, note, java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()), model, dict?.let { it.source ?: wiktionaryUrl(w.word) })

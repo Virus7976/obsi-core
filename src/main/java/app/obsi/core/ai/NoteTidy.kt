@@ -49,7 +49,7 @@ object NoteTidy {
         if (base.isEmpty() || !Ai.readyNow) return@withContext base
         val out = runCatching {
             Ai.jsonObject(
-                Ai.ask(
+                metered("tidy") { Ai.ask(
                     context,
                     "You clean up one short note a person said out loud about what they just did. " +
                         "Remove filler words (um, uh, like, so, you know), false starts and repeats. Fix punctuation and capitals. " +
@@ -60,7 +60,7 @@ object NoteTidy {
                         "Reply with JSON only: {\"note\": \"...\"}.",
                     said.trim().take(600),
                     fast = true, jsonOut = true, maxTokens = 120,
-                ),
+                ) },
             )?.get("note")?.jsonPrimitive?.contentOrNull?.trim()
         }.getOrNull()
         if (out.isNullOrBlank() || !faithful(said, out)) base else out

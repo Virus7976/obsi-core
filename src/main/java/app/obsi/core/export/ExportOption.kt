@@ -49,6 +49,12 @@ import java.io.OutputStream
  * @property measureLine like [measure], for when the size needs words: "Downloads 84 MB first". Used before [measure].
  * @property action for a row that does something instead of making a file ("Note in Obsidian"): returns the line
  *   to show when done ("Saved to Obsidian"), or null for a quiet finish. Throw to show a failure. [write] is unused.
+ * @property span for a clip: its start and end in seconds. With [retime], holding the row offers to nudge them.
+ * @property retime the same row cut from other times (a clip nudged a second earlier or later).
+ * @property qualities the qualities this row can be made in, as shown ("360p", "720p"). With [requality], holding the
+ *   row offers them, and the one picked is remembered as the default for rows of this [ext] ([ExportPrefs]).
+ * @property quality which of [qualities] this row is.
+ * @property requality the same row in another of [qualities].
  * @property write makes the file into the stream, reporting 0 to 1 through the progress function. Runs off the main
  *   thread, in the background, and may take minutes. Throw to fail (the message is shown, so keep it plain). The
  *   stream is closed for you.
@@ -66,8 +72,21 @@ class ExportOption(
     val measure: (suspend () -> Long?)? = null,
     val action: (suspend (Context) -> String?)? = null,
     val measureLine: (suspend () -> String?)? = null,
+    val span: Pair<Double, Double>? = null,
+    val retime: ((Double, Double) -> ExportOption)? = null,
+    val qualities: List<String> = emptyList(),
+    val quality: String? = null,
+    val requality: ((String) -> ExportOption)? = null,
     val write: suspend (Context, OutputStream, (Float) -> Unit) -> Unit,
 ) {
+    /** The same row, saving under [newName] (a name you typed when holding it). */
+    fun withName(newName: String): ExportOption =
+        ExportOption(id, label, about, icon, ext, mime, size, newName, group, measure, action, measureLine, span, retime, qualities, quality, requality, write)
+
+    /** The same row, offering [all] qualities ([quality] is this one); [make] builds the row in another. */
+    fun withQualities(all: List<String>, quality: String?, make: (String) -> ExportOption): ExportOption =
+        ExportOption(id, label, about, icon, ext, mime, size, name, group, measure, action, measureLine, span, retime, all, quality, make, write)
+
     /** True for a row that does something rather than make a file. */
     val isAction: Boolean get() = action != null
 
@@ -270,7 +289,10 @@ class ExportOption(
             id: String, label: String, about: String, ext: String, fromSec: Double, toSec: Double,
             input: suspend (Context, (Float) -> Unit) -> File, name: String? = null, group: String = "Clip",
             icon: ImageVector = Icons.Rounded.ContentCut, deleteInput: Boolean = false,
-        ) = ExportOption(id, label, about, icon, ext, name = name, group = group) { ctx, out, progress ->
+        ): ExportOption = ExportOption(
+            id, label, about, icon, ext, name = name, group = group, span = fromSec to toSec,
+            retime = { f, t -> clip(id, label, about, ext, f, t, input, name, group, icon, deleteInput) },
+        ) { ctx, out, progress ->
             val whole = input(ctx) { progress(it * 0.8f) }
             val cut = ExportSave.jobFile(ctx, "clip-$id.${if (ext == "m4a") "mp4" else ext}")
             val sound = ExportSave.jobFile(ctx, "clip-$id-audio.$ext")
@@ -301,8 +323,9 @@ class ExportOption(
             streams: List<RangeClip.Stream>, whole: (suspend (Context, (Float) -> Unit) -> File)? = null, wholeBytes: Long? = null,
             name: String? = null, group: String = "Clip", icon: ImageVector = Icons.Rounded.ContentCut, deleteWhole: Boolean = true,
             http: OkHttpClient = ChunkDownload.client,
-        ) = ExportOption(
-            id, label, about, icon, ext, name = name, group = group,
+        ): ExportOption = ExportOption(
+            id, label, about, icon, ext, name = name, group = group, span = fromSec to toSec,
+            retime = { f, t -> rangeClip(id, label, about, ext, f, t, streams, whole, wholeBytes, name, group, icon, deleteWhole, http) },
             measureLine = suspend {
                 val ranged = if (streams.isEmpty()) null else runCatching {
                     RangeClip.bytes(streams.map { RangeClip.plan(http, it) }, fromSec, toSec)

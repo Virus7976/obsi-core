@@ -1,0 +1,47 @@
+package app.obsi.core.source
+
+import app.obsi.core.data.Cue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.put
+import java.io.File
+import java.security.MessageDigest
+
+/**
+ * Captions of other videos, read while looking for where a quote is from ([SourceFinder]), kept [days] days per
+ * video id, so the same video is never fetched twice in a month. A video with no captions is kept too (as none).
+ * Pure Kotlin over a folder, tested on the computer.
+ */
+class CaptionCache(private val dir: File, private val days: Int = 30) {
+    private fun file(videoId: String): File {
+        val h = MessageDigest.getInstance("SHA-1").digest(videoId.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }.take(24)
+        return File(dir, "$h.json")
+    }
+
+    /** The kept captions of [videoId] (empty: it has none), or null when not kept or older than [days]. */
+    fun get(videoId: String, now: Long = System.currentTimeMillis()): List<Cue>? {
+        val f = file(videoId)
+        if (!f.isFile || now - f.lastModified() > days * 86_400_000L) return null
+        val arr = runCatching { Json.parseToJsonElement(f.readText(Charsets.UTF_8)) as? JsonArray }.getOrNull() ?: return null
+        return arr.mapNotNull { e ->
+            val o = e as? JsonObject ?: return@mapNotNull null
+            val s = (o["s"] as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null
+            Cue(s, (o["d"] as? JsonPrimitive)?.doubleOrNull ?: 0.0, (o["t"] as? JsonPrimitive)?.contentOrNull.orEmpty())
+        }
+    }
+
+    /** Keeps [cues] for [videoId] (an empty list: it has none). */
+    fun put(videoId: String, cues: List<Cue>) {
+        runCatching {
+            dir.mkdirs()
+            val text = buildJsonArray { cues.forEach { c -> add(buildJsonObject { put("s", c.start); put("d", c.dur); put("t", c.text) }) } }.toString()
+            file(videoId).writeText(text, Charsets.UTF_8)
+        }
+    }
+}

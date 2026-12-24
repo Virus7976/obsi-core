@@ -89,7 +89,7 @@ fun TagIdeasRow(
     // While the note is being typed, nothing is asked and nothing shows: half a thought gets bad tags.
     if (auto && writing) { if (added.isNotEmpty()) addedLine(); return }
     val scope = rememberCoroutineScope()
-    var ideas by remember(text, note) { mutableStateOf(TagIdeas.cached(ctx, text, note)) }
+    var ideas by remember(text, note) { mutableStateOf(TagIdeas.cached(ctx, text, note, itemId.orEmpty())) }
     var busy by remember(text, note) { mutableStateOf(false) }
     var failed by remember(text, note) { mutableStateOf(false) }
     val now by rememberUpdatedState(current)
@@ -99,7 +99,7 @@ fun TagIdeasRow(
         busy = true; failed = false
         scope.launch {
             // Finishes and is kept even if the sheet closes, so the same question is never paid for twice.
-            runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { TagIdeas.suggest(ctx, text, known, note) } }
+            runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { TagIdeas.suggest(ctx, text, known, note, itemId = itemId.orEmpty()) } }
                 .onSuccess { ideas = it }.onFailure { failed = true }
             busy = false
         }

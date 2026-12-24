@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -203,8 +204,9 @@ object HighlightContext {
     /** Links one item as its own job: a notification and a card that show each step, then what it made. */
     private suspend fun runOne(context: Context, item: Item, byYou: Boolean, job: Jobs.Tracker? = null): Boolean {
         val j = job ?: Jobs.start(context, tag(item), title(item), byYou = byYou, icon = R.drawable.obsi_ic_model, open = item.id)
-        return runCatching { link(context, item) { step, done, total -> j.step(step, done, total) } }
-            .onSuccess { j.done(it.said()) }
+        val meter = meterOf(item)
+        return runCatching { withContext(meter) { link(context, item) { step, done, total -> j.step(step, done, total) } } }
+            .onSuccess { j.done(it.said()); AiLedger.made(context, meter, it.said()) }
             .onFailure { j.failed(it.message ?: "It did not work.") }
             .isSuccess
     }
@@ -262,9 +264,10 @@ object HighlightContext {
             for ((n, item) in todo.withIndex()) {
                 if (!allowed(app)) break
                 val name = item.title.take(40)
+                val meter = meterOf(item)
                 val ok = runCatching {
-                    link(app, item) { step, d, t -> job.step("${n + 1} of ${todo.size}: $name · $step", n * 100 + (if (t > 0) d * 100 / t else 0), todo.size * 100) }
-                }.isSuccess
+                    withContext(meter) { link(app, item) { step, d, t -> job.step("${n + 1} of ${todo.size}: $name · $step", n * 100 + (if (t > 0) d * 100 / t else 0), todo.size * 100) } }
+                }.onSuccess { AiLedger.made(app, meter, it.said()) }.isSuccess
                 if (ok) done++ else failed++
                 past.value = Progress(done, todo.size, failed)
             }
@@ -275,6 +278,9 @@ object HighlightContext {
     }
 
     private fun items(n: Int) = if (n == 1) "1 item" else "$n items"
+
+    /** The ledger's job for one item's context. */
+    private fun meterOf(item: Item) = AiMeter("context", Knowledge.keyOf(item.id), item.title)
 
     // ---------- making the web ----------
 
@@ -308,14 +314,21 @@ object HighlightContext {
             val lean = lore.isNotBlank()
             val whole = !lean && text.length <= WHOLE
             val parts = if (whole || lean) 0 else (text.length + PART - 1) / PART
-            val groups = placed.chunked(GROUP)
+            // A highlight a deep analysis already explained keeps that take: AI is not asked about it again.
+            val record = runCatching { Knowledge.read(context, Knowledge.keyOf(item.id)) }.getOrNull()
+            val copied = HashMap<String, Made>()
+            placed.forEach { (x, _) ->
+                val t = record?.hl?.get(blockId(x))
+                if (t != null && t.context.isBlank() && t.take.length >= 80) copied[x.id] = Made(t.take, emptyList(), emptyList())
+            }
+            val groups = placed.filter { it.first.id !in copied }.chunked(GROUP)
             // Steps: each part summed up, each group of highlights, then the overview.
             val steps = parts + groups.size + 1
             val story = if (whole || lean) "" else storySoFar(context, item, text, parts) { i -> report("Summing up part ${i + 1} of $parts", i, steps) }
             val colours = colourMode(context) != "off"
             val list = listing(placed.map { it.first }, label, text.length, placed.map { it.second.first }, colours)
             val known = h.knownTags().distinct().take(150)
-            val got = HashMap<String, Made>()
+            val got = HashMap<String, Made>(copied)
             var lastError: Throwable? = null
             for ((g, group) in groups.withIndex()) {
                 val from = g * GROUP + 1
@@ -343,6 +356,8 @@ object HighlightContext {
                 tidyLines(Ai.ask(context, overviewSystem(item.kind, lean), overviewAsk(item, story, placed.map { it.first }, label, linked, lore), maxTokens = 1_200, big = true))
             }.getOrDefault("")
             h.saveWeb(item.id, linked)
+            // The takes and links join the item's knowledge file, so Ask and Clips know them too.
+            runCatching { Knowledge.fromContext(context, item, linked) }
             val tokens = byLabel.entries.fold(overview) { acc, (lab, id) -> acc.replace(Regex("""\b$lab\b"""), "{{$id}}") }
             webs.value = webs.value + (item.id to Web(tokens, sig(item), System.currentTimeMillis()))
             runCatching { webFile(context).writeText(Json.encodeToString(websSerializer, webs.value)) }
@@ -411,9 +426,26 @@ object HighlightContext {
 
     private fun JsonObject.str(k: String) = runCatching { this[k]!!.jsonPrimitive.contentOrNull.orEmpty() }.getOrDefault("")
 
+    /**
+     * Where an item's summaries are kept: a SHA-1 of its id, so two ids never share a file (hashCode() could). A file
+     * kept under the old hashCode name is moved to the new name the first time.
+     */
+    internal fun storyFile(context: Context, itemId: String): File = keyedFile(File(context.filesDir, "highlight-context"), itemId, ".json")
+
+    /** [name]'s file in [dir] under its SHA-1, moved there from its old hashCode() name when that is all there is. */
+    internal fun keyedFile(dir: File, name: String, ext: String, prefix: String = ""): File {
+        dir.mkdirs()
+        val f = File(dir, prefix + Knowledge.sha1(name).take(24) + ext)
+        if (!f.exists()) {
+            val old = File(dir, prefix + name.hashCode().toString(16) + ext)
+            if (old.isFile && !old.renameTo(f)) runCatching { old.copyTo(f); old.delete() }
+        }
+        return f
+    }
+
     /** A summary of the first [parts] parts of the text, each made once and kept on the phone. */
     private suspend fun storySoFar(context: Context, item: Item, text: String, parts: Int, onPart: (Int) -> Unit = {}): String {
-        val file = File(File(context.filesDir, "highlight-context").also { it.mkdirs() }, item.id.hashCode().toString(16) + ".json")
+        val file = storyFile(context, item.id)
         val kept = runCatching { Json.decodeFromString(MapSerializer(String.serializer(), String.serializer()), file.readText()) }.getOrDefault(emptyMap()).toMutableMap()
         var prev = ""
         for (i in 0 until parts) {

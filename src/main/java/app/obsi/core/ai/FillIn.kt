@@ -14,12 +14,13 @@ object FillIn {
     private fun prefs(c: Context) = c.getSharedPreferences("obsi_fill_in1", Context.MODE_PRIVATE)
     private fun squash(s: String) = s.replace(Regex("""\s+"""), " ").trim()
 
-    internal fun key(field: String, title: String, highlights: String) = java.security.MessageDigest.getInstance("SHA-256")
-        .digest((field.lowercase().trim() + "\u0000" + squash(title) + "\u0000" + squash(highlights)).toByteArray())
+    /** The kept answer's key. [itemId] (the page's link) keeps two items with the same title and no highlights apart. */
+    internal fun key(field: String, title: String, highlights: String, itemId: String = "") = java.security.MessageDigest.getInstance("SHA-256")
+        .digest((field.lowercase().trim() + "\u0000" + squash(title) + "\u0000" + squash(highlights) + (if (itemId.isBlank()) "" else "\u0000id:" + itemId.trim())).toByteArray())
         .joinToString("") { "%02x".format(it) }.take(32)
 
-    fun cached(context: Context, field: String, title: String, highlights: String): String? =
-        prefs(context).getString(key(field, title, highlights), null)
+    fun cached(context: Context, field: String, title: String, highlights: String, itemId: String = ""): String? =
+        prefs(context).getString(key(field, title, highlights, itemId), null)
 
     /** What is sent: the title, your highlights, then the text, all cut short. */
     internal fun input(title: String, author: String, highlights: String, text: String): String = buildString {
@@ -50,11 +51,11 @@ object FillIn {
             .distinctBy { it.lowercase() }.take(4).joinToString(",")
 
     suspend fun write(
-        context: Context, field: String, title: String, author: String, highlights: String, text: String, list: Boolean = false,
+        context: Context, field: String, title: String, author: String, highlights: String, text: String, list: Boolean = false, itemId: String = "",
     ): String = withContext(Dispatchers.IO) {
-        cached(context, keyField(field, list), title, highlights)?.let { return@withContext it }
+        cached(context, keyField(field, list), title, highlights, itemId)?.let { return@withContext it }
         if (list) {
-            val reply = Ai.ask(
+            val reply = metered("fillin", itemTitle = title) { Ai.ask(
                 context,
                 "You fill in one list field of a person's note about something they read or watched. The field is \"$field\". " +
                     "Give 2 to 4 short items for it, one to three words each, lower case unless a name. " +
@@ -62,13 +63,13 @@ object FillIn {
                     "Reply with the items only, separated by commas: no label, no numbers, no #.",
                 input(title, author, highlights, text),
                 fast = true, maxTokens = 60,
-            )
+            ) }
             val out = tidyList(reply, field)
             if (out.isBlank()) throw AiException("Nothing came back. Try again.")
-            prefs(context).edit().putString(key(keyField(field, true), title, highlights), out).apply()
+            prefs(context).edit().putString(key(keyField(field, true), title, highlights, itemId), out).apply()
             return@withContext out
         }
-        val reply = Ai.ask(
+        val reply = metered("fillin", itemTitle = title) { Ai.ask(
             context,
             "You fill in one field of a person's note about something they read or watched. The field is \"$field\". " +
                 "Write it in one or two short plain sentences, in their voice, as they would jot it down. " +
@@ -77,10 +78,10 @@ object FillIn {
                 "Reply with the text only: no quotes, no label, no list.",
             input(title, author, highlights, text),
             fast = true, maxTokens = 120,
-        )
+        ) }
         val out = tidy(reply, field)
         if (out.isBlank()) throw AiException("Nothing came back. Try again.")
-        prefs(context).edit().putString(key(field, title, highlights), out).apply()
+        prefs(context).edit().putString(key(field, title, highlights, itemId), out).apply()
         out
     }
 }

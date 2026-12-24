@@ -11,6 +11,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -21,6 +22,23 @@ import kotlinx.serialization.json.put
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.ceil
+
+/**
+ * One ask of [Analysis]: [system] and [user] are sent; [maxTokens] caps the answer; [big] uses the Big-jobs model;
+ * [source] is the text quotes are checked against; [cache] marks the system prompt for the service's prompt cache
+ * (the same one goes out for every part of a long text); [think] lets a thinking model think (null: as Settings say for
+ * big jobs; false for the parts of a deep analysis, which only pick out what is there).
+ */
+internal class AnalysisAsk(
+    val system: String, val user: String, val maxTokens: Int, val big: Boolean, val source: String?, val cache: Boolean = false,
+    val think: Boolean? = null,
+)
+
+/** What came back: the checked [result], the model's own words ([reply], kept so a part is never paid for twice), its cost and who answered. */
+internal class AnalysisGot(val result: Analysis.Result, val reply: String = "", val usage: Ai.Usage = Ai.Usage(), val model: String = "")
+
+/** The asking step of [Analysis], swappable in tests. */
+internal typealias AnalysisAsker = suspend (AnalysisAsk) -> AnalysisGot
 
 /**
  * Analyze: AI reads an item (a transcript, an article, a book, a lesson) and finds everything that matters in it:
@@ -37,11 +55,14 @@ import kotlin.math.ceil
  * are in the text, and get their time from the nearest `[m:ss]` mark. The notes are written from the [Result] by
  * [AnalysisPlan] (nothing is written to the vault before you review the plan).
  *
+ * Token care, all tested: caption repeats are dropped ([dropRepeats]); the system prompt goes first and is the same
+ * for every part, so the service's prompt cache reads it cheaply; a part's highlights come without the words around
+ * them (the part holds them); quotes come back short and are filled in from the text ([locate]); an answer cut off at
+ * its limit keeps what came whole ([repairJson]); a part with nothing to read is not sent; and every part's answer is
+ * saved ([AnalysisMemory]), so running it again pays only for the join.
+ *
  * Everything but [run] is pure Kotlin and tested on the computer.
  */
-/** The asking step of [Analysis], swappable in tests: (system, user, max tokens, big, source text for quotes) to a result. */
-internal typealias AnalysisAsker = suspend (String, String, Int, Boolean, String?) -> Analysis.Result
-
 object Analysis {
     enum class Mode(val id: String, val title: String) {
         Highlights("highlights", "Analysis of your highlights"),
@@ -64,29 +85,41 @@ object Analysis {
 
     // ------------------------------------------------------------------ what the model returns
 
-    /** Words copied from the text, with their time in seconds when the text has times. */
-    data class Quote(val text: String, val at: Double? = null, val why: String = "")
+    /**
+     * Words copied from the text, with their time in seconds when the text has times. [start] and [end] (end left out)
+     * are where the words sit in the text the model read (a part's text, see [AnalysisMemory.PartRecord]); -1 when not known.
+     */
+    @Serializable
+    data class Quote(val text: String, val at: Double? = null, val why: String = "", val start: Int = -1, val end: Int = -1)
 
     /** One claim, how well it is backed ([support]: strong, moderate, weak, none), and the best objection. */
+    @Serializable
     data class Claim(val claim: String, val evidence: String = "", val support: String = "", val counterpoints: String = "")
 
     /** A line of reasoning: what is argued and how the work gets there. */
+    @Serializable
     data class Argument(val point: String, val reasoning: String = "")
 
+    @Serializable
     data class Figure(val value: String, val meaning: String = "", val at: Double? = null)
+    @Serializable
     data class Dated(val date: String, val event: String = "")
+    @Serializable
     data class Definition(val term: String, val meaning: String = "")
 
     /** A person, place, work, organisation or concept ([kind], one of [KINDS]). [mentions]: in how many parts. */
+    @Serializable
     data class Entity(
         val name: String, val kind: String, val about: String = "", val aliases: List<String> = emptyList(),
         val quotes: List<Quote> = emptyList(), val mentions: Int = 1,
     )
 
     /** A part of the work: [at] its start in seconds when it has times. */
+    @Serializable
     data class Section(val title: String, val at: Double? = null, val summary: String = "")
 
     /** Everything found. [takes]: highlight id as sent ("H3") to what AI makes of it. */
+    @Serializable
     data class Result(
         val summary: String = "",
         val keyIdeas: List<String> = emptyList(),
@@ -114,8 +147,26 @@ object Analysis {
     /** One part of the text. [from] is the time of its first timed line, for a transcript. */
     data class Part(val index: Int, val text: String, val words: Int, val from: Double? = null)
 
-    /** The body as plain lines for the model: headings as `## `, times as `[m:ss] `, lists as `- `. */
-    fun lines(doc: ExportDoc): List<Pair<String, Double?>> = doc.blocks.mapNotNull { b ->
+    /**
+     * The body as plain lines for the model: headings as `## `, times as `[m:ss] `, lists as `- `. Timed paragraphs (a
+     * transcript) lose their rolling caption repeats ([dropRepeats]), so the model never pays to read a line twice.
+     */
+    fun lines(doc: ExportDoc): List<Pair<String, Double?>> {
+        var lastTimed = ""
+        return doc.blocks.mapNotNull { b -> line(b, lastTimed)?.also { if (b is ExportDoc.Block.Para && b.at != null) lastTimed = it.third } }
+            .map { it.first to it.second }
+    }
+
+    /** One block as a line, its time, and its words after repeats are taken out (for the next timed paragraph). */
+    private fun line(b: ExportDoc.Block, lastTimed: String): Triple<String, Double?, String>? = when (b) {
+        is ExportDoc.Block.Para -> {
+            val t = b.text.trim().let { if (b.at != null) dropRepeats(it, lastTimed) else it }
+            t.takeIf { it.isNotEmpty() }?.let { Triple(b.at?.let { at -> "[${ExportNames.clock(at)}] " }.orEmpty() + it, b.at, it) }
+        }
+        else -> plainLine(b)?.let { Triple(it.first, it.second, "") }
+    }
+
+    private fun plainLine(b: ExportDoc.Block): Pair<String, Double?>? =
         when (b) {
             is ExportDoc.Block.Heading -> b.text.trim().takeIf { it.isNotEmpty() }?.let { "## $it" to null }
             is ExportDoc.Block.Para -> b.text.trim().takeIf { it.isNotEmpty() }?.let { t -> (b.at?.let { "[${ExportNames.clock(it)}] " }.orEmpty() + t) to b.at }
@@ -125,10 +176,68 @@ object Analysis {
             is ExportDoc.Block.Image -> b.caption.ifBlank { b.alt }.trim().takeIf { it.isNotEmpty() }?.let { "[Picture: $it]" to null }
             ExportDoc.Block.Rule -> null
         }
-    }
 
     /** The whole body as one text. */
     fun fullText(doc: ExportDoc): String = lines(doc).joinToString("\n\n") { it.first }
+
+    /** A stretch of at least this many words said twice in a row is read once ([dropRepeats]). */
+    internal const val REPEAT_MIN = 4
+    private const val REPEAT_MAX = 40
+
+    /**
+     * [text] with rolling caption repeats taken out. YouTube's automatic captions often say a stretch twice ("I've
+     * recreated every single set - I've recreated every single set"): a run of [REPEAT_MIN] to [REPEAT_MAX] words that
+     * comes again straight after itself (case, marks and a dash between them aside) is kept once, the first time.
+     * [before] is the paragraph before: the start of [text] is also dropped when it only says the end of [before]
+     * again. A word said over and over ("no no no no") and runs of fewer than [REPEAT_MIN] words are left alone.
+     */
+    internal fun dropRepeats(text: String, before: String = ""): String {
+        val words = text.split(WS).filter { it.isNotEmpty() }
+        if (words.size < REPEAT_MIN) return text.trim()
+        val norms = words.map { norm(it) }
+        // The words already kept, as compared (marks out), the paragraph before's last ones first.
+        val seen = ArrayList<String>(before.split(WS).filter { it.isNotEmpty() }.takeLast(REPEAT_MAX).map { norm(it) }.filter { it.isNotEmpty() })
+        val out = ArrayList<String>(words.size)
+        var i = 0
+        while (i < words.size) {
+            // A dash, or other marks with no word in them, between a stretch and its repeat goes with the repeat.
+            var j = i
+            while (j < words.size && norms[j].isEmpty()) j++
+            val k = if (j < words.size) repeatAt(norms, j, seen) else 0
+            if (k > 0) {
+                var n = 0; var x = j
+                while (n < k) { if (norms[x].isNotEmpty()) n++; x++ }
+                i = x
+                continue
+            }
+            out += words[i]
+            if (norms[i].isNotEmpty()) seen += norms[i]
+            i++
+        }
+        return out.joinToString(" ")
+    }
+
+    /** How many words from [at] in [norms] say the last words of [seen] again (0 when they do not). Marks-only words are skipped. */
+    private fun repeatAt(norms: List<String>, at: Int, seen: List<String>): Int {
+        val most = minOf(REPEAT_MAX, seen.size)
+        for (k in most downTo REPEAT_MIN) {
+            if (norms[at] != seen[seen.size - k]) continue
+            var x = at; var n = 0; var ok = true
+            val distinct = HashSet<String>()
+            var letters = 0
+            while (n < k) {
+                if (x >= norms.size) { ok = false; break }
+                val w = norms[x++]
+                if (w.isEmpty()) continue
+                if (w != seen[seen.size - k + n]) { ok = false; break }
+                distinct += w; letters += w.length; n++
+            }
+            if (ok && distinct.size >= 2 && letters >= 12) return k
+        }
+        return 0
+    }
+
+    private fun norm(w: String) = w.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
 
     fun words(s: String): Int = s.split(WS).count { it.isNotEmpty() }
 
@@ -246,7 +355,7 @@ object Analysis {
 
     /** A highlight's words with [n] words on each side from the body, the highlight in `[[ ]]`. Null when not found. */
     internal fun around(full: String, text: String, n: Int = AROUND_WORDS): String? {
-        val r = ExportDoc.find(full, text) ?: return null
+        val r = findIn(full, text) ?: return null
         val before = full.substring(0, r.first).split(WS).filter { it.isNotEmpty() }.takeLast(n).joinToString(" ")
         val after = full.substring(r.last + 1).split(WS).filter { it.isNotEmpty() }.take(n).joinToString(" ")
         return "…$before [[${full.substring(r.first, r.last + 1).trim()}]] $after…"
@@ -285,11 +394,24 @@ object Analysis {
         return out
     }
 
+    /**
+     * Where a highlight's words are in [hay]: as they are; else with caption repeats taken out as the text was
+     * ([dropRepeats]); else, for a highlight of 8 words or more that ran into a repeat, where its last or first half is.
+     */
+    internal fun findIn(hay: String, text: String): IntRange? {
+        ExportDoc.find(hay, text)?.let { return it }
+        dropRepeats(text).takeIf { it != text.trim() }?.let { d -> ExportDoc.find(hay, d)?.let { return it } }
+        val ws = text.split(WS).filter { it.isNotEmpty() }
+        if (ws.size < 8) return null
+        val half = ws.size / 2
+        return ExportDoc.find(hay, ws.takeLast(half).joinToString(" ")) ?: ExportDoc.find(hay, ws.take(half).joinToString(" "))
+    }
+
     /** Which part each highlight is in (by its words), keyed by highlight index. Highlights not found are left out. */
     internal fun placeHighlights(doc: ExportDoc, parts: List<Part>): Map<Int, Int> {
         val out = HashMap<Int, Int>()
         doc.highlights.forEachIndexed { i, m ->
-            val p = parts.indexOfFirst { ExportDoc.find(it.text, m.text) != null }
+            val p = parts.indexOfFirst { findIn(it.text, m.text) != null }
             if (p >= 0) out[i] = p
         }
         return out
@@ -299,17 +421,19 @@ object Analysis {
 
     /**
      * The model's answer as a [Result]. Null when it is not JSON or holds nothing useful. Unknown values are dropped.
-     * With [source] (the text the model read), a quote is kept only when its words are in it, and gets the time of the
-     * nearest `[m:ss]` mark before it; a quote not found is dropped.
+     * An answer cut off at the token limit keeps every item that came whole ([repairJson]), so it is not paid for again.
+     * With [source] (the text the model read), a quote is kept only when its words are in it ([locate]: whole, or as
+     * "first words … last words", the middle filled in from the text), with where it sits and the time of the nearest
+     * `[m:ss]` mark before it; a quote not found is dropped.
      */
     fun parse(reply: String, source: String? = null): Result? {
-        val o = Ai.jsonObject(reply) ?: return null
+        val o = Ai.jsonObject(reply) ?: repairJson(reply)?.let { Ai.jsonObject(it) } ?: return null
         fun quote(text: String, at: String = "", why: String = ""): Quote? {
             val t = text.trim().trim('"', '“', '”').trim()
             if (t.isEmpty()) return null
             if (source == null) return Quote(t, seconds(at), why)
-            val r = ExportDoc.find(source, t) ?: return null
-            return Quote(source.substring(r.first, r.last + 1).replace(WS, " ").trim(), seconds(at) ?: timeBefore(source, r.first), why)
+            val r = locate(source, t) ?: return null
+            return Quote(source.substring(r.first, r.last + 1).replace(WS, " ").trim(), seconds(at) ?: timeBefore(source, r.first), why, r.first, r.last + 1)
         }
         val r = Result(
             summary = o.str("summary"),
@@ -349,6 +473,67 @@ object Analysis {
             tags = ExportDoc.cleanTags(o.strings("tags").map { it.lowercase() }),
         )
         return r.takeUnless { it.isEmpty }
+    }
+
+    /** Most characters a "first words … last words" quote may cover. */
+    private const val QUOTE_SPAN = 900
+
+    /**
+     * Where quote [q] is in [source]: its words as they are, else (written short as "first words … last words") from
+     * where the first words are to the end of the last words, within [QUOTE_SPAN] characters. Null when not there.
+     */
+    internal fun locate(source: String, q: String): IntRange? {
+        ExportDoc.find(source, q)?.let { return it }
+        val ends = q.split(ELLIPSIS).map { it.trim() }.filter { it.isNotEmpty() }
+        if (ends.size < 2) return null
+        val head = ends.first(); val tail = ends.last()
+        val hw = head.split(WS).filter { it.isNotEmpty() }
+        if (hw.isEmpty()) return null
+        val starts = Regex(hw.joinToString("\\s+") { Regex.escape(it) }, RegexOption.IGNORE_CASE).findAll(source).take(8)
+        for (a in starts) {
+            val window = source.substring(a.range.last + 1, minOf(source.length, a.range.first + QUOTE_SPAN))
+            val b = ExportDoc.find(window, tail) ?: continue
+            return a.range.first..(a.range.last + 1 + b.last)
+        }
+        return null
+    }
+
+    /**
+     * A JSON object cut off part way (the model hit its token limit) closed at the last item that came whole: the text
+     * up to the last comma or closing bracket outside a string, with the brackets still open closed. Null when [s]
+     * has no object in it. The caller still checks that the result reads.
+     */
+    internal fun repairJson(s: String): String? {
+        val t = Ai.stripFence(s)
+        val from = t.indexOf('{')
+        if (from < 0) return null
+        val stack = StringBuilder()
+        // Places the text can be cut: just before a comma, or just after a closing bracket, with the brackets open there.
+        val cuts = ArrayList<Pair<Int, String>>()
+        var inString = false; var escaped = false
+        for (i in from until t.length) {
+            val c = t[i]
+            if (inString) {
+                when { escaped -> escaped = false; c == '\\' -> escaped = true; c == '"' -> inString = false }
+                continue
+            }
+            when (c) {
+                '"' -> inString = true
+                '{', '[' -> stack.append(c)
+                '}', ']' -> {
+                    if (stack.isEmpty()) return null
+                    stack.setLength(stack.length - 1)
+                    if (stack.isEmpty()) return t.substring(from, i + 1) // Whole after all.
+                    cuts += (i + 1) to stack.toString()
+                }
+                ',' -> cuts += i to stack.toString()
+            }
+        }
+        for ((at, open) in cuts.asReversed().take(60)) {
+            val closed = t.substring(from, at) + open.reversed().map { if (it == '{') '}' else ']' }.joinToString("")
+            if (runCatching { Ai.json.parseToJsonElement(closed) }.isSuccess) return closed
+        }
+        return null
     }
 
     /** A kind as the model wrote it, as one of [KINDS] ("term", "idea" and unknown kinds are concepts). */
@@ -450,37 +635,60 @@ object Analysis {
         return "${p.title} $m"
     }
 
-    /** True when some AI is set up (a service with what it needs, or the model on the phone), online or not. */
+    /** True when some AI is set up (a service with what it needs, or the model on the phone), online or not. A Big-jobs service alone (DeepSeek, say) is enough for Deep analysis. */
     fun setUp(context: Context): Boolean {
         val c = Ai.store(context).value
-        return c.ready || (c.onPhone != "off" && OnPhone.state.value.ready)
+        return c.ready || c.route(AiJob.Big) != null || (c.onPhone != "off" && OnPhone.state.value.ready)
     }
 
-    /** What a run found: the [result], how many [parts] it read, and how many it [missed] (AI failed twice). */
-    class Found(val result: Result, val parts: Int, val missed: Int)
+    /** Most tokens one part's answer may take. A cap, not a cost: a full part answer is about 3–4k; DeepSeek allows 8k. */
+    const val PART_TOKENS = 6000
+
+    /**
+     * What a run found: the [result], how many [parts] it read, how many it [missed] (AI failed twice), how many came
+     * from answers saved by an earlier run ([reused], no AI paid), how many had nothing to read ([skipped]), and what
+     * AI cost ([usage]). [records]: every part's saved record ([AnalysisMemory.PartRecord]), in order.
+     */
+    class Found(
+        val result: Result, val parts: Int, val missed: Int, val reused: Int = 0, val skipped: Int = 0,
+        val usage: Ai.Usage = Ai.Usage(), val records: List<AnalysisMemory.PartRecord> = emptyList(),
+    )
 
     /**
      * Runs the analysis. [progress] gets 0 to 1. Throws [AiException] with a plain message when AI cannot answer.
-     * Cancel the coroutine to stop between calls.
+     * Cancel the coroutine to stop between calls. Deep analysis runs wholly on the Big-jobs service and model (DeepSeek
+     * direct, OpenRouter, any): the parts without thinking, the join with it. Each part's answer is saved in
+     * [AnalysisMemory] under [itemKey], so the same part read again costs nothing.
      */
-    suspend fun run(context: Context, doc: ExportDoc, mode: Mode, progress: (Float) -> Unit = {}): Found {
-        val ask: AnalysisAsker = { sys, user, max, big, source -> askAi(context, sys, user, max, big, source) }
+    suspend fun run(context: Context, doc: ExportDoc, mode: Mode, itemKey: String = "", progress: (Float) -> Unit = {}): Found {
+        val ask: AnalysisAsker = { a -> askAi(context, a) }
         return when (mode) {
             Mode.Highlights -> highlights(doc, ask, progress)
-            Mode.Deep -> deep(doc, ask, progress)
+            Mode.Deep -> deep(doc, ask, AnalysisMemory.book(context, itemKey), modelName(context, Mode.Deep), itemKey, progress)
         }
     }
 
-    private suspend fun askAi(context: Context, system: String, user: String, maxTokens: Int, big: Boolean, source: String?): Result {
+    private suspend fun askAi(context: Context, a: AnalysisAsk): AnalysisGot {
         var last: Exception? = null
+        var spent = Ai.Usage()
+        // Two tries at most. A reply cut off at its limit is mended in [parse], so only an unreadable one is asked again.
         repeat(2) {
             currentCoroutineContext().ensureActive()
             try {
-                parse(Ai.ask(context, system, user, jsonOut = true, maxTokens = maxTokens, big = big), source)?.let { return it }
+                val got = Ai.askFull(context, a.system, a.user, jsonOut = true, maxTokens = a.maxTokens, big = a.big, cache = a.cache, think = a.think)
+                spent += got.usage
+                parse(got.text, a.source)?.let { return AnalysisGot(it, got.text, spent, got.model) }
                 last = AiException("AI's answer could not be read. Try again.")
             } catch (e: AiException) { last = e }
         }
         throw last ?: AiException("AI's answer could not be read. Try again.")
+    }
+
+    /** Adds up what each ask cost, from many asks at once. */
+    internal class Spent {
+        private var total = Ai.Usage()
+        @Synchronized fun add(u: Ai.Usage) { total += u }
+        val value: Ai.Usage @Synchronized get() = total
     }
 
     internal suspend fun highlights(doc: ExportDoc, ask: AnalysisAsker, progress: (Float) -> Unit): Found {
@@ -489,6 +697,7 @@ object Analysis {
         val batches = highlightBatches(doc)
         val full = fullText(doc)
         val sys = AnalysisPrompts.highlightsSystem(doc.kind)
+        val spent = Spent()
         progress(0.05f)
         val done = AtomicInteger()
         val rs = coroutineScope {
@@ -497,74 +706,128 @@ object Analysis {
                 async {
                     gate.withPermit {
                         val listing = highlightListing(doc, labels, b)
-                        ask(sys, AnalysisPrompts.highlightsAsk(doc.shownTitle, doc.author, listing), 8000, false, full.ifEmpty { listing })
-                            .also { progress(0.05f + 0.8f * done.incrementAndGet() / batches.size) }
+                        ask(AnalysisAsk(sys, AnalysisPrompts.highlightsAsk(doc.shownTitle, doc.author, listing), 8000, false, full.ifEmpty { listing }, cache = batches.size > 1))
+                            .also { spent.add(it.usage); progress(0.05f + 0.8f * done.incrementAndGet() / batches.size) }.result
                     }
                 }
             }.awaitAll()
         }
-        val joined = if (rs.size == 1) rs.first() else join(doc, ask, rs, emptyList(), labels)
+        val joined = if (rs.size == 1) rs.first() else join(doc, ask, rs, emptyList(), labels, spent)
         progress(0.9f)
-        return Found(cover(doc, ask, joined, labels), rs.size, 0)
+        return Found(cover(doc, ask, joined, labels, spent), rs.size, 0, usage = spent.value)
     }
 
-    internal suspend fun deep(doc: ExportDoc, ask: AnalysisAsker, progress: (Float) -> Unit): Found {
+    /** True when [text] has words worth reading: at least [SIGNAL_WORDS] once time marks and tags like [Music] are taken out. */
+    internal fun hasSignal(text: String): Boolean = words(text.replace(TIME_MARK, " ").replace(TAG, " ")) >= SIGNAL_WORDS
+
+    private const val SIGNAL_WORDS = 20
+
+    /** Where each part starts in [full] (the text [fullText] gives), or -1 when it cannot be found. */
+    internal fun partStarts(full: String, ps: List<Part>): List<Int> {
+        var from = 0
+        return ps.map { p ->
+            val head = p.text.take(80)
+            val at = full.indexOf(head, from)
+            if (at >= 0) { from = at + 1; at } else -1
+        }
+    }
+
+    /** One part's outcome inside [deep]. */
+    private class PartOut(val result: Result?, val failed: Boolean = false, val reused: Boolean = false, val skipped: Boolean = false, val record: AnalysisMemory.PartRecord? = null)
+
+    /**
+     * Deep analysis. [book]: where part answers are saved and found again ([AnalysisMemory]); [model] the service and
+     * model that answer, part of each answer's key, so another model reads again.
+     */
+    internal suspend fun deep(
+        doc: ExportDoc, ask: AnalysisAsker, book: AnalysisMemory.Book? = null, model: String = "", itemKey: String = "", progress: (Float) -> Unit = {},
+    ): Found {
         val ps = parts(doc)
         if (ps.isEmpty()) throw AiException("There is no text to analyse.")
         val labels = label(doc)
         val placed = placeHighlights(doc, ps)
         val full = fullText(doc)
+        val starts = partStarts(full, ps)
         val sys = AnalysisPrompts.partSystem(doc.kind)
+        val spent = Spent()
         progress(0.02f)
         val done = AtomicInteger()
-        val failed = AtomicInteger()
         var firstError: Exception? = null
-        val rs: List<Result?> = coroutineScope {
+        val outs: List<PartOut> = coroutineScope {
             val gate = Semaphore(AT_ONCE)
             ps.map { p ->
                 async {
                     gate.withPermit {
                         val mine = placed.filterValues { it == p.index }.keys.sorted()
-                        val hl = mine.joinToString("\n\n") { highlightLine(doc.highlights[it], labels.getValue(it), full) }
-                        val r = try {
-                            ask(sys, AnalysisPrompts.partAsk(doc.shownTitle, doc.author, p.index + 1, ps.size, p.text, hl), 6000, false, p.text)
-                        } catch (e: AiException) {
-                            failed.incrementAndGet(); if (firstError == null) firstError = e; null
+                        val out = when {
+                            // Only music, applause and time marks: nothing for AI to read.
+                            ps.size > 1 && mine.isEmpty() && !hasSignal(p.text) -> PartOut(null, skipped = true)
+                            else -> {
+                                // The part's own text holds each highlight, so no words around it are sent again.
+                                val hl = mine.joinToString("\n\n") { highlightLine(doc.highlights[it], labels.getValue(it), "") }
+                                val user = AnalysisPrompts.partAsk(doc.shownTitle, doc.author, p.index + 1, ps.size, p.text, hl)
+                                val key = AnalysisMemory.key(model, sys, user, PART_TOKENS)
+                                val saved = book?.find(key)?.let { rec -> parse(rec.reply, p.text)?.let { rec.copy(result = it) } }
+                                if (saved != null) PartOut(saved.result, reused = true, record = saved)
+                                else try {
+                                    val got = ask(AnalysisAsk(sys, user, PART_TOKENS, true, p.text, cache = ps.size > 1, think = false))
+                                    spent.add(got.usage)
+                                    val rec = AnalysisMemory.PartRecord(
+                                        key = key, textHash = AnalysisMemory.hash(p.text), app = doc.app, itemKey = itemKey, title = doc.shownTitle,
+                                        author = doc.author, kind = doc.kind, index = p.index, parts = ps.size, start = starts[p.index], from = p.from,
+                                        words = p.words, highlights = mine.map { labels.getValue(it) }, model = got.model.ifBlank { model },
+                                        at = System.currentTimeMillis(), digest = got.result.summary, text = p.text, result = got.result,
+                                        reply = got.reply, usage = got.usage,
+                                    )
+                                    runCatching { book?.keep(rec) }
+                                    PartOut(got.result, record = rec)
+                                } catch (e: AiException) {
+                                    if (firstError == null) firstError = e
+                                    PartOut(null, failed = true)
+                                }
+                            }
                         }
                         progress(0.02f + 0.78f * done.incrementAndGet() / ps.size)
-                        r
+                        out
                     }
                 }
             }.awaitAll()
         }
-        val ok = rs.filterNotNull()
+        val ok = outs.mapNotNull { it.result }
+        val failed = outs.count { it.failed }
         // More than half lost: the notes would mislead. Say why instead.
-        if (ok.isEmpty() || failed.get() * 2 > ps.size) throw firstError ?: AiException("AI could not read this text. Try again.")
+        if (ok.isEmpty() || failed * 2 > ps.size) throw firstError ?: AiException("AI could not read this text. Try again.")
         val joined = if (ok.size == 1) ok.first() else {
             val taken = ok.flatMap { it.takes.keys }.toSet()
-            join(doc, ask, ok, doc.highlights.indices.filter { labels.getValue(it) !in taken }, labels)
+            join(doc, ask, ok, doc.highlights.indices.filter { labels.getValue(it) !in taken }, labels, spent, big = true)
         }
         progress(0.9f)
-        return Found(cover(doc, ask, joined, labels), ps.size, failed.get())
+        return Found(
+            cover(doc, ask, joined, labels, spent, big = true), ps.size, failed, outs.count { it.reused }, outs.count { it.skipped }, spent.value,
+            outs.mapNotNull { it.record },
+        )
     }
 
     /**
      * Joins part results into one: summary, ideas, arguments, claims, questions and tags by AI (in rounds of
-     * [JOIN_GROUP]); everything exact by [merge]. A failed join falls back to [merge].
+     * [JOIN_GROUP]); everything exact by [merge]. A failed join falls back to [merge]. Only what the parts found is
+     * sent ([forJoin]), never their text again.
      */
-    internal suspend fun join(doc: ExportDoc, ask: AnalysisAsker, rs: List<Result>, unplaced: List<Int>, labels: Map<Int, String>): Result {
+    internal suspend fun join(
+        doc: ExportDoc, ask: AnalysisAsker, rs: List<Result>, unplaced: List<Int>, labels: Map<Int, String>, spent: Spent? = null, big: Boolean = false,
+    ): Result {
         val exact = merge(rs)
         var level = rs
         val sys = AnalysisPrompts.joinSystem(doc.kind)
         while (level.size > JOIN_GROUP) {
             level = level.chunked(JOIN_GROUP).map { g ->
-                runCatching { ask(sys, AnalysisPrompts.joinAsk(doc.shownTitle, doc.author, notes(g), ""), 8000, false, null) }
+                runCatching { ask(AnalysisAsk(sys, AnalysisPrompts.joinAsk(doc.shownTitle, doc.author, notes(g), ""), 8000, big, null, think = if (big) false else null)).also { spent?.add(it.usage) }.result }
                     .getOrElse { merge(g) }.copy(sections = g.flatMap { it.sections })
             }
         }
         val list = highlightListing(doc, labels, unplaced)
         val top = try {
-            ask(sys, AnalysisPrompts.joinAsk(doc.shownTitle, doc.author, notes(level), list), 12000, true, null)
+            ask(AnalysisAsk(sys, AnalysisPrompts.joinAsk(doc.shownTitle, doc.author, notes(level), list), 12000, true, null)).also { spent?.add(it.usage) }.result
         } catch (e: AiException) { merge(level) }
         return exact.copy(
             summary = top.summary.ifBlank { exact.summary },
@@ -577,13 +840,17 @@ object Analysis {
         )
     }
 
-    /** The last pass: every highlight still without a take gets one. A failure here leaves the takes as they are. */
-    internal suspend fun cover(doc: ExportDoc, ask: AnalysisAsker, r: Result, labels: Map<Int, String>): Result {
+    /**
+     * The last pass: every highlight still without a take gets one. A failure here leaves the takes as they are. [big]:
+     * on the Big-jobs service without thinking (Deep analysis, so it runs wholly on the service picked for big jobs).
+     */
+    internal suspend fun cover(doc: ExportDoc, ask: AnalysisAsker, r: Result, labels: Map<Int, String>, spent: Spent? = null, big: Boolean = false): Result {
         val missing = doc.highlights.indices.filter { labels.getValue(it) !in r.takes }
         if (missing.isEmpty()) return r
         val more = missing.chunked(40).mapNotNull { batch ->
             runCatching {
-                ask(AnalysisPrompts.coverSystem(doc.kind), AnalysisPrompts.coverAsk(doc.shownTitle, doc.author, r.summary, highlightListing(doc, labels, batch)), 6000, false, null).takes
+                ask(AnalysisAsk(AnalysisPrompts.coverSystem(doc.kind), AnalysisPrompts.coverAsk(doc.shownTitle, doc.author, r.summary, highlightListing(doc, labels, batch)), 6000, big, null, think = if (big) false else null))
+                    .also { spent?.add(it.usage) }.result.takes
             }.getOrNull()
         }.fold(emptyMap<String, String>()) { a, b -> a + b }
         return r.copy(takes = r.takes + more.filterKeys { it !in r.takes })
@@ -594,6 +861,8 @@ object Analysis {
     // ------------------------------------------------------------------ JSON helpers
 
     private val WS = Regex("\\s+")
+    private val ELLIPSIS = Regex("\\s*(?:…|\\.\\.\\.)\\s*")
+    private val TAG = Regex("\\[[^\\]\\n]{1,30}\\]")
     private val TIME_MARK = Regex("\\[(\\d{1,3}(?::\\d{2}){1,2})\\]")
 
     private fun JsonObject.str(k: String): String = (this[k] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()

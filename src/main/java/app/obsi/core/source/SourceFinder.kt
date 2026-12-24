@@ -1,7 +1,9 @@
 package app.obsi.core.source
 
+import app.obsi.core.ai.metered
 import app.obsi.core.obsidian.GitSync
 import android.content.Context
+import java.io.File
 import android.content.Intent
 import android.net.Uri
 import app.obsi.core.ObsiApp
@@ -196,7 +198,7 @@ object SourceFinder {
         if (searcher != null) {
             val who = named?.name ?: hint
             val noVideos = rejectedVideos(c, h.id)
-            val heard = runCatching { youtube(searcher, quote, who, item, rejected, noVideos) }.getOrNull()
+            val heard = runCatching { youtube(c, searcher, quote, who, item, rejected, noVideos) }.getOrNull()
             if (heard != null) found = if (named == null) heard
                 // The video where the words are said, for the source Wikiquote named.
                 else named.copy(videoId = heard.videoId, at = heard.at, videoTitle = heard.videoTitle, sure = minOf(98, named.sure + 4))
@@ -269,7 +271,7 @@ object SourceFinder {
      * A video where the words are really said: found with the app's YouTube search, and checked in its captions.
      * Not the video the highlight is from, and not another mix. The most watched first, then the oldest.
      */
-    private suspend fun youtube(searcher: ObsiHost, quote: String, name: String?, item: Item, rejected: Set<String>, noVideos: Set<String>): QuoteSource? {
+    private suspend fun youtube(c: Context, searcher: ObsiHost, quote: String, name: String?, item: Item, rejected: Set<String>, noVideos: Set<String>): QuoteSource? {
         val query = if (name != null) "$name ${SourceRules.phrase(quote, 10)}" else "\"${SourceRules.phrase(quote, 12)}\""
         val hits = searcher.findVideos(query, 10)
             .filter { it.id != item.videoId && it.id !in noVideos && !SourceRules.looksMixed(it.title, it.channel) && !SourceRules.sameWork(it.title, item.title) }
@@ -279,7 +281,10 @@ object SourceFinder {
                     .thenBy { if (it.publishedMs > 0) it.publishedMs else Long.MAX_VALUE },
             )
         for (v in hits.take(3)) {
-            val cues = runCatching { searcher.captionsOf(v.id) }.getOrNull() ?: continue
+            // Kept 30 days per video, so the same video's captions are fetched once a month at most.
+            val kept = CaptionCache(File(c.cacheDir, "source-captions"))
+            val cues = kept.get(v.id) ?: runCatching { searcher.captionsOf(v.id) }.getOrNull().also { kept.put(v.id, it.orEmpty()) }
+            if (cues.isNullOrEmpty()) continue
             val at = SourceRules.inCaptions(quote, cues) ?: continue
             val kind = if (Regex("""\b(speech|commencement|address|talk|sermon|lecture)\b""", RegexOption.IGNORE_CASE).containsMatchIn(v.title)) "speech" else ""
             if (name != null) return QuoteSource(name, kind, 76, "youtube", v.id, at, v.title)
@@ -299,7 +304,7 @@ object SourceFinder {
 
     private suspend fun ai(c: Context, quote: String, item: Item): QuoteSource? {
         val body = "Quote: \"" + quote.take(400) + "\"\nHeard in: " + item.title.take(120) + (if (item.channel.isNotBlank()) " (" + item.channel.take(60) + ")" else "")
-        return SourceRules.parseAi(Ai.ask(c, AI_SYSTEM, body, fast = true, jsonOut = true, maxTokens = 80))
+        return SourceRules.parseAi(metered("source") { Ai.ask(c, AI_SYSTEM, body, fast = true, jsonOut = true, maxTokens = 80) })
     }
 
     // ---------- what is kept ----------

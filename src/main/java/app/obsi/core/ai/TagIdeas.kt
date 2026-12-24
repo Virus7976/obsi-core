@@ -17,12 +17,13 @@ object TagIdeas {
     // "3": the rules changed, so ideas made with the old rules are asked again.
     private fun prefs(c: Context) = c.getSharedPreferences("obsi_tag_ideas3", Context.MODE_PRIVATE)
     private fun squash(s: String) = s.trim().replace(Regex("""\s+"""), " ")
-    private fun key(text: String, note: String) = java.security.MessageDigest.getInstance("SHA-256")
-        .digest((squash(text) + "\u0000" + squash(note)).lowercase().toByteArray())
+    /** The kept answer's key. [itemId] keeps two items with the same title apart (a quote's key stays its words). */
+    private fun key(text: String, note: String, itemId: String = "") = java.security.MessageDigest.getInstance("SHA-256")
+        .digest((squash(text) + "\u0000" + squash(note) + (if (itemId.isBlank()) "" else "\u0000id:" + itemId.trim())).lowercase().toByteArray())
         .joinToString("") { "%02x".format(it) }.take(32)
 
-    fun cached(context: Context, text: String, note: String = ""): List<String>? =
-        prefs(context).getString(key(text, note), null)?.split(',')?.map { it.trim() }?.filter { it.isNotBlank() }
+    fun cached(context: Context, text: String, note: String = "", itemId: String = ""): List<String>? =
+        prefs(context).getString(key(text, note, itemId), null)?.split(',')?.map { it.trim() }?.filter { it.isNotBlank() }
 
     // Auto (Settings › AI service): which ideas were already added by themselves, and which the person undid,
     // so a sheet opened again neither adds them twice nor brings back what was undone.
@@ -80,8 +81,8 @@ object TagIdeas {
      * [ABOUT_CHARS]. It helps AI pick the topic but is not part of the kept answer's key, so the item's Edit
      * sheet, which asks with the title only, finds the same ideas without asking again.
      */
-    suspend fun suggest(context: Context, text: String, known: List<String>, note: String = "", about: String = ""): List<String> = withContext(Dispatchers.IO) {
-        cached(context, text, note)?.let { return@withContext it }
+    suspend fun suggest(context: Context, text: String, known: List<String>, note: String = "", about: String = "", itemId: String = ""): List<String> = withContext(Dispatchers.IO) {
+        cached(context, text, note, itemId)?.let { return@withContext it }
         val mine = known.map { clean(it) }.filter { it.isNotBlank() }.distinct().take(150)
         // Short on purpose: the quote and the note are cut, so a long passage costs the same as a short one.
         val body = buildString {
@@ -91,7 +92,7 @@ object TagIdeas {
             if (more.isNotBlank()) append("\n\nWhat it is about (the start of it): ").append(more)
         }
         val out = Ai.jsonObject(
-            Ai.ask(
+            metered("tags", itemTitle = text.trim().take(60)) { Ai.ask(
                 context,
                 "Suggest 3 to 6 tags that a person would search for to find this highlight again in a year. " +
                     "Start with their own tags: use every one of them that fits, copied exactly. " +
@@ -105,13 +106,13 @@ object TagIdeas {
                     "Reply with JSON only: {\"tags\": [\"...\"]}.",
                 "Their tags: ${mine.joinToString(", ").ifBlank { "(none yet)" }}\n\n$body",
                 fast = true, jsonOut = true, maxTokens = 150,
-            ),
+            ) },
         )?.get("tags")?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull?.let(::clean) }
             ?.map { theirs(it, mine) ?: it }?.filter { keep(it, mine) }?.distinct()?.take(6)
             ?: throw AiException("No tag ideas came back. Try again.")
         // Their own tags first, in the order they were given.
         val sorted = out.sortedBy { if (it in mine) 0 else 1 }
-        prefs(context).edit().putString(key(text, note), sorted.joinToString(",")).apply()
+        prefs(context).edit().putString(key(text, note, itemId), sorted.joinToString(",")).apply()
         sorted
     }
 }

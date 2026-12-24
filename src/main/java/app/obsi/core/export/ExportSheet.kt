@@ -58,6 +58,10 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Checkbox
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,6 +82,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.obsi.core.ui.GroupCard
 import app.obsi.core.ui.Section
 import app.obsi.core.ui.SheetHeader
 import app.obsi.core.ui.SheetOrigin
@@ -102,6 +107,8 @@ import kotlinx.coroutines.withContext
  * @param onDismiss closes the sheet. Runs keep going after it closes.
  * @param heading the sheet's name, over the title.
  * @param origin the button the sheet grows from and goes back into (put `Modifier.sheetOrigin(origin)` on it).
+ * @param groupHeaders false for a sheet of one kind of row (the Analyze sheet), where a group name under the
+ *   heading would only say the heading again.
  */
 @Composable
 fun ExportSheet(
@@ -110,9 +117,10 @@ fun ExportSheet(
     onDismiss: () -> Unit,
     heading: String = "Save and share",
     origin: SheetOrigin? = null,
+    groupHeaders: Boolean = true,
 ) {
     SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false), origin = origin) {
-        ExportPanel(title, options, heading = heading)
+        ExportPanel(title, options, heading = heading, groupHeaders = groupHeaders)
     }
 }
 
@@ -126,6 +134,7 @@ fun ExportPanel(
     options: List<ExportOption>,
     heading: String = "Save and share",
     onBack: (() -> Unit)? = null,
+    groupHeaders: Boolean = true,
 ) {
     val ctx = LocalContext.current
     // The row waiting on the system file picker (hold = Save as), and the picker itself.
@@ -156,15 +165,106 @@ fun ExportPanel(
             )
             return@Column
         }
-        val groups = options.groupBy { it.group }
+        // A row's own options, kept while the sheet is open: another quality, a clip nudged to other times, a name
+        // you typed. A row that comes in several qualities starts in the one you picked last time for its kind.
+        val spans = remember { mutableStateMapOf<String, Pair<Double, Double>>() }
+        val names = remember { mutableStateMapOf<String, String>() }
+        val picks = remember { mutableStateMapOf<String, String>() }
+        val qualityOf: (ExportOption) -> String? = { o ->
+            picks[o.id] ?: ExportPrefs.quality(ctx, o.ext)?.takeIf { it in o.qualities } ?: o.quality
+        }
+        val shown = options.map { o ->
+            var r = qualityOf(o)?.takeIf { it != o.quality }?.let { q -> o.requality?.invoke(q) } ?: o
+            spans[o.id]?.let { (f, t) -> r = r.retime?.invoke(f, t) ?: r }
+            names[o.id]?.let { r.withName(it) } ?: r
+        }
+        val base = options.associateBy { it.id }
+        // Picking several rows of one group, and the row whose options are open.
+        var selecting by remember { mutableStateOf<String?>(null) }
+        val picked = remember { mutableStateListOf<String>() }
+        var holding by remember { mutableStateOf<String?>(null) }
+        var naming by remember { mutableStateOf<ExportOption?>(null) }
+        val runs by ExportJobs.runs.collectAsState()
+
+        val groups = shown.groupBy { it.group }
         groups.entries.forEachIndexed { gi, (group, rows) ->
-            val footer = if (gi == groups.size - 1) footerText() else null
-            if (group.isBlank()) {
+            // "Tap to save in Downloads" says nothing about rows that only do something, like the Analyze sheet's.
+            val footer = if (gi == groups.size - 1 && options.any { !it.isAction }) footerText() else null
+            val files = rows.filter { !it.isAction }
+            val canPick = group.isNotBlank() && files.size >= 2
+            val picking = canPick && selecting == group
+            val row: @Composable (ExportOption) -> Unit = { o ->
+                val pickable = picking && !o.isAction
+                ExportRow(
+                    title, o, saveAs,
+                    pick = if (pickable) RowPick(o.id in picked) { if (o.id in picked) picked.remove(o.id) else picked.add(o.id) } else null,
+                    // An action row (Analyze, Note in Obsidian) has no options yet, so a hold there opens nothing.
+                    onHold = if (picking || (o.isAction && o.retime == null)) null else ({ holding = o.id }),
+                    nudged = o.id in spans,
+                    onUsed = { ExportPrefs.setLastKind(ctx, group, o.ext) },
+                ) {
+                    val first = base[o.id] ?: o
+                    RowOptions(
+                        o, open = holding == o.id, onClose = { holding = null },
+                        onSaveAs = if (o.isAction) null else ({ saveAs(o) }),
+                        onRename = if (o.isAction) null else ({ naming = o }),
+                        onRetime = o.retime?.let { { f: Double, t: Double -> spans[o.id] = f to t } },
+                        onSelect = if (canPick && !o.isAction) ({ selecting = group; picked.clear(); picked.add(o.id); Unit }) else null,
+                        qualities = if (first.requality != null) first.qualities else emptyList(),
+                        quality = qualityOf(first),
+                        onQuality = { q -> picks[o.id] = q; ExportPrefs.setQuality(ctx, first.ext, q) },
+                    )
+                }
+            }
+            val bar: @Composable () -> Unit = {
+                val k = "$title|batch-$group"
+                val chosen = files.filter { it.id in picked }
+                PickBar(
+                    chosen.size, runs[k],
+                    onSave = {
+                        chosen.firstOrNull()?.let { ExportPrefs.setLastKind(ctx, group, it.ext) }
+                        if (ExportSave.canSaveToDownloads) ExportJobs.act(ctx, k, batchSave(title, group, chosen))
+                        else saveAs(batchZip(title, group, chosen))
+                    },
+                    onShare = { batchZip(title, group, chosen).let { z -> ExportJobs.share(ctx, "$title|${z.id}", z, z.fileName(title)) } },
+                    onCancel = { ExportJobs.cancel(k) },
+                    onDone = { selecting = null; picked.clear(); ExportJobs.forget(k) },
+                )
+            }
+            val pickAction: (@Composable () -> Unit)? = if (!canPick) null else ({
+                if (!picking) TextButton(onClick = { selecting = group; picked.clear() }) { Text("Select") }
+                else {
+                    // "All" keeps to the kind you started with: tick one MP4 clip, and All picks every MP4, not the M4As too.
+                    // With nothing ticked it picks the kind you saved last time in this group ("All MP4").
+                    val kinds = files.filter { it.id in picked }.map { it.ext }.toSet()
+                    val usual = if (kinds.isEmpty()) ExportPrefs.lastKind(ctx, group)?.takeIf { k -> files.any { it.ext == k } && files.any { it.ext != k } } else null
+                    val pool = when {
+                        kinds.isNotEmpty() -> files.filter { it.ext in kinds }
+                        usual != null -> files.filter { it.ext == usual }
+                        else -> files
+                    }
+                    val all = pool.all { it.id in picked }
+                    TextButton(onClick = { if (all) picked.clear() else picked.addAll(pool.map { it.id }.filter { it !in picked }) }) {
+                        Text(if (all) "None" else if (usual != null) "All ${usual.uppercase()}" else "All")
+                    }
+                }
+            })
+            if (group.isBlank() || !groupHeaders) {
                 Column(Modifier.padding(horizontal = Space.gutter, vertical = Space.s)) {
-                    app.obsi.core.ui.GroupCard { rows.forEach { ExportRow(title, it, saveAs) } }
+                    GroupCard { rows.forEach { row(it) } }
                     if (footer != null) FooterLine(footer)
                 }
-            } else Section(group, footer = footer) { rows.forEach { ExportRow(title, it, saveAs) } }
+            } else Section(group, footer = footer, action = pickAction) {
+                if (picking) Box(Modifier.padding(horizontal = Space.l, vertical = Space.xs)) { bar() }
+                rows.forEach { row(it) }
+            }
+        }
+        naming?.let { o ->
+            val old = o.name ?: title
+            RenameDialog(old, onDismiss = { naming = null }, start = ExportPrefs.namedLikeLast(ctx, old)) {
+                names[o.id] = it
+                ExportPrefs.learnName(ctx, old, it)
+            }
         }
     }
 }
@@ -175,15 +275,28 @@ private fun FooterLine(text: String) = Text(
     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
 )
 
-private fun footerText() = if (ExportSave.canSaveToDownloads) "Tap to save in ${ExportSave.shownFolder()}. Hold to pick the place."
-    else "Tap to pick where to save it."
+private fun footerText() = if (ExportSave.canSaveToDownloads) "Tap to save in ${ExportSave.shownFolder()}. Hold a row for its options."
+    else "Tap to pick where to save it. Hold a row for its options."
+
+/** A row whose id starts with this only says something (how to make what it would use): a tap does nothing. */
+const val INFO_ROW = "info-"
 
 /** The key a row's runs go by: the item and the row, so two items' "MP4" rows never mix. */
 private fun key(title: String, o: ExportOption) = "$title|${o.id}"
 
-/** One row: icon (with the ring while it runs), name, the line under it, and Share or Cancel at the end. */
+/** A row being picked: whether it is ticked, and what a tap does. */
+private class RowPick(val on: Boolean, val toggle: () -> Unit)
+
+/**
+ * One row: icon (with the ring while it runs), name, the line under it, and Share or Cancel at the end. While its
+ * group is being picked ([pick]) a tap ticks it. A hold runs [onHold] (its options, drawn by [menu] from the row).
+ */
 @Composable
-private fun ExportRow(title: String, o: ExportOption, saveAs: (ExportOption) -> Unit) {
+private fun ExportRow(
+    title: String, o: ExportOption, saveAs: (ExportOption) -> Unit,
+    pick: RowPick? = null, onHold: (() -> Unit)? = null, nudged: Boolean = false, onUsed: () -> Unit = {},
+    menu: @Composable () -> Unit = {},
+) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val k = key(title, o)
@@ -199,8 +312,10 @@ private fun ExportRow(title: String, o: ExportOption, saveAs: (ExportOption) -> 
     val running = run?.state == ExportJobs.State.Running
     val opensFile = run?.state == ExportJobs.State.Done && run.uri != null && run.where !is ExportJobs.Where.Share
 
+    // A clip you nudged says its new times, so the change shows on the row.
+    val about = o.span?.takeIf { nudged }?.let { (f, t) -> listOf("Now ${ExportNames.clock(f)} to ${ExportNames.clock(t)}", o.about).filter { it.isNotBlank() }.joinToString(" · ") } ?: o.about
     val line = when {
-        run == null -> listOfNotNull(o.about.takeIf { it.isNotBlank() }, size).joinToString(" · ")
+        run == null -> listOfNotNull(about.takeIf { it.isNotBlank() }, size).joinToString(" · ")
         running -> {
             val verb = when (run.where) { ExportJobs.Where.Share -> "Making"; ExportJobs.Where.Action -> "Working"; else -> "Saving" }
             run.progress?.takeIf { it > 0f }?.let { "$verb ${(it * 100).toInt()}%" } ?: "$verb…"
@@ -212,14 +327,14 @@ private fun ExportRow(title: String, o: ExportOption, saveAs: (ExportOption) -> 
 
     val click: () -> Unit = {
         when {
-            running -> Unit
+            running || o.id.startsWith(INFO_ROW) -> Unit
             opensFile -> if (!ExportSave.open(ctx, run!!.uri!!, o.mime)) {
                 Toast.makeText(ctx, "Could not open it. It may have been moved.", Toast.LENGTH_SHORT).show()
                 ExportJobs.forget(k)
             }
             o.isAction -> ExportJobs.act(ctx, k, o)
-            ExportSave.canSaveToDownloads -> ExportJobs.save(ctx, k, o, o.fileName(title))
-            else -> saveAs(o)
+            ExportSave.canSaveToDownloads -> { onUsed(); ExportJobs.save(ctx, k, o, o.fileName(title)) }
+            else -> { onUsed(); saveAs(o) }
         }
     }
     val share: () -> Unit = {
@@ -229,13 +344,14 @@ private fun ExportRow(title: String, o: ExportOption, saveAs: (ExportOption) -> 
         } else ExportJobs.share(ctx, k, o, o.fileName(title))
     }
 
+    Box { menu()
     Row(
         Modifier.fillMaxWidth().groupGap().heightIn(min = 64.dp)
             .combinedClickable(
-                onClickLabel = when { opensFile -> "Open"; o.isAction -> o.label; else -> "Save" },
-                onLongClickLabel = if (o.isAction || running) null else "Save as",
-                onLongClick = if (o.isAction || running) null else ({ saveAs(o) }),
-                onClick = click,
+                onClickLabel = when { pick != null -> if (pick.on) "Untick" else "Tick"; opensFile -> "Open"; o.isAction -> o.label; else -> "Save" },
+                onLongClickLabel = if (pick != null || onHold == null) null else "Options",
+                onLongClick = if (pick != null) null else onHold,
+                onClick = pick?.toggle ?: click,
             )
             .semantics { if (running) stateDescription = line }
             .padding(start = Space.l, end = if (o.isAction) Space.l else Space.xs, top = 10.dp, bottom = 10.dp),
@@ -253,7 +369,8 @@ private fun ExportRow(title: String, o: ExportOption, saveAs: (ExportOption) -> 
         // Saved, but not all of it (a course with a lesson that could not be fetched): Retry fetches the rest.
         val again = run?.takeIf { it.partial }?.retry
         if (again != null) TextButton(onClick = { if (!ExportJobs.retry(ctx, k)) saveAs(again) }) { Text("Retry") }
-        if (!o.isAction) {
+        if (pick != null) Checkbox(pick.on, onCheckedChange = { pick.toggle() })
+        else if (!o.isAction) {
             // The one control at the end does double duty: Share, or Cancel while it runs.
             AnimatedContent(
                 targetState = running,
@@ -267,6 +384,7 @@ private fun ExportRow(title: String, o: ExportOption, saveAs: (ExportOption) -> 
             // A long action (an AI analysis) can be stopped from its row too.
             IconButton(onClick = { ExportJobs.cancel(k) }) { Icon(Icons.Rounded.Close, "Cancel ${o.label}") }
         }
+    }
     }
 }
 

@@ -302,6 +302,22 @@ object NfcModel {
         return state.copy(next = next, lastRecipe = last)
     }
 
+    /**
+     * [doc] with recipe [recipeId] of tag [tagId] moved [by] places, and its turn moved with it ([movedNext]). Both
+     * come from [doc] itself, so a second tap on an arrow before the screen caught up still keeps them together.
+     * [at] is where the screen showed the recipe; when that is stale the recipe is found by its id.
+     */
+    fun moveRecipeIn(doc: NfcDoc, tagId: String, recipeId: String, at: Int, by: Int, now: Long): NfcDoc {
+        val tag = doc.tags.firstOrNull { it.id == tagId } ?: return doc
+        val index = if (tag.recipes.getOrNull(at)?.id == recipeId) at else tag.recipes.indexOfFirst { it.id == recipeId }
+        if (index < 0) return doc
+        val moved = moveRecipe(tag, index, by)
+        if (moved === tag) return doc
+        val out = put(doc, moved, now)
+        val st = out.taps[tagId] ?: return out
+        return out.copy(taps = out.taps + (tagId to movedNext(st, tag.recipes.size, index, by)))
+    }
+
     /** "Desk" to "Desk copy", "Desk copy" to "Desk copy 2". */
     fun copyName(name: String): String {
         val m = Regex("^(.*) copy(?: (\\d+))?$").find(name.trim()) ?: return "${name.trim()} copy"

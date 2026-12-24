@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Tags for library items without opening them: an article, book, video or lesson gets its tags when it is
@@ -127,8 +128,20 @@ object AutoTags {
     /** What the last run did, for Settings. Blank before any run since the app opened. */
     val result = MutableStateFlow("")
 
-    /** The items and tags the last run added, so Settings can take them all back. Kept until the app closes. */
+    /** The items and tags the last run added, so Settings can take them all back. Kept on the phone, so Undo still works after a restart. */
     val lastRun = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+
+    /** Keeps [run] as the last run, in memory and on the phone. */
+    private fun keepLastRun(c: Context, run: Map<String, List<String>>) {
+        lastRun.value = run
+        prefs(c).edit().putString("lastRun", run.entries.joinToString("\n") { (id, tags) -> id + "\t" + tags.joinToString(",") }).apply()
+    }
+
+    /** The last run as kept on the phone. */
+    internal fun readLastRun(text: String?): Map<String, List<String>> = text.orEmpty().split('\n').mapNotNull { line ->
+        val id = line.substringBefore('\t', "").ifBlank { return@mapNotNull null }
+        id to line.substringAfter('\t').split(',').filter { it.isNotBlank() }
+    }.filter { it.second.isNotEmpty() }.toMap()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val kick = Channel<Boolean>(Channel.CONFLATED)
@@ -151,6 +164,7 @@ object AutoTags {
         started = true
         val app = context.applicationContext
         val p = prefs(app)
+        if (lastRun.value.isEmpty()) lastRun.value = readLastRun(p.getString("lastRun", null))
         if (p.getLong("since", 0L) == 0L) p.edit().putLong("since", System.currentTimeMillis()).apply()
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             val life = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle
@@ -203,6 +217,20 @@ object AutoTags {
     /** You took back what the background added to [id]: forget it. */
     fun forget(context: Context, id: String) = prefs(context).edit().remove("a:$id").remove("s:$id").apply()
 
+    /** Takes back the tags the background added to one item ([addedTo]), from What AI did. Never added by themselves again. */
+    fun undoItem(context: Context, id: String): Boolean {
+        val app = context.applicationContext
+        val h = host ?: return false
+        val tags = addedTo(app, id)
+        if (tags.isEmpty()) return false
+        h.removeTags(id, tags)
+        h.items().firstOrNull { it.id == id }?.let { TagIdeas.markUndone(app, it.title, tags) }
+        forget(app, id)
+        AiLedger.undone(app, "tags:$id")
+        if (id in lastRun.value) keepLastRun(app, lastRun.value - id)
+        return true
+    }
+
     /** Takes back every tag the last run added (Settings › AI service › Undo). Never added by themselves again. */
     fun undoLastRun(context: Context) {
         val app = context.applicationContext
@@ -214,8 +242,9 @@ object AutoTags {
             h.removeTags(id, tags)
             titles[id]?.let { TagIdeas.markUndone(app, it, tags) }
             forget(app, id)
+            AiLedger.undone(app, "tags:$id")
         }
-        lastRun.value = emptyMap()
+        keepLastRun(app, emptyMap())
         result.value = "Took the tags back."
     }
 
@@ -263,7 +292,7 @@ object AutoTags {
             byYou = false
             val added = addedNow.filterValues { it.isNotEmpty() }
             // Settings' Undo is for the run it reports: a quiet one (a new save) leaves it as it was.
-            if (report && added.isNotEmpty()) lastRun.value = added
+            if (report && added.isNotEmpty()) keepLastRun(app, added)
             if (report && (done > 0 || stopped.isNotBlank())) result.value = resultLine(tagged, h.nouns, stopped)
         }
     }
@@ -275,7 +304,8 @@ object AutoTags {
     private suspend fun one(app: Context, h: Host, item: Item, adds: Boolean): List<String>? {
         val about = runCatching { h.about(item.id) }.getOrDefault("")
         val known = h.knownTags()
-        val ideas = TagIdeas.suggest(app, item.title, known, about = about)
+        val meter = AiMeter("tags", Knowledge.keyOf(item.id), item.title)
+        val ideas = withContext(meter) { TagIdeas.suggest(app, item.title, known, about = about, itemId = item.id) }
         if (!adds) { addId(app, "asked", item.id); return null }
         addId(app, "tried", item.id)
         // Read again after the wait for AI: tags added by hand meanwhile win, and so does private.
@@ -287,6 +317,7 @@ object AutoTags {
         if (list.isEmpty()) return emptyList()
         h.addTags(item.id, list)
         prefs(app).edit().putString("a:${item.id}", list.joinToString(",")).remove("s:${item.id}").apply()
+        AiLedger.made(app, meter, "Added tags: " + list.joinToString(", "), "tags:${item.id}")
         return list
     }
 }

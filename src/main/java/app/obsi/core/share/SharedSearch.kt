@@ -15,7 +15,10 @@ import kotlinx.coroutines.withContext
 /** What one search found in an Obsi app, in a form every Obsi app can read and open. */
 data class SharedHit(
     val app: ObsiApp,
-    /** "item" (a video, article, lesson or chapter), "highlight", or "text" (words inside an item). */
+    /**
+     * "item" (a video, article, lesson or chapter), "highlight", "text" (words inside an item), "ai" (something AI
+     * found in an item: a claim, a quote, who someone is) or "ask" (an answer you asked for before).
+     */
     val kind: String,
     val title: String,
     val subtitle: String,
@@ -40,12 +43,20 @@ object SharedSearch {
 
     private val columns = arrayOf("kind", "title", "subtitle", "snippet", "item_id", "at", "score", "color")
 
-    /** This app's answer: its own search, or its highlights when it has none. */
+    /**
+     * What AI already found in this app's items ("ai" hits) and answers asked before ("ask" hits), for [query]. Set
+     * once at start (ObsiStart), so every app answers with its knowledge too.
+     */
+    @Volatile
+    var knowledge: ((String) -> List<SharedHit>)? = null
+
+    /** This app's answer: its own search (or its highlights when it has none), and what AI found in its items. */
     fun own(query: String): List<SharedHit> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
-        source?.let { s -> return runCatching { s(q) }.getOrDefault(emptyList()) }
-        return highlights(q, runCatching { SharedHighlights.source?.invoke() }.getOrNull().orEmpty().map { it.copy(app = Brand.app) })
+        val known = runCatching { knowledge?.invoke(q) }.getOrNull().orEmpty()
+        source?.let { s -> return runCatching { s(q) }.getOrDefault(emptyList()) + known }
+        return highlights(q, runCatching { SharedHighlights.source?.invoke() }.getOrNull().orEmpty().map { it.copy(app = Brand.app) }) + known
     }
 
     /**

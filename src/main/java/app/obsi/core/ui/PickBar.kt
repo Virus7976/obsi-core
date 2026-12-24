@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -61,7 +60,11 @@ fun PickBar(
      */
     bulk: BulkActions? = null,
 ) {
-    val (bulkTop, bulkMore) = remember(bulk) { bulk?.forPickBar() ?: (emptyList<SelectAction>() to emptyList()) }
+    val (bulkTop, bulkMoreAll) = remember(bulk) { bulk?.forPickBar() ?: (emptyList<SelectAction>() to emptyList()) }
+    // Select all sits in the bar as "All", as in Save and share and every other pick bar.
+    val bulkAll = (bulkTop + bulkMoreAll).firstOrNull { it.label == SELECT_ALL }
+    val bulkMore = bulkMoreAll.filter { it !== bulkAll }
+    val selectAll = onSelectAll ?: bulkAll?.onClick
     // Keep the last count while the bar slides away, so it does not read "0 picked" on the way out.
     val shown = remember { intArrayOf(0) }
     if (picking) shown[0] = count
@@ -83,10 +86,10 @@ fun PickBar(
                     Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1,
                 )
                 val any = shown[0] > 0
-                if (any && onSelectAll != null) IconButton(onClick = onSelectAll) { Icon(Icons.Rounded.SelectAll, "Select all") }
+                if (selectAll != null) TextButton(onClick = selectAll) { Text("All") }
                 if (any && onSave != null) IconButton(onClick = onSave) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Save to a playlist") }
                 if (any) actions()
-                if (any) bulkTop.forEach { a -> IconButton(onClick = a.onClick) { Icon(a.icon, a.label) } }
+                if (any) bulkTop.filter { it !== bulkAll }.forEach { a -> IconButton(onClick = a.onClick) { Icon(a.icon, a.label) } }
                 val round = onSelectAll != null || onSave != null || bulk != null
                 if (onPlayNext != null) QueueMenuButton(any, onPlayNext = onPlayNext, onAdd = onQueue, round = round)
                 else if (round) IconButton(onClick = onQueue, enabled = any) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue") }

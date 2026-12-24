@@ -283,6 +283,8 @@ object AnalysisPlan {
         val missed: Int = 0,
         /** At most this many entity notes are planned (most mentioned first). */
         val maxEntities: Int = 150,
+        /** The vault path of the item's knowledge file (see [Knowledge]), for the analysis note's frontmatter. Null: none. */
+        val knowledge: String? = null,
     )
 
     fun build(input: Input): Plan {
@@ -384,6 +386,11 @@ object AnalysisPlan {
         if (doc.url.isNotBlank()) yaml("source", doc.url)
         if (doc.link.isNotBlank()) yaml("obsi", doc.link)
         if (doc.app.isNotBlank()) yaml("app", doc.app)
+        // What the item is, so a search in the vault finds the analysis by it.
+        doc.properties["isbn"]?.takeIf { it.isNotBlank() }?.let { yaml("isbn", it) }
+        doc.properties["video"]?.takeIf { it.isNotBlank() }?.let { yaml("video", it) }
+        doc.properties["channel"]?.takeIf { it.isNotBlank() }?.let { yaml("channel", it) }
+        input.knowledge?.takeIf { it.isNotBlank() }?.let { yaml("knowledge", it) }
         yaml("analysed", ExportDoc.day(input.date))
         yaml("mode", input.mode.id)
         if (input.model.isNotBlank()) yaml("model", input.model)

@@ -1,6 +1,7 @@
 package app.obsi.core
 
 import app.obsi.core.nfc.Nfc
+import app.obsi.core.ask.KnowledgeSearch
 import app.obsi.core.obsidian.GitSync
 import app.obsi.core.data.StoreFiles
 import app.obsi.core.lock.PrivateLock
@@ -37,6 +38,8 @@ object ObsiStart {
         GitSync.start(app)
         // NFC tags: the actions every app has, and reading tags while the app is open. Nothing on a phone without NFC.
         Nfc.start(app)
+        // What AI found in this app's items, in every Obsi app's search.
+        KnowledgeSearch.start(app)
         warnWhenSavesFail(app)
     }
 

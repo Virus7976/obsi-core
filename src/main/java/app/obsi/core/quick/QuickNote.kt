@@ -82,13 +82,17 @@ object QuickNote {
         val c = context.applicationContext
         val s = (c as? ObsiHost)?.settings?.value ?: return null
         val tree = s.vaultFolders[Onboarding.linkedVault(s)]?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return null
-        return runCatching {
-            val store = store(SafTimeIo(c) { tree })
-            val date = TimeDates.ymd(java.time.LocalDate.now())
-            runCatching { GitSync.beforeWrite(c) }
-            if (store.makeDaily(date)) runCatching { GitSync.wrote(c) }
-            store.dailyPathFor(date).removeSuffix(".md")
-        }.getOrNull()
+        // With the flush's lock: a Quick note written at the same moment would make today's note too, and two
+        // makes at once leave a second copy beside it.
+        return synchronized(flushing) {
+            runCatching {
+                val store = store(SafTimeIo(c) { tree })
+                val date = TimeDates.ymd(java.time.LocalDate.now())
+                runCatching { GitSync.beforeWrite(c) }
+                if (store.makeDaily(date)) runCatching { GitSync.wrote(c) }
+                store.dailyPathFor(date).removeSuffix(".md")
+            }.getOrNull()
+        }
     }
 
     /** Notes kept on the phone, oldest first. */

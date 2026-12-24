@@ -216,4 +216,58 @@ class NfcStartersTest {
         val s = NfcTapState(next = 1)
         assertEquals(s, NfcModel.movedNext(s, 3, 0, -1))
     }
+
+    @Test fun anActionWithNothingToPickGivesWayToTheNext() {
+        // Gym on a phone with no playlists: the queue plays instead of a step that fails every tap.
+        val gym = NfcStarters.available(time + tube).first { it.starter.id == "gym" }
+        val g = NfcStarters.without(gym, time + tube, setOf("Tube:playlist"))
+        assertEquals(listOf("start", "queue"), g.recipes[0].second.map { it.act.action })
+        assertEquals(listOf("stop", "pause"), g.recipes[1].second.map { it.act.action })
+        // Study with no courses: the course step is left out, both turns stay.
+        val study = NfcStarters.available(time + learn).first { it.starter.id == "study" }
+        val s = NfcStarters.without(study, time + learn, setOf("Learn:course"))
+        assertEquals(2, s.recipes.size)
+        assertEquals(listOf("start"), s.recipes[0].second.map { it.act.action })
+        // Desk with no paths: its needed step stays, for the editor to ask.
+        val desk = NfcStarters.available(time).first { it.starter.id == "desk" }
+        assertEquals(desk, NfcStarters.without(desk, time, setOf("Time:start")))
+        // Nothing empty: the same plan.
+        assertEquals(gym, NfcStarters.without(gym, time + tube, emptySet()))
+    }
+
+    @Test fun kitchenLooksForPodcastsFirst() {
+        val kitchen = NfcStarters.available(learn + read).first { it.starter.id == "kitchen" }
+        val probe = NfcStarters.needsChoices(kitchen).single()
+        assertEquals("Learn:podcast", probe.key)
+        assertEquals("show", probe.probe)
+        // It is looked at, never asked or filled.
+        assertNull(kitchen.question)
+        // No podcasts followed: Up next reads aloud instead.
+        val k = NfcStarters.without(kitchen, learn + read, setOf("Learn:podcast"))
+        assertEquals("Read:upnext", k.recipes[0].second.single().act.key)
+        val tag = NfcStarters.apply(NfcTag("t", ""), NfcDoc(), k, emptyList(), emptyMap(), ::id)
+        assertEquals("listen", tag.recipes[0].steps.single().args["how"])
+        assertFalse(tag.recipes[0].steps.single().args.containsKey("show"))
+    }
+
+    @Test fun aMoveKeepsTheRecipesAndTheTurnTogether() {
+        val tag = NfcTag("t", "T", mode = TagMode.Turns, recipes = listOf(NfcRecipe("a"), NfcRecipe("b"), NfcRecipe("c")))
+        val doc = NfcDoc(tags = listOf(tag), taps = mapOf("t" to NfcTapState(next = 1)))
+        // Move "b" up: next follows it to 0.
+        val once = NfcModel.moveRecipeIn(doc, "t", "b", 1, -1, 10L)
+        assertEquals(listOf("b", "a", "c"), once.tags.single().recipes.map { it.id })
+        assertEquals(0, once.taps.getValue("t").next)
+        // The same tap again from a screen that has not caught up (it still shows "b" at 1): "b" is found at 0
+        // and stays top, and the turn still points at it.
+        val twice = NfcModel.moveRecipeIn(once, "t", "b", 1, -1, 20L)
+        assertEquals(listOf("b", "a", "c"), twice.tags.single().recipes.map { it.id })
+        assertEquals(0, twice.taps.getValue("t").next)
+        // A tag never tapped has no turn to move.
+        val fresh = NfcModel.moveRecipeIn(NfcDoc(tags = listOf(tag)), "t", "c", 2, -1, 10L)
+        assertEquals(listOf("a", "c", "b"), fresh.tags.single().recipes.map { it.id })
+        assertTrue(fresh.taps.isEmpty())
+        // A recipe or tag that is gone: nothing changes.
+        assertEquals(doc, NfcModel.moveRecipeIn(doc, "t", "zz", 1, -1, 10L))
+        assertEquals(doc, NfcModel.moveRecipeIn(doc, "nope", "b", 1, -1, 10L))
+    }
 }

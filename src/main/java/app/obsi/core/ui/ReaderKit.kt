@@ -1,5 +1,6 @@
 package app.obsi.core.ui
 
+import app.obsi.core.ai.metered
 import androidx.lifecycle.repeatOnLifecycle
 import android.app.Activity
 import android.content.ClipData
@@ -452,8 +453,8 @@ fun TranslateSheet(text: String, onOpenUrl: (String) -> Unit, onDismiss: () -> U
     LaunchedEffect(text) {
         if (!canAi) return@LaunchedEffect
         runCatching {
-            Ai.ask(ctx, "Translate the text into $language. Reply with the translation only. If it is already in $language, explain it in plain words in one sentence.",
-                text.take(1500), fast = true, maxTokens = 600).trim()
+            metered("translate") { Ai.ask(ctx, "Translate the text into $language. Reply with the translation only. If it is already in $language, explain it in plain words in one sentence.",
+                text.take(1500), fast = true, maxTokens = 600) }.trim()
         }.onSuccess { answer = it }.onFailure { failed = it.message ?: "Could not translate." }
     }
     SmoothSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {

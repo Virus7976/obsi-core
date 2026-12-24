@@ -14,9 +14,9 @@ internal object AnalysisPrompts {
     private const val CLAIMS = """"claims": the important claims, each {"claim": what is asserted, "evidence": what the work gives to back it, "support": one of "strong", "moderate", "weak", "none", "counterpoints": the best objection or what is missing, or ""}."""
     private const val NUMBERS = """"numbers": every figure that matters (amounts, percentages, counts, measurements), each {"value": the figure with its unit, "meaning": what it measures or shows, "at": its time mark or ""}."""
     private const val DATES = """"dates": every date or period that matters, each {"date": as written, "event": what happened or is due then}."""
-    private const val QUOTES = """"quotes": the most telling sentences, copied word for word from the text, each {"text": the exact words, "why": why it matters, in a few words}."""
+    private const val QUOTES = """"quotes": the most telling sentences from the text, each {"text": the quote written short, "why": why it matters, in a few words}."""
     private const val DEFINITIONS = """"definitions": terms the work defines or uses in a special way, each {"term": the term, "meaning": what it means here}."""
-    private const val ENTITIES = """"entities": EVERY person, place, work (book, film, paper, study, song, law), organisation and key concept named or clearly meant, each {"name": the usual full name, title case for concepts, "kind": one of "person", "place", "work", "organisation", "concept", "aliases": other names the text uses for it (short names, nicknames), "about": one line on who or what it is in this work, "quotes": up to three short passages copied word for word from the text where it is talked about}."""
+    private const val ENTITIES = """"entities": EVERY person, place, work (book, film, paper, study, song, law), organisation and key concept named or clearly meant, each {"name": the usual full name, title case for concepts, "kind": one of "person", "place", "work", "organisation", "concept", "aliases": other names the text uses for it (short names, nicknames), "about": one line on who or what it is in this work, "quotes": up to three short passages where it is talked about, each written short}."""
     private const val SECTIONS = """"sections": the parts in order, each {"title": a short title, "at": the time where it starts, copied from a [m:ss] mark, or "" when the text has no marks, "summary": one or two sentences}."""
     private const val HIGHLIGHTS = """"highlights": for each highlight given, {"id": its id as given, like "H3", "take": two or three sentences on what it means in the whole work, why the reader may have picked it, and how it links to the rest}."""
     private const val QUESTIONS = """"questions": 3 to 6 open questions worth thinking about after this."""
@@ -27,7 +27,7 @@ Rules:
 - Answer with one JSON object and nothing else. No Markdown, no code fence.
 - Write plain sentences. No Markdown marks, no [[links]], no hashtags inside the text.
 - Use only what is in the text. Never invent facts, names, numbers, times or quotes.
-- Quotes must be copied exactly, word for word, short (one or two sentences).
+- A quote is one or two sentences, written short: its first 5 to 8 words, then " ... ", then its last 3 to 5 words, each copied exactly. The app fills in the middle from the text. A quote of 12 words or fewer is copied whole.
 - Names in "entities" are written exactly as a note about them should be titled, with no extra words.
 - Times must be copied from the [m:ss] marks in the text. Never make one up.
 - Use [] for a list with nothing in it. Be thorough: miss nothing that matters."""
@@ -63,10 +63,15 @@ $SECTIONS
 $HIGHLIGHTS Give "highlights" only for the highlights listed with this part; [] when none are listed.
 $RULES""".trim()
 
+    /**
+     * One part. What is the same for every part comes first (the system prompt, then the work's name), what changes
+     * after, so the service's prompt cache (DeepSeek, OpenAI and Gemini by themselves; Anthropic when marked) reads the
+     * shared start once at the cheap rate. The part's own text holds each highlight, so highlights come without the
+     * words around them.
+     */
     fun partAsk(title: String, author: String, part: Int, parts: Int, text: String, highlights: String) = buildString {
-        append(head(title, author)).append("\nPart ").append(part).append(" of ").append(parts).append(".\n\n")
-        if (highlights.isNotBlank()) append("Highlights the reader made in this part:\n").append(highlights).append("\n\n")
-        append("Text of this part:\n\"\"\"\n").append(text).append("\n\"\"\"")
+        append(head(title, author)).append("\n\nText of part ").append(part).append(" of ").append(parts).append(":\n\"\"\"\n").append(text).append("\n\"\"\"")
+        if (highlights.isNotBlank()) append("\n\nHighlights the reader made in this part:\n").append(highlights)
     }
 
     // ------------------------------------------------------------------ joining the parts (reduce)

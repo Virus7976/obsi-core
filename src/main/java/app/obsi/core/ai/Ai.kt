@@ -269,6 +269,15 @@ object Ai {
         OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(5, TimeUnit.MINUTES).callTimeout(6, TimeUnit.MINUTES).build()
     }
 
+    /**
+     * For long answers (a part of a deep analysis, a thinking join): DeepSeek writes about 20 to 60 tokens a second, so
+     * 6000 tokens, or a join that thinks first, can take longer than [http]'s 6 minutes. Same connections, more time.
+     */
+    private val slowHttp: OkHttpClient by lazy { http.newBuilder().readTimeout(10, TimeUnit.MINUTES).callTimeout(20, TimeUnit.MINUTES).build() }
+
+    /** True when an answer of [maxTokens] (thinking or not) may take longer than [http] waits. */
+    internal fun longAnswer(maxTokens: Int, thinking: Boolean) = thinking || maxTokens > 4000
+
     // ---------- sharing between the apps ----------
 
     internal fun cursor(context: Context): Cursor = MatrixCursor(arrayOf("json"), 1).apply {
@@ -302,8 +311,18 @@ object Ai {
             // Speech, picture and embedding models cannot answer a question.
             if (listOf("whisper", "tts", "embed", "dall-e", "moderation", "image", "audio", "realtime", "transcribe", "guard").any { id.contains(it, true) }) return@mapNotNull null
             val name = (m["display_name"] ?: m["name"])?.jsonPrimitive?.contentOrNull?.takeIf { it != id }.orEmpty()
+            price(m)?.let { AiLedger.learnPrices(mapOf(id to it)) }
             AiModel(id, name.ifBlank { id }, note(m))
         }.distinctBy { it.id }.sortedBy { it.name.lowercase() }
+    }
+
+    /** A model's prices per million tokens, when the service lists them (OpenRouter gives dollars per token). */
+    private fun price(m: JsonObject): AiLedger.Price? {
+        val p = m["pricing"] as? JsonObject ?: return null
+        fun per(k: String) = (p[k] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.times(1_000_000)
+        val inp = per("prompt") ?: return null
+        val out = per("completion") ?: return null
+        return AiLedger.Price(inp, per("input_cache_read") ?: inp, out)
     }
 
     /** "$0.30 / $2.50 per 1M words in / out", when the service says (OpenRouter does). */
@@ -332,6 +351,31 @@ object Ai {
      * [fast] asks for a quick answer, for small jobs like picking a word. [jsonOut] asks for JSON only.
      */
     suspend fun ask(context: Context, system: String, user: String, fast: Boolean = false, jsonOut: Boolean = false, maxTokens: Int = 16000, big: Boolean = false): String =
+        askFull(context, system, user, fast, jsonOut, maxTokens, big).text
+
+    /**
+     * Tokens one answer cost, as the service told: [input] in all (cached ones included), [cached] of those read from
+     * the service's prompt cache (cheaper: DeepSeek's prompt_cache_hit_tokens, OpenAI's cached_tokens, Anthropic's
+     * cache_read_input_tokens), [output] written. Zero when the service said nothing.
+     */
+    @Serializable
+    data class Usage(val input: Int = 0, val cached: Int = 0, val output: Int = 0, val cost: Double = 0.0) {
+        operator fun plus(o: Usage) = Usage(input + o.input, cached + o.cached, output + o.output, cost + o.cost)
+    }
+
+    /** One answer with what it cost. [model]: who answered ("DeepSeek deepseek-chat", "On the phone"). */
+    class Answer(val text: String, val usage: Usage = Usage(), val model: String = "")
+
+    /**
+     * [ask], with what it cost. [cache]: the same [system] is sent many times in a row (the parts of one long text), so
+     * mark it for the service's prompt cache where that needs marking (Anthropic, and Claude through OpenRouter).
+     * DeepSeek, OpenAI and Gemini cache a repeated start by themselves. [think]: whether a thinking model may think
+     * (null: big jobs do, as Settings say).
+     */
+    suspend fun askFull(
+        context: Context, system: String, user: String, fast: Boolean = false, jsonOut: Boolean = false, maxTokens: Int = 16000,
+        big: Boolean = false, cache: Boolean = false, think: Boolean? = null,
+    ): Answer =
         withContext(Dispatchers.IO) {
             val c = store(context).value
             val p = c.service
@@ -343,14 +387,21 @@ object Ai {
             val (rp, model) = c.route(if (big) AiJob.Big else AiJob.Everyday) ?: (p to "")
             if (rp != null && model.isNotBlank() && (online || rp.needsUrl)) {
                 try {
-                    return@withContext when (rp.style) {
-                        AiStyle.Anthropic -> anthropic(c, rp, system, user, fast, maxTokens, model)
-                        AiStyle.OpenAi -> openAi(c, rp, system, user, jsonOut, maxTokens, model, think = big && c.thinkBig)
-                    }.trim().let { if (jsonOut) stripFence(it) else it }
+                    val a = when (rp.style) {
+                        AiStyle.Anthropic -> anthropic(c, rp, system, user, fast, maxTokens, model, cache)
+                        AiStyle.OpenAi -> openAi(c, rp, system, user, jsonOut, maxTokens, model, think = (think ?: big) && c.thinkBig, cache = cache)
+                    }
+                    // Every call goes in the ledger (Settings › AI › What AI did), with the job it was for.
+                    AiLedger.log(context, coroutineContext[AiMeter], rp.title, model, a.usage)
+                    return@withContext Answer(a.text.trim().let { if (jsonOut) stripFence(it) else it }, a.usage, "${rp.title} $model")
                 } catch (e: AiException) { failed = e }
             }
             // 2. The model on the phone.
-            if (phone) return@withContext OnPhone.ask(context, system, user, maxTokens).trim().let { if (jsonOut) stripFence(it) else it }
+            if (phone) {
+                val text = OnPhone.ask(context, system, user, maxTokens).trim().let { if (jsonOut) stripFence(it) else it }
+                AiLedger.log(context, coroutineContext[AiMeter], "On the phone", "", Usage())
+                return@withContext Answer(text, model = "On the phone")
+            }
             // 3. Nothing works: say why. The screens that call this show nothing.
             throw failed ?: AiException(
                 when {
@@ -370,25 +421,28 @@ object Ai {
         when (p.style) {
             AiStyle.Anthropic -> anthropic(c, p, sys, q, true, 300)
             AiStyle.OpenAi -> openAi(c, p, sys, q, false, 300)
-        }.trim()
+        }.text.trim()
     }
 
     /** A short test of the model on the phone. */
     suspend fun testPhone(context: Context): String = OnPhone.ask(context, "Answer in at most five words.", "Say hello to a new user of a learning app.", 40).trim()
 
-    private fun openAi(c: AiConfig, p: AiProvider, system: String, user: String, jsonOut: Boolean, maxTokens: Int, model: String = c.model(p), think: Boolean = false): String {
+    private fun openAi(
+        c: AiConfig, p: AiProvider, system: String, user: String, jsonOut: Boolean, maxTokens: Int, model: String = c.model(p),
+        think: Boolean = false, cache: Boolean = false,
+    ): Answer {
         // An empty answer gets one more try. A thinking model can spend the whole budget thinking: more room.
         // JSON mode can send nothing at all (DeepSeek says so in its docs): ask once more without it.
-        val first = openAiOnce(c, p, system, user, jsonOut, maxTokens, model, think)
-        if (first.text.isNotBlank()) return first.text
+        val first = openAiOnce(c, p, system, user, jsonOut, maxTokens, model, think, cache)
+        if (first.text.isNotBlank()) return Answer(first.text, first.usage)
         // A thinking model's thinking counts against the budget and can be many thousand tokens on a long text.
         val room = when {
             first.thought -> maxOf(maxTokens * 4, 16000).coerceAtMost(32000)
             first.cut -> minOf(maxOf(maxTokens * 3, maxTokens + 4000), 8000)
             else -> maxTokens
         }
-        val again = openAiOnce(c, p, system, user, jsonOut && (first.cut || first.thought), room, model, think)
-        if (again.text.isNotBlank()) return again.text
+        val again = openAiOnce(c, p, system, user, jsonOut && (first.cut || first.thought), room, model, think, cache)
+        if (again.text.isNotBlank()) return Answer(again.text, first.usage + again.usage)
         throw AiException("${p.title} sent an empty answer. Try again, or pick another model.")
     }
 
@@ -396,30 +450,60 @@ object Ai {
     private const val THINK_ROOM = 16000
 
     /** One answer. [cut]: the model stopped at the token limit. [thought]: it thought, and ran out before it answered. */
-    internal class Reply(val text: String, val cut: Boolean, val thought: Boolean = false)
+    internal class Reply(val text: String, val cut: Boolean, val thought: Boolean = false, val usage: Usage = Usage())
 
-    private fun openAiOnce(c: AiConfig, p: AiProvider, system: String, user: String, jsonOut: Boolean, maxTokens: Int, model: String, think: Boolean = false): Reply {
+    /** DeepSeek's most output tokens per answer: 8K straight, 64K when it thinks (deepseek-reasoner, or thinking on). A bigger max_tokens is refused. */
+    internal const val DEEPSEEK_MAX = 8192
+    internal const val DEEPSEEK_THINK_MAX = 65536
+
+    /**
+     * The chat request for an OpenAI-style service. DeepSeek: thinking on or off by [think] (deepseek-reasoner always
+     * thinks, so it is not told), with [THINK_ROOM] on top while it thinks, and max_tokens kept inside DeepSeek's own
+     * limits ([DEEPSEEK_MAX], [DEEPSEEK_THINK_MAX]), which it refuses to go past. [cache] marks the system prompt for
+     * the prompt cache when the model is Claude through OpenRouter (the others cache a repeated start by themselves).
+     */
+    internal fun openAiBody(p: AiProvider, system: String, user: String, jsonOut: Boolean, maxTokens: Int, model: String, think: Boolean = false, cache: Boolean = false): JsonObject {
         // DeepSeek's models think first unless told not to, and the thinking counts against the budget.
         // Big jobs (context for a whole book) think, with room for it on top. Small jobs answer straight away.
-        val deepThink = p == AiProvider.DeepSeek && think
-        val budget = if (deepThink) maxTokens + THINK_ROOM else maxTokens
-        val body = buildJsonObject {
+        val deepSeek = p == AiProvider.DeepSeek
+        val reasoner = deepSeek && model.contains("reasoner", true)
+        val deepThink = deepSeek && (think || reasoner)
+        val asked = if (deepThink) maxTokens + THINK_ROOM else maxTokens
+        val budget = when {
+            !deepSeek -> asked
+            deepThink -> asked.coerceAtMost(DEEPSEEK_THINK_MAX)
+            else -> asked.coerceAtMost(DEEPSEEK_MAX)
+        }
+        val cacheMark = cache && p == AiProvider.OpenRouter && model.startsWith("anthropic/")
+        return buildJsonObject {
             put("model", model)
             put("messages", buildJsonArray {
-                add(buildJsonObject { put("role", "system"); put("content", system) })
+                add(buildJsonObject {
+                    put("role", "system")
+                    if (cacheMark) put("content", buildJsonArray {
+                        add(buildJsonObject { put("type", "text"); put("text", system); put("cache_control", buildJsonObject { put("type", "ephemeral") }) })
+                    }) else put("content", system)
+                })
                 add(buildJsonObject { put("role", "user"); put("content", user) })
             })
             // OpenAI's newer models take only max_completion_tokens. The others take max_tokens.
             if (p == AiProvider.OpenAi) put("max_completion_tokens", budget) else put("max_tokens", budget)
-            if (p == AiProvider.DeepSeek) put("thinking", buildJsonObject { put("type", if (deepThink) "enabled" else "disabled") })
+            if (deepSeek && !reasoner) put("thinking", buildJsonObject { put("type", if (deepThink) "enabled" else "disabled") })
             if (jsonOut && p in setOf(AiProvider.OpenAi, AiProvider.OpenRouter, AiProvider.Groq, AiProvider.Google, AiProvider.Mistral, AiProvider.DeepSeek, AiProvider.XAi)) {
                 put("response_format", buildJsonObject { put("type", "json_object") })
             }
+            // OpenRouter tells the tokens and cost only when asked.
+            if (p == AiProvider.OpenRouter) put("usage", buildJsonObject { put("include", true) })
         }
+    }
+
+    private fun openAiOnce(c: AiConfig, p: AiProvider, system: String, user: String, jsonOut: Boolean, maxTokens: Int, model: String, think: Boolean = false, cache: Boolean = false): Reply {
+        val body = openAiBody(p, system, user, jsonOut, maxTokens, model, think, cache)
         val req = Request.Builder().url(c.url(p) + "/chat/completions")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .apply { auth(this, c, p) }.build()
-        return reply(call(req, p))
+        val thinking = p == AiProvider.DeepSeek && (think || model.contains("reasoner", true))
+        return reply(call(req, p, longAnswer(maxTokens, thinking)))
     }
 
     /** The answer's text out of a chat reply, and whether it stopped at the token limit. */
@@ -437,36 +521,69 @@ object Ai {
         val thought = text.isBlank() && listOf("reasoning_content", "reasoning").any { k ->
             (message?.get(k) as? JsonPrimitive)?.contentOrNull?.isNotBlank() == true
         }
-        return Reply(text, cut, thought)
+        return Reply(text, cut, thought, usage(o))
     }
 
-    private fun anthropic(c: AiConfig, p: AiProvider, system: String, user: String, fast: Boolean, maxTokens: Int, model: String = c.model(p)): String {
+    /**
+     * The tokens a reply says it cost, in either shape: OpenAI-style (prompt_tokens, completion_tokens, and cached
+     * ones as DeepSeek's prompt_cache_hit_tokens or OpenAI's prompt_tokens_details.cached_tokens) or Anthropic's
+     * (input_tokens without the cache, plus cache_read_input_tokens and cache_creation_input_tokens, output_tokens).
+     */
+    internal fun usage(o: JsonObject): Usage {
+        val u = o["usage"] as? JsonObject ?: return Usage()
+        fun n(obj: JsonObject?, k: String) = (obj?.get(k) as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.toInt() ?: 0
+        return if ("input_tokens" in u) {
+            val read = n(u, "cache_read_input_tokens")
+            Usage(n(u, "input_tokens") + read + n(u, "cache_creation_input_tokens"), read, n(u, "output_tokens"))
+        } else {
+            val cached = n(u, "prompt_cache_hit_tokens").takeIf { it > 0 } ?: n(u["prompt_tokens_details"] as? JsonObject, "cached_tokens")
+            // OpenRouter says what the answer cost, in dollars, when asked (usage.include).
+            val cost = (u["cost"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.takeIf { it > 0 } ?: 0.0
+            Usage(n(u, "prompt_tokens"), cached, n(u, "completion_tokens"), cost)
+        }
+    }
+
+    /**
+     * The Messages request for Anthropic. [cache]: the system prompt is marked for the prompt cache, so the parts of
+     * one long text after the first read it at a tenth of the price (only when it is long enough for the model's
+     * cache; a shorter one is simply not cached, at no cost).
+     */
+    internal fun anthropicBody(system: String, user: String, fast: Boolean, maxTokens: Int, model: String, cache: Boolean = false): JsonObject {
         val current = listOf("claude-opus-5", "claude-sonnet-5", "claude-haiku-5", "claude-fable", "claude-mythos").any { model.startsWith(it) }
         // These models can decline a request; with fallbacks the service retries on a model that can answer.
-        val fallbacks = listOf("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5").any { model == it }
-        val body = buildJsonObject {
+        val fallbacks = anthropicFallbacks(model)
+        return buildJsonObject {
             put("model", model)
             put("max_tokens", maxTokens)
-            put("system", system)
+            if (cache) put("system", buildJsonArray {
+                add(buildJsonObject { put("type", "text"); put("text", system); put("cache_control", buildJsonObject { put("type", "ephemeral") }) })
+            }) else put("system", system)
             put("messages", buildJsonArray { add(buildJsonObject { put("role", "user"); put("content", user) }) })
             // Thinking is left to the model. Effort says how hard to think: low for small jobs.
             if (current) put("output_config", buildJsonObject { put("effort", if (fast) "low" else "medium") })
             if (fallbacks) put("fallbacks", "default")
         }
+    }
+
+    private fun anthropicFallbacks(model: String) = listOf("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5").any { model == it }
+
+    private fun anthropic(c: AiConfig, p: AiProvider, system: String, user: String, fast: Boolean, maxTokens: Int, model: String = c.model(p), cache: Boolean = false): Answer {
+        val fallbacks = anthropicFallbacks(model)
+        val body = anthropicBody(system, user, fast, maxTokens, model, cache)
         val req = Request.Builder().url(c.url(p) + "/messages")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .apply {
                 auth(this, c, p)
                 if (fallbacks) header("anthropic-beta", "server-side-fallback-2026-07-01")
             }.build()
-        val o = json.parseToJsonElement(call(req, p)).jsonObject
+        val o = json.parseToJsonElement(call(req, p, longAnswer(maxTokens, false))).jsonObject
         if (o["stop_reason"]?.jsonPrimitive?.contentOrNull == "refusal") throw AiException("Claude would not answer that. Ask it another way.")
         val text = o["content"]?.jsonArray.orEmpty().mapNotNull { b ->
             val block = b as? JsonObject ?: return@mapNotNull null
             if (block["type"]?.jsonPrimitive?.contentOrNull == "text") block["text"]?.jsonPrimitive?.contentOrNull else null
         }.joinToString("")
         if (text.isBlank()) throw AiException("Claude sent an empty answer. Try again.")
-        return text
+        return Answer(text, usage(o))
     }
 
     private fun auth(b: Request.Builder, c: AiConfig, p: AiProvider) {
@@ -478,8 +595,8 @@ object Ai {
         if (p == AiProvider.OpenRouter) { b.header("HTTP-Referer", "https://github.com/Virus7976"); b.header("X-Title", "Obsi apps") }
     }
 
-    private fun call(req: Request, p: AiProvider): String = try {
-        http.newCall(req).execute().use { r ->
+    private fun call(req: Request, p: AiProvider, long: Boolean = false): String = try {
+        (if (long) slowHttp else http).newCall(req).execute().use { r ->
             val text = r.body?.string().orEmpty()
             if (r.isSuccessful) return text
             val said = runCatching {

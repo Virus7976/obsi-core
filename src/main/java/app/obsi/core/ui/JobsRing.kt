@@ -75,19 +75,21 @@ private fun jobsText(running: List<Jobs.Job>): String = when (running.size) {
 /**
  * A ring round a button (the reader's ⋮) while a long job runs, filling as it goes; a whole ring when it cannot
  * say how far. [diameter] is a little wider than the time ring (34dp), so both can show at once.
+ * [ready]: something is waiting for you behind the button (an analysis to review): a whole ring with no job running.
  */
 @Composable
 fun JobsRing(
     modifier: Modifier = Modifier,
     diameter: Dp = 40.dp,
     color: Color = MaterialTheme.colorScheme.primary,
+    ready: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val running = runningJobs()
-    val text = jobsText(running)
+    val text = jobsText(running).ifEmpty { if (ready) "Ready to review" else "" }
     StateRing(
-        visible = running.isNotEmpty(),
-        progress = overall(running),
+        visible = running.isNotEmpty() || ready,
+        progress = if (running.isNotEmpty()) overall(running) else null,
         modifier = modifier.semantics { if (text.isNotEmpty()) stateDescription = text },
         color = color,
         diameter = diameter,

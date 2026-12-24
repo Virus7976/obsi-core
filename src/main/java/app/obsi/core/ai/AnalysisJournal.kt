@@ -53,6 +53,10 @@ object AnalysisJournal {
         val problems: List<String> = emptyList(),
         val writtenAt: Long = 0L,
         val undoneAt: Long = 0L,
+        /** What AI cost for this run, in tokens (cached ones counted apart). Zero for runs made before this was kept. */
+        val usage: Ai.Usage = Ai.Usage(),
+        /** Parts of the text whose answers came from an earlier run of the same item, at no cost. */
+        val reused: Int = 0,
     ) {
         val stateWord: String get() = when (state) { PLANNED -> "Ready to review"; WRITTEN -> "Written"; else -> "Undone" }
     }
@@ -242,6 +246,8 @@ object AnalysisJournal {
         st.change(run.id) { r ->
             r.copy(state = WRITTEN, done = out.done.fold(r.done) { acc, d -> plus(acc, d) }, problems = out.problems, writtenAt = System.currentTimeMillis(), plan = r.plan.copy(asks = emptyList()))
         }
+        // The item's knowledge file goes into the vault with the notes, so Clips and later questions read it.
+        runCatching { Knowledge.runState(context, run.itemKey, run.id, WRITTEN)?.let { Knowledge.publish(context, it, vault) } }
         return out
     }
 
@@ -250,6 +256,9 @@ object AnalysisJournal {
         val st = store(context)
         val out = undo(vault, st.run(run.id)?.done ?: run.done) { d -> st.change(run.id) { it.copy(done = minus(it.done, d)) } }
         st.change(run.id) { it.copy(state = if (it.done.isEmpty()) UNDONE else WRITTEN, problems = out.problems, undoneAt = System.currentTimeMillis()) }
+        // What was found stays known (no AI to pay again); the record says the notes were taken back.
+        if (st.run(run.id)?.state == UNDONE) AiLedger.undone(context, "run:${run.id}")
+        if (st.run(run.id)?.state == UNDONE) runCatching { Knowledge.runState(context, run.itemKey, run.id, UNDONE)?.let { Knowledge.publish(context, it, vault) } }
         return out
     }
 }

@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -111,7 +113,7 @@ object TimeTags {
         val examples = corrections.takeLast(20).joinToString("\n") { "\"${it.note.take(80)}\" was on ${it.from}, belongs in ${it.to}" }
         val answer = runCatching {
             Ai.jsonObject(
-                Ai.ask(
+                metered("time", itemTitle = note.trim().take(60)) { Ai.ask(
                     context,
                     "You file one entry of a person's time log. Each entry has a path like School/Math/Homework and their own note. " +
                         "Pick the path the note shows best: prefer one of their paths; you may add one new level under the current path " +
@@ -127,7 +129,7 @@ object TimeTags {
                         append("Note: ").append(note.trim().take(400))
                     },
                     fast = true, jsonOut = true, maxTokens = 120,
-                ),
+                ) },
             )
         }.getOrNull() ?: return@withContext fallback
         val path = answer["path"]?.jsonPrimitive?.contentOrNull
@@ -154,7 +156,25 @@ object TimeTagIdeas {
     const val MAX = 3
     private val WORD = Regex("""[\p{L}\p{N}]+""")
     private val cache = object : LinkedHashMap<String, List<String>>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?) = size > 64
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?) = size > KEEP
+    }
+
+    /** Answers kept, in memory and on the phone, so the same note never asks AI twice, even after a restart. */
+    private const val KEEP = 300
+    @Volatile private var cacheRead = false
+    private val cacheSer = MapSerializer(String.serializer(), ListSerializer(String.serializer()))
+    private fun cacheFile(c: Context) = File(c.filesDir, "time-tag-ideas.json")
+
+    private fun readCache(c: Context) {
+        if (cacheRead) return
+        cacheRead = true
+        val kept = runCatching { Json.decodeFromString(cacheSer, cacheFile(c).readText()) }.getOrNull() ?: return
+        synchronized(cache) { kept.forEach { (k, v) -> cache.putIfAbsent(k, v) } }
+    }
+
+    private fun saveCache(c: Context) {
+        val copy = synchronized(cache) { LinkedHashMap(cache) }
+        runCatching { cacheFile(c).writeText(Json.encodeToString(cacheSer, copy)) }
     }
 
     /** Lower case, no "#", spaces as "-": how a tag is compared. */
@@ -224,10 +244,11 @@ object TimeTagIdeas {
         val fallback = plain(note, knownTags)
         if (!Ai.readyNow) return@withContext fallback
         val key = note.trim().lowercase() + "\u0000" + knownTags.size
+        readCache(context)
         synchronized(cache) { cache[key] }?.let { return@withContext it }
         val answer = runCatching {
             Ai.jsonObject(
-                Ai.ask(
+                metered("time", itemTitle = note.trim().take(60)) { Ai.ask(
                     context,
                     "Pick #tags for one line of a person's time log. Prefer their own tags, copied exactly; use every one " +
                         "that plainly fits. A new tag only for something the note clearly says that none of theirs covers. " +
@@ -236,13 +257,14 @@ object TimeTagIdeas {
                         "Reply with JSON only: {\"tags\": [\"...\"], \"sure\": true}.",
                     "Their tags: " + knownTags.take(80).joinToString(", ").ifBlank { "(none)" } + "\nNote: " + note.trim().take(400),
                     fast = true, jsonOut = true, maxTokens = 80,
-                ),
+                ) },
             )
         }.getOrNull() ?: return@withContext fallback
         val tags = runCatching { answer["tags"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } }.getOrNull().orEmpty()
         val sure = answer["sure"]?.jsonPrimitive?.booleanOrNull == true
         val out = merge(note, knownTags, tags, sure)
         synchronized(cache) { cache[key] = out }
+        saveCache(context)
         out
     }
 }

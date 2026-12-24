@@ -89,7 +89,7 @@ object ColourCoach {
 
     suspend fun ask(context: Context, passage: String, around: String): Answer = withContext(Dispatchers.IO) {
         cached(context, passage)?.let { return@withContext it }
-        val reply = Ai.ask(context, SYSTEM, input(passage, around), fast = true, maxTokens = 220)
+        val reply = metered("colour") { Ai.ask(context, SYSTEM, input(passage, around), fast = true, maxTokens = 220) }
         val answer = parse(reply) ?: throw AiException("No clear answer came back. Try again.")
         prefs(context).edit().putString(key(passage), reply.trim()).apply()
         answer

@@ -51,12 +51,12 @@ object Meaning {
         val wordsStore = prefs(context, "obsi_meaning_words")
         val related = wordsStore.getString(key, null)?.split(SEP)?.filter { it.isNotBlank() } ?: runCatching {
             val o = Ai.jsonObject(
-                Ai.ask(
+                metered("meaning") { Ai.ask(
                     context,
                     "Give other words for what this search means, as they might be written in a person's highlights, notes, transcripts, articles or Bible passages. " +
                         "Synonyms and closely related ideas, 1 to 3 words each, 6 to 10 of them. Not the search's own words. Reply with JSON only: {\"words\": [\"...\"]}.",
                     q, fast = true, jsonOut = true, maxTokens = 300,
-                ),
+                ) },
             )
             o?.get("words")?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.lowercase() }?.filter { it.isNotBlank() }.orEmpty()
         }.getOrDefault(emptyList()).also { w ->
@@ -70,7 +70,7 @@ object Meaning {
             terms.map { s -> async { SharedSearch.own(s) + SharedSearch.fromOthers(context, s) } }.awaitAll()
         }.flatten()
         val pool = hits
-            .filter { it.snippet.isNotBlank() || it.kind == "item" }
+            .filter { (it.snippet.isNotBlank() || it.kind == "item") && it.kind != "ai" && it.kind != "ask" }
             .groupBy { Triple(it.app, it.itemId, it.snippet.take(60)) }
             .map { (_, same) -> same.maxBy { it.score }.let { b -> b.copy(score = b.score + (same.size - 1) * 25) } }
             .sortedByDescending { it.score + if (it.kind == "highlight") 20 else 0 }
@@ -86,13 +86,13 @@ object Meaning {
         val idStore = prefs(context, "obsi_meaning_picks")
         val ids = idStore.getString(fp, null)?.split(',')?.mapNotNull { it.trim().toIntOrNull() } ?: runCatching {
             val o = Ai.jsonObject(
-                Ai.ask(
+                metered("meaning") { Ai.ask(
                     context,
                     "A person searches their own library. Pick the numbered items that match what the search means, even when the words differ. " +
                         "Best match first, at most 12. Leave out items that do not fit. Reply with JSON only: {\"ids\": [3, 1]}.",
                     "Search: $q\n\nItems:\n$list",
                     fast = true, jsonOut = true, maxTokens = 200,
-                ),
+                ) },
             ) ?: return@runCatching null
             o["ids"]?.jsonArray?.mapNotNull { it.jsonPrimitive.intOrNull }.orEmpty()
         }.getOrNull()?.also { trim(idStore); idStore.edit().putString(fp, it.joinToString(",")).apply() }

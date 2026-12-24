@@ -54,7 +54,7 @@ fun FillInRow(field: String, value: String, vars: Map<String, String>, onFill: (
         scope.launch {
             runCatching {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                    FillIn.write(ctx, field, title, vars["author"].orEmpty(), highlights, vars["transcript"]?.ifBlank { null } ?: vars["content"].orEmpty(), list)
+                    FillIn.write(ctx, field, title, vars["author"].orEmpty(), highlights, vars["transcript"]?.ifBlank { null } ?: vars["content"].orEmpty(), list, itemId = vars["url"].orEmpty())
                 }
             }.onSuccess { if (now.isBlank()) { fill(it); if (bySelf) wrote = it } }.onFailure { failed = true }
             busy = false
@@ -63,7 +63,7 @@ fun FillInRow(field: String, value: String, vars: Map<String, String>, onFill: (
     // By themselves: once, for an empty field. A failure waits for a tap.
     LaunchedEffect(field, auto) {
         if (!auto || now.isNotBlank()) return@LaunchedEffect
-        FillIn.cached(ctx, FillIn.keyField(field, list), title, highlights)?.let { fill(it); wrote = it; return@LaunchedEffect }
+        FillIn.cached(ctx, FillIn.keyField(field, list), title, highlights, vars["url"].orEmpty())?.let { fill(it); wrote = it; return@LaunchedEffect }
         write(bySelf = true)
     }
     if (wrote.isNotBlank() && value == wrote && !busy) {

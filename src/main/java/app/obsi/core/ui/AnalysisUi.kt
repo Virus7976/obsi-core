@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
+import app.obsi.core.ai.AiLedger
 import app.obsi.core.ai.Analysis
 import app.obsi.core.ai.AnalysisJournal
 import app.obsi.core.ai.AnalysisPlan
@@ -106,6 +107,15 @@ object AnalysisUi {
     /** Settings › AI, inside this window. */
     fun openSetup(context: Context) = start(context) { putExtra(EXTRA_SETUP, true) }
 
+    /** What AI did: every AI job, with what it cost and what it made; with [itemKey], that item's first. */
+    fun openAiDid(context: Context, itemKey: String? = null) = start(context) { putExtra(EXTRA_AIDID, true); putExtra(EXTRA_ITEM, itemKey) }
+
+    /** The answer to [question], from what the apps already know (see app.obsi.core.ask.Ask). */
+    fun openAsk(context: Context, question: String) = start(context) { putExtra(EXTRA_ASK, question) }
+
+    /** Everything about one person, place, work or idea, across every item AI looked at. */
+    fun openAbout(context: Context, name: String) = start(context) { putExtra(EXTRA_ABOUT, name) }
+
     private fun start(context: Context, extras: Intent.() -> Unit) {
         runCatching {
             context.startActivity(Intent(context, AnalysisActivity::class.java).apply(extras).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -117,6 +127,9 @@ object AnalysisUi {
     internal const val EXTRA_ITEM = "item"
     internal const val EXTRA_RUN = "run"
     internal const val EXTRA_SETUP = "setup"
+    internal const val EXTRA_AIDID = "aidid"
+    internal const val EXTRA_ASK = "ask"
+    internal const val EXTRA_ABOUT = "about"
 }
 
 @Composable
@@ -140,10 +153,18 @@ class AnalysisActivity : ComponentActivity() {
         val item = intent?.getStringExtra(AnalysisUi.EXTRA_ITEM)
         val runId = intent?.getStringExtra(AnalysisUi.EXTRA_RUN)
         val setup = intent?.getBooleanExtra(AnalysisUi.EXTRA_SETUP, false) == true
+        val aiDid = intent?.getBooleanExtra(AnalysisUi.EXTRA_AIDID, false) == true
+        val ask = intent?.getStringExtra(AnalysisUi.EXTRA_ASK)
+        val about = intent?.getStringExtra(AnalysisUi.EXTRA_ABOUT)
         setContent {
             AnalysisUi.theme {
-                if (setup) SetupScreen(onBack = ::finish)
-                else AnalysesScreen(item, runId, onClose = ::finish)
+                when {
+                    setup -> SetupScreen(onBack = ::finish)
+                    aiDid -> AiDidScreen(item, onBack = ::finish)
+                    ask != null -> AskScreen(ask, onBack = ::finish)
+                    about != null -> AboutScreen(about, onBack = ::finish)
+                    else -> AnalysesScreen(item, runId, onClose = ::finish)
+                }
             }
         }
     }
@@ -181,9 +202,14 @@ private fun AnalysesScreen(itemKey: String?, startRun: String?, onClose: () -> U
                 FilterChip(selected = onlyItem, onClick = { onlyItem = true }, label = { Text("This item") })
                 FilterChip(selected = !onlyItem, onClick = { onlyItem = false }, label = { Text("All") })
             }
+            // Everything else AI did for this item (tags, context, fields), one tap away.
+            val others = remember(itemKey) { if (itemKey == null) 0 else AiLedger.store(ctx).forItem(itemKey).count { it.kind != "deep" && it.kind != "highlights" } }
+            if (itemKey != null && others > 0) Column(Modifier.padding(horizontal = Space.gutter, vertical = Space.xs)) {
+                GroupCard { ListRow("Everything AI did for it", "$others more AI jobs: context, tags, fields", Icons.Rounded.AccountTree, onClick = { AnalysisUi.openAiDid(ctx, itemKey) }) }
+            }
             if (list.isEmpty()) EmptyState(
                 Icons.Rounded.AccountTree, "No analyses yet",
-                "Open Save and share on an article, book, video or lesson, then Deep analysis. Each one is kept here, to open, undo or write again.",
+                "Open an article, book, video or lesson and tap ⋮ › Analyze. Each one is kept here, to open, undo or write again.",
             )
             else LazyColumn(contentPadding = PaddingValues(start = Space.gutter, end = Space.gutter, top = Space.s, bottom = Space.xxl), modifier = Modifier.navigationBarsPadding()) {
                 item {
@@ -421,17 +447,21 @@ private fun SetupScreen(onBack: () -> Unit) {
     }
 }
 
-/** For Settings › AI: "Analyses", with how many there are. Opens the list. */
+/** For Settings › AI: "What AI did", every AI job with what it made and cost. Analyses are kept there too. */
 @Composable
 fun AnalysesSettingsRow() {
     val ctx = LocalContext.current
     val book by remember { AnalysisJournal.store(ctx) }.state.collectAsState()
-    Section("Analyses") {
+    val ledger by remember { AiLedger.store(ctx) }.state.collectAsState()
+    Section("What AI did") {
         ListRow(
-            title = "Analyses",
-            subtitle = if (book.runs.isEmpty()) "Deep analyses you make from Save and share are kept here" else "${book.runs.size} kept. Open, undo or write again",
+            title = "What AI did",
+            subtitle = when {
+                ledger.entries.isEmpty() && book.runs.isEmpty() -> "Every AI job is kept here: what it was about, what it cost, what it made"
+                else -> "${ledger.entries.size} AI calls, ${book.runs.size} analyses. See each one, undo it"
+            },
             icon = Icons.Rounded.AccountTree,
-            onClick = { AnalysisUi.open(ctx) },
+            onClick = { AnalysisUi.openAiDid(ctx) },
         )
     }
 }

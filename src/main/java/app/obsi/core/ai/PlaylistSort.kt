@@ -132,7 +132,7 @@ object PlaylistSort {
     suspend fun ask(context: Context, lists: List<Playlist>, folders: List<String>, titleOf: (String) -> String?): Plan? = withContext(Dispatchers.IO) {
         val sent = lists.take(MAX_LISTS)
         if (sent.size < 2) return@withContext null
-        val reply = runCatching { Ai.ask(context, system, prompt(sent, folders, titleOf), fast = true, jsonOut = true, maxTokens = 1500) }.getOrNull()
+        val reply = runCatching { metered("sort") { Ai.ask(context, system, prompt(sent, folders, titleOf), fast = true, jsonOut = true, maxTokens = 1500) } }.getOrNull()
             ?: return@withContext null
         parse(reply, sent.size)?.takeIf { !it.isEmpty }
     }

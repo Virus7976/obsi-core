@@ -2,6 +2,7 @@ package app.obsi.core.ai
 
 import android.content.Context
 import app.obsi.core.export.ExportDoc
+import kotlinx.coroutines.withContext
 
 /**
  * The steps of one analysis, joined up for the Save and share rows and the Analyses screen:
@@ -20,25 +21,45 @@ object AnalysisFlow {
         // The vault first: no AI is paid for when there is nowhere to put the notes.
         val v = vault ?: throw AiException("Pick your Obsidian vault in Settings first.")
         if (!Analysis.setUp(context)) throw AiException("Set up AI in Settings first.")
-        val found = Analysis.run(context, doc, mode) { progress(it * 0.92f) }
+        // Every AI call of this run goes in the ledger under one job, about this item.
+        val meter = AiMeter(mode.id, itemKey, doc.shownTitle)
+        val found = withContext(meter) { Analysis.run(context, doc, mode, itemKey) { progress(it * 0.92f) } }
         val notes = v.notes()
         progress(0.95f)
         val templates = AnalysisPlan.findTemplates(v.templates())
         val st = AnalysisJournal.store(context)
         val model = Analysis.modelName(context, mode)
         val now = System.currentTimeMillis()
+        // Where everything found is kept in the vault, for Clips and later questions (see Knowledge).
+        val knowledge = Knowledge.mirrorPath(v.appFolder, doc.shownTitle, itemKey)
         val plan = AnalysisPlan.build(
             AnalysisPlan.Input(
                 doc = doc, result = found.result, mode = mode, model = model, date = now, appFolder = v.appFolder,
                 notes = notes, templates = templates, templateFolder = v.templateFolder(), answered = st.value.templates.keys,
-                itemNote = itemNote, parts = found.parts, missed = found.missed,
+                itemNote = itemNote, parts = found.parts, missed = found.missed, knowledge = knowledge,
             ),
         )
         val run = AnalysisJournal.Run(
             id = AnalysisJournal.newId(), at = now, app = doc.app, itemKey = itemKey, itemTitle = doc.shownTitle, itemNote = itemNote,
-            mode = mode.id, model = model, vault = v.vaultName, plan = plan,
+            mode = mode.id, model = model, vault = v.vaultName, plan = plan, usage = found.usage, reused = found.reused,
         )
         st.add(run)
+        // Everything found is kept on the phone, so this item never has to be analysed again (see AnalysisMemory).
+        if (mode == Analysis.Mode.Deep) runCatching {
+            AnalysisMemory.book(context, itemKey).keepItem(
+                AnalysisMemory.ItemRecord(
+                    itemKey = itemKey, app = doc.app, title = doc.shownTitle, author = doc.author, kind = doc.kind, url = doc.url,
+                    mode = mode.id, model = model, at = now, runId = run.id, words = found.records.sumOf { it.words }, parts = found.parts,
+                    partKeys = found.records.map { it.key }, reused = found.reused, result = found.result, usage = found.usage,
+                ),
+            )
+        }
+        // The item's record: what it is (title, ISBN, channel...) and everything found, for Ask and search. The vault
+        // copy waits for the review, like the notes.
+        val notePath = itemNote?.let { n -> notes.firstOrNull { it.name.equals(Analysis.cleanName(n), true) }?.path }.orEmpty()
+        runCatching { Knowledge.fromAnalysis(context, doc, itemKey, mode, found, run, plan, notePath, knowledge) }
+        val n = plan.creates() + plan.appends()
+        AiLedger.made(context, meter, "Planned $n ${if (n == 1) "note" else "notes"}" + if (found.reused > 0) ", ${found.reused} parts reused" else "", "run:${run.id}")
         progress(1f)
         return run
     }

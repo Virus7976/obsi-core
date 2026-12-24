@@ -1,5 +1,6 @@
 package app.obsi.core.search
 
+import app.obsi.core.ai.metered
 import android.content.Context
 import app.obsi.core.ai.Ai
 import kotlinx.coroutines.async
@@ -61,7 +62,7 @@ object DeepSearch {
     private fun recall(c: Context, key: String): List<String>? = prefs(c).getString(key, null)?.let { s -> if (s.isEmpty()) emptyList() else s.split("\u001f") }
 
     private suspend fun askJson(c: Context, system: String, user: String, maxTokens: Int): JsonObject? = runCatching {
-        val reply = Ai.ask(c, system, user, fast = true, jsonOut = true, maxTokens = maxTokens)
+        val reply = metered("search") { Ai.ask(c, system, user, fast = true, jsonOut = true, maxTokens = maxTokens) }
         val t = reply.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
         val start = t.indexOf('{'); val end = t.lastIndexOf('}')
         Ai.json.parseToJsonElement(if (start >= 0 && end > start) t.substring(start, end + 1) else t) as? JsonObject

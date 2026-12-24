@@ -6,6 +6,9 @@ import androidx.compose.material.icons.rounded.Highlight
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.History
+import app.obsi.core.ai.AiCost
+import app.obsi.core.ai.AiLedger
+import app.obsi.core.ai.jobs
 import app.obsi.core.ai.Analysis
 import app.obsi.core.ai.AnalysisFlow
 import app.obsi.core.ai.AnalysisJournal
@@ -70,16 +73,18 @@ fun analyzeOptions(
             null
         }
     } else {
-        val service = Analysis.modelName(context, Analysis.Mode.Deep).substringBefore(' ').ifBlank { null }
+        // Who runs it and what it will cost, said before anything runs.
+        val deepModel = Analysis.modelName(context, Analysis.Mode.Deep)
+        val dayModel = Analysis.modelName(context, Analysis.Mode.Highlights)
         if (doc.highlights.isNotEmpty()) {
             val n = doc.highlights.size
             val est = Analysis.estimate(doc, Analysis.Mode.Highlights)
-            val about = listOfNotNull(if (n == 1) "Your highlight, with the words around it" else "Your $n highlights, with the words around them", "about ${Analysis.time(est.seconds)}").joinToString(" · ")
+            val about = listOfNotNull(if (n == 1) "Your highlight, with the words around it" else "Your $n highlights, with the words around them", "about ${Analysis.time(est.seconds)}", AiCost.said(est, Analysis.Mode.Highlights, dayModel)).joinToString(" · ")
             out += row("analyze-highlights", "Analyze my highlights", about, Analysis.Mode.Highlights, full, itemKey, itemNote, group, Icons.Rounded.Highlight)
         }
         if (doc.blocks.isNotEmpty() || (words ?: 0) > 0) {
             val est = if (doc.blocks.isNotEmpty() || words == null) Analysis.estimate(doc, Analysis.Mode.Deep) else Analysis.estimateWords(words)
-            val about = listOfNotNull(est.said(), service).joinToString(" · ")
+            val about = listOfNotNull(est.said(), AiCost.said(est, Analysis.Mode.Deep, deepModel)).joinToString(" · ")
             out += row("analyze-deep", "Deep analysis", about, Analysis.Mode.Deep, full, itemKey, itemNote, group, Icons.Rounded.AccountTree)
         }
     }
@@ -88,6 +93,16 @@ fun analyzeOptions(
         out += ExportOption.action("analyses", "Analyses (${count.size})", "Last one: ${last.stateWord.lowercase()}. Open, undo or redo", Icons.Rounded.History, group) { ctx ->
             AnalysisUi.open(ctx, itemKey)
             null
+        }
+    } else {
+        // No analysis yet, but AI did other things for this item (context, tags, fields): see them from the item.
+        val jobs = runCatching { AiLedger.jobs(AiLedger.store(context).forItem(itemKey)) }.getOrDefault(emptyList())
+        if (jobs.isNotEmpty()) {
+            val kinds = jobs.map { AiLedger.kindWord(it.kind) }.distinct().take(3).joinToString(", ")
+            out += ExportOption.action("ai-did", "What AI did (${jobs.size})", "$kinds. See what it made, or undo it", Icons.Rounded.History, group) { ctx ->
+                AnalysisUi.openAiDid(ctx, itemKey)
+                null
+            }
         }
     }
     return out
@@ -101,5 +116,6 @@ private fun row(
     val run = AnalysisFlow.plan(ctx, full(), mode, itemKey, itemNote) { report(it) }
     AnalysisUi.openReview(ctx, run.id)
     val n = run.plan.creates() + run.plan.appends()
-    "Ready to review: $n ${if (n == 1) "note" else "notes"}"
+    val spent = AiCost.after(run.usage, run.reused)
+    "Ready to review: $n ${if (n == 1) "note" else "notes"}" + if (spent.isNotBlank()) " · $spent" else ""
 }

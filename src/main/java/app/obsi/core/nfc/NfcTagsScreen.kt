@@ -463,11 +463,8 @@ private fun TagEditor(tag: NfcTag, doc: NfcDoc, catalog: List<NfcActionDef>, pla
     // A fresh tag asks for its name first, unless it offers ideas: picking one names it.
     LaunchedEffect(tag.id) { if (fresh && plans.isEmpty() && Regex("^Tag \\d+$").matches(tag.name) && tap == null) ask = Ask.Rename }
     // Moving a recipe moves the turn with it, so the next tap still does what it would have.
-    fun moveRecipe(ri: Int, by: Int) = NfcStore.edit(ctx) { d ->
-        val moved = NfcModel.put(d, NfcModel.moveRecipe(tag, ri, by), now())
-        val st = moved.taps[tag.id]
-        if (st == null) moved else moved.copy(taps = moved.taps + (tag.id to NfcModel.movedNext(st, tag.recipes.size, ri, by)))
-    }
+    // Read from the saved tag, so the recipes and the turn always move together.
+    fun moveRecipe(ri: Int, by: Int) = NfcStore.edit(ctx) { d -> NfcModel.moveRecipeIn(d, tag.id, tag.recipes.getOrNull(ri)?.id.orEmpty(), ri, by, now()) }
 
     BackHandler(onBack = onBack)
     Box(Modifier.fillMaxSize()) {
@@ -1111,19 +1108,28 @@ private fun StarterFlow(plan: StarterPlan, catalog: List<NfcActionDef>, base: Nf
     )
 }
 
-/** Fills every other setting of [plan] with its best guess, builds the tag and saves it. */
+/**
+ * Fills every other setting of [plan] with its best guess, builds the tag and saves it. An action with nothing to
+ * pick (Play a playlist with no playlists, Play a podcast with none followed) gives way to its step's next action,
+ * or its optional step is left out, so the tag never gets a step that fails on every tap.
+ */
 private suspend fun makeFromStarter(ctx: android.content.Context, plan: StarterPlan, defs: Map<String, NfcActionDef>, base: NfcTag?, first: StarterAnswer?): NfcTag {
     val answers = listOfNotNull(first).toMutableList()
-    for (a in plan.asks) {
-        if (answers.any { it.key == a.key && it.ask == a.ask }) continue
+    val empty = HashSet<String>()
+    for (a in NfcStarters.needsChoices(plan)) {
+        if (a.ask.isNotBlank() && answers.any { it.key == a.key && it.ask == a.ask }) continue
         val def = defs[a.key] ?: continue
-        val o = NfcStarters.guess(runCatching { NfcActions.options(ctx, def, a.ask) }.getOrDefault(emptyList()), a.words) ?: continue
+        val options = runCatching { NfcActions.options(ctx, def, a.ask.ifBlank { a.probe }) }.getOrDefault(emptyList())
+        if (options.isEmpty()) { empty += a.key; continue }
+        if (a.ask.isBlank()) continue
+        val o = NfcStarters.guess(options, a.words) ?: continue
         answers += StarterAnswer(a.key, a.ask, o.id, o.title)
     }
+    val made = NfcStarters.without(plan, defs.keys, empty)
     return withContext(Dispatchers.IO) {
         val doc = NfcStore.value(ctx)
         val start = base?.let { b -> doc.tags.firstOrNull { it.id == b.id } ?: b } ?: NfcTag(NfcModel.newId(), "")
-        val tag = NfcStarters.apply(start, doc, plan, answers, defs) { NfcModel.newId() }
+        val tag = NfcStarters.apply(start, doc, made, answers, defs) { NfcModel.newId() }
         NfcStore.edit(ctx) { NfcModel.put(it, tag, now()) }
         tag
     }

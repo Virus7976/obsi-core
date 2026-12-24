@@ -377,16 +377,16 @@ class AnalysisTest {
             highlights = listOf(ExportDoc.Mark("Para 2 about Babbage", id = "a"), ExportDoc.Mark("Nowhere in it", id = "b")),
         )
         val calls = Collections.synchronizedList(ArrayList<String>())
-        val ask: AnalysisAsker = { sys, user, _, big, source ->
-            when {
-                sys.contains("one part of a longer") -> {
+        val ask: AnalysisAsker = { a ->
+            AnalysisGot(when {
+                a.system.contains("one part of a longer") -> {
                     calls += "part"
-                    val hl = if (user.contains("H1")) """[{"id":"H1","take":"From the part."}]""" else "[]"
-                    Analysis.parse("""{"summary":"Part.","key_ideas":["Idea"],"entities":[{"name":"Charles Babbage","kind":"person","aliases":["Babbage"],"quotes":["about Babbage"]}],"highlights":$hl}""", source)!!
+                    val hl = if (a.user.contains("H1")) """[{"id":"H1","take":"From the part."}]""" else "[]"
+                    Analysis.parse("""{"summary":"Part.","key_ideas":["Idea"],"entities":[{"name":"Charles Babbage","kind":"person","aliases":["Babbage"],"quotes":["about Babbage"]}],"highlights":$hl}""", a.source)!!
                 }
-                sys.contains("join study notes") -> { calls += if (big) "join-big" else "join"; Analysis.parse("""{"summary":"Whole.","key_ideas":["Big idea"],"highlights":[]}""")!! }
+                a.system.contains("join study notes") -> { calls += if (a.big) "join-big" else "join"; Analysis.parse("""{"summary":"Whole.","key_ideas":["Big idea"],"highlights":[]}""")!! }
                 else -> { calls += "cover"; Analysis.parse("""{"highlights":[{"id":"H2","take":"Covered."}]}""")!! }
-            }
+            })
         }
         var last = 0f
         val found = Analysis.deep(doc, ask) { last = it }

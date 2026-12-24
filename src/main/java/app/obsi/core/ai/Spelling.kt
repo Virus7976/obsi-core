@@ -24,7 +24,7 @@ object Spelling {
         val key = word.lowercase() + "|" + sentence.take(200).lowercase()
         kept[key]?.let { return@withContext it.ifEmpty { null } }
         val answer = runCatching {
-            Ai.ask(
+            metered("spelling") { Ai.ask(
                 context,
                 "A reader looked up a word from a sentence. It may be spelled wrong, joined to a number, or cut, or be a form of another word. " +
                     "Say the dictionary headword the writer meant, in its base form: \"brassières\" is \"brassière\", \"recieve\" is \"receive\". " +
@@ -32,7 +32,7 @@ object Spelling {
                 "Word: $word" + (if (sentence.isNotBlank()) "\nSentence: " + sentence.take(200) else "") +
                     (if (found.isNotBlank()) "\nThe dictionary only says: " + found.take(120) else "\nThe dictionary does not have it."),
                 fast = true, jsonOut = true, maxTokens = 40,
-            )
+            ) }
         }.getOrNull() ?: return@withContext null
         pick(answer, word).also { kept[key] = it.orEmpty() }
     }

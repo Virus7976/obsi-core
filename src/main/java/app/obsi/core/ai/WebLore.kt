@@ -33,8 +33,8 @@ object WebLore {
     /** The page for [title], cut down, or "" when none was found. Never throws. */
     suspend fun about(context: Context, title: String, author: String, kind: String): String = withContext(Dispatchers.IO) {
         if (kind !in KINDS || title.isBlank()) return@withContext ""
-        val dir = File(context.filesDir, "highlight-context").also { it.mkdirs() }
-        val file = File(dir, "lore-" + "$kind|$title|$author".hashCode().toString(16) + ".txt")
+        // Kept under a SHA-1 of the work (hashCode() could give two works one file); an old file is moved over once.
+        val file = HighlightContext.keyedFile(File(context.filesDir, "highlight-context"), "$kind|$title|$author", ".txt", prefix = "lore-")
         if (file.exists() && System.currentTimeMillis() - file.lastModified() < KEEP_DAYS * 86_400_000L) return@withContext file.readText()
         val found = runCatching { fetch(title, author, kind) }.getOrDefault("")
         // An empty answer is kept too, so a work with no page is not asked for again each time.
