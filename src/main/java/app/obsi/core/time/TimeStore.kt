@@ -37,6 +37,8 @@ class StoreEnv(
      * [TimeConflict.mergedText] quietly (a snackbar), once.
      */
     val onConflictMerged: (path: String, entries: Int) -> Unit = { _, _ -> },
+    /** Where the store keeps what it knew of each time file before a merge (see [Before]). In memory when not given. */
+    val memo: TimeMemo = MapTimeMemo(),
 )
 
 /** Where entries for a date live. */
@@ -91,9 +93,10 @@ class TimeStore(private val env: StoreEnv) {
      * alone). Front matter keys count as ours only with our prefix.
      */
     private val io = object : TimeIo {
-        override fun read(path: String) = env.io.read(path)
+        override fun read(path: String): String? = env.io.read(path)?.also { noteRead(path, it) }
         override fun process(path: String, fn: (String) -> String) {
             var merged = -1
+            var memo: Before? = null
             try {
                 env.io.process(path) { t ->
                     // A git conflict of ours is merged first, so no write keeps or copies its markers.
@@ -104,8 +107,16 @@ class TimeStore(private val env: StoreEnv) {
                     if (path != TimeShared.SHARED_PATH && !TimeSafety.keepsTheirText(t, next, ::ownKey)) {
                         throw UnsafeWriteException("ObsiTime did not change $path: the change would have touched your own text.")
                     }
+                    if (tracked(path)) {
+                        // A change from outside since the last look (a pull) is now taken in: the merged lines are
+                        // what both devices share. Our own change moves only mine.
+                        val m = env.memo.get(path)
+                        val kept = if (m != null && TimeConflict.timeLines(t) == m.mine) m.base else null
+                        memo = Before(kept ?: TimeConflict.timeLines(r?.text ?: t), TimeConflict.timeLines(next))
+                    }
                     next
                 }
+                memo?.let { runCatching { env.memo.set(path, it) } }
             } finally { files.remove(path) }
             if (merged >= 0) runCatching { env.onConflictMerged(path, merged) }
         }
@@ -302,8 +313,28 @@ class TimeStore(private val env: StoreEnv) {
      * own files; never the settings file.
      */
     private fun resolved(path: String, text: String): Resolved? {
-        if (path == TimeShared.SHARED_PATH || !TimeConflict.mayHaveConflict(text) || !isOurs(path)) return null
-        return TimeConflict.resolveConflicts(text, dateOf(path).orEmpty())
+        if (path == TimeShared.SHARED_PATH || !isOurs(path)) return null
+        val before = runCatching { env.memo.get(path) }.getOrNull()
+        if (!TimeConflict.mayHaveConflict(text, before)) return null
+        return TimeConflict.resolveConflicts(text, dateOf(path).orEmpty(), before)
+    }
+
+    /** A time file whose entry lines are kept in the memo (see [Before]). */
+    private fun tracked(path: String): Boolean = path != TimeShared.SHARED_PATH && isOurs(path)
+
+    /**
+     * A read of one of our files. The first look keeps its entry lines as both base and mine. A change from
+     * outside with nothing to merge is taken in at once; one with something to merge keeps the old memo until
+     * the merge is written ([TimeIo.process]), so the merge is settled against what was there before it.
+     */
+    private fun noteRead(path: String, text: String) {
+        if (!tracked(path)) return
+        runCatching {
+            val lines = TimeConflict.timeLines(text)
+            val m = env.memo.get(path)
+            if (m == null) env.memo.set(path, Before(lines, lines))
+            else if (lines != m.mine && !TimeConflict.mayHaveConflict(text, m)) env.memo.set(path, Before(lines, lines))
+        }
     }
 
     /** The text to read entries from: with git conflicts of ours merged, as they will be once written. */
@@ -333,11 +364,16 @@ class TimeStore(private val env: StoreEnv) {
 
     /**
      * Puts [TimeConflict.GIT_ATTRIBUTES] in the folder when no .gitattributes is there, so git merges two
-     * devices' changes to a time file by itself. One that is there already is left as it is. True when made.
+     * devices' changes to a time file by itself. The one older versions made ("*.md", every note in the folder)
+     * is brought up to date when it is exactly as they made it; any other is left as it is. True when written.
      */
     fun ensureGitAttributes(): Boolean {
         val path = shared.folder.trimEnd('/') + "/.gitattributes"
-        if (runCatching { env.io.read(path) }.getOrElse { return false } != null) return false
+        val had = runCatching { env.io.read(path) }.getOrElse { return false }
+        if (had != null) {
+            val next = TimeConflict.attributesUpdate(had) ?: return false
+            return runCatching { env.io.process(path) { t -> if (t == had) next else t } }.isSuccess
+        }
         return runCatching { env.io.create(path, TimeConflict.GIT_ATTRIBUTES) }.isSuccess
     }
 
@@ -353,7 +389,7 @@ class TimeStore(private val env: StoreEnv) {
 
     /** A file's text, after merging a git conflict of ours in it (written now, when it can be). */
     private fun settled(path: String, text: String): String {
-        if (!TimeConflict.mayHaveConflict(text) || resolved(path, text) == null) return text
+        if (resolved(path, text) == null) return text
         if (runCatching { resolveFile(path) }.getOrDefault(-1) < 0) return text
         return runCatching { io.read(path) }.getOrNull() ?: text
     }

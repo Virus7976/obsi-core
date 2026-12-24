@@ -7,6 +7,34 @@ data class Zone(val from: Int, val to: Int, val ours: Boolean)
 data class Resolved(val text: String, val entries: Int, val zones: List<IntRange>)
 
 /**
+ * What this device knew of a file before git merged into it, each as [TimeConflict.timeLines]:
+ *   [base]: the entry lines when this device last took in a change from the other side (a pull), so the last
+ *           lines both devices are known to have had. git's merge base, as near as an app can know it.
+ *   [mine]: the entry lines as this device last saw or wrote them, just before the merge.
+ *
+ * Why base and not mine: git's union merge keeps BOTH sides of any hunk both devices touched, so an entry one
+ * side changed and the other left alone, next to a line the other side changed, ends up twice. The copy that
+ * equals the base is the one nobody changed: it is stale, whichever side it came from. mine alone cannot tell
+ * that (our copy is in mine whether we changed it or not).
+ *
+ *   base  - 09:00 – 10:00 **A** ^ta          (both had this)
+ *   desk  - 09:00 – 09:40 **A** ^ta          (end shortened there)
+ *   phone - 09:00 – 10:00 **A** ^ta  + a new line after it
+ *   union - 09:00 – 09:40 ^ta, 09:00 – 10:00 ^ta, the new line
+ *   kept  - 09:00 – 09:40 ^ta: the 10:00 copy is the base line. (The fuller rule kept 10:00: the edit undone.)
+ *
+ * The same goes for a start moved earlier, a tag or rating taken off, a path changed: the copy equal to the
+ * base goes. Both copies changed (neither is the base): the fuller line, as before. No base known: fuller.
+ *
+ * A delete: base has L, this device deleted it (L not in mine), the other side changed a line next to it, so
+ * the union put L back, unchanged. L is in base, not in mine, and in the merge as it was: it goes again. Had
+ * the other side changed L itself, the changed L is not in base and stays (a change beats a delete). Known
+ * gap: when the OTHER device deleted L and this one merges, nothing here can tell (L is in base and in mine);
+ * that device puts it right when it merges next, by the same rule. (Before in conflict.ts.)
+ */
+data class Before(val base: String, val mine: String)
+
+/**
  * Git conflicts inside our own lines. When two devices change the same note and git (Obsidian Git on the
  * desktop, GitSync on the phone) cannot merge them, it leaves markers in the file:
  *
@@ -18,8 +46,8 @@ data class Resolved(val text: String, val entries: Int, val zones: List<IntRange
  *   >>>>>>> origin/main
  *
  * A conflict whose every line is ours (entries, day headings, region markers, blank lines) is merged here with
- * no question: every entry from every side is kept, once. For an entry on both sides that differs, the fuller
- * line wins (see [fuller]). A conflict with any other text in it is the person's to settle and is never
+ * no question: every entry from every side is kept, once. For an entry on both sides that differs, the line
+ * that changed wins (see [settle] and [Before]); the fuller line only when that cannot be told. A conflict with any other text in it is the person's to settle and is never
  * touched. Repeated bad merges leave nested and unclosed markers; those are read as one conflict from the
  * first marker to the last. (conflict.ts)
  */
@@ -29,6 +57,26 @@ object TimeConflict {
     private val EMPTY_BULLET = Regex("""^$WS*[-*+]$WS*$""")
     private val HASHES = Regex("""^#+$WS+""")
     private val BLOCK_ID = Regex("""\^([A-Za-z0-9-]+)[ \t]*$""", RegexOption.MULTILINE)
+    /** An entry line ("- 09:00 – 10:00 **School** ^tabc"), as conflict.ts tests it. */
+    private val TIME_LINE = Regex("""^$WS*[-*+]$WS+\d{1,2}:\d{2}$WS*[\u2013\u2014-]""")
+    private val NEWLINE = Regex("""\r?\n""")
+
+    /**
+     * The entry lines of a note, each trimmed, one per line, in file order. What a note's entries looked like at
+     * one moment, small enough to keep per file (see [Before]). The same as timeLines in conflict.ts.
+     */
+    fun timeLines(text: String): String =
+        text.split(NEWLINE).filter { TIME_LINE.containsMatchIn(it) }.joinToString("\n") { it.jsTrim() }
+
+    private fun lineSet(t: String): Set<String> = if (t.isEmpty()) emptySet() else t.split('\n').toHashSet()
+
+    /** Entry lines that are in base, not in mine, and in the text: deleted here, put back by a union merge. */
+    private fun staleLines(text: String, before: Before?): Set<String> {
+        if (before == null || before.base == before.mine) return emptySet()
+        val base = lineSet(before.base)
+        val mine = lineSet(before.mine)
+        return timeLines(text).split('\n').filterTo(HashSet<String>()) { it.isNotEmpty() && it in base && it !in mine }
+    }
 
     /** True for a git conflict marker line: "<<<<<<< HEAD", "|||||||", "=======", ">>>>>>> origin/main". */
     fun isConflictMarker(t: String): Boolean = MARK.matches(t)
@@ -37,7 +85,8 @@ object TimeConflict {
      * True when the text may hold a git conflict (a cheap test before the full read): conflict markers, or one
      * entry id twice, which is what git's union merge leaves (see [GIT_ATTRIBUTES]).
      */
-    fun mayHaveConflict(text: String): Boolean = QUICK.containsMatchIn(text) || mayHaveTwins(text)
+    fun mayHaveConflict(text: String, before: Before? = null): Boolean =
+        QUICK.containsMatchIn(text) || mayHaveTwins(text) || staleLines(text, before).isNotEmpty()
 
     /** True when some block id ("^th5fmwb") is on two lines. */
     fun mayHaveTwins(text: String): Boolean {
@@ -49,13 +98,36 @@ object TimeConflict {
     /**
      * The .gitattributes ObsiTime and Hours put in their folder. When the phone and the computer change the same
      * time file before they sync, git keeps the lines of both sides instead of stopping with a merge question;
-     * the apps then keep each entry once (the fuller line, see [fuller]). The settings file keeps git's usual merge.
+     * the apps then keep each entry once (the changed line, see [settle]). Only the time files, anchored to the
+     * folder: Waiting, the imports ("Imported from X.md"; "?" stands for the spaces, which a pattern cannot
+     * hold), and the month and year files under their default names (YYYY-MM, YYYY). Any other note in the
+     * folder, at any depth, and the settings file keep git's usual merge. Byte for byte GIT_ATTRIBUTES in
+     * conflict.ts.
      */
     const val GIT_ATTRIBUTES =
         "# Made by ObsiTime and Hours. When two devices change the same time file before they sync,\n" +
             "# git keeps the lines of both, and the apps keep each entry once. So git never stops to ask.\n" +
+            "# Only the time files: other notes here merge as usual.\n" +
+            "/Waiting.md merge=union\n" +
+            "/Imported?from?*.md merge=union\n" +
+            "/[0-9][0-9][0-9][0-9]-[0-9][0-9].md merge=union\n" +
+            "/[0-9][0-9][0-9][0-9].md merge=union\n"
+
+    /** What older versions wrote: "*.md" took in every note under the folder. Replaced only when unchanged. */
+    const val OLD_GIT_ATTRIBUTES =
+        "# Made by ObsiTime and Hours. When two devices change the same time file before they sync,\n" +
+            "# git keeps the lines of both, and the apps keep each entry once. So git never stops to ask.\n" +
             "*.md merge=union\n" +
             "ObsiTime.md !merge\n"
+
+    /**
+     * The .gitattributes to write over [had], or null to leave it: the old generated text, unchanged by the
+     * person (line endings aside), becomes the new one in the same line endings. Anything else is theirs.
+     */
+    fun attributesUpdate(had: String): String? {
+        if (had.replace("\r\n", "\n") != OLD_GIT_ATTRIBUTES) return null
+        return if (had.contains("\r\n")) GIT_ATTRIBUTES.replace("\n", "\r\n") else GIT_ATTRIBUTES
+    }
 
     /** "Merged a sync conflict in 2026-12-21: 2 entries kept from both sides." For a quiet note to the person. */
     fun mergedText(path: String, entries: Int): String {
@@ -147,39 +219,65 @@ object TimeConflict {
     }
 
     /**
-     * Merges the git conflicts of ours in a note. [date] is the day of a daily note, "" for a file with day
-     * headings. Null when there is none to merge (conflicts with the person's text in them stay as they are).
+     * Of two lines for one entry, the one to keep. The copy that equals a line of [base] is the stale one (nobody
+     * changed it since both devices had it), so the other wins whole: its shorter end, later start, missing tag
+     * or rating stay as they are. When both or neither are in base, the fuller line (see [fuller], [Before]).
      */
-    fun resolveConflicts(text: String, date: String): Resolved? {
-        if (!mayHaveConflict(text)) return null
-        val l = Lines(text)
-        var ok = conflictZones(l).filter { it.ours }
-        while (ok.isNotEmpty()) {
-            val (failed, result) = tryPlan(l, ok, date)
-            if (result != null) return result
-            ok = ok.filter { it !in failed }
+    fun settle(a: Entry, b: Entry, rawA: String, rawB: String, base: Set<String>?): Entry {
+        if (base != null) {
+            val oa = rawA.jsTrim() in base
+            val ob = rawB.jsTrim() in base
+            if (oa != ob) return if (oa) b else a
         }
-        return resolveTwins(l, date)
+        return fuller(a, b)
     }
 
     /**
-     * One entry on two lines in a device's region, with no markers: git's union merge kept both sides. Each such
-     * region is read as a conflict of its own and merged the same way. [Resolved.entries] counts the twins.
+     * Merges the git conflicts of ours in a note. [date] is the day of a daily note, "" for a file with day
+     * headings. [before]: what this device knew of the file before the merge, so the changed copy of an entry
+     * wins and a delete stays a delete (see [Before]). Null when there is none to merge (conflicts with the
+     * person's text in them stay as they are).
      */
-    private fun resolveTwins(l: Lines, date: String): Resolved? {
-        if (!mayHaveTwins(l.toString())) return null
-        val p = TimeDoc.parseDoc(l, date)
-        val count = HashMap<String, Int>()
-        for (e in p.entries) count.merge("${e.device}|${e.date}|${e.id}", 1, Int::plus)
-        val twins = count.filterValues { it > 1 }.keys
-        if (twins.isEmpty()) return null
-        val devices = twins.map { it.substringBefore('|') }.toSet()
-        val zones = p.regions.filter { it.device in devices }.map { Zone(it.open, lastOf(it), true) }
-        val (_, result) = tryPlan(l, zones, date)
-        return result?.copy(entries = twins.size)
+    fun resolveConflicts(text: String, date: String, before: Before? = null): Resolved? {
+        if (!mayHaveConflict(text, before)) return null
+        val l = Lines(text)
+        var ok = conflictZones(l).filter { it.ours }
+        while (ok.isNotEmpty()) {
+            val (failed, result) = tryPlan(l, ok, date, before)
+            if (result != null) return result
+            ok = ok.filter { it !in failed }
+        }
+        return resolveTwins(l, date, before)
     }
 
-    private fun tryPlan(l: Lines, zones: List<Zone>, date: String): Pair<Set<Zone>, Resolved?> {
+    /**
+     * One entry on two lines in a device's region, with no markers: git's union merge kept both sides. Or a line
+     * deleted here that the union put back (see [Before]). Each such region is read as a conflict of its own and
+     * merged the same way. [Resolved.entries] counts the twins and the lines taken out again.
+     */
+    private fun resolveTwins(l: Lines, date: String, before: Before?): Resolved? {
+        val text = l.toString()
+        val stale = staleLines(text, before)
+        if (!mayHaveTwins(text) && stale.isEmpty()) return null
+        val p = TimeDoc.parseDoc(l, date)
+        val count = HashMap<String, Int>()
+        val devices = LinkedHashSet<String>()
+        var gone = 0
+        for (e in p.entries) {
+            count.merge("${e.device}|${e.date}|${e.id}", 1, Int::plus)
+            if (l[e.line].jsTrim() in stale) { devices += e.device; gone++ }
+        }
+        val twins = count.filterValues { it > 1 }.keys
+        if (twins.isEmpty() && gone == 0) return null
+        for (k in twins) devices += k.substringBefore('|')
+        val zones = p.regions.filter { it.device in devices }.map { Zone(it.open, lastOf(it), true) }
+        val (_, result) = tryPlan(l, zones, date, before)
+        return result?.copy(entries = twins.size + gone)
+    }
+
+    private class Kept(val e: Entry, val raw: String, val n: Int)
+
+    private fun tryPlan(l: Lines, zones: List<Zone>, date: String, before: Before?): Pair<Set<Zone>, Resolved?> {
         // The note without the markers of these conflicts: every side's lines one after another.
         val zoneOf = IntArray(l.length) { -1 }
         zones.forEachIndexed { k, z -> for (i in z.from..z.to) zoneOf[i] = k }
@@ -239,17 +337,25 @@ object TimeConflict {
         zones.forEachIndexed { k, z -> for (d in zoneDevices[k]) if (p.bad.any { it.device == d }) failed += z }
         if (failed.isNotEmpty()) return failed to null
 
-        // Each device's entries, every side, once.
+        // Each device's entries, every side, once: the changed copy (see [settle]). A line deleted here that the
+        // merge put back, unchanged and alone, goes again (see [Before]).
+        val base = before?.let { lineSet(it.base) }
+        val stale = staleLines(s.toString(), before)
         val winners = HashMap<String, List<Entry>>()
         for (d in devices) {
-            val keyed = LinkedHashMap<String, Entry>()
+            val keyed = LinkedHashMap<String, Kept>()
             for (e in entries) {
                 if (e.device != d) continue
                 val key = "${e.date}|${e.id}"
+                val raw = s[e.line].jsTrim()
                 val had = keyed[key]
-                keyed[key] = if (had != null) fuller(had, e) else e
+                keyed[key] = if (had == null) Kept(e, raw, 1) else {
+                    val w = settle(had.e, e, had.raw, raw, base)
+                    Kept(w, if (w === had.e) had.raw else if (w === e) raw else "", had.n + 1)
+                }
             }
-            winners[d] = keyed.values.sortedWith(compareBy<Entry> { it.date }.thenBy { it.start })
+            winners[d] = keyed.values.filter { !(it.n == 1 && it.raw in stale) }.map { it.e }
+                .sortedWith(compareBy<Entry> { it.date }.thenBy { it.start })
         }
 
         // Each of those regions emptied (the first kept, any others gone), and the conflicts' blank lines too.
