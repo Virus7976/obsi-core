@@ -141,7 +141,7 @@ import kotlinx.coroutines.withContext
 
 /** True while the screen is on top, so a status read from the phone (like Notification access) is fresh after coming back. */
 @Composable
-private fun rememberResumeCount(): Long {
+fun rememberResumeCount(): Long {
     var n by remember { mutableLongStateOf(0L) }
     val owner = LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(owner) {

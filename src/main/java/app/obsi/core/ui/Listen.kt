@@ -38,6 +38,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -107,10 +109,15 @@ fun speedLabel(x: Float): String = "%.2f".format(x).trimEnd('0').trimEnd('.') + 
 @Composable
 fun rememberListenValue(): String {
     val engine = ReadAloud.get(LocalContext.current)
-    val u by engine.ui.collectAsState()
+    // Only the speed: the rest of the player's state changes every sentence while it reads, and the whole
+    // Settings list would be drawn again each time.
+    val speed by remember(engine) { engine.ui.map { it.speed }.distinctUntilChanged() }.collectAsState(engine.ui.value.speed)
+    // The voice lists load after the app starts; read them as state, so the row shows the chosen voice once they
+    // are in, not "Phone voice" from before.
+    val voices by engine.voices.collectAsState()
     // A long voice name ("Jenny (Natural), English") is cut to its first part, so the row stays one line.
-    val voice = engine.defaultVoice("en-US")?.name?.substringBefore(" (")?.substringBefore(",")?.take(16) ?: "Phone voice"
-    return voice + RowLines.SEP + speedLabel(u.speed)
+    val voice = voices.let { engine.defaultVoice("en-US") }?.name?.substringBefore(" (")?.substringBefore(",")?.take(16) ?: "Phone voice"
+    return voice + RowLines.SEP + speedLabel(speed)
 }
 
 /**
