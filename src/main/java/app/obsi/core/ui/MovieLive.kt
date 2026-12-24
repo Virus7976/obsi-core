@@ -494,16 +494,16 @@ private fun LiveTopBar(title: String, subtitle: () -> String?, onBack: () -> Uni
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             val sub = subtitle()
-            if (!sub.isNullOrBlank()) Text(
-                sub, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = Tabular),
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            // While the line being said is out of sight, where the film is turns into the way back to it.
+            if (!sub.isNullOrBlank() || backTo != null) BackToReadout(backTo, style = MaterialTheme.typography.bodySmall, minTouch = 0.dp) {
+                if (!sub.isNullOrBlank()) Text(
+                    sub, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = Tabular),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         IconButton(onClick = onReading, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.TextFields, "Text size and font") }
-        // While the line being said is out of sight, a badge on this corner goes back to it.
-        CornerBadge(backTo, out = (-8).dp) {
-            IconButton(onClick = onLineUp, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Tune, "Sync the words") }
-        }
+        IconButton(onClick = onLineUp, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Tune, "Sync the words") }
     }
 }
 

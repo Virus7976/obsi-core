@@ -49,7 +49,11 @@ import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.ui.semantics.contentDescription
+import app.obsi.core.ui.BackTo
+import app.obsi.core.ui.BackToReadout
 import app.obsi.core.ui.DrawerMenu
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.text.TextStyle
 import app.obsi.core.ui.MorphingPlayButton
 import app.obsi.core.ui.sheetOrigin
 import app.obsi.core.data.Transcripts
@@ -184,10 +188,10 @@ fun ReaderHeader(
     trackThis: app.obsi.core.time.Seen? = null,
     /**
      * Set while the text is away from what plays ("Back to now"), or just after a far jump ("Back to 0:42"):
-     * a small badge on the play button's corner does it, and play keeps its own tap. With the picture's buttons
-     * hidden, the badge sits on the picture's corner instead. Null: no badge.
+     * the time readout that is in sight (under the title folded, by the seek bar open) turns into an accent
+     * "Back to now" that does it ([BackToReadout]). Null: the times as always.
      */
-    backTo: app.obsi.core.ui.BackTo? = null,
+    backTo: BackTo? = null,
     /**
      * The screen's [VideoStage], laid out by [ReaderStage]. With it, full screen upright keeps the transcript under
      * the video and sideways offers it as a side panel: the picture gets the moves for both (swipe up from video
@@ -344,11 +348,10 @@ fun ReaderHeader(
                             author, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
                         )
-                    } else SmallTime(ps, Modifier)
+                    } else BackToReadout(backTo, style = MaterialTheme.typography.labelSmall, minTouch = 0.dp) { SmallTime(ps, Modifier) }
                 }
                 // One play button at a time: with the controls open, the big one below has the job.
-                // The badge sits on the left corner: the right one would sit under ⋮'s touch area.
-                if (folded && !controlsOpen) app.obsi.core.ui.CornerBadge(backTo, corner = Alignment.TopStart) {
+                if (folded && !controlsOpen) {
                     SpeedPlay(ps, host, 40.dp, open = speedFrom == "bar", onOpen = { speedFrom = if (it) "bar" else null })
                 }
                 // Over the picture its own ⋮ has the peek; this one only while the bar is what you see.
@@ -482,7 +485,7 @@ fun ReaderHeader(
                     val on = shown || !playing
                     // Sideways with the transcript out, the buttons keep clear of the panel.
                     val inset by animateDpAsState(stage?.panelInset() ?: 0.dp, spring(0.9f, 420f), label = "panelInset")
-                    Box(Modifier.fillMaxSize().padding(end = inset).graphicsLayer { alpha = (1f - t * 2f) * ((grown - 0.7f) / 0.3f).coerceIn(0f, 1f) }) {
+                    Box(Modifier.fillMaxSize().padding(end = inset.coerceAtLeast(0.dp)).graphicsLayer { alpha = (1f - t * 2f) * ((grown - 0.7f) / 0.3f).coerceIn(0f, 1f) }) {
                         AnimatedVisibility(visible = on, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) {
                             Box(Modifier.fillMaxSize().background(Color(0x55000000)))
                         }
@@ -493,10 +496,10 @@ fun ReaderHeader(
                                 speedOpen = speedFrom == "centre", onSpeed = { speedFrom = if (it) "centre" else null },
                             )
                         }
-                        // Buttons hidden: the way back stays on the picture's corner, so it never needs a tap to find.
-                        app.obsi.core.ui.CornerBadge(
-                            backTo.takeIf { !on && (!full || stage?.showsText == true) }, Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 8.dp),
-                            corner = Alignment.BottomEnd, out = (-18).dp,
+                        // Buttons hidden: the way back stays where the time sits by the seek bar, so it never needs a tap to find.
+                        BackToReadout(
+                            backTo.takeIf { !on && (!full || stage?.showsText == true) }, Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 2.dp),
+                            style = OnPictureTime, minTouch = 40.dp,
                         ) {}
                         // The transcript in sight already says the line, so the caption waits.
                         if (full && caption != null && stage?.showsText != true) FullCaption(caption, lifted = on)
@@ -614,22 +617,22 @@ private fun PictureTopButtons(
 @Composable
 private fun PictureCentre(
     ps: State<PlayerState>, host: PlayerHost, chapters: List<Chapter>, onJump: (Double) -> Unit, full: Boolean, onFull: () -> Unit, onPoke: () -> Unit,
-    backTo: app.obsi.core.ui.BackTo? = null, speedOpen: Boolean = false, onSpeed: (Boolean) -> Unit = {},
+    backTo: BackTo? = null, speedOpen: Boolean = false, onSpeed: (Boolean) -> Unit = {},
 ) {
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
             HoldSkip(-1, ps, host, chapters, onJump, onPoke, tint = Color.White, iconSize = 32.dp)
-            // The caller hides it in picture-only full screen; with the transcript in sight it stays.
-            app.obsi.core.ui.CornerBadge(backTo) {
-                SpeedPlay(ps, host, 56.dp, open = speedOpen, onOpen = onSpeed, onTap = onPoke)
-            }
+            SpeedPlay(ps, host, 56.dp, open = speedOpen, onOpen = onSpeed, onTap = onPoke)
             HoldSkip(1, ps, host, chapters, onJump, onPoke, tint = Color.White, iconSize = 32.dp)
         }
         Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(Transcripts.formatTime(ps.value.positionSec), style = MaterialTheme.typography.labelMedium, color = Color.White)
+            // The way back takes the elapsed time's place. The caller leaves it out in picture-only full screen.
+            BackToReadout(backTo, style = OnPictureTime, minTouch = 40.dp) {
+                Text(Transcripts.formatTime(ps.value.positionSec), style = MaterialTheme.typography.labelMedium, color = Color.White)
+            }
             SlimSeekBar(
                 ps.value.positionSec, ps.value.durationSec,
                 onSeek = { onJump(it); onPoke() }, modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
@@ -698,7 +701,7 @@ private fun ReaderMenu(open: Boolean, onMenu: (Boolean) -> Unit, items: @Composa
 @Composable
 private fun PlayerControls(
     ps: State<PlayerState>, host: PlayerHost, chapters: List<Chapter>, onJump: (Double) -> Unit, onPoke: () -> Unit,
-    backTo: app.obsi.core.ui.BackTo? = null, speedOpen: Boolean = false, onSpeed: (Boolean) -> Unit = {},
+    backTo: BackTo? = null, speedOpen: Boolean = false, onSpeed: (Boolean) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     var showLeft by rememberSaveable { mutableStateOf(false) }
@@ -708,15 +711,12 @@ private fun PlayerControls(
         skips = host.skips.collectAsState().value,
     )
     Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp)) {
-        Text(
-            Transcripts.formatTime(ps.value.positionSec), Modifier.align(Alignment.CenterStart),
-            style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
-        )
+        BackToReadout(backTo, Modifier.align(Alignment.CenterStart), style = MaterialTheme.typography.labelMedium) {
+            Text(Transcripts.formatTime(ps.value.positionSec), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+        }
         Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
             HoldSkip(-1, ps, host, chapters, onJump, onPoke)
-            app.obsi.core.ui.CornerBadge(backTo) {
-                SpeedPlay(ps, host, 48.dp, open = speedOpen, onOpen = onSpeed, onTap = onPoke)
-            }
+            SpeedPlay(ps, host, 48.dp, open = speedOpen, onOpen = onSpeed, onTap = onPoke)
             HoldSkip(1, ps, host, chapters, onJump, onPoke)
         }
         Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
@@ -804,6 +804,10 @@ private fun HoldSkip(
         )
     }
 }
+
+/** The way back's text over the picture: a shadow keeps the accent readable on any frame. */
+private val OnPictureTime: TextStyle
+    @Composable get() = MaterialTheme.typography.labelMedium.copy(shadow = Shadow(Color.Black, blurRadius = 6f))
 
 @Composable
 private fun SmallTime(ps: State<PlayerState>, modifier: Modifier) {

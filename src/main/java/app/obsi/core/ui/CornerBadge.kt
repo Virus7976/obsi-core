@@ -32,7 +32,8 @@ import androidx.compose.ui.unit.dp
 
 /**
  * A way back to a place: "Back to now", "Back to 0:42", "Back to where you were, 34%". [icon] is drawn in the
- * badge; [go] does the jump. Shown by [CornerBadge] on the control that owns the place, never as its own pill.
+ * readout; [go] does the jump. Shown by [BackToReadout] on the time or progress text that owns the place,
+ * never as its own pill. ([CornerBadge] is kept only for ObsiTime's own copy of core; the apps no longer use it.)
  */
 class BackTo(val label: String, val icon: ImageVector, val go: () -> Unit)
 

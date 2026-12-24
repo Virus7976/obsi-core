@@ -121,7 +121,7 @@ fun ReadingBar(
     showHighlights: Boolean = true,
     /** Offline audio saving for this page, 0..1, from [listenSaveProgress]: a ring round Listen. Null: none. */
     listenSaving: Float? = null,
-    /** "Back to where you were, 34%" after a jump: a badge on the time left button. Null: none. */
+    /** "Back to where you were, 34%" after a jump: the time left turns into it ([BackToReadout]). Null: none. */
     backTo: BackTo? = null,
     /** Where [backTo] goes, 0..1: a small dot on the progress line. Null: no dot. */
     backAt: Float? = null,
@@ -157,12 +157,18 @@ fun ReadingBar(
                 }
                 // With no highlights button the time sits on the left, so the bar has no empty gap.
                 Box(Modifier.weight(1f), contentAlignment = if (showHighlights) Alignment.Center else Alignment.CenterStart) {
-                    CornerBadge(backTo, out = (-6).dp) {
-                        if (hasContents) TextButton(onClick = onContents) {
-                            Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, "Contents", Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
-                            Spacer(Modifier.width(8.dp))
+                    // The way back takes the time left's place; its own tap does the jump, the list icon still opens Contents.
+                    if (hasContents) TextButton(onClick = onContents) {
+                        Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, "Contents", Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
+                        Spacer(Modifier.width(8.dp))
+                        BackToReadout(backTo, style = MaterialTheme.typography.labelLarge, minTouch = 0.dp) {
                             Text(timeLeft, maxLines = 1, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
-                        } else Text(timeLeft, Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), maxLines = 1, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+                        }
+                    } else BackToReadout(
+                        backTo, style = MaterialTheme.typography.labelLarge, minTouch = 0.dp,
+                        padding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                    ) {
+                        Text(timeLeft, Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), maxLines = 1, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
                     }
                 }
                 StateRing(
