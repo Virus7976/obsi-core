@@ -508,15 +508,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Label("Layout of each highlight")
-                Choices(
-                    listOf(
-                        "> {text}\n> [{time}]({link})" to "Quote",
-                        "> [!quote] [{time}]({link})\n> {text}" to "Callout",
-                        "- {text} [{time}]({link})" to "Bullet",
-                        "{text} [{time}]({link})" to "Inline",
-                    ),
-                    s.highlightFormat,
-                ) { v -> set { it.copy(highlightFormat = v) } }
+                Choices(HighlightLayouts, s.highlightFormat) { v -> set { it.copy(highlightFormat = v) } }
                 // Clips reads a quote by its words, place and link: a layout without one of them is flagged.
                 val layoutProblem = NoteKit.layoutProblem(s.highlightFormat)
                 OutlinedTextField(
@@ -1433,6 +1425,11 @@ private fun MenuRow(e: SettingsEntry, s: AppSettings, onClick: () -> Unit) {
             val words by app.obsi.core.data.Vocabulary.get(ctx.applicationContext).words.collectAsState()
             ListRow(e.title, icon = e.icon, onClick = onClick, value = glanceCount(words.size))
         }
+        "weekly" -> {
+            // On or off at a glance, like the other rows in Your notes.
+            val week by remember { WeeklyNote.store(ctx) }.state.collectAsState()
+            ListRow(e.title, icon = e.icon, onClick = onClick, value = onOff(week.on))
+        }
         "updates" -> {
             val st by host.updates.state.collectAsState()
             val u = st
@@ -1452,6 +1449,8 @@ private fun MenuRow(e: SettingsEntry, s: AppSettings, onClick: () -> Unit) {
         else -> ListRow(e.title, icon = e.icon, onClick = onClick, value = e.value ?: when (e.id) {
             "obsidian" -> s.vault.ifBlank { "Not set" }
             "look" -> paletteOf(s.themePreset, s.customPalettes).label
+            // The layout each highlight is written in, by the name its choice has on the Highlights page.
+            "highlights" -> highlightLayoutName(s.highlightFormat)
             "reading" -> when (s.readerFont) { "sans" -> "Sans"; "system" -> "System"; "custom" -> s.customFontName.ifBlank { "Your font" }; else -> "Serif" }
             "lock" -> onOff(s.lockScreen)
             "sync" -> onOff(s.syncSettings)
@@ -1467,6 +1466,18 @@ private fun MenuRow(e: SettingsEntry, s: AppSettings, onClick: () -> Unit) {
         })
     }
 }
+
+/** The highlight layouts offered on the Highlights page, each with its name. */
+private val HighlightLayouts = listOf(
+    "> {text}\n> [{time}]({link})" to "Quote",
+    "> [!quote] [{time}]({link})\n> {text}" to "Callout",
+    "- {text} [{time}]({link})" to "Bullet",
+    "{text} [{time}]({link})" to "Inline",
+)
+
+/** "Quote", "Callout", "Bullet", "Inline", or "Your own" for a layout typed by hand. The app's default is a quote too. */
+private fun highlightLayoutName(format: String): String = HighlightLayouts.firstOrNull { it.first == format }?.second
+    ?: if (format == NoteKit.defaultLayout()) "Quote" else "Your own"
 
 // ---------- building blocks ----------
 

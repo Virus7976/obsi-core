@@ -21,6 +21,19 @@ object RowLines {
 
     fun join(parts: List<String?>): String = parts.filterNot { it.isNullOrBlank() }.joinToString(SEP)
 
+    /** "Watched once", "Read 3 times"; null for none. [verb] is the app's word: Watched, Read, Played. */
+    fun times(verb: String, n: Int): String? = when { n <= 0 -> null; n == 1 -> "$verb once"; else -> "$verb $n times" }
+
+    /**
+     * Where an item is filed, for the line under "Add to a playlist" or "Move to a folder": "In Talks",
+     * "In 3 playlists", or [none]. The same words in every app, under the row rather than cut short beside it.
+     */
+    fun filedIn(names: List<String>, plural: String, none: String): String = when (names.size) {
+        0 -> none
+        1 -> "In " + names.first()
+        else -> "In ${names.size} $plural"
+    }
+
     /** "1 highlight", "4 highlights"; null for none. */
     fun highlights(n: Int): String? = when { n <= 0 -> null; n == 1 -> "1 highlight"; else -> "$n highlights" }
 

@@ -820,9 +820,13 @@ private val OnPictureTime: TextStyle
 
 @Composable
 private fun SmallTime(ps: State<PlayerState>, modifier: Modifier) {
+    // Until the length is known, only the place: "3:09 / 0:00" reads as past the end. One line, never wrapped
+    // under the title when the bar is narrow.
+    val at = Transcripts.formatTime(ps.value.positionSec)
     Text(
-        "${Transcripts.formatTime(ps.value.positionSec)} / ${Transcripts.formatTime(ps.value.durationSec)}", modifier,
+        if (ps.value.durationSec > 0) "$at / ${Transcripts.formatTime(ps.value.durationSec)}" else at, modifier,
         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
     )
 }
 
