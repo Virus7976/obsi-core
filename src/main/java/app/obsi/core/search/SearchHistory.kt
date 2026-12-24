@@ -31,6 +31,8 @@ data class SearchOpen(
  */
 object SearchHistory {
     const val KEEP = 12
+    /** How many of your last searches an empty search box shows. */
+    const val SHOWN = 5
     private val flow = MutableStateFlow<List<SearchOpen>?>(null)
     val opens: StateFlow<List<SearchOpen>?> = flow.asStateFlow()
 
@@ -58,6 +60,13 @@ object SearchHistory {
 
     /** [o] first, any older copy of it gone, at most [KEEP]. */
     fun add(list: List<SearchOpen>, o: SearchOpen): List<SearchOpen> = (listOf(o) + list.filter { it.key != o.key }).take(KEEP)
+
+    /**
+     * The searches to keep when the search sheet closes with [q] still typed: kept like an opened one when it
+     * [found] something, so a search you only read the results of comes back too. A search that found nothing
+     * is not kept.
+     */
+    fun keepOnClose(list: List<String>, q: String, found: Boolean): List<String> = if (found) addSearch(list, q) else list
 
     /** Searches typed: [q] first, the same words in any case once, at most [keep]. Blank or one letter is not kept. */
     fun addSearch(list: List<String>, q: String, keep: Int = KEEP): List<String> {

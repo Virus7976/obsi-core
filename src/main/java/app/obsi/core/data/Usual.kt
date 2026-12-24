@@ -35,14 +35,24 @@ object Usual {
     }
 
     /**
-     * The best guess for [key] among [choices]: the last pick when it is still there, else the one picked most.
-     * Null when none of [choices] was ever picked.
+     * The best guess for [key] among [choices]: the last pick when it is still there, else the one picked most,
+     * else the only one there is. Null when there are several and none was ever picked.
      */
     fun guess(c: Context, key: String, choices: List<String>): String? {
         if (choices.isEmpty()) return null
         forgetGone(c, key, choices)
-        get(c, key)?.takeIf { it in choices }?.let { return it }
-        return choices.map { it to count(c, key, it) }.filter { it.second > 0 }.maxByOrNull { it.second }?.first
+        return pick(get(c, key), choices.associateWith { count(c, key, it) }, choices)
+    }
+
+    /**
+     * [guess] without the prefs: [last] when it is among [choices], else the one with the most [counts], else the
+     * only choice. With one choice there is nothing to ask, so a menu can offer it in one tap.
+     */
+    fun pick(last: String?, counts: Map<String, Int>, choices: List<String>): String? {
+        if (choices.isEmpty()) return null
+        last?.takeIf { it in choices }?.let { return it }
+        choices.map { it to (counts[it] ?: 0) }.filter { it.second > 0 }.maxByOrNull { it.second }?.let { return it.first }
+        return choices.distinct().singleOrNull()
     }
 
     /** Drops the counts of picks no longer among [choices] (a deleted list), once there are a few, so the prefs do not grow for ever. */

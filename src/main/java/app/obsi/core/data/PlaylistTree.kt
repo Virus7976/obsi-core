@@ -94,6 +94,24 @@ object PlaylistTree {
         return all.filter { it.id != folderId }.map { if (it.parent == folderId) it.copy(parent = up) else it }
     }
 
+    /**
+     * [id] put away in the top folder called [ListFinish.ARCHIVE], made with [newId] when there is none yet.
+     * A folder, or a list that is not there, stays as it is.
+     */
+    fun archive(all: List<Playlist>, id: String, newId: String, now: Long = 0L): List<Playlist> {
+        val p = all.firstOrNull { it.id == id } ?: return all
+        if (p.folder) return all
+        val box = all.firstOrNull { it.folder && parentOf(all, it).isEmpty() && it.title.trim().equals(ListFinish.ARCHIVE, ignoreCase = true) }
+        val withBox = if (box != null) all else all + Playlist(newId, ListFinish.ARCHIVE, importedAt = now, folder = true)
+        return move(withBox, listOf(id), box?.id ?: newId)
+    }
+
+    /** The folder [id] was put away in by [archive], or null when it is not in one. */
+    fun archivedIn(all: List<Playlist>, id: String): Playlist? {
+        val p = all.firstOrNull { it.id == id } ?: return null
+        return all.firstOrNull { it.folder && it.id == p.parent && it.title.trim().equals(ListFinish.ARCHIVE, ignoreCase = true) }
+    }
+
     /** Every folder you could move [ids] into: not one of them, and not inside one of them. */
     fun targets(all: List<Playlist>, ids: Collection<String>): List<Playlist> =
         all.filter { f -> f.folder && ids.all { canMove(all, it, f.id) } }

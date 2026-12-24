@@ -1,6 +1,8 @@
 package app.obsi.core.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.obsi.core.search.SearchHistory
 import app.obsi.core.search.SearchOpen
 import kotlinx.coroutines.delay
 
@@ -55,10 +58,11 @@ fun rememberSearchUndo(): SearchUndo = remember { SearchUndo() }
 private const val UNDO_MS = 6000L
 
 /**
- * Recent searches for an empty search box, newest first. A tap searches again; the arrow puts the words in the
- * box to change them; pull a row sideways to forget it. Forgetting one, or Clear, offers Undo.
- * [onForget] removes one and gives back how to put it back.
+ * Your last searches for an empty search box, newest first, above everything else it shows. A tap searches
+ * again; the arrow puts the words in the box to change them; hold a row, or pull it sideways, to forget it.
+ * Forgetting one, or Clear, offers Undo. [onForget] removes one and gives back how to put it back.
  */
+@OptIn(ExperimentalFoundationApi::class)
 fun LazyListScope.recentSearches(
     searches: List<String>,
     undo: SearchUndo,
@@ -67,16 +71,18 @@ fun LazyListScope.recentSearches(
     onForget: (String) -> (() -> Unit),
     /** Forgets them all and gives back how to put them back. */
     onClear: () -> (() -> Unit),
-    max: Int = 6,
+    max: Int = SearchHistory.SHOWN,
 ) {
     undoRow(undo)
     if (searches.isEmpty()) return
     item("recent-searches-head") { RecentHead("Recent searches", "Clear") { val back = onClear(); undo.offer("Cleared recent searches", back) } }
     items(searches.distinct().take(max), key = { "rs|$it" }) { s ->
-        val forget = SwipeAction("Forget", Icons.Rounded.DeleteOutline) { val back = onForget(s); undo.offer("Forgot \"$s\"", back) }
+        val forgetIt = { val back = onForget(s); undo.offer("Forgot \"$s\"", back) }
+        val forget = SwipeAction("Forget", Icons.Rounded.DeleteOutline) { forgetIt() }
         SwipeRow(start = forget, end = forget, inset = 0.dp) {
             Row(
-                Modifier.fillMaxWidth().clickable(onClickLabel = "Search again") { onSearch(s) }.padding(start = 20.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+                Modifier.fillMaxWidth()
+                    .combinedClickable(onClickLabel = "Search again", onLongClickLabel = "Forget", onLongClick = forgetIt) { onSearch(s) }.padding(start = 20.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.History, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

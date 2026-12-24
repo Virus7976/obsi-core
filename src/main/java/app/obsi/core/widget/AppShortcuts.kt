@@ -89,7 +89,7 @@ object AppShortcuts {
             val main = mainActivity(c) ?: return
             val open = Intent(Intent.ACTION_MAIN).setComponent(main).putExtra(Links.EXTRA_OPEN_ID, item.id)
             val word = source.continueWord.trim().ifEmpty { ShortcutText.CONTINUE }
-            push(c, shortcut(c, CONTINUE, word, ShortcutText.continueLong(item.title), R.drawable.obsi_ic_sc_continue, open))
+            push(c, shortcut(c, CONTINUE, word, ShortcutText.continueLong(item.title, word), R.drawable.obsi_ic_sc_continue, open))
         }
     }
 
@@ -156,10 +156,15 @@ object ShortcutText {
     /** Launchers cut a long label at about 25 characters. */
     const val LONG_MAX = 25
 
-    /** The long label of Continue: the title of what you opened last, cut to fit. */
-    fun continueLong(title: String): String {
-        val t = title.trim().replace(Regex("""\s+"""), " ").ifBlank { return CONTINUE }
-        return if (t.length <= LONG_MAX) t else t.take(LONG_MAX - 1).trimEnd() + "…"
+    /**
+     * The long label of Continue: [word] and the title of what you opened last ("Read Deep Work"), cut to fit,
+     * so the menu says what a tap does and to what. A blank [word] gives the title alone.
+     */
+    fun continueLong(title: String, word: String = ""): String {
+        val t = title.trim().replace(Regex("""\s+"""), " ").ifBlank { return word.trim().ifEmpty { CONTINUE } }
+        val w = word.trim()
+        val all = if (w.isEmpty()) t else "$w $t"
+        return if (all.length <= LONG_MAX) all else all.take(LONG_MAX - 1).trimEnd() + "…"
     }
 
     /**

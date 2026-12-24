@@ -275,6 +275,14 @@ class SearchQueryTest {
         assertEquals(3, (1..10).fold(emptyList<String>()) { acc, i -> SearchHistory.addSearch(acc, "search $i", keep = 3) }.size)
     }
 
+    @Test fun aSearchThatFoundSomethingIsKeptOnClose() {
+        val list = listOf("stoic")
+        assertEquals(listOf("sleep", "stoic"), SearchHistory.keepOnClose(list, " sleep ", found = true))
+        assertEquals(list, SearchHistory.keepOnClose(list, "zzzz", found = false))
+        assertEquals(list, SearchHistory.keepOnClose(list, "  ", found = true))
+        assertTrue(SearchHistory.SHOWN in 1..SearchHistory.KEEP)
+    }
+
     @Test fun anOpenAgainMovesToTheTop() {
         val a = SearchOpen("Video", "a", "A")
         val b = SearchOpen("Highlight", "b", "B", sec = 60.0, id = "h1")
