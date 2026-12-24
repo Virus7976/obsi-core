@@ -357,3 +357,31 @@ private fun KnowledgeRows(query: String) {
         }
     }
 }
+
+// ---------------------------------------------------------------------- on an item's sheet
+
+/**
+ * What AI did for one item, in a few words for the second line of a "What AI did for this" row ("Tags, context ·
+ * 1 analysis · in 2 answers"), or null when it did nothing for it: no AI job, no analysis and no knowledge file. Each
+ * app's item sheet shows the row only when this is not null, and a tap opens [AnalysisUi.openAiDid] for the item.
+ */
+@Composable
+fun rememberAiDidFor(itemKey: String): String? {
+    val ctx = LocalContext.current
+    val ledger by remember { AiLedger.store(ctx) }.state.collectAsState()
+    val book by remember { AnalysisJournal.store(ctx) }.state.collectAsState()
+    val known by produceState(false, itemKey) { value = withContext(Dispatchers.IO) { Knowledge.read(ctx, itemKey) != null } }
+    // Saved answers that quote it. Read once per item, off the main thread.
+    val asked by produceState(0, itemKey) {
+        value = withContext(Dispatchers.IO) { runCatching { Ask.answers(ctx).count { a -> a.sources.any { s -> s.app + ":" + s.itemId == itemKey } } }.getOrDefault(0) }
+    }
+    val jobs = remember(ledger, itemKey) { AiLedger.jobs(ledger.entries.filter { it.itemKey == itemKey }) }
+    val runs = book.runs.count { it.itemKey == itemKey }
+    if (itemKey.isBlank() || (jobs.isEmpty() && runs == 0 && !known)) return null
+    val kinds = jobs.map { AiLedger.kindWord(it.kind) }.distinct().take(3).joinToString(", ")
+    return RowLines.join(
+        kinds.ifBlank { null },
+        if (runs == 0) null else if (runs == 1) "1 analysis" else "$runs analyses",
+        if (asked == 0) null else if (asked == 1) "in 1 answer" else "in $asked answers",
+    ).ifBlank { "What it knows about this" }.replaceFirstChar { it.uppercase() }
+}

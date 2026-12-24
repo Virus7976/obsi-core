@@ -594,7 +594,7 @@ fun SettingsScreen(
                     s.templates.forEach { t ->
                         ListRow(
                             t.name,
-                            listOf(t.path.ifBlank { "Vault root" }, "${t.properties.size} properties").joinToString("  ·  "),
+                            listOf(t.path.ifBlank { "Vault root" }, "${t.properties.size} properties").joinToString(" · "),
                             icon = Icons.Rounded.Description,
                             onClick = { onEditTemplate(t.id) },
                         ) {

@@ -808,7 +808,7 @@ private fun HighlightCard(
                             ColourNames.own(LocalSettings.current.colourNames, e.h.color),
                             e.video.title.takeIf { showSource },
                             placeText.takeIf { it.isNotBlank() },
-                        ).joinToString("  ·  "),
+                        ).joinToString(" · "),
                         Modifier.weight(1f).padding(vertical = 8.dp),
                         style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )

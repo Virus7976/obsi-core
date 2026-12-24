@@ -150,11 +150,11 @@ class HighlightWidget : AppWidgetProvider() {
             val top = buildList {
                 add(if (todaySec >= 60) "Today ${Activity.duration(todaySec)}" else "Today")
                 streak.takeIf { it > 1 }?.let { add("$it-day streak") }
-            }.joinToString("  ·  ")
+            }.joinToString(" · ")
             v.setTextViewText(R.id.obsi_widget_top, top)
             if (h != null) {
                 v.setTextViewText(R.id.obsi_widget_quote, "“" + h.text.trim().replace(Regex("""\s+"""), " ") + "”")
-                v.setTextViewText(R.id.obsi_widget_source, listOf(h.itemTitle, h.place, h.app.title).filter { it.isNotBlank() }.distinct().joinToString("  ·  "))
+                v.setTextViewText(R.id.obsi_widget_source, listOf(h.itemTitle, h.place, h.app.title).filter { it.isNotBlank() }.distinct().joinToString(" · "))
                 v.setViewVisibility(R.id.obsi_widget_source, View.VISIBLE)
                 open(context, h)?.let { v.setOnClickPendingIntent(R.id.obsi_widget_quote_box, it) }
             } else {

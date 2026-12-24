@@ -154,7 +154,7 @@ private fun NoteCard(n: ReleaseNotes.Note, installed: Boolean, startOpen: Boolea
             Column(Modifier.weight(1f)) {
                 Text(firstLine(n.body), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 Text(
-                    listOfNotNull(if (installed) "On this phone" else null, changes(n.body)).joinToString("  ·  "),
+                    listOfNotNull(if (installed) "On this phone" else null, changes(n.body)).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1,
                 )
             }

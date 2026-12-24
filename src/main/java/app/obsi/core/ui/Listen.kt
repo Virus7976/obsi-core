@@ -103,6 +103,16 @@ import app.obsi.core.speech.VoiceKind
 /** "1x", "1.25x". */
 fun speedLabel(x: Float): String = "%.2f".format(x).trimEnd('0').trimEnd('.') + "x"
 
+/** Settings › Read aloud, said on its row: the default voice and the speed, "Jenny · 1.25x". */
+@Composable
+fun rememberListenValue(): String {
+    val engine = ReadAloud.get(LocalContext.current)
+    val u by engine.ui.collectAsState()
+    // A long voice name ("Jenny (Natural), English") is cut to its first part, so the row stays one line.
+    val voice = engine.defaultVoice("en-US")?.name?.substringBefore(" (")?.substringBefore(",")?.take(16) ?: "Phone voice"
+    return voice + RowLines.SEP + speedLabel(u.speed)
+}
+
 /**
  * The small player that sits above the bottom bar while something is read aloud: play or pause, back and
  * forward a sentence, the speed. A tap on the words opens the full sheet.

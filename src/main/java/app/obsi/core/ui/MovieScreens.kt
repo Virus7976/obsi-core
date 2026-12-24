@@ -5,6 +5,7 @@ package app.obsi.core.ui
 import android.Manifest
 import android.app.StatusBarManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon as AndroidIcon
 import android.net.Uri
@@ -960,6 +961,18 @@ private fun ModeRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title
         onClick = if (enabled) onClick else null,
         trailing = { androidx.compose.material3.RadioButton(selected = picked, onClick = if (enabled) onClick else null, enabled = enabled) },
     )
+}
+
+/**
+ * Settings › Movie quotes, said on its row: whether Mark quote offers itself, and where subtitles come from.
+ * "On · Wyzie", "Off · listens" (with no subtitle key the app listens instead).
+ */
+fun movieQuotesValue(context: Context): String {
+    val s = Movies.store(context).settings.value
+    val on = s.suggest && MediaNow.accessGranted(context)
+    val k = SubtitleSources.keys(context)
+    val source = when { k.wyzie.isNotBlank() -> "Wyzie"; k.open.isNotBlank() -> "OpenSubtitles"; else -> "listens" }
+    return (if (on) "On" else "Off") + RowLines.SEP + source
 }
 
 /** Settings › Movie quotes: the Mark quote button, where notes go (yours and Reel's), and where films and subtitles come from. */

@@ -446,7 +446,7 @@ private fun StreakAndCalendar(v: StatsView) {
     Spacer(Modifier.height(8.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            tapped?.let { d -> d.format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d")) + "  ·  " + Activity.duration(v.heat[d] ?: 0) }
+            tapped?.let { d -> d.format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d")) + " · " + Activity.duration(v.heat[d] ?: 0) }
                 ?: "Last 20 weeks",
             style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f),
         )
@@ -550,7 +550,7 @@ private fun ByApp(v: StatsView) {
                         Activity.duration(t.sec),
                         if (t.finished == 1) "1 ${a.noun} finished" else "${t.finished} ${a.nouns} finished",
                         if (t.highlights == 1) "1 highlight" else "${t.highlights} highlights",
-                    ).joinToString("  ·  "),
+                    ).joinToString(" · "),
                     Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                 )
             }

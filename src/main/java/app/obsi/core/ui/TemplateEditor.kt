@@ -153,7 +153,7 @@ fun TemplateEditorScreen(id: String, onBack: () -> Unit) {
             val about = listOfNotNull(
                 if (isDefault) "Default template" else null,
                 if (t.source.isNotBlank()) "Synced with ${t.source}" else null,
-            ).joinToString("  ·  ")
+            ).joinToString(" · ")
             if (about.isNotEmpty()) Text(
                 about, Modifier.padding(start = 64.dp, end = 16.dp, bottom = 4.dp),
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,

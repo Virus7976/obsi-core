@@ -77,14 +77,14 @@ fun SharedHitRow(h: SharedHit, query: String, onClick: () -> Unit) {
                     Text(marks(h.snippet, query, scheme.primary), style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
                 Text(
-                    listOf(h.app.title, h.title, h.subtitle).filter { it.isNotBlank() }.joinToString("  ·  "),
+                    listOf(h.app.title, h.title, h.subtitle).filter { it.isNotBlank() }.joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp),
                 )
             } else {
                 Text(marks(h.title, query, scheme.primary), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
-                    listOf(h.app.title, h.subtitle).filter { it.isNotBlank() }.joinToString("  ·  "),
+                    listOf(h.app.title, h.subtitle).filter { it.isNotBlank() }.joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }

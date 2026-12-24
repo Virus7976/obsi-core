@@ -10,6 +10,20 @@ import app.obsi.core.widget.ContinueText
  * the nulls.
  */
 object RowLines {
+    /** The one separator between the parts of a row's line, in every Obsi app. */
+    const val SEP = " · "
+
+    /**
+     * A row's second line: the parts that are set, joined by [SEP]. Put the most useful first (how far, how long
+     * left, then highlights), since a long line is cut at the end.
+     */
+    fun join(vararg parts: String?): String = join(parts.asList())
+
+    fun join(parts: List<String?>): String = parts.filterNot { it.isNullOrBlank() }.joinToString(SEP)
+
+    /** "1 highlight", "4 highlights"; null for none. */
+    fun highlights(n: Int): String? = when { n <= 0 -> null; n == 1 -> "1 highlight"; else -> "$n highlights" }
+
     /** "12 min", "1 h 5 min"; null when the length is unknown. */
     fun length(totalSec: Double): String? {
         if (totalSec < 30) return null
