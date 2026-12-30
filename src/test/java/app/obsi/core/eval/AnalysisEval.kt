@@ -192,7 +192,9 @@ class AnalysisEval {
     private fun words(s: String) = s.split(Regex("\\s+")).count { it.isNotBlank() }
 
     /** Things a rule can find for sure. Each is a short line for the report. */
-    internal fun codeChecks(note: String, sourceWords: Int = 0): List<String> {
+    internal fun codeChecks(full: String, sourceWords: Int = 0): List<String> {
+        // The list of places at the end is links, not reading: it does not count toward length.
+        val note = full.substringBefore("\n## Where it is said")
         val b = body(note)
         val flags = ArrayList<String>()
         // Sections that run long: every heading's text up to the next heading, links left out.

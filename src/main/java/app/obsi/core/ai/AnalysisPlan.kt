@@ -744,10 +744,10 @@ object AnalysisPlan {
      * paragraph, numbered sections (a heading, a paragraph, its places), and Things to remember, Things to watch out
      * for and Things to do. Extra sections (Ingredients, Common mistakes) stay lists.
      */
-    private fun StringBuilder.chapters(compiled: Compiled, md: (String) -> String, short: Boolean = false) {
+    private fun StringBuilder.chapters(compiled: Compiled, md: (String) -> String, summary: String = "", short: Boolean = false) {
         val places = ArrayList<Pair<String, String>>()
         val watch = ArrayList<String>()
-        chapterBody(compiled, md, places, watch, short)
+        chapterBody(compiled, md, places, watch, short, summary)
         // One short list for the whole book, not one in every chapter.
         val shownWatch = watch.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(MAX_WATCH)
         if (shownWatch.isNotEmpty()) {
@@ -769,6 +769,23 @@ object AnalysisPlan {
      */
     const val SHORT_WORDS = 2000
     const val SHORT_CHAPTERS = 3
+    /** The end list gives each section its first few places, not every one: it is a way back in, not an index. */
+    const val PLACES_PER_LINE = 3
+
+    private val SENTENCE_END = Regex("(?<=[.!?])\\s+(?=[A-Z\"\u201c(])")
+    private fun sentences(s: String): List<String> = s.trim().split(SENTENCE_END).map { it.trim() }.filter { it.isNotEmpty() }
+
+    /** The words that carry meaning: longer than three letters, lower case. */
+    private fun contentWords(s: String): Set<String> = s.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length > 3 }.toSet()
+
+    /**
+     * True when most of a sentence's meaning words were already said in one earlier sentence (or the text given):
+     * AI says a line again in other words, so a match on the exact words misses it.
+     */
+    private fun repeats(w: Set<String>, said: List<Set<String>>): Boolean =
+        w.size >= 4 && said.any { o -> w.count { it in o } >= REPEAT_SHARE * w.size }
+
+    private const val REPEAT_SHARE = 0.7
 
     private fun paraKey(s: String) = s.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim().take(120)
 
@@ -783,9 +800,12 @@ object AnalysisPlan {
         append('\n')
     }
 
-    private fun StringBuilder.chapterBody(compiled: Compiled, md: (String) -> String, places: MutableList<Pair<String, String>>, watch: MutableList<String>, short: Boolean) {
+    private fun StringBuilder.chapterBody(compiled: Compiled, md: (String) -> String, places: MutableList<Pair<String, String>>, watch: MutableList<String>, short: Boolean, summary: String) {
         // Never the same paragraph twice: AI sometimes writes one into two sections.
         val seen = HashSet<String>()
+        // Nor the same sentence: one the summary already gave, or one an earlier section gave, is dropped.
+        val said = ArrayList<Set<String>>().apply { sentences(summary).forEach { add(contentWords(it)) } }
+        fun fresh(p: String): String = sentences(p).filter { sn -> val w = contentWords(sn); (!repeats(w, said)).also { if (it) said += w } }.joinToString(" ").replace(" \u2014 ", ", ").replace("\u2014", ", ")
         val all = compiled.sections.filter { !it.extra }.flatMap { it.topics }.let { if (short) it.take(SHORT_CHAPTERS) else it }
         fun title(t: TopicView) = ExportDoc.mdInline(t.topic.replace(Regex("\\s+"), " ").trim())
         if (all.size > 1 && !short) {
@@ -805,19 +825,19 @@ object AnalysisPlan {
                 if (t !in all) return@forEach
                 n++
                 append("## ").append(n).append(". ").append(title(t)).append("\n\n")
-                if (t.gist.isNotBlank() && seen.add(paraKey(t.gist))) append(md(t.gist)).append("\n\n")
+                if (t.gist.isNotBlank() && seen.add(paraKey(t.gist))) fresh(t.gist).takeIf { it.isNotBlank() }?.let { append(md(it)).append("\n\n") }
                 if (!t.chapter) { t.lines.forEach { l -> bullet(l, md) }; if (t.lines.isNotEmpty()) append('\n'); return@forEach }
                 t.lines.forEachIndexed { j, l ->
                     val num = "$n.${j + 1}"
                     if (l.lead.isNotBlank() && !short) append("### ").append(num).append(' ').append(ExportDoc.mdInline(l.lead.trim().trimEnd('.'))).append("\n\n")
                     // Short paragraphs, then the speaker's line, a list or a table when the idea is better shown that way.
                     // A short work shows only each chapter's opening and its quote: the sections only said it again.
-                    if (!short || t.gist.isBlank()) l.text.split(Regex("\n\\s*\n")).map { it.trim() }.filter { it.isNotEmpty() && seen.add(paraKey(it)) }.forEach { append(md(sentence(it))).append("\n\n") }
-                    if (l.quote.isNotBlank() && seen.add(paraKey(l.quote))) append("> ").append(ExportDoc.mdInline(l.quote.trim().trim('"', '\u201c', '\u201d'))).append("\n\n")
+                    if (!short || t.gist.isBlank()) l.text.split(Regex("\n\\s*\n")).map { it.trim() }.filter { it.isNotEmpty() && seen.add(paraKey(it)) }.map { fresh(it) }.filter { it.isNotBlank() }.forEach { append(md(sentence(it))).append("\n\n") }
+                    if (l.quote.isNotBlank() && seen.add(paraKey(l.quote)) && !repeats(contentWords(l.quote), listOf(contentWords(l.text)))) append("> ").append(ExportDoc.mdInline(l.quote.trim().trim('"', '\u201c', '\u201d'))).append("\n\n")
                     if (l.items.isNotEmpty()) { l.items.forEach { append("- ").append(md(sentence(it))).append('\n') }; append('\n') }
                     l.table?.let { tb -> table(tb, md) }
                     // The places are kept for the end, so the text reads clean.
-                    placesMd(l).trim().takeIf { it.isNotEmpty() }?.let { places += (if (l.lead.isNotBlank()) "$num ${l.lead.trim().trimEnd('.')}" else "${n}. ${title(t)}") to it }
+                    placesMd(l.copy(places = l.places.take(PLACES_PER_LINE), more = 0)).trim().takeIf { it.isNotEmpty() }?.let { places += (if (l.lead.isNotBlank()) "$num ${l.lead.trim().trimEnd('.')}" else "${n}. ${title(t)}") to it }
                 }
                 if (t.todo.isNotEmpty()) {
                     append("#### Things to do\n\n")
@@ -852,7 +872,7 @@ object AnalysisPlan {
         // The chapters already hold the claims, numbers, names and quotes that matter, so the reference sections that
         // would say them again (claims table, numbers, names, terms, quotes, questions, timeline) are left out.
         val asBook = compiled.sections.any { sec -> sec.topics.any { it.chapter } }
-        if (asBook) chapters(compiled, md, short = doc.blocks.sumOf { b -> if (b is ExportDoc.Block.Para) Analysis.words(b.text) else 0 } in 1 until SHORT_WORDS)
+        if (asBook) chapters(compiled, md, r.summary, short = doc.blocks.sumOf { b -> if (b is ExportDoc.Block.Para) Analysis.words(b.text) else 0 } in 1 until SHORT_WORDS)
         // Everything said on each topic, from every place, with links back; extra sections as the shape has them.
         else compiled.sections.forEach { sec ->
             append("## ").append(sec.title).append("\n\n")

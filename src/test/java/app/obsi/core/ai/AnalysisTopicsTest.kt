@@ -483,6 +483,13 @@ class AnalysisTopicsTest {
 
     private fun refsless() = emptyList<Analysis.Said>()
 
+    @Test fun aSentenceTheSummaryGaveIsNotSaidAgainInAChapter() {
+        val r = chapterResult().copy(summary = "A crash comes in 2027, starting in Japan. It is a talk.")
+        val note = AnalysisPlan.build(AnalysisPlan.Input(videoDoc(), r, Analysis.Mode.Deep, "m", 0L, "Obsi/ObsiTube")).items.first { it.role == "analysis" }.text
+        assertEquals(note, 1, Regex("A crash comes in 2027").findAll(note).count())
+        assertTrue(note, note.contains("## 1. The 2027 crash\n\n"))
+    }
+
     @Test fun aShortWorkIsAFewPlainParagraphsWithoutTheBookScaffolding() {
         val note = AnalysisPlan.build(AnalysisPlan.Input(videoDoc(), chapterResult(), Analysis.Mode.Deep, "m", 0L, "Obsi/ObsiTube")).items.first { it.role == "analysis" }.text
         assertFalse(note, note.contains("## What this covers"))
