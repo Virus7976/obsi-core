@@ -226,6 +226,8 @@ data class AppSettings(
     val showTimestamps: Boolean = true,
     /** A new voice starts a new paragraph with a small mark: ">>" on YouTube, a dash or a name in subtitles. */
     val showSpeakers: Boolean = true,
+    /** Look up a word: the Wikipedia picture shows above its summary. Off: words only. */
+    val lookupPictures: Boolean = true,
     // highlighting
     val highlighterEnabled: Boolean = true,
     val alwaysShowHighlights: Boolean = true,

@@ -158,6 +158,8 @@ fun LookupSheet(
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
+    // Settings › Reading › Pictures in word lookup.
+    val pictures = (ctx.applicationContext as? app.obsi.core.ObsiHost)?.settings?.state?.collectAsState()?.value?.lookupPictures ?: true
     val vocab = remember { Vocabulary.get(ctx) }
     val kept by vocab.words.collectAsState()
     var current by remember { mutableStateOf(Lookup.clean(word)) }
@@ -313,7 +315,7 @@ fun LookupSheet(
                 val wiki = r.wiki
                 if (wiki != null) item("wiki") {
                     Card("Wikipedia", inset = false) {
-                        wiki.picture?.let { pic ->
+                        wiki.picture?.takeIf { pictures }?.let { pic ->
                             coil3.compose.AsyncImage(
                                 model = pic, contentDescription = wiki.title, contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxWidth().aspectRatio(16 / 10f),
