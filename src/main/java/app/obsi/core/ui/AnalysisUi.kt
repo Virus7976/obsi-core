@@ -469,7 +469,9 @@ private fun DoneScreen(run: AnalysisJournal.Run, busy: Boolean, onBack: () -> Un
                         val app = ctx.applicationContext
                         SafVault.of(app)?.let { vault -> AnalysisJournal.work(run.id) { AnalysisJournal.undo(app, vault, run) } }
                     }) { Text("Undo") }
-                    Button(enabled = !busy, onClick = { openNote(ctx, run, run.plan.mapPath) }) { Text("Open map") }
+                    // The map is only there when the notes for each were written; else the analysis note opens.
+                    val hasMap = run.done.any { it.path == run.plan.mapPath }
+                    Button(enabled = !busy, onClick = { openNote(ctx, run, if (hasMap) run.plan.mapPath else run.plan.analysisPath) }) { Text(if (hasMap) "Open map" else "Open note") }
                 } else {
                     Button(enabled = !busy, onClick = {
                         val app = ctx.applicationContext

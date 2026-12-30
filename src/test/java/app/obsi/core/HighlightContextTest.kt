@@ -68,10 +68,10 @@ class HighlightContextTest {
         val list = HighlightContext.listing(hs, label, 1000, listOf(100, 500))
         val ask = HighlightContext.webAsk(item, "THE WHOLE TEXT", "", list, listOf("H1", "H2"), emptyList(), listOf("power"))
         assertTrue(ask.contains("The whole text:\nTHE WHOLE TEXT"))
-        assertTrue(ask.contains("H1 (10% in): \"They must interest you, Dorian.\"\n   Reader's note: manipulation"))
-        assertTrue(ask.contains("H2 (50% in)"))
+        assertTrue(ask.contains("H1 (near the start): \"They must interest you, Dorian.\"\n   Reader's note: manipulation"))
+        assertTrue(ask.contains("H2 (about 50% in)"))
         assertTrue(ask.contains("The reader's tags: power"))
-        assertTrue(ask.endsWith("Write the title, context, links and tags for: H1, H2"))
+        assertTrue(ask.endsWith("Write the title, context, points, links and tags for: H1, H2"))
         assertTrue(HighlightContext.webSystem("book").contains("If you are not sure, do not link"))
         // No fixed template to fill: no point is a must, and nothing is guessed.
         val film = HighlightContext.webSystem("film", lore = true)

@@ -86,7 +86,7 @@ class AnalysisTopicsTest {
         assertEquals(mapOf("p1" to listOf("p3")), dupes)
         val sys = AnalysisPrompts.joinSystem("video", points = true)
         assertTrue(sys.contains("\"topics\"") && sys.contains("\"shape\"") && !sys.contains("\"key_ideas\""))
-        assertTrue(sys.contains("never by time"))
+        assertTrue(sys.contains("play-by-play"))
         assertTrue(AnalysisPrompts.joinAsk("T", "", "notes", "", lines).contains("p4 [Crypto calls]"))
         val part = AnalysisPrompts.partSystem("video")
         assertTrue(part.contains("\"points\"") && part.contains("\"sponsors\""))
@@ -461,5 +461,57 @@ class AnalysisTopicsTest {
     @Test fun aTypedDoubleApostropheIsOneInNames() {
         assertEquals("You'll Have 33 Days!", Analysis.cleanName("You''ll Have 33 Days!"))
         assertEquals("Cash Gary", Analysis.cleanName("Cash \u2502 Gary"))
+    }
+
+    private fun chapterResult(): Analysis.Result {
+        val ps = (1..4).map { Analysis.Point("Point $it", "Crash", at = it * 600.0, id = "p$it") }
+        return Analysis.Result(
+            summary = "A talk about a crash.", shape = "talk", points = ps,
+            topics = listOf(
+                Analysis.Topic(
+                    "The 2027 crash", "A crash comes in 2027, starting in Japan.",
+                    sections = listOf(
+                        Analysis.Said("It comes by about May. For example, the puts expire then.", listOf("p1", "p2"), lead = "When it comes"),
+                        Analysis.Said("Stocks fall at least 40%.", listOf("p3"), lead = "How big."),
+                    ),
+                    remember = listOf("By about May"), watch = listOf("The only support is anonymous insiders"), todo = listOf("Hold some cash"),
+                ),
+                Analysis.Topic("Copper", "Copper beats gold within 10 years.", refsless(), chapter = true),
+            ),
+        )
+    }
+
+    private fun refsless() = emptyList<Analysis.Said>()
+
+    @Test fun aChapterAnalysisReadsLikeABookWithOnlyTheListsItHas() {
+        val plan = AnalysisPlan.build(AnalysisPlan.Input(videoDoc(), chapterResult(), Analysis.Mode.Deep, "m", 0L, "Obsi/ObsiTube"))
+        val note = plan.items.first { it.role == "analysis" }.text
+        assertTrue(note, note.contains("## What this covers\n\n1. The 2027 crash\n2. Copper\n\n"))
+        assertTrue(note, note.contains("## 1. The 2027 crash\n\nA crash comes in 2027, starting in Japan.\n\n### 1.1 When it comes\n\nIt comes by about May. For example, the puts expire then. [10:00](https://y.example/v?t=600) [20:00](https://y.example/v?t=1200)\n\n### 1.2 How big\n\n"))
+        assertTrue(note, note.contains("#### Things to remember\n\n- By about May.\n\n#### Things to watch out for\n\n- The only support is anonymous insiders.\n\n#### Things to do\n\n- Hold some cash.\n"))
+        // A small idea is one paragraph: no sections and no empty lists.
+        assertTrue(note, note.contains("## 2. Copper\n\nCopper beats gold within 10 years.\n"))
+        assertFalse(note, note.contains("## Claims by topic"))
+        assertFalse(note, note.contains("Examples:"))
+        assertEquals(1, Regex("#### Things to remember").findAll(note).count())
+
+        val book = AnalysisBook.from(videoDoc(), chapterResult(), "k")
+        val ch = book.chapters.first { it.title == "1. The 2027 crash" }
+        assertEquals(listOf("p", "h", "p", "li", "h", "p", "li", "h", "li", "h", "li", "h", "li"), ch.bits.map { it.kind })
+        assertEquals("1.1 When it comes", ch.bits[1].text)
+        assertTrue(book.chapters.any { it.title == "What this covers" })
+    }
+
+    @Test fun anExampleLessonNeverSaysUsedToShowTwice() {
+        assertEquals("goat years hit money.", AnalysisPlan.lessonOf("used to show goat years hit money."))
+        assertEquals("that AI takes work", AnalysisPlan.lessonOf("that AI takes work"))
+        assertEquals("AI takes work", AnalysisPlan.lessonOf("Used to show that AI takes work"))
+    }
+
+    @Test fun withNoMapWrittenTheNoteDoesNotLinkToIt() {
+        val text = "---\ntitle: \"X (analysis)\"\nmap: \"[[X (map)]]\"\nmade-by: AI\n---\n\n# X\n\n*Deep analysis of [[X]] · Map: [[X (map)]]*\n\nBody\n"
+        val out = AnalysisPlan.withoutMap(text, "X (map)")
+        assertFalse(out, out.contains("(map)"))
+        assertTrue(out, out.startsWith("---\ntitle: \"X (analysis)\"\nmade-by: AI\n---\n\n# X\n\n*Deep analysis of [[X]]*\n\nBody\n"))
     }
 }

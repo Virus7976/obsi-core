@@ -144,11 +144,21 @@ object Analysis {
     @Serializable
     data class Example(val example: String, val lesson: String = "", val refs: List<String> = emptyList())
 
-    /** Everything the work says on one topic, from every place it comes up: [gist] compiled, [points] merged, [examples]. */
+    /**
+     * Everything the work says on one topic, from every place it comes up: [gist] compiled, [points] merged, [examples].
+     *
+     * A chapter (deep analyses since 12/2026, laid out like a book): [gist] is its opening paragraph, [sections] its
+     * numbered sections (each a heading in [Said.lead] and a paragraph in [Said.text], examples woven in), then three
+     * short lists: [remember], [watch] (weak support, contradictions, what is missing) and [todo] (what the work says to do).
+     */
     @Serializable
     data class Topic(
         val topic: String, val gist: String = "", val points: List<Said> = emptyList(), val examples: List<Example> = emptyList(), val shape: String = "",
-    )
+        val sections: List<Said> = emptyList(), val remember: List<String> = emptyList(), val watch: List<String> = emptyList(), val todo: List<String> = emptyList(),
+        val chapter: Boolean = false,
+    ) {
+        val isChapter: Boolean get() = chapter || sections.isNotEmpty()
+    }
 
     /** One extra section a shape has ([ShapeSpec.before], [ShapeSpec.after]): its name and its lines. */
     @Serializable
@@ -670,8 +680,12 @@ object Analysis {
     private fun topic(t: JsonObject): Topic? {
         val name = t.str("topic").ifBlank { return null }
         val examples = t.objects("examples").mapNotNull { e -> e.str("example").ifBlank { null }?.let { Example(it, e.str("lesson"), refs(e)) } }
-        return Topic(name, t.str("gist"), saids(t["points"]), examples, shapeOf(t.str("shape")))
-            .takeIf { it.gist.isNotBlank() || it.points.isNotEmpty() || it.examples.isNotEmpty() }
+        val sections = t.objects("sections").mapNotNull { x -> x.str("text").ifBlank { null }?.let { Said(it, refs(x), x.str("heading").ifBlank { x.str("lead") }.take(120)) } }
+        return Topic(
+            name, t.str("gist"), saids(t["points"]), examples, shapeOf(t.str("shape")),
+            sections, t.strings("remember").take(6), t.strings("watch").take(6), t.strings("do").take(8),
+            chapter = "sections" in t || "remember" in t || "watch" in t,
+        ).takeIf { it.gist.isNotBlank() || it.points.isNotEmpty() || it.examples.isNotEmpty() || it.sections.isNotEmpty() }
     }
 
     private fun refs(o: JsonObject): List<String> = (o["refs"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.let { r -> refId(r) } }
@@ -1208,9 +1222,10 @@ object Analysis {
                 topic = t.topic.trim(),
                 points = t.points.filter { it.text.isNotBlank() }.map { it.copy(refs = expandRefs(it.refs, ids, dupes)) },
                 examples = t.examples.filter { it.example.isNotBlank() }.map { it.copy(refs = expandRefs(it.refs, ids, dupes)) },
+                sections = t.sections.filter { it.text.isNotBlank() }.map { it.copy(refs = expandRefs(it.refs, ids, dupes)) },
             )
-        }.filter { it.gist.isNotBlank() || it.points.isNotEmpty() || it.examples.isNotEmpty() }.toMutableList()
-        val cited = (out.flatMap { t -> t.points.flatMap { it.refs } + t.examples.flatMap { it.refs } } + alsoCited).toHashSet()
+        }.filter { it.gist.isNotBlank() || it.points.isNotEmpty() || it.examples.isNotEmpty() || it.sections.isNotEmpty() }.toMutableList()
+        val cited = (out.flatMap { t -> t.points.flatMap { it.refs } + t.examples.flatMap { it.refs } + t.sections.flatMap { it.refs } } + alsoCited).toHashSet()
         val dupeIds = dupes.values.flatten().toHashSet()
         val left = points.filter { it.id !in cited && it.id !in dupeIds }
         if (left.isEmpty()) return out
@@ -1218,7 +1233,8 @@ object Analysis {
         val moreEx = ArrayList<Example>()
         left.forEach { p ->
             val refs = expandRefs(listOf(p.id), ids, dupes)
-            val i = out.indexOfFirst { key(it.topic) == key(p.topic) }
+            // A chapter is written as paragraphs: a point it did not use goes in the last topic, not as a stray bullet.
+            val i = out.indexOfFirst { key(it.topic) == key(p.topic) && !it.isChapter }
             val story = p.type == "example" || p.type == "story"
             when {
                 i >= 0 && story -> out[i] = out[i].copy(examples = out[i].examples + Example(p.point, p.lesson, refs))
@@ -1235,7 +1251,12 @@ object Analysis {
     internal fun bookTopics(topics: List<Topic>, author: String = ""): List<Topic> {
         val all = topics.flatMap { t -> sentences(t.gist) + t.points.map { it.text } }
         val speakers = speakersIn(all) + author.split(',', '&').map { it.trim() }.filter { it.isNotEmpty() }
-        return topics.map { t -> t.copy(gist = bookVoice(t.gist, speakers), points = t.points.map { it.copy(text = bookVoice(it.text, speakers)) }) }
+        return topics.map { t ->
+            t.copy(
+                gist = bookVoice(t.gist, speakers), points = t.points.map { it.copy(text = bookVoice(it.text, speakers)) },
+                sections = t.sections.map { it.copy(text = bookVoice(it.text, speakers)) },
+            )
+        }
     }
 
     private const val SAYS_WORDS = "says|said|argues|claims|believes|thinks|states|admits|explains|notes|insists|maintains|adds|stresses|asserts|contends|points out|feels|warns|predicts|suggests"

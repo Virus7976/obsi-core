@@ -497,7 +497,11 @@ object HighlightContext {
     internal fun listing(hs: List<Highlight>, label: Map<String, String>, length: Int, at: List<Int>, colours: Boolean = false): String =
         hs.mapIndexed { i, x ->
             val pct = if (length > 0) (100L * at[i] / length).toInt() else 0
-            val where = if (length > 0) "$pct% in" else if (x.startSec >= 0) app.obsi.core.movie.movieTime(x.startSec) else "place not known"
+            // Words, not a bare "% in" that the AI copies into the note, where it means nothing to a reader.
+            // A video or film line has its time (a book's is 0): the time, else a word for where it is.
+            val where = if (x.startSec > 0) app.obsi.core.movie.movieTime(x.startSec)
+                else if (length > 0) (if (pct < 20) "near the start" else if (pct > 80) "near the end" else "about $pct% in")
+                else if (x.startSec >= 0) app.obsi.core.movie.movieTime(x.startSec) else "place not known"
             label.getValue(x.id) + " ($where" + (if (colours) ", " + (HighlightColors.getOrNull(x.color)?.name ?: "Yellow") else "") + "): \"" +
                 x.text.trim().replace(Regex("""\s+"""), " ").take(300) + "\"" +
                 (if (x.note.isNotBlank()) "\n   Reader's note: " + x.note.trim().replace(Regex("""\s+"""), " ").take(300) else "")
@@ -533,11 +537,16 @@ object HighlightContext {
             "- title: 3 to 7 words that say what happens or what the idea is, like a heading a person scans: \"Winston breaks up with Julia\". " +
             "Name the people or the idea. No full stop.\n" +
             "- context: ${focus(kind)}. Lead with the single most important fact. As short as the passage needs: one sentence when that is enough, " +
-            "never more than four. Name every person, place and thing in full (never only he, she, it or this), and use the plain words a person would " +
-            "type to find it later. Do not repeat the passage. If the reader wrote a note, keep their thought in mind, but do not repeat the note.\n" +
-            "- points: 0 to 4 short lines, each with critical information about THIS passage that the context does not already give: what a name, " +
+            "at most two sentences, about 45 words. First: who says it and to whom, and the one thing that happened just before. Then, only when the passage " +
+            "does not already show it: what makes this line worth keeping (an irony, a payoff, what a term means). Name a person in full once, then use " +
+            "he, she or they. Do not repeat the passage. If the reader wrote a note, answer or test it with what the work shows (agree, disagree, or add " +
+            "the fact they would want); never describe the note or the reader. Never end with why it \"matters\", \"shows\" or \"highlights\" something. " +
+            "No percentages: give the time, or say near the start, middle or end. Never write the H1, H2 labels in a title, context or point; " +
+            "name another highlight by what it says.\n" +
+            "- points: 0 to 2 short lines, each with critical information about THIS passage that the context does not already give: what a name, " +
             "term or reference in it means, what it answers or sets up elsewhere in the work, or a fact others write about this exact line. " +
-            "An empty list is right when there is nothing more. Never add a point to fill space, and never a general theme of the whole work.\n" +
+            "An empty list is right when there is nothing more. Never add a point to fill space, never a general theme of the whole work, and never " +
+            "a review score, award, box office, cast trivia or how the work was received.\n" +
             "- links: other highlights from the list that this one clearly connects to. Link only when the text shows the connection: " +
             "one answers, repeats, contradicts, develops, causes or results from the other, or both name the same event, person or idea in a specific way. " +
             "A shared general theme is not enough. If you are not sure, do not link. Most highlights have no link or one; never more than 3. " +
@@ -562,7 +571,7 @@ object HighlightContext {
             "\n\nAll the reader's highlights, in order:\n$list" +
             windows.joinToString("") { (lab, w) -> "\n\nThe text around $lab:\n$w" } +
             (if (known.isNotEmpty()) "\n\nThe reader's tags: " + known.joinToString(", ") else "") +
-            "\n\nWrite the title, context, links and tags for: " + want.joinToString(", ")
+            "\n\nWrite the title, context, points, links and tags for: " + want.joinToString(", ")
 
     internal fun overviewSystem(kind: String, lore: Boolean = false) =
         "A reader finished a ${what(kind)}. You get their highlights, each with its context and its links" +

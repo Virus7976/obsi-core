@@ -86,8 +86,15 @@ object AnalysisPlan {
     @Serializable
     data class Line(val text: String, val lesson: String = "", val example: Boolean = false, val places: List<Place> = emptyList(), val more: Int = 0, val lead: String = "")
 
+    /**
+     * One topic as shown. A [chapter] has its sections in [lines] (heading in [Line.lead], paragraph in [Line.text]) and
+     * the three short lists after them.
+     */
     @Serializable
-    data class TopicView(val topic: String, val gist: String = "", val lines: List<Line> = emptyList())
+    data class TopicView(
+        val topic: String, val gist: String = "", val lines: List<Line> = emptyList(), val chapter: Boolean = false,
+        val remember: List<String> = emptyList(), val watch: List<String> = emptyList(), val todo: List<String> = emptyList(),
+    )
 
     /**
      * One section of the topic layout: a shape's topics, numbered ([extra] false), or an extra section (Ingredients,
@@ -114,8 +121,9 @@ object AnalysisPlan {
             val (shown, more) = placesOf(refs)
             return Line(text.trim(), lesson.trim(), example, shown, more, lead.trim())
         }
-        fun view(t: Analysis.Topic) =
-            TopicView(t.topic, t.gist.trim(), t.points.map { line(it.text, "", false, it.refs, it.lead) } + t.examples.map { line(it.example, it.lesson, true, it.refs) })
+        fun view(t: Analysis.Topic) = if (t.isChapter)
+            TopicView(t.topic, t.gist.trim(), t.sections.map { line(it.text, "", false, it.refs, it.lead) }, true, t.remember, t.watch, t.todo)
+        else TopicView(t.topic, t.gist.trim(), t.points.map { line(it.text, "", false, it.refs, it.lead) } + t.examples.map { line(it.example, it.lesson, true, it.refs) })
         val second = r.shape2.takeIf { it.isNotBlank() && it != r.shape }
         val main = r.topics.filter { second == null || it.shape != second }.map { view(it) }
         val more = if (second == null) emptyList() else r.topics.filter { it.shape == second }.map { view(it) }
@@ -693,6 +701,60 @@ object AnalysisPlan {
     }.trimEnd() + "\n"
 
     /**
+     * [text] of the analysis note without its links to the map, for when the map is not written (the "one note for
+     * each" switch is off): no `map:` property and no "Map:" in the byline, so no link leads to a note that is not there.
+     */
+    fun withoutMap(text: String, mapName: String): String {
+        val end = if (text.startsWith("---\n")) text.indexOf("\n---\n", 4) else -1
+        val head = if (end > 0) text.substring(0, end).lines().filterNot { it.startsWith("map: ") }.joinToString("\n") else null
+        val body = (if (end > 0) text.substring(end) else text).replace(" \u00b7 Map: [[$mapName]]", "")
+        return (head ?: "") + body
+    }
+
+    /** An example's lesson with a leading "used to show" taken off, so it never reads "used to show used to show". */
+    internal fun lessonOf(s: String): String = s.trim().replace(Regex("^(it is |it's )?used to (show|prove|explain|argue)( that)?\\s*", RegexOption.IGNORE_CASE), "")
+
+    /**
+     * The chapters of a deep analysis, laid out like a book: "What this covers", then per chapter its opening
+     * paragraph, numbered sections (a heading, a paragraph, its places), and Things to remember, Things to watch out
+     * for and Things to do. Extra sections (Ingredients, Common mistakes) stay lists.
+     */
+    private fun StringBuilder.chapters(compiled: Compiled, md: (String) -> String) {
+        val all = compiled.sections.filter { !it.extra }.flatMap { it.topics }
+        fun title(t: TopicView) = ExportDoc.mdInline(t.topic.replace(Regex("\\s+"), " ").trim())
+        if (all.size > 1) {
+            append("## What this covers\n\n")
+            all.forEachIndexed { i, t -> append(i + 1).append(". ").append(title(t)).append('\n') }
+            append('\n')
+        }
+        var n = 0
+        compiled.sections.forEach { sec ->
+            if (sec.extra) {
+                append("## ").append(sec.title).append("\n\n")
+                sec.topics.flatMap { it.lines }.forEach { l -> bullet(l, md) }
+                append('\n')
+                return@forEach
+            }
+            sec.topics.forEach { t ->
+                n++
+                append("## ").append(n).append(". ").append(title(t)).append("\n\n")
+                if (t.gist.isNotBlank()) append(md(t.gist)).append("\n\n")
+                if (!t.chapter) { t.lines.forEach { l -> bullet(l, md) }; if (t.lines.isNotEmpty()) append('\n'); return@forEach }
+                t.lines.forEachIndexed { j, l ->
+                    if (l.lead.isNotBlank()) append("### ").append(n).append('.').append(j + 1).append(' ').append(ExportDoc.mdInline(l.lead.trim().trimEnd('.'))).append("\n\n")
+                    append(md(sentence(l.text))).append(placesMd(l)).append("\n\n")
+                }
+                listOf("Things to remember" to t.remember, "Things to watch out for" to t.watch, "Things to do" to t.todo).forEach { (head, items) ->
+                    if (items.isEmpty()) return@forEach
+                    append("#### ").append(head).append("\n\n")
+                    items.forEach { append("- ").append(md(sentence(it))).append('\n') }
+                    append('\n')
+                }
+            }
+        }
+    }
+
+    /**
      * The analysis note of a deep analysis compiled by topic, in the locked layout (docs/deep-analysis-target.md):
      * the summary as a callout, the ad reads skipped on one line, the topics under the shape's heading, then claims
      * and their support, numbers and dates, who and what is named, quotes, your highlights, questions worth checking
@@ -711,8 +773,10 @@ object AnalysisPlan {
             append("\n\n")
         }
 
+        // Laid out like a book: what it covers, then a chapter per idea, numbered sections, and the three short lists.
+        if (compiled.sections.any { sec -> sec.topics.any { it.chapter } }) chapters(compiled, md)
         // Everything said on each topic, from every place, with links back; extra sections as the shape has them.
-        compiled.sections.forEach { sec ->
+        else compiled.sections.forEach { sec ->
             append("## ").append(sec.title).append("\n\n")
             if (sec.extra) {
                 sec.topics.flatMap { it.lines }.forEach { l -> bullet(l, md) }
@@ -731,7 +795,7 @@ object AnalysisPlan {
                     examples.forEach { l ->
                         append("- ")
                         if (l.lesson.isBlank()) append(md(sentence(l.text)))
-                        else append(md(l.text.trim().trimEnd('.', ':'))).append(": used to show ").append(md(sentence(l.lesson)))
+                        else append(md(l.text.trim().trimEnd('.', ':'))).append(": used to show ").append(md(sentence(lessonOf(l.lesson))))
                         append(placesMd(l)).append('\n')
                     }
                     append('\n')
