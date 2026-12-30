@@ -430,6 +430,10 @@ internal fun shelfLookup(shelf: List<MovieShelf.Item>): (FilmInfo) -> MovieShelf
     }
 }
 
+/** A row shows at least this many films before it waits for a swipe; it stops fetching on its own at [FILL_MAX]. */
+internal const val FILL = 12
+internal const val FILL_MAX = 200
+
 /** The shelf's films as [app.obsi.core.movie.MovieDiscover.keyOf] keys, so "more like this" leaves them out. */
 internal fun shelfKeys(shelf: List<MovieShelf.Item>): Set<String> = shelf.flatMap { i ->
     val k = if (i.isTv) "t" else "m"
@@ -500,16 +504,21 @@ private fun DiscoverRowView(
 ) {
     val ctx = LocalContext.current
     val state = androidx.compose.foundation.lazy.rememberLazyListState()
-    val nearEnd by remember(row.films.size) {
-        androidx.compose.runtime.derivedStateOf { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= row.films.size - 6 }
-    }
-    LaunchedEffect(nearEnd, row.films.size) { if (nearEnd && !row.done) app.obsi.core.movie.MovieDiscover.next(ctx, row.id) }
     // The posters past the screen's edge are fetched now, so scrolling sideways finds them ready.
     LaunchedEffect(row.films.size) { prefetchPosters(ctx, row.films.drop(4).takeLast(20).map { it.poster }) }
     val hiddenMarks by PrivateMarks.inLists.collectAsState()
     val all = remember(row.films, hiddenMarks) { PrivateMovies.shownFilms(row.films, hiddenMarks) }
     // The IMDb floor, read here so the row filters again as ratings come in.
     val films = all.filter { f -> ImdbFloor.keeps(ratingNow(f.imdb, f.id, f.tv, f.title, f.year)) }
+    // Near the end of what is SHOWN: with the IMDb filter hiding films, the row's full count is never reached.
+    val nearEnd by remember(films.size) {
+        androidx.compose.runtime.derivedStateOf { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= films.size - 6 }
+    }
+    LaunchedEffect(nearEnd, row.films.size, row.loading) { if (nearEnd && !row.done && !row.loading) app.obsi.core.movie.MovieDiscover.next(ctx, row.id) }
+    // The filter hid most of a page: fetch on until the row has enough to scroll, without waiting for a swipe.
+    LaunchedEffect(films.size, row.films.size, row.loading) {
+        if (films.size < FILL && !row.done && !row.loading && row.films.size < FILL_MAX) app.obsi.core.movie.MovieDiscover.next(ctx, row.id)
+    }
     if (films.isEmpty() && all.isNotEmpty() && row.done) return
     Column(Modifier.padding(bottom = Space.l)) {
         GroupLabel(row.title, Modifier.padding(horizontal = Space.gutter))

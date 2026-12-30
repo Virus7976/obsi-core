@@ -343,6 +343,8 @@ internal fun MoreLikeThis(
     val films = like.films.filter { f -> ImdbFloor.keeps(ratingNow(f.imdb, f.id, f.tv, f.title, f.year)) }
     val floor = ImdbFloor.min.doubleValue
     if (like.done && films.isEmpty()) return
+    // The filter hid most of a page: ask for more until there is enough to scroll.
+    LaunchedEffect(films.size, like.films.size, like.done) { if (films.size < FILL && !like.done && like.films.size < FILL_MAX) onNearEnd() }
     val state = androidx.compose.foundation.lazy.rememberLazyListState()
     val near by remember(films.size) {
         androidx.compose.runtime.derivedStateOf { films.isNotEmpty() && (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= films.size - 6 }
