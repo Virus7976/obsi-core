@@ -120,7 +120,7 @@ class AnalysisTopicsTest {
         assertEquals("Lessons", Analysis.shapeTitle("lessons"))
         assertEquals("Claims by topic", Analysis.shapeTitle("talk"))
         assertEquals("What happened", Analysis.shapeTitle("news"))
-        assertEquals("What happened", Analysis.shapeTitle("story"))
+        assertEquals("The story", Analysis.shapeTitle("story"))
         assertEquals("Terms", Analysis.shapeTitle("reference"))
         assertEquals("What it covers", Analysis.shapeTitle(""))
         assertEquals("how-to", Analysis.shapeOf("Tutorial"))
@@ -449,6 +449,13 @@ class AnalysisTopicsTest {
         val out = Analysis.bookTopics(topics).single()
         assertEquals("A. B.", out.gist)
         assertEquals(listOf("C.", "The Fed says d."), out.points.map { it.text })
+    }
+
+    @Test fun aFilmIsAStoryNotNews() {
+        assertEquals("story", Analysis.shapeOf("film"))
+        assertEquals("story", Analysis.shapeOf("novel"))
+        assertEquals("news", Analysis.shapeOf("documentary"))
+        assertEquals("The story", Analysis.shapeTitle("story"))
     }
 
     @Test fun aTypedDoubleApostropheIsOneInNames() {

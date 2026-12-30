@@ -340,14 +340,16 @@ internal fun MoreLikeThis(
     onPick: (FilmInfo) -> Unit, onHold: (MovieShelf.Item) -> Unit, onNearEnd: () -> Unit,
 ) {
     if (like.done && like.films.isEmpty()) return
-    val films = like.films
+    val films = like.films.filter { f -> ImdbFloor.keeps(ratingNow(f.imdb, f.id, f.tv, f.title, f.year)) }
+    val floor = ImdbFloor.min.doubleValue
+    if (like.done && films.isEmpty()) return
     val state = androidx.compose.foundation.lazy.rememberLazyListState()
     val near by remember(films.size) {
         androidx.compose.runtime.derivedStateOf { films.isNotEmpty() && (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= films.size - 6 }
     }
     LaunchedEffect(near, films.size) { if (near && !like.done) onNearEnd() }
     Column(Modifier.padding(vertical = Space.s)) {
-        GroupLabel("More like this", Modifier.padding(horizontal = Space.gutter))
+        GroupLabel("More like this", Modifier.padding(horizontal = Space.gutter), trailing = if (floor > 0) ImdbFloor.label(floor) else null)
         if (films.isEmpty()) Row(Modifier.padding(horizontal = Space.gutter), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
             repeat(4) { Box(Modifier.width(96.dp)) { PosterWaiting() } }
         } else LazyRow(state = state, contentPadding = PaddingValues(horizontal = Space.gutter), horizontalArrangement = Arrangement.spacedBy(Space.m)) {

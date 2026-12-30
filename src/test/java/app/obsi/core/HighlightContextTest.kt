@@ -73,6 +73,14 @@ class HighlightContextTest {
         assertTrue(ask.contains("The reader's tags: power"))
         assertTrue(ask.endsWith("Write the title, context, links and tags for: H1, H2"))
         assertTrue(HighlightContext.webSystem("book").contains("If you are not sure, do not link"))
+        // No fixed template to fill: no point is a must, and nothing is guessed.
+        val film = HighlightContext.webSystem("film", lore = true)
+        assertTrue(film.contains("Never guess"))
+        assertTrue(film.contains("An empty list is right"))
+        assertTrue(film.contains("cast list"))
+        assertTrue(!film.contains("3 to 5 short bullet"))
+        // A talk is about the point being made, not a scene.
+        assertTrue(HighlightContext.webSystem("video").contains("the point being made"))
     }
 
     @Test fun theNoteGetsContextLinksAndBlockIds() {

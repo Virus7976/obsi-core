@@ -316,6 +316,9 @@ object HighlightContext {
             val label = placed.mapIndexed { i, (x, _) -> x.id to "H${i + 1}" }.toMap()
             val byLabel = label.entries.associate { (k, v) -> v to k }
             val lean = lore.isNotBlank()
+            // Who plays whom: subtitles never name the speaker, so without this AI guesses who says a line.
+            val cast = if (item.kind == "film" || item.kind == "show") runCatching { app.obsi.core.movie.MovieNotes.contextCast(context, item.id) }.getOrDefault("") else ""
+            val screen = item.kind == "film" || item.kind == "show"
             val whole = !lean && said.length <= WHOLE
             val parts = if (whole || lean) 0 else (text.length + PART - 1) / PART
             // A highlight a deep analysis already explained keeps that take: AI is not asked about it again.
@@ -340,10 +343,10 @@ object HighlightContext {
                     if (placed.size == 1) "Reading the highlight" else if (placed.size <= GROUP) "Linking ${placed.size} highlights" else "Linking highlights $from to ${from + group.size - 1} of ${placed.size}",
                     parts + g, steps,
                 )
-                val windows = if (whole || doc == null) emptyList() else group.map { (x, r) -> label.getValue(x.id) to window(text, r) }
+                val windows = if (whole || doc == null) emptyList() else group.map { (x, r) -> label.getValue(x.id) to window(text, r, if (screen) 1_500 else 600) }
                 val reply = runCatching {
                     Ai.ask(
-                        context, webSystem(item.kind, colours, lean), webAsk(item, if (whole) said else "", story, list, group.map { label.getValue(it.first.id) }, windows, known, lore),
+                        context, webSystem(item.kind, colours, lean), webAsk(item, if (whole) said else "", story, list, group.map { label.getValue(it.first.id) }, windows, known, lore, cast),
                         jsonOut = true, maxTokens = 750 * group.size + 400, big = true,
                     )
                 }.onFailure { lastError = it }.getOrNull() ?: continue
@@ -501,9 +504,9 @@ object HighlightContext {
         }.joinToString("\n")
 
     /** The text around a highlight: what led to it and a little after. */
-    internal fun window(text: String, r: IntRange): String {
+    internal fun window(text: String, r: IntRange, after: Int = 600): String {
         val a = maxOf(0, r.first - 3000)
-        val b = minOf(text.length, r.last + 1 + 600)
+        val b = minOf(text.length, r.last + 1 + after)
         return text.substring(a, b)
     }
 
@@ -515,21 +518,26 @@ object HighlightContext {
             "Orange = the reader's own question or doubt (keep Orange when they wrote a note). Check the others before Yellow. " +
             "Change it only when another colour clearly fits better.\n"
 
+    /** What a highlight's context is about, by kind of work: no one template fits a film line, a claim and a lyric. */
+    internal fun focus(kind: String): String = when (kind) {
+        "film", "show" -> "the scene: who says the line and to whom (take names from the cast list; subtitles never name the speaker), " +
+            "what just happened, and what the line means in that moment"
+        "video", "lesson" -> "the point being made: what claim or idea the words carry, what leads up to it, and what backs it up"
+        "article" -> "where it sits in the argument: the claim it makes or supports, and against what"
+        else -> "where it sits: who speaks or whose idea it is, what is happening or being argued, and what the passage means there"
+    }
+
     internal fun webSystem(kind: String, colours: Boolean = false, lore: Boolean = false) =
-        "A reader finished a ${what(kind)} and highlighted passages in it. Much later, maybe a year from now, they will look at a highlight " +
-            "without the ${what(kind)} in front of them. They need to know what it was about and how it connects to their other highlights. " +
-            "For each highlight you are asked about, give:\n" +
+        "A reader highlighted passages in a ${what(kind)}. Much later they will look at a highlight without the ${what(kind)} in front of them, " +
+            "and need the critical information to understand that exact passage, nothing more. For each highlight you are asked about, give:\n" +
             "- title: 3 to 7 words that say what happens or what the idea is, like a heading a person scans: \"Winston breaks up with Julia\". " +
             "Name the people or the idea. No full stop.\n" +
-            "- context: 3 to 5 plain sentences. Where it is in the ${what(kind)}, who is speaking and to whom, what is going on, and why it matters in the whole ${what(kind)}. " +
-            "If the reader wrote a note, keep their thought in mind, but do not repeat the note. Do not repeat the passage. " +
-            "They will search for it later, so make it easy to find: name every person, place and thing in full (never only he, she, it or this), " +
-            "and say what the passage is about in the plain everyday words a person would type to find it, like jealousy, power or how habits form.\n" +
-            "- points: 3 to 5 short bullet points, one sentence each, that make the highlight worth looking at again: the theme or idea it carries, " +
-            "how people read it or argue about it, what it sets up or pays off later, and a fact about the person who says it or the making of it. " +
-            "Each point says something new: never repeat the context. " +
-            (if (lore) "Use what others write about the ${what(kind)} when it speaks to this highlight, and say so plainly (\"Critics read this as…\"). Never make up a critic, a quote or a fact. " else "") +
-            "\n" +
+            "- context: ${focus(kind)}. Lead with the single most important fact. As short as the passage needs: one sentence when that is enough, " +
+            "never more than four. Name every person, place and thing in full (never only he, she, it or this), and use the plain words a person would " +
+            "type to find it later. Do not repeat the passage. If the reader wrote a note, keep their thought in mind, but do not repeat the note.\n" +
+            "- points: 0 to 4 short lines, each with critical information about THIS passage that the context does not already give: what a name, " +
+            "term or reference in it means, what it answers or sets up elsewhere in the work, or a fact others write about this exact line. " +
+            "An empty list is right when there is nothing more. Never add a point to fill space, and never a general theme of the whole work.\n" +
             "- links: other highlights from the list that this one clearly connects to. Link only when the text shows the connection: " +
             "one answers, repeats, contradicts, develops, causes or results from the other, or both name the same event, person or idea in a specific way. " +
             "A shared general theme is not enough. If you are not sure, do not link. Most highlights have no link or one; never more than 3. " +
@@ -537,13 +545,18 @@ object HighlightContext {
             "- tags: 0 to 3 short tags for the topic of the highlight, the way a person files ideas (habits, leadership), not words from the passage. " +
             "Use the reader's own tags when one fits; make a new one only when none does.\n" +
             (if (colours) COLOUR_RULES else "") +
-            (if (lore) "Use only what you are given, and what is widely known about this ${what(kind)}. " else "Use only what you are given. ") +
+            "Never guess. Every sentence must come from the text, the text around the highlight, the cast list" +
+            (if (lore) ", what others write about it, or what is widely known about this exact line" else "") + ". " +
+            "When you cannot tell who speaks or what is going on, say so in a few words (\"The subtitles around it do not show who says it.\") " +
+            "and give no more. Never make up a critic, a quote, a making-of fact or a later scene" +
+            (if (lore) "; when what others write speaks to this line, say so plainly (\"Critics read this as…\")" else "") + ". " +
             "Plain English. Answer with JSON only, like this: " +
-            "{\"highlights\":[{\"h\":\"H1\",\"title\":\"...\",\"context\":\"...\",\"points\":[\"...\",\"...\"],\"links\":[{\"to\":\"H4\",\"why\":\"...\"}],\"tags\":[\"...\"]" +
+            "{\"highlights\":[{\"h\":\"H1\",\"title\":\"...\",\"context\":\"...\",\"points\":[],\"links\":[{\"to\":\"H4\",\"why\":\"...\"}],\"tags\":[\"...\"]" +
             (if (colours) ",\"colour\":\"Red\"" else "") + "}]}"
 
-    internal fun webAsk(item: Item, full: String, story: String, list: String, want: List<String>, windows: List<Pair<String, String>>, known: List<String>, lore: String = ""): String =
+    internal fun webAsk(item: Item, full: String, story: String, list: String, want: List<String>, windows: List<Pair<String, String>>, known: List<String>, lore: String = "", cast: String = ""): String =
         "Title: ${item.title}" + (if (item.author.isNotBlank()) "\nBy: ${item.author}" else "") +
+            (if (cast.isNotBlank()) "\n\nCast (actor as character):\n$cast" else "") +
             (if (full.isNotBlank()) "\n\nThe whole text:\n$full" else if (story.isNotBlank()) "\n\nA summary of the whole ${what(item.kind)}:\n$story" else "") +
             (if (lore.isNotBlank()) "\n\nWhat others write about it (Wikipedia):\n$lore" else "") +
             "\n\nAll the reader's highlights, in order:\n$list" +
@@ -554,12 +567,12 @@ object HighlightContext {
     internal fun overviewSystem(kind: String, lore: Boolean = false) =
         "A reader finished a ${what(kind)}. You get their highlights, each with its context and its links" +
             (if (lore) ", and what others write about the ${what(kind)}" else "") + ". " +
-            "Write \"How these fit together\" in two parts. First, 3 to 6 plain sentences on the main ideas their highlights trace through the ${what(kind)}, " +
+            "Write \"How these fit together\" in two parts. First, 2 to 5 plain sentences on the main ideas their highlights trace through the ${what(kind)}, " +
             "and how they connect. Name a highlight as H1, H2 and so on where it helps. " +
-            "Then 4 to 6 lines, each starting with \"- \": the big ideas of the ${what(kind)} and " +
+            "Then up to 5 lines, each starting with \"- \", only for something the first part did not say and the highlights show: the big ideas of the ${what(kind)} and " +
             (if (lore) "how people read it (critics, its makers, the debate around it), " else "what the reader could take from it, ") +
-            "each one short sentence that says something the first part did not. " +
-            "Never make up a critic, a quote or a fact. No heading, no preamble."
+            "each one short sentence. No lines is fine. " +
+            "Never guess, and never make up a critic, a quote or a fact. No heading, no preamble."
 
     internal fun overviewAsk(item: Item, story: String, hs: List<Highlight>, label: Map<String, String>, made: Map<String, Made>, lore: String = ""): String =
         "Title: ${item.title}" + (if (item.author.isNotBlank()) "\nBy: ${item.author}" else "") +

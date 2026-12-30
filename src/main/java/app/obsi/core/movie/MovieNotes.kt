@@ -160,6 +160,21 @@ object MovieNotes {
             )
         }
 
+    /**
+     * Who plays whom, one "Actor as Character" a line, for AI: subtitles never name the speaker. From the cast kept with
+     * the film, else IMDb's (no key). "" when none is known.
+     */
+    suspend fun contextCast(context: Context, itemId: String, max: Int = 20): String {
+        val watches = MovieNote.watchesOf(Movies.store(context).movies.value, MovieNote.movieId(itemId))
+        var cast = watches.asReversed().firstNotNullOfOrNull { w -> w.film?.cast?.takeIf { it.isNotEmpty() } }.orEmpty()
+        if (cast.isEmpty()) {
+            val imdb = watches.asReversed().firstNotNullOfOrNull { w -> w.imdbId.ifBlank { w.film?.imdbId.orEmpty() }.takeIf { it.startsWith("tt") } }
+            if (imdb != null) cast = runCatching { ImdbLists.details(imdb)?.cast }.getOrNull().orEmpty()
+        }
+        return cast.take(max).filter { it.name.isNotBlank() }
+            .joinToString("\n") { c -> if (c.character.isNotBlank()) "${c.name} as ${c.character}" else c.name }
+    }
+
     /** The film's words, for AI: the subtitles of a watch that has them, at movie time. Null when none has. */
     fun contextDoc(context: Context, itemId: String, lineLength: Int): TranscriptDoc? {
         val watches = MovieNote.watchesOf(Movies.store(context).movies.value, MovieNote.movieId(itemId))

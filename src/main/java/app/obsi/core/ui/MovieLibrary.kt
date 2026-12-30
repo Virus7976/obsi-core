@@ -184,9 +184,12 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
     var openQuote by rememberSaveable { mutableStateOf<String?>(null) }
     val quoteHandlers = rememberQuoteHandlers(notices, onOpen = { w, h -> openQuote = quoteKey(w.id, h.id) })
     val q = query.trim()
-    val shown = remember(shelf, tab, sort, down, q) {
+    remember { ImdbFloor.load(ctx) }
+    // Sorted by IMDb rating, the order follows ratings as they come in.
+    val imdbNow = if (sort == MovieShelf.Sort.IMDB.id) ImdbSnap.ratings.value else null
+    val shown = remember(shelf, tab, sort, down, q, imdbNow) {
         if (q.isNotEmpty()) shelf.mapNotNull { i -> Omni.fuzzy(i.title, q)?.let { i to it.score } }.sortedByDescending { it.second }.map { it.first }
-        else MovieShelf.sort(shelf.filter { it.on(tab) }, MovieShelf.Sort.of(sort), down)
+        else MovieShelf.sort(shelf.filter { it.on(tab) }, MovieShelf.Sort.of(sort), down, ::imdbScoreNow)
     }
     // The ratings of the whole list, asked for once here: no card asks for its own as it scrolls past.
     LaunchedEffect(shown) { ImdbRatings.ask(ctx, shown.filter { it.rating <= 0.0 }.map(::askOf)) }
@@ -268,6 +271,7 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
                         MenuChip(listOf(MenuChoice("posters", "Posters"), MenuChoice("rows", "Rows")), layout, { layout = it; prefs.layout = it })
                     }
                 }
+                if (discover && q.isEmpty()) item("imdb") { ImdbFloorChip() }
             }
             if (busy && shelf.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Space.gutter))
 
@@ -503,7 +507,10 @@ private fun DiscoverRowView(
     // The posters past the screen's edge are fetched now, so scrolling sideways finds them ready.
     LaunchedEffect(row.films.size) { prefetchPosters(ctx, row.films.drop(4).takeLast(20).map { it.poster }) }
     val hiddenMarks by PrivateMarks.inLists.collectAsState()
-    val films = remember(row.films, hiddenMarks) { PrivateMovies.shownFilms(row.films, hiddenMarks) }
+    val all = remember(row.films, hiddenMarks) { PrivateMovies.shownFilms(row.films, hiddenMarks) }
+    // The IMDb floor, read here so the row filters again as ratings come in.
+    val films = all.filter { f -> ImdbFloor.keeps(ratingNow(f.imdb, f.id, f.tv, f.title, f.year)) }
+    if (films.isEmpty() && all.isNotEmpty() && row.done) return
     Column(Modifier.padding(bottom = Space.l)) {
         GroupLabel(row.title, Modifier.padding(horizontal = Space.gutter))
         if (row.source.reason.isNotBlank()) Text(

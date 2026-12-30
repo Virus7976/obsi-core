@@ -211,6 +211,7 @@ object Analysis {
         ShapeSpec("lecture", "Concepts", ask = "Check yourself", terms = "Key terms"),
         ShapeSpec("argument", "The argument", claims = true, ask = "Questions worth checking"),
         ShapeSpec("debate", "The debate", claims = true, ask = "Questions worth checking"),
+        ShapeSpec("story", "The story", after = listOf("Key lines"), names = "Characters"),
         ShapeSpec("news", "What happened", after = listOf("What is disputed"), claims = true, ask = "Questions worth checking", names = "Who is involved"),
         ShapeSpec("review", "Verdict", after = listOf("Pros and cons", "Compared with"), claims = true, ask = "Questions worth checking"),
         ShapeSpec("lessons", "Lessons"),
@@ -244,7 +245,8 @@ object Analysis {
         "explainer", "lesson", "course", "class", "science", "education" -> "lecture"
         "essay", "case", "opinion", "commentary" -> "argument"
         "debate", "versus" -> "debate"
-        "story", "narrative", "history", "biography", "memoir", "documentary", "report", "update" -> "news"
+        "story", "narrative", "fiction", "novel", "film", "movie", "drama", "episode", "tv", "show", "thriller", "screenplay" -> "story"
+        "history", "biography", "memoir", "documentary", "report", "update" -> "news"
         "comparison", "unboxing", "versus review" -> "review"
         "advice", "teaching", "self-help", "motivational", "sermon" -> "lessons"
         "music", "song", "poem", "poetry", "sketch", "comedy", "entertainment", "trailer" -> "short"
@@ -253,7 +255,7 @@ object Analysis {
     }
 
     /** The heading the topics go under in the notes, by [shape]: "Steps" for a how-to, "Claims by topic" for a talk. */
-    fun shapeTitle(shape: String): String = if (shape == "story") "What happened" else spec(shape).title
+    fun shapeTitle(shape: String): String = spec(shape).title
 
     /** The shape to use when AI gave none, from what the item is. */
     internal fun shapeFor(kind: String): String = when (kind.lowercase(Locale.ROOT)) {
@@ -261,6 +263,7 @@ object Analysis {
         "lesson", "course" -> "lecture"
         "book" -> "lessons"
         "article" -> "argument"
+        "film", "show", "movie" -> "story"
         else -> ""
     }
 

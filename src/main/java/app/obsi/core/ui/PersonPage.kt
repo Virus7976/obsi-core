@@ -1,5 +1,6 @@
 package app.obsi.core.ui
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -99,6 +100,20 @@ internal fun PersonPage(
     val p = person
     val groups = remember(p) { p?.let { People.filmography(it.credits) }.orEmpty() }
     var menu by remember { mutableStateOf(false) }
+    // "Known for" (TMDB's or IMDb's pick) or their best on IMDb; the films sorted newest first or by IMDb rating.
+    var topRated by rememberSaveable(ref.key) { mutableStateOf(false) }
+    var byImdb by rememberSaveable { mutableStateOf(false) }
+    var down by rememberSaveable { mutableStateOf(true) }
+    remember { ImdbFloor.load(ctx) }
+
+    // Worked out in composition, not remembered: the films sort and filter again as ratings come in.
+    val shown = groups.map { g ->
+        val kept = g.credits.filter { c -> ImdbFloor.keeps(ratingNow(c.imdbId, c.tmdbId, c.tv, c.title, c.year)) }
+        g to if (byImdb) {
+            val (rated, none) = kept.partition { c -> ratingNow(c.imdbId, c.tmdbId, c.tv, c.title, c.year) != null }
+            rated.sortedBy { c -> ratingNow(c.imdbId, c.tmdbId, c.tv, c.title, c.year)?.score ?: 0.0 }.let { if (down) it.reversed() else it } + none
+        } else if (down) kept else kept.reversed()
+    }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         SheetHeader(
@@ -135,23 +150,42 @@ internal fun PersonPage(
             }
             item("head", contentType = "head") { PersonHeader(p) }
             if (p.knownFor.isNotEmpty()) item("known", contentType = "known") {
+                // Their best on IMDb: enough votes that a tiny film rated by a few fans does not top it.
+                val best = p.credits.distinctBy { it.key }
+                    .mapNotNull { c -> ratingNow(c.imdbId, c.tmdbId, c.tv, c.title, c.year)?.takeIf { it.votes >= TOP_VOTES }?.let { c to it.score } }
+                    .sortedByDescending { it.second }.take(15).map { it.first }
+                val row = if (topRated && best.isNotEmpty()) best else p.knownFor
                 Column(Modifier.padding(vertical = Space.s)) {
-                    GroupLabel("Known for", Modifier.padding(horizontal = Space.gutter))
+                    GroupLabel(
+                        if (topRated && best.isNotEmpty()) "Top rated on IMDb" else "Known for", Modifier.padding(horizontal = Space.gutter),
+                        trailing = if (best.isEmpty()) null else if (topRated) "Known for" else "Top rated",
+                        onTrailing = if (best.isEmpty()) null else ({ topRated = !topRated }),
+                    )
                     LazyRow(contentPadding = PaddingValues(horizontal = Space.gutter), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                        items(p.knownFor, key = { it.key }, contentType = { "poster" }) { c ->
+                        items(row, key = { it.key }, contentType = { "poster" }) { c ->
                             val item = remember(c, itemOf) { itemOf(c.film()) }
                             Box(Modifier.width(96.dp)) { PosterCell(item, onHold = { onHold(item) }) { onOpenFilm(c.film()) } }
                         }
                     }
                 }
             }
-            groups.forEach { g ->
-                item("g-${g.title}", contentType = "label") {
-                    GroupLabel(g.title, Modifier.padding(horizontal = Space.gutter).padding(top = Space.m), trailing = g.credits.size.toString())
+            if (groups.isNotEmpty()) item("tools", contentType = "tools") {
+                Row(Modifier.padding(horizontal = Space.gutter).padding(top = Space.m), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    SortChip(
+                        listOf(SortChoice("year", "Newest", true), SortChoice("imdb", "IMDb rating", true)), if (byImdb) "imdb" else "year", down,
+                        { s, d -> byImdb = s == "imdb"; down = d },
+                    )
+                    ImdbFloorChip()
                 }
-                itemsIndexed(g.credits, key = { _, c -> "${g.title}:${c.key}" }, contentType = { _, _ -> "credit" }) { n, c ->
+            }
+            shown.forEach { (g, ordered) ->
+                if (ordered.isEmpty()) return@forEach
+                item("g-${g.title}", contentType = "label") {
+                    GroupLabel(g.title, Modifier.padding(horizontal = Space.gutter).padding(top = Space.m), trailing = if (ordered.size == g.credits.size) g.credits.size.toString() else "${ordered.size} of ${g.credits.size}")
+                }
+                itemsIndexed(ordered, key = { _, c -> "${g.title}:${c.key}" }, contentType = { _, _ -> "credit" }) { n, c ->
                     val item = remember(c, itemOf) { itemOf(c.film()) }
-                    CreditRow(c, item, first = n == 0, last = n == g.credits.lastIndex, onHold = { onHold(item) }) { onOpenFilm(c.film()) }
+                    CreditRow(c, item, first = n == 0, last = n == ordered.lastIndex, onHold = { onHold(item) }) { onOpenFilm(c.film()) }
                 }
             }
         }
@@ -159,6 +193,9 @@ internal fun PersonPage(
 }
 
 /** The person, like the film page's header: photo, then a few grey lines, then the story that opens on a tap. */
+/** Votes a title needs to count as someone's top rated: a tiny film rated by a few fans does not top their best. */
+private const val TOP_VOTES = 5_000
+
 @Composable
 private fun PersonHeader(p: Person) {
     var more by remember { mutableStateOf(false) }

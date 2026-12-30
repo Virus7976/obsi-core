@@ -176,6 +176,7 @@ object MovieShelf {
     enum class Sort(val id: String, val label: String, val firstDown: Boolean) {
         WATCHED("watched", "Last watched", true),
         RATING("rating", "My rating", true),
+        IMDB("imdb", "IMDb rating", true),
         TITLE("title", "Title", false),
         YEAR("year", "Year", true),
         RUNTIME("runtime", "Length", true),
@@ -187,7 +188,7 @@ object MovieShelf {
     private fun plain(t: String) = t.lowercase().replace(Regex("^(the|a|an)\\s+"), "")
 
     /** [items] in [sort]'s natural order, turned round when [down] differs from it. Missing values go last. */
-    fun sort(items: List<Item>, sort: Sort, down: Boolean): List<Item> {
+    fun sort(items: List<Item>, sort: Sort, down: Boolean, imdb: (Item) -> Double = { it.reel?.imdbRating ?: 0.0 }): List<Item> {
         val byTitle = compareBy<Item> { plain(it.title) }
         fun <T : Comparable<T>> by(missing: (Item) -> Boolean, key: (Item) -> T): List<Item> {
             val (none, some) = items.partition(missing)
@@ -197,6 +198,7 @@ object MovieShelf {
         return when (sort) {
             Sort.WATCHED -> by({ it.last.isBlank() && !it.active }) { (if (it.active) "9" else "") + it.last }
             Sort.RATING -> by({ it.rating <= 0 }) { it.rating }
+            Sort.IMDB -> by({ imdb(it) <= 0 }) { imdb(it) }
             Sort.TITLE -> items.sortedWith(byTitle).let { if (down) it.reversed() else it }
             Sort.YEAR -> by({ it.year <= 0 }) { it.year }
             Sort.RUNTIME -> by({ it.runtime <= 0 }) { it.runtime }

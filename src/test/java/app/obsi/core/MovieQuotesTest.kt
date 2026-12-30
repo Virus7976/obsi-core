@@ -443,6 +443,9 @@ watched:
         assertEquals(listOf("The Alpha", "Gamma", "Beta"), MovieShelf.sort(shelf, MovieShelf.Sort.RATING, false).map { it.title })
         assertEquals(listOf("The Alpha", "Beta", "Gamma"), MovieShelf.sort(shelf, MovieShelf.Sort.TITLE, false).map { it.title })
         assertEquals(listOf("Beta", "The Alpha", "Gamma"), MovieShelf.sort(shelf, MovieShelf.Sort.YEAR, false).map { it.title })
+        // By IMDb rating: highest first, a film with no rating last.
+        val imdb = mapOf("Beta" to 8.1, "Gamma" to 6.4)
+        assertEquals(listOf("Beta", "Gamma", "The Alpha"), MovieShelf.sort(shelf, MovieShelf.Sort.IMDB, true) { imdb[it.title] ?: 0.0 }.map { it.title })
     }
 
     @Test fun aRatingMadeHereShowsOnReelsViewing() {
