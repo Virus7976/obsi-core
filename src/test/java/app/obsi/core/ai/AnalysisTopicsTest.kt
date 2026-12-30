@@ -487,7 +487,7 @@ class AnalysisTopicsTest {
         val plan = AnalysisPlan.build(AnalysisPlan.Input(videoDoc(), chapterResult(), Analysis.Mode.Deep, "m", 0L, "Obsi/ObsiTube"))
         val note = plan.items.first { it.role == "analysis" }.text
         assertTrue(note, note.contains("## What this covers\n\n1. The 2027 crash\n2. Copper\n\n"))
-        assertTrue(note, note.contains("## 1. The 2027 crash\n\nA crash comes in 2027, starting in Japan.\n\n### 1.1 When it comes\n\nIt comes by about May. For example, the puts expire then. [10:00](https://y.example/v?t=600) [20:00](https://y.example/v?t=1200)\n\n### 1.2 How big\n\n"))
+        assertTrue(note, note.contains("## 1. The 2027 crash\n\nA crash comes in 2027, starting in Japan.\n\n### 1.1 When it comes\n\nIt comes by about May. For example, the puts expire then.\n\n[10:00](https://y.example/v?t=600) [20:00](https://y.example/v?t=1200)\n\n### 1.2 How big\n\n"))
         assertTrue(note, note.contains("#### Things to remember\n\n- By about May.\n\n#### Things to watch out for\n\n- The only support is anonymous insiders.\n\n#### Things to do\n\n- Hold some cash.\n"))
         // A small idea is one paragraph: no sections and no empty lists.
         assertTrue(note, note.contains("## 2. Copper\n\nCopper beats gold within 10 years.\n"))

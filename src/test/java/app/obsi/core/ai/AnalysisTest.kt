@@ -37,13 +37,13 @@ class AnalysisTest {
     @Test fun partsKeepAllTextInOrderAndSize() {
         val doc = ExportDoc("Big", blocks = List(400) { i -> ExportDoc.Block.Para("p$i " + words(98), at = i * 10.0) })
         val ps = Analysis.parts(doc)
-        assertEquals(9, ps.size)
+        assertEquals(14, ps.size)
         assertTrue(ps.all { it.words <= Analysis.PART_WORDS })
         assertEquals(40_000, ps.sumOf { it.words })
         assertTrue(ps[0].text.startsWith("[0:00] p0 "))
-        assertEquals(450.0, ps[1].from!!, 0.0)
+        assertEquals(300.0, ps[1].from!!, 0.0)
         // Order kept: each part starts where the last one stopped.
-        assertTrue(ps[1].text.startsWith("[7:30] p45 "))
+        assertTrue(ps[1].text.startsWith("[5:00] p30 "))
     }
 
     @Test fun longParagraphIsSplitBetweenSentences() {
@@ -60,9 +60,9 @@ class AnalysisTest {
     @Test fun estimateSaysSizePartsAndTime() {
         val doc = ExportDoc("Big", blocks = List(400) { ExportDoc.Block.Para(words(100)) })
         val e = Analysis.estimate(doc, Analysis.Mode.Deep)
-        assertEquals(9, e.parts)
-        assertEquals(9 + Analysis.joinCalls(9) + 1, e.calls)
-        assertTrue(e.said(), e.said().startsWith("About 40k words · 9 parts · about "))
+        assertEquals(14, e.parts)
+        assertEquals(14 + Analysis.joinCalls(14) + 1, e.calls)
+        assertTrue(e.said(), e.said().startsWith("About 40k words · 14 parts · about "))
         assertTrue(e.said().endsWith(" min"))
         val small = Analysis.estimate(video(), Analysis.Mode.Highlights)
         assertEquals(1, small.parts)
@@ -390,14 +390,44 @@ class AnalysisTest {
         }
         var last = 0f
         val found = Analysis.deep(doc, ask) { last = it }
-        assertEquals(2, found.parts)
-        assertEquals(listOf("part", "part", "join-big", "cover"), calls.toList())
+        assertEquals(3, found.parts)
+        assertEquals(listOf("part", "part", "part", "join-big", "cover"), calls.toList())
         assertEquals("Whole.", found.result.summary)
         assertEquals("From the part.", found.result.takes["H1"])
         assertEquals("Covered.", found.result.takes["H2"])
         assertEquals(1, found.result.entities.size)
-        assertEquals(2, found.result.entities[0].mentions)
+        assertEquals(3, found.result.entities[0].mentions)
         assertNotNull(found.result.entities[0].quotes.firstOrNull())
         assertEquals(0.9f, last, 0.001f)
+    }
+
+    @Test fun aFilteredPartIsReadAgainInHalvesAndOnlyTheBlockedPieceIsLost() = kotlinx.coroutines.runBlocking {
+        val text = List(600) { "w$it" }.joinToString(" ") + " TRIGGER " + List(600) { "x$it" }.joinToString(" ")
+        val asked = java.util.Collections.synchronizedList(ArrayList<Int>())
+        val ask: AnalysisAsker = { a ->
+            val src = a.source.orEmpty()
+            asked += src.split(" ").size
+            if ("TRIGGER" in src) throw AiFiltered("filtered")
+            val first = src.split(" ").first()
+            AnalysisGot(Analysis.parse("""{"summary":"S.","points":[{"point":"About $first.","topic":"T","quote":"$first"}]}""", src)!!)
+        }
+        val got = Analysis.readPart(ExportDoc("T"), ask, "sys", 0, 1, text, "", false)
+        // The whole part, then its halves, then the half with the blocked words in halves again.
+        assertEquals(text.split(" ").size, asked.first())
+        assertTrue(asked.size >= 4)
+        // The clean pieces came through; the points keep their place in the whole part.
+        val pts = got.result.points
+        assertTrue(pts.isNotEmpty())
+        assertTrue(pts.any { it.point == "About w0." })
+        pts.filter { it.start >= 0 }.forEach { pt -> assertTrue(text.substring(pt.start).startsWith(pt.point.removePrefix("About ").removeSuffix("."))) }
+    }
+
+    @Test fun aBookKeepsAtMostTenChaptersTheFullestOnes() {
+        val ch = List(14) { i -> Analysis.Topic("C$i", "g", sections = List(1 + i % 3) { Analysis.Said("s", List(i) { "p$it" }) }) }
+        val kept = Analysis.capChapters(ch + Analysis.Topic("Views as stated", "v", sections = listOf(Analysis.Said("x"))))
+        assertEquals(Analysis.MAX_CHAPTERS, kept.size)
+        assertTrue(kept.any { it.topic == "Views as stated" })
+        assertFalse(kept.any { it.topic == "C0" })
+        assertEquals(kept, kept.sortedBy { t -> (ch.map { it.topic } + "Views as stated").indexOf(t.topic) })
     }
 }

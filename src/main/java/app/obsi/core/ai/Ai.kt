@@ -189,7 +189,13 @@ enum class AiJob(val id: String, val title: String, val blurb: String) {
 /** A model a service offers. */
 data class AiModel(val id: String, val name: String, val note: String = "")
 
-class AiException(message: String) : Exception(message)
+open class AiException(message: String) : Exception(message)
+
+/**
+ * The service's content filter stopped the answer (DeepSeek: finish_reason "content_filter", the text wiped). Asking
+ * the same thing again is refused again, so it is never retried as is: [Analysis] asks again in smaller pieces.
+ */
+class AiFiltered(message: String) : AiException(message)
 
 /** The AI setup on this phone, shared by every Obsi app. */
 class AiStore(private val context: Context) : JsonFileStore<AiConfig>(File(context.filesDir, "ai.json")) {
@@ -435,22 +441,54 @@ object Ai {
         // JSON mode can send nothing at all (DeepSeek says so in its docs): ask once more without it.
         val first = openAiOnce(c, p, system, user, jsonOut, maxTokens, model, think, cache)
         if (first.text.isNotBlank()) return Answer(first.text, first.usage)
-        // A thinking model's thinking counts against the budget and can be many thousand tokens on a long text.
-        val room = when {
-            first.thought -> maxOf(maxTokens * 4, 16000).coerceAtMost(32000)
-            first.cut -> minOf(maxOf(maxTokens * 3, maxTokens + 4000), 8000)
-            else -> maxTokens
-        }
-        val again = openAiOnce(c, p, system, user, jsonOut && (first.cut || first.thought), room, model, think, cache)
+        if (first.filtered) throw AiFiltered("${p.title}'s content filter stopped the answer.")
+        val (room, json) = retry(first, p, jsonOut, maxTokens, model, think)
+        val again = openAiOnce(c, p, system, user, json, room, model, think, cache)
         if (again.text.isNotBlank()) return Answer(again.text, first.usage + again.usage)
         throw AiException("${p.title} sent an empty answer. Try again, or pick another model.")
+    }
+
+    /**
+     * The second try after an empty answer: its token room and whether JSON mode stays on. DeepSeek does not always say
+     * it ran out of room (no "length", no thinking text): it sends nothing, with the whole budget spent. So a reply
+     * that spent nearly all of [budget] counts as cut, or as thought away when the model was thinking. Thought away:
+     * much more room. Cut on DeepSeek: the same room without JSON mode, so the text comes back cut and [Analysis]
+     * keeps what came whole, instead of nothing again.
+     */
+    internal fun retry(first: Reply, p: AiProvider, jsonOut: Boolean, maxTokens: Int, model: String, think: Boolean): Pair<Int, Boolean> {
+        val deepSeek = p == AiProvider.DeepSeek
+        val thinking = deepSeek && (think || model.contains("reasoner", true))
+        val spentAll = first.usage.output > 0 && first.usage.output >= budget(p, maxTokens, model, think) * 9 / 10
+        val thought = first.thought || (spentAll && thinking)
+        val cut = first.cut || (spentAll && !thinking)
+        // A thinking model's thinking counts against the budget and can be many thousand tokens on a long text.
+        val room = when {
+            thought -> maxOf(maxTokens * 4, 16000).coerceAtMost(32000)
+            cut -> minOf(maxOf(maxTokens * 3, maxTokens + 4000), 8000)
+            else -> maxTokens
+        }
+        val json = jsonOut && (thought || (cut && !deepSeek))
+        return room to json
+    }
+
+    /** The token budget [openAiBody] asks for: DeepSeek's thinking gets room on top, within its limits. */
+    internal fun budget(p: AiProvider, maxTokens: Int, model: String, think: Boolean): Int {
+        val deepSeek = p == AiProvider.DeepSeek
+        val reasoner = deepSeek && model.contains("reasoner", true)
+        val deepThink = deepSeek && (think || reasoner)
+        val asked = if (deepThink) maxTokens + THINK_ROOM else maxTokens
+        return when {
+            !deepSeek -> asked
+            deepThink -> asked.coerceAtMost(DEEPSEEK_THINK_MAX)
+            else -> asked.coerceAtMost(DEEPSEEK_MAX)
+        }
     }
 
     /** Room for a thinking model's thinking, on top of the answer's own budget. */
     private const val THINK_ROOM = 16000
 
     /** One answer. [cut]: the model stopped at the token limit. [thought]: it thought, and ran out before it answered. */
-    internal class Reply(val text: String, val cut: Boolean, val thought: Boolean = false, val usage: Usage = Usage())
+    internal class Reply(val text: String, val cut: Boolean, val thought: Boolean = false, val usage: Usage = Usage(), val filtered: Boolean = false)
 
     /** DeepSeek's most output tokens per answer: 8K straight, 64K when it thinks (deepseek-reasoner, or thinking on). A bigger max_tokens is refused. */
     internal const val DEEPSEEK_MAX = 8192
@@ -468,12 +506,7 @@ object Ai {
         val deepSeek = p == AiProvider.DeepSeek
         val reasoner = deepSeek && model.contains("reasoner", true)
         val deepThink = deepSeek && (think || reasoner)
-        val asked = if (deepThink) maxTokens + THINK_ROOM else maxTokens
-        val budget = when {
-            !deepSeek -> asked
-            deepThink -> asked.coerceAtMost(DEEPSEEK_THINK_MAX)
-            else -> asked.coerceAtMost(DEEPSEEK_MAX)
-        }
+        val budget = budget(p, maxTokens, model, think)
         val cacheMark = cache && p == AiProvider.OpenRouter && model.startsWith("anthropic/")
         return buildJsonObject {
             put("model", model)
@@ -516,12 +549,13 @@ object Ai {
             is JsonArray -> content.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }.joinToString("")
             else -> ""
         }
-        val cut = choice["finish_reason"]?.jsonPrimitive?.contentOrNull == "length"
+        val finish = choice["finish_reason"]?.jsonPrimitive?.contentOrNull
+        val cut = finish == "length"
         val message = choice["message"]?.jsonObject
         val thought = text.isBlank() && listOf("reasoning_content", "reasoning").any { k ->
             (message?.get(k) as? JsonPrimitive)?.contentOrNull?.isNotBlank() == true
         }
-        return Reply(text, cut, thought, usage(o))
+        return Reply(text, cut, thought, usage(o), filtered = finish == "content_filter")
     }
 
     /**

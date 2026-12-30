@@ -73,7 +73,7 @@ object Analysis {
     }
 
     /** About this many words go to the model in one part. Long enough to keep a thread, short enough for any model. */
-    const val PART_WORDS = 4500
+    const val PART_WORDS = 3000
 
     /** Parts asked at once. More is faster but meets rate limits. */
     const val AT_ONCE = 3
@@ -942,10 +942,56 @@ object Analysis {
                 spent += got.usage
                 parse(got.text, a.source)?.let { return AnalysisGot(it, got.text, spent, got.model) }
                 last = AiException("AI's answer could not be read. Try again.")
-            } catch (e: AiException) { last = e }
+            } catch (e: AiFiltered) { throw e } catch (e: AiException) { last = e }
         }
         throw last ?: AiException("AI's answer could not be read. Try again.")
     }
+
+    /**
+     * One part read by AI. When the service's content filter stops the answer ([AiFiltered]), the part is read again
+     * in halves, and a filtered half in halves again, so only the small piece the filter will not touch is left out,
+     * not the whole part (a political interview lost a third of its parts to DeepSeek's filter). Points keep their
+     * place in the part's own text.
+     */
+    internal suspend fun readPart(
+        doc: ExportDoc, ask: AnalysisAsker, sys: String, index: Int, total: Int, text: String, hl: String, cache: Boolean, depth: Int = 0,
+    ): AnalysisGot {
+        try {
+            return ask(AnalysisAsk(sys, AnalysisPrompts.partAsk(doc.shownTitle, doc.author, index + 1, total, text, hl), PART_TOKENS, true, text, cache = cache, think = false))
+        } catch (e: AiFiltered) {
+            val n = words(text)
+            if (depth >= FILTER_SPLITS || n < 2 * FILTER_MIN_WORDS) return AnalysisGot(Result())
+            var usage = Ai.Usage()
+            var model = ""
+            var from = 0
+            val rs = split(text, n / 2 + 1).mapIndexed { k, piece ->
+                val off = text.indexOf(piece.take(80), from).also { if (it >= 0) from = it + 1 }
+                val got = readPart(doc, ask, sys, index, total, piece, if (k == 0) hl else "", cache, depth + 1)
+                usage += got.usage
+                model = got.model.ifBlank { model }
+                got.result.copy(points = got.result.points.map { pt -> pt.copy(start = if (off >= 0 && pt.start >= 0) off + pt.start else -1) })
+            }
+            return AnalysisGot(merge(rs), "", usage, model)
+        }
+    }
+
+    /** A filtered part is halved at most this many times; a piece shorter than [FILTER_MIN_WORDS] is not halved. */
+    private const val FILTER_SPLITS = 2
+    private const val FILTER_MIN_WORDS = 300
+
+    /**
+     * At most [MAX_CHAPTERS] chapters: AI sometimes gives a rambling talk one chapter per tangent (17 for a one-hour
+     * speech). The chapters with the least in them go; the rest keep their order. Not a book of chapters: as it is.
+     */
+    internal fun capChapters(topics: List<Topic>): List<Topic> {
+        val chapters = topics.filter { it.isChapter }
+        if (chapters.size <= MAX_CHAPTERS) return topics
+        fun weight(t: Topic) = t.sections.sumOf { it.refs.size } + t.sections.size + if (t.topic.equals("Views as stated", true)) 1000 else 0
+        val keep = chapters.sortedByDescending { weight(it) }.take(MAX_CHAPTERS).toSet()
+        return topics.filter { !it.isChapter || it in keep }
+    }
+
+    const val MAX_CHAPTERS = 10
 
     /** Adds up what each ask cost, from many asks at once. */
     internal class Spent {
@@ -1033,7 +1079,7 @@ object Analysis {
                                 val saved = book?.find(key)?.let { rec -> parse(rec.reply, p.text)?.let { rec.copy(result = it) } }
                                 if (saved != null) PartOut(saved.result, reused = true, record = saved)
                                 else try {
-                                    val got = ask(AnalysisAsk(sys, user, PART_TOKENS, true, p.text, cache = ps.size > 1, think = false))
+                                    val got = readPart(doc, ask, sys, p.index, ps.size, p.text, hl, ps.size > 1)
                                     spent.add(got.usage)
                                     val rec = AnalysisMemory.PartRecord(
                                         key = key, textHash = AnalysisMemory.hash(p.text), app = doc.app, itemKey = itemKey, title = doc.shownTitle,
@@ -1098,13 +1144,20 @@ object Analysis {
         val top = try {
             val s = if (compiled) AnalysisPrompts.joinSystem(doc.kind, points = true) else sys
             val u = AnalysisPrompts.joinAsk(doc.shownTitle, doc.author, notes(level, ideas = !compiled), list, lines)
-            ask(AnalysisAsk(s, u, 12000, true, null)).also { spent?.add(it.usage) }.result
+            // No thinking: on a long work a thinking model spent its whole room (80,000 tokens) and sent nothing.
+            try {
+                ask(AnalysisAsk(s, u, 8000, true, null, think = false)).also { spent?.add(it.usage) }.result
+            } catch (e: AiFiltered) {
+                // The service's filter stopped the whole book, most often over politics: once more without that
+                // part, so one touchy chapter is lost, not every chapter.
+                ask(AnalysisAsk(s + "\n" + AnalysisPrompts.FILTERED_AGAIN, u, 8000, true, null, think = false)).also { spent?.add(it.usage) }.result
+            }
         } catch (e: AiException) { merge(level).copy(topics = emptyList(), shape = "") }
         val shape = if (compiled) top.shape.ifBlank { shapeFor(doc.kind) } else ""
         val shape2 = if (compiled) top.shape2.takeIf { it != shape }.orEmpty() else ""
         val extras = if (compiled) cleanExtras(top.extras, shape, shape2, points, dupes) else emptyList()
         val inExtras = extras.flatMap { e -> e.items.flatMap { it.refs } }.toSet()
-        val topics = if (!compiled) emptyList() else order(bookTopics(cleanTopics(top.topics, points, dupes, inExtras).ifEmpty { topicsFrom(points, dupes) }, doc.author), shape)
+        val topics = if (!compiled) emptyList() else capChapters(order(bookTopics(cleanTopics(top.topics, points, dupes, inExtras).ifEmpty { topicsFrom(points, dupes) }, doc.author), shape))
         return exact.copy(
             summary = top.summary.ifBlank { exact.summary },
             // The topics' gists are the work's ideas once there are topics (Ask and search read them as ideas).
@@ -1228,7 +1281,9 @@ object Analysis {
         val cited = (out.flatMap { t -> t.points.flatMap { it.refs } + t.examples.flatMap { it.refs } + t.sections.flatMap { it.refs } } + alsoCited).toHashSet()
         val dupeIds = dupes.values.flatten().toHashSet()
         val left = points.filter { it.id !in cited && it.id !in dupeIds }
-        if (left.isEmpty()) return out
+        // A book of chapters is the edited version: what the chapters left out was left out on purpose, so it is not
+        // tipped back in as a "More points" dump that retells the work.
+        if (left.isEmpty() || out.any { it.isChapter }) return out
         val more = ArrayList<Said>()
         val moreEx = ArrayList<Example>()
         left.forEach { p ->

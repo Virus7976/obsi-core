@@ -159,7 +159,19 @@ fun LookupSheet(
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     // Settings › Reading › Pictures in word lookup.
-    val pictures = (ctx.applicationContext as? app.obsi.core.ObsiHost)?.settings?.state?.collectAsState()?.value?.lookupPictures ?: true
+    val shared = (ctx.applicationContext as? app.obsi.core.ObsiHost)?.settings?.state?.collectAsState()?.value
+    val pictures = shared?.lookupPictures ?: true
+    // Settings › Reading › Pause while looking up. The lookup takes the sound for a moment: the app's players (and a
+    // music app) pause on their own, and go on when it is given back as the sheet closes.
+    val pause = shared?.lookupPauses ?: true
+    androidx.compose.runtime.DisposableEffect(pause) {
+        val am = ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+        val req = if (pause && am != null) android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).build())
+            .setOnAudioFocusChangeListener { }
+            .build().also { runCatching { am.requestAudioFocus(it) } } else null
+        onDispose { if (req != null) runCatching { am?.abandonAudioFocusRequest(req) } }
+    }
     val vocab = remember { Vocabulary.get(ctx) }
     val kept by vocab.words.collectAsState()
     var current by remember { mutableStateOf(Lookup.clean(word)) }

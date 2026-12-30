@@ -485,6 +485,7 @@ fun SettingsScreen(
                 SwitchRow("Show timestamps", null, s.showTimestamps) { v -> set { it.copy(showTimestamps = v) } }
                 SwitchRow("Show speaker changes", if (s.showSpeakers) "On: a new voice starts a new paragraph. Hold its mark to name it." else "Off: the text runs on.", s.showSpeakers) { v -> set { it.copy(showSpeakers = v) } }
                 SwitchRow("Pictures in word lookup", if (s.lookupPictures) "On: Wikipedia's picture shows when you look up a word." else "Off: look up shows words only.", s.lookupPictures) { v -> set { it.copy(lookupPictures = v) } }
+                SwitchRow("Pause while looking up", if (s.lookupPauses) "On: what is playing pauses while you look up a word, and goes on after." else "Off: it keeps playing.", s.lookupPauses) { v -> set { it.copy(lookupPauses = v) } }
                 }
             } }
 

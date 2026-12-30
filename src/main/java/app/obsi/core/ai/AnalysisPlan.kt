@@ -451,7 +451,7 @@ object AnalysisPlan {
         ents.forEach { x -> (listOf(x.e.name) + x.e.aliases).forEach { a -> targets[a.lowercase(Locale.ROOT)] = x.name } }
         val linker = Linker(targets)
         // Only entity names (and their aliases) are linked inside sentences: vault-wide names would link everyday words.
-        val linkNames = ents.flatMap { listOf(it.e.name) + it.e.aliases }.distinctBy { it.lowercase(Locale.ROOT) }
+        val linkNames = ents.flatMap { listOf(it.e.name) + it.e.aliases }.filter { linkable(it) }.distinctBy { it.lowercase(Locale.ROOT) }
 
         val itemLink = input.itemNote?.let { "[[${Analysis.cleanName(it)}]]" }
         val compiled = compile(doc, r)
@@ -711,6 +711,28 @@ object AnalysisPlan {
         return (head ?: "") + body
     }
 
+    /** Words never linked inside a sentence, even when AI gives them as a name or alias: "you" and "him" are not notes. */
+    private val NOT_LINKED = setOf(
+        "you", "your", "i", "me", "my", "he", "him", "his", "she", "her", "they", "them", "their", "we", "us", "our", "it",
+        "the speaker", "the host", "the guest", "the author", "the narrator", "the man", "the woman", "people", "everyone",
+    )
+
+    internal fun linkable(name: String): Boolean = name.trim().length >= 3 && name.trim().lowercase(Locale.ROOT) !in NOT_LINKED
+
+    /**
+     * [text] with every link to a note in [missing] (names, any case) made plain words: `[[A|b]]` becomes `b`, `[[A]]`
+     * becomes `A`. For the notes that are planned but not written (the "one note for each" switch off), so the analysis
+     * never links to a note that is not there.
+     */
+    fun unlinkMissing(text: String, missing: Collection<String>): String {
+        if (missing.isEmpty()) return text
+        val gone = missing.map { it.lowercase(Locale.ROOT) }.toSet()
+        return Regex("""\[\[([^\]|#]+)(#[^\]|]*)?(?:\|([^\]]+))?]]""").replace(text) { m ->
+            val target = m.groupValues[1].trim()
+            if (target.lowercase(Locale.ROOT) in gone) m.groupValues[3].ifBlank { target } else m.value
+        }
+    }
+
     /** An example's lesson with a leading "used to show" taken off, so it never reads "used to show used to show". */
     internal fun lessonOf(s: String): String = s.trim().replace(Regex("^(it is |it's )?used to (show|prove|explain|argue)( that)?\\s*", RegexOption.IGNORE_CASE), "")
 
@@ -742,7 +764,9 @@ object AnalysisPlan {
                 if (!t.chapter) { t.lines.forEach { l -> bullet(l, md) }; if (t.lines.isNotEmpty()) append('\n'); return@forEach }
                 t.lines.forEachIndexed { j, l ->
                     if (l.lead.isNotBlank()) append("### ").append(n).append('.').append(j + 1).append(' ').append(ExportDoc.mdInline(l.lead.trim().trimEnd('.'))).append("\n\n")
-                    append(md(sentence(l.text))).append(placesMd(l)).append("\n\n")
+                    // The places on a line of their own: inside the sentence they break it, read aloud or on the page.
+                    append(md(sentence(l.text))).append("\n\n")
+                    placesMd(l).trim().takeIf { it.isNotEmpty() }?.let { append(it).append("\n\n") }
                 }
                 listOf("Things to remember" to t.remember, "Things to watch out for" to t.watch, "Things to do" to t.todo).forEach { (head, items) ->
                     if (items.isEmpty()) return@forEach
@@ -774,7 +798,10 @@ object AnalysisPlan {
         }
 
         // Laid out like a book: what it covers, then a chapter per idea, numbered sections, and the three short lists.
-        if (compiled.sections.any { sec -> sec.topics.any { it.chapter } }) chapters(compiled, md)
+        // The chapters already hold the claims, numbers, names and quotes that matter, so the reference sections that
+        // would say them again (claims table, numbers, names, terms, quotes, questions, timeline) are left out.
+        val asBook = compiled.sections.any { sec -> sec.topics.any { it.chapter } }
+        if (asBook) chapters(compiled, md)
         // Everything said on each topic, from every place, with links back; extra sections as the shape has them.
         else compiled.sections.forEach { sec ->
             append("## ").append(sec.title).append("\n\n")
@@ -806,7 +833,7 @@ object AnalysisPlan {
         val specs = listOfNotNull(Analysis.spec(r.shape), r.shape2.takeIf { it.isNotBlank() }?.let { Analysis.spec(it) })
         val spec = specs.first()
         fun cell(s: String) = s.replace("|", "\\|").replace("\n", " ").trim()
-        if (r.claims.isNotEmpty() && specs.any { it.claims }) {
+        if (!asBook && r.claims.isNotEmpty() && specs.any { it.claims }) {
             // With topics, each claim links to where it is said, in one table, as the support it has in the work itself.
             val placesOf = placer(doc, r)
             append("## Claims and support\n\n")
@@ -821,14 +848,14 @@ object AnalysisPlan {
             append('\n')
         }
 
-        if (r.numbers.isNotEmpty() || r.dates.isNotEmpty()) {
+        if (!asBook && (r.numbers.isNotEmpty() || r.dates.isNotEmpty())) {
             append("## Numbers and dates\n\n| Number or date | What it means | Where |\n|---|---|---|\n")
             r.numbers.sortedBy { it.at ?: Double.MAX_VALUE }.take(MAX_NUMBERS).forEach { f -> append("| ").append(cell(ExportDoc.mdInline(f.value))).append(" | ").append(cell(md(f.meaning))).append(" | ").append(f.at?.let { timeMd(doc, it) }.orEmpty()).append(" |\n") }
             r.dates.take(MAX_DATES).forEach { d -> append("| ").append(cell(ExportDoc.mdInline(d.date))).append(" | ").append(cell(md(d.event))).append(" |  |\n") }
             append('\n')
         }
 
-        if (ents.isNotEmpty()) {
+        if (!asBook && (ents.isNotEmpty())) {
             append("## ").append(spec.names).append("\n\n")
             ents.sortedByDescending { it.first.mentions }.take(MAX_NAMES).forEach { (e, note) ->
                 append("- **").append(if (note == e.name) "[[$note]]" else "[[$note|${e.name}]]").append(":**")
@@ -841,7 +868,7 @@ object AnalysisPlan {
             append('\n')
         }
 
-        if (r.definitions.isNotEmpty()) {
+        if (!asBook && (r.definitions.isNotEmpty())) {
             append("## ").append(spec.terms).append("\n\n")
             r.definitions.take(MAX_TERMS).forEach { d ->
                 append("- **").append(ExportDoc.mdInline(d.term)).append(":**")
@@ -851,7 +878,7 @@ object AnalysisPlan {
             append('\n')
         }
 
-        if (r.quotes.isNotEmpty()) {
+        if (!asBook && (r.quotes.isNotEmpty())) {
             append("## Quotes\n\n")
             // The points already carry what was said; keep only the lines worth reading word for word.
             r.quotes.sortedByDescending { it.why.isNotBlank() }.take(MAX_QUOTES).sortedBy { it.at ?: Double.MAX_VALUE }.forEach { q ->
@@ -880,13 +907,13 @@ object AnalysisPlan {
             }
         }
 
-        if (r.questions.isNotEmpty()) {
+        if (!asBook && (r.questions.isNotEmpty())) {
             append("## ").append(spec.ask).append("\n\n")
             r.questions.forEach { append("- ").append(md(it)).append('\n') }
             append('\n')
         }
 
-        if (r.sections.isNotEmpty()) {
+        if (!asBook && (r.sections.isNotEmpty())) {
             append(if (r.sections.any { it.at != null }) "## Timeline\n\n" else "## Sections\n\n")
             r.sections.forEach { sct ->
                 append("- ")

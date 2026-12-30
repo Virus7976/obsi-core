@@ -228,6 +228,8 @@ data class AppSettings(
     val showSpeakers: Boolean = true,
     /** Look up a word: the Wikipedia picture shows above its summary. Off: words only. */
     val lookupPictures: Boolean = true,
+    /** Look up a word: whatever is playing (a video, Listen, music) pauses while the lookup is open, and goes on after. */
+    val lookupPauses: Boolean = true,
     // highlighting
     val highlighterEnabled: Boolean = true,
     val alwaysShowHighlights: Boolean = true,

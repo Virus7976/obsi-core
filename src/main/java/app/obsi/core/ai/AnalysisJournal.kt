@@ -97,7 +97,12 @@ object AnalysisJournal {
         templates.forEach { t -> if (!vault.create(t.path, t.text) && vault.read(t.path) == null) { problems += "Could not save the template ${t.path}." } }
         val mapOn = plan.chosen().any { it.role == "map" }
         val mapName = plan.mapPath.substringAfterLast('/').removeSuffix(".md")
-        plan.chosen().map { if (it.role == "analysis" && !mapOn) it.copy(text = AnalysisPlan.withoutMap(it.text, mapName)) else it }.forEach { item ->
+        // Notes planned but not written: the analysis does not link to them.
+        val missing = plan.items.filter { it.action == AnalysisPlan.CREATE && !it.on }.map { it.title }
+        plan.chosen().map { item ->
+            if (item.role != "analysis") item
+            else item.copy(text = AnalysisPlan.unlinkMissing(if (mapOn) item.text else AnalysisPlan.withoutMap(item.text, mapName), missing))
+        }.forEach { item ->
             when (item.action) {
                 AnalysisPlan.CREATE -> {
                     if (vault.create(item.path, item.text)) record(Done(item.path, AnalysisPlan.CREATE, item.text))
