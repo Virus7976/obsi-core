@@ -483,23 +483,39 @@ class AnalysisTopicsTest {
 
     private fun refsless() = emptyList<Analysis.Said>()
 
+    @Test fun aShortWorkIsAFewPlainParagraphsWithoutTheBookScaffolding() {
+        val note = AnalysisPlan.build(AnalysisPlan.Input(videoDoc(), chapterResult(), Analysis.Mode.Deep, "m", 0L, "Obsi/ObsiTube")).items.first { it.role == "analysis" }.text
+        assertFalse(note, note.contains("## What this covers"))
+        assertFalse(note, note.contains("\n### "))
+        assertFalse(note, note.contains("## Where it is said"))
+        assertTrue(note, note.contains("## 1. The 2027 crash\n\nA crash comes in 2027, starting in Japan.\n"))
+        assertFalse(note, note.contains("For example, the puts expire then."))
+    }
+
     @Test fun aChapterAnalysisReadsLikeABookWithOnlyTheListsItHas() {
-        val plan = AnalysisPlan.build(AnalysisPlan.Input(videoDoc(), chapterResult(), Analysis.Mode.Deep, "m", 0L, "Obsi/ObsiTube"))
+        // A long talk: the full book layout. (Under 2,000 words it is a few plain paragraphs: see the test below.)
+        val long = videoDoc().copy(blocks = listOf(ExportDoc.Block.Para(List(2500) { "word" }.joinToString(" "), at = 0.0)))
+        val plan = AnalysisPlan.build(AnalysisPlan.Input(long, chapterResult(), Analysis.Mode.Deep, "m", 0L, "Obsi/ObsiTube"))
         val note = plan.items.first { it.role == "analysis" }.text
         assertTrue(note, note.contains("## What this covers\n\n1. The 2027 crash\n2. Copper\n\n"))
-        assertTrue(note, note.contains("## 1. The 2027 crash\n\nA crash comes in 2027, starting in Japan.\n\n### 1.1 When it comes\n\nIt comes by about May. For example, the puts expire then.\n\n[10:00](https://y.example/v?t=600) [20:00](https://y.example/v?t=1200)\n\n### 1.2 How big\n\n"))
-        assertTrue(note, note.contains("#### Things to remember\n\n- By about May.\n\n#### Things to watch out for\n\n- The only support is anonymous insiders.\n\n#### Things to do\n\n- Hold some cash.\n"))
+        assertTrue(note, note.contains("## 1. The 2027 crash\n\nA crash comes in 2027, starting in Japan.\n\n### 1.1 When it comes\n\nIt comes by about May. For example, the puts expire then.\n\n### 1.2 How big\n\n"))
+        // Only action steps stay in the chapter; the warnings make one list and the places one list, at the end.
+        assertTrue(note, note.contains("#### Things to do\n\n- Hold some cash.\n"))
+        assertFalse(note, note.contains("Things to remember"))
+        assertTrue(note, note.contains("## Things to watch out for\n\n- The only support is anonymous insiders.\n"))
+        assertTrue(note, note.contains("## Where it is said\n\n- 1.1 When it comes: [10:00](https://y.example/v?t=600) [20:00](https://y.example/v?t=1200)\n"))
+        assertTrue(note, note.indexOf("## Where it is said") > note.indexOf("## 2. Copper"))
         // A small idea is one paragraph: no sections and no empty lists.
         assertTrue(note, note.contains("## 2. Copper\n\nCopper beats gold within 10 years.\n"))
         assertFalse(note, note.contains("## Claims by topic"))
         assertFalse(note, note.contains("Examples:"))
-        assertEquals(1, Regex("#### Things to remember").findAll(note).count())
 
         val book = AnalysisBook.from(videoDoc(), chapterResult(), "k")
         val ch = book.chapters.first { it.title == "1. The 2027 crash" }
-        assertEquals(listOf("p", "h", "p", "li", "h", "p", "li", "h", "li", "h", "li", "h", "li"), ch.bits.map { it.kind })
+        assertEquals(listOf("p", "h", "p", "h", "p", "h", "li"), ch.bits.map { it.kind })
         assertEquals("1.1 When it comes", ch.bits[1].text)
         assertTrue(book.chapters.any { it.title == "What this covers" })
+        assertEquals("Where it is said", book.chapters.last().title)
     }
 
     @Test fun anExampleLessonNeverSaysUsedToShowTwice() {

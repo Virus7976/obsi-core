@@ -138,7 +138,19 @@ object Analysis {
 
     /** One merged claim in a [Topic], with a short [lead] naming it ("Timing"), and the [refs] (point ids) of every place it is said. */
     @Serializable
-    data class Said(val text: String, val refs: List<String> = emptyList(), val lead: String = "")
+    data class Said(
+        val text: String, val refs: List<String> = emptyList(), val lead: String = "",
+        /** The speaker's own best line on it, word for word. */
+        val quote: String = "",
+        /** Steps, costs, signs or options, when the content is a set of things. */
+        val items: List<String> = emptyList(),
+        /** Several things compared on the same points. */
+        val table: Table? = null,
+    )
+
+    /** A small table in a chapter: [columns] heads and [rows] of cells. */
+    @Serializable
+    data class Table(val columns: List<String> = emptyList(), val rows: List<List<String>> = emptyList())
 
     /** An example or story in a [Topic]: what happens, the critical information it teaches, and where ([refs]). */
     @Serializable
@@ -680,12 +692,25 @@ object Analysis {
     private fun topic(t: JsonObject): Topic? {
         val name = t.str("topic").ifBlank { return null }
         val examples = t.objects("examples").mapNotNull { e -> e.str("example").ifBlank { null }?.let { Example(it, e.str("lesson"), refs(e)) } }
-        val sections = t.objects("sections").mapNotNull { x -> x.str("text").ifBlank { null }?.let { Said(it, refs(x), x.str("heading").ifBlank { x.str("lead") }.take(120)) } }
+        val sections = t.objects("sections").mapNotNull { x ->
+            x.str("text").ifBlank { null }?.let {
+                Said(it, refs(x), x.str("heading").ifBlank { x.str("lead") }.take(120), x.str("quote").take(400), x.strings("items").take(12), table(x["table"]))
+            }
+        }
         return Topic(
             name, t.str("gist"), saids(t["points"]), examples, shapeOf(t.str("shape")),
             sections, t.strings("remember").take(6), t.strings("watch").take(6), t.strings("do").take(8),
             chapter = "sections" in t || "remember" in t || "watch" in t,
         ).takeIf { it.gist.isNotBlank() || it.points.isNotEmpty() || it.examples.isNotEmpty() || it.sections.isNotEmpty() }
+    }
+
+    /** A table as AI wrote it: {"columns": [...], "rows": [[...]]}; null when it has no columns or rows. */
+    private fun table(e: JsonElement?): Table? {
+        val o = e as? JsonObject ?: return null
+        val cols = (o["columns"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }.filter { it.isNotEmpty() }.take(5)
+        val rows = (o["rows"] as? JsonArray).orEmpty().mapNotNull { r -> (r as? JsonArray)?.map { (it as? JsonPrimitive)?.contentOrNull?.trim().orEmpty() }?.take(cols.size) }
+            .filter { r -> r.any { it.isNotEmpty() } }.take(12)
+        return if (cols.size >= 2 && rows.isNotEmpty()) Table(cols, rows.map { it + List(cols.size - it.size) { "" } }) else null
     }
 
     private fun refs(o: JsonObject): List<String> = (o["refs"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.let { r -> refId(r) } }

@@ -79,6 +79,8 @@ object AnalysisBook {
             // Laid out like a book, to read or hear: each chapter's opening, its numbered sections as paragraphs with
             // their places on a line of their own, then the three short lists.
             val all = compiled.sections.filter { !it.extra }.flatMap { it.topics }
+            val wheres = ArrayList<Bit>()
+            val watches = ArrayList<String>()
             if (all.size > 1) chapters += Chapter("What this covers", all.mapIndexed { i, t -> Bit("li", "${i + 1}. ${t.topic.replace(Regex("\\s+"), " ").trim()}") })
             var n = 0
             compiled.sections.forEach { sec ->
@@ -93,19 +95,28 @@ object AnalysisBook {
                     if (t.gist.isNotBlank()) bits += Bit("p", t.gist.trim())
                     if (!t.chapter) t.lines.forEach { bits += line(it) }
                     else t.lines.forEachIndexed { j, l ->
-                        if (l.lead.isNotBlank()) bits += Bit("h", "$n.${j + 1} ${l.lead.trim().trimEnd('.')}")
-                        bits += Bit("p", sentence(l.text) + tail(l.places, l.more))
+                        val num = "$n.${j + 1}"
+                        if (l.lead.isNotBlank()) bits += Bit("h", "$num ${l.lead.trim().trimEnd('.')}")
+                        l.text.split(Regex("\n\\s*\n")).map { it.trim() }.filter { it.isNotEmpty() }.forEach { bits += Bit("p", sentence(it)) }
+                        if (l.quote.isNotBlank()) bits += Bit("p", "\u201c" + l.quote.trim().trim('"', '\u201c', '\u201d') + "\u201d")
+                        l.items.forEach { bits += Bit("li", sentence(it)) }
+                        // A table read as lines: each row's cells named by their column.
+                        l.table?.let { tb -> tb.rows.forEach { r -> bits += Bit("li", tb.columns.zip(r).filter { it.second.isNotBlank() }.joinToString("; ") { (c, v) -> "$c: $v" }) } }
+                        // The places go to the last chapter, so nothing is read out between the paragraphs.
                         val ls = links(l.places)
-                        if (ls.isNotEmpty()) bits += Bit("li", "Where it is said:", ls)
+                        if (ls.isNotEmpty()) wheres += Bit("li", if (l.lead.isNotBlank()) "$num ${l.lead.trim().trimEnd('.')}" else "$n. ${t.topic.trim()}", ls)
                     }
-                    listOf("Things to remember" to t.remember, "Things to watch out for" to t.watch, "Things to do" to t.todo).forEach { (head, items) ->
-                        if (items.isEmpty()) return@forEach
-                        bits += Bit("h", head)
-                        items.forEach { bits += Bit("li", sentence(it)) }
+                    if (t.todo.isNotEmpty()) {
+                        bits += Bit("h", "Things to do")
+                        t.todo.forEach { bits += Bit("li", sentence(it)) }
                     }
+                    watches += t.watch
                     chapters += Chapter("$n. ${t.topic.replace(Regex("\\s+"), " ").trim()}", bits)
                 }
             }
+            val w = watches.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(AnalysisPlan.MAX_WATCH)
+            if (w.isNotEmpty()) chapters += Chapter("Things to watch out for", w.map { Bit("li", sentence(it)) })
+            if (wheres.isNotEmpty()) chapters += Chapter("Where it is said", wheres)
         } else if (compiled.sections.isNotEmpty()) {
             compiled.sections.forEach { sec ->
                 if (sec.extra) {
