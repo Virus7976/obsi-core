@@ -1,5 +1,11 @@
 package app.obsi.core.time
 
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+
 enum class StorageMode(val id: String) {
     DailyNote("daily-note"), Month("month"), Year("year");
 
@@ -36,9 +42,80 @@ data class TimeSettings(
     val ask: String = "over-10-min",
     val mode: String = "every-minute",
     val awake: String = "06:30-22:30",
+    /** Days off as written: single dates ("2026-12-25") and ranges ("2027-01-02..2027-01-09", both ends in). */
     val daysOff: List<String> = emptyList(),
     val devices: Map<String, String> = emptyMap(),
-)
+    /** `week-start`: mon | sun | sat. Where weeks begin in totals and reviews. */
+    val weekStart: DayOfWeek = DayOfWeek.MONDAY,
+    /**
+     * `day-starts`: "HH:MM" at which a new day begins, "00:00" by default. A night owl sets "04:00", so 01:30
+     * still counts as the day before. Only grouping and "today" shift: entries stay filed under their calendar
+     * date in the notes, so a note never moves when this changes.
+     */
+    val dayStarts: String = "00:00",
+    /** `awake-mon` … `awake-sun`: "HH:MM-HH:MM" for one weekday, over [awake]. May run past midnight. */
+    val awakeDays: Map<DayOfWeek, String> = emptyMap(),
+    /** `min-entry`: 1 | 2 | 5. Entries shorter than this many minutes are not kept. */
+    val minEntry: Int = 1,
+    /** `rounding-scope`: totals | review | export | all. Where [rounding] applies. */
+    val roundingScope: String = "totals",
+    /** `break-after`: off | 60 | 90 | 120. Minutes of tracking with no gap before a break reminder; 0 = off. */
+    val breakAfter: Int = 0,
+) {
+    /** [dayStarts] as minutes after midnight (240 for "04:00"); 0 when unreadable. */
+    val dayStartMinute: Int get() = TimeDates.parseHhmm(dayStarts) ?: 0
+
+    /**
+     * The day a moment belongs to, with [dayStarts]: at "04:00", 2027-03-14 01:30 belongs to 2027-03-13.
+     * Wall-clock based, so a DST change never moves the boundary. For grouping and "today" only; the entry itself
+     * stays under its calendar date in the notes.
+     */
+    fun logicalDate(t: LocalDateTime): LocalDate = t.minusMinutes(dayStartMinute.toLong()).toLocalDate()
+
+    fun logicalDate(t: Instant, zone: ZoneId): LocalDate = logicalDate(LocalDateTime.ofInstant(t, zone))
+
+    /** The awake hours text for [date]: its weekday's `awake-xxx` when set, else [awake]. */
+    fun awakeOn(date: LocalDate): String = awakeDays[date.dayOfWeek] ?: awake
+
+    /**
+     * The awake hours for [date] as minutes (start, end). End below start means it runs past midnight into the
+     * next day. A bad value means all day (0, 1440).
+     */
+    fun awakeRange(date: LocalDate): Pair<Int, Int> = TimeShared.awakeMinutes(awakeOn(date))
+
+    /**
+     * True when [t] is inside the awake hours. Minutes after midnight that a wrapped range of the day before
+     * reaches (Friday "08:00-01:00" at Saturday 00:30) count as awake, whatever Saturday's own hours are.
+     * With no weekday overrides this is the old single-range rule.
+     */
+    fun isAwake(t: LocalDateTime): Boolean {
+        val m = t.hour * 60 + t.minute
+        val (a, b) = awakeRange(t.toLocalDate())
+        val today = if (a <= b) m in a until b else m >= a
+        val (pa, pb) = awakeRange(t.toLocalDate().minusDays(1))
+        return today || (pa > pb && m < pb)
+    }
+
+    /** [isAwake] for a "YYYY-MM-DD" date and a minute of that day; an unreadable date uses [awake] alone. */
+    fun isAwakeAt(date: String, minute: Int): Boolean {
+        val d = TimeDates.parseYmd(date) ?: return TimeShared.awakeMinutes(awake).let { (a, b) -> if (a <= b) minute in a until b else minute >= a || minute < b }
+        return isAwake(d.atStartOfDay().plusMinutes(minute.toLong()))
+    }
+
+    /** Minutes before a break reminder, or null when `break-after` is off. */
+    fun breakAfterMinutes(): Int? = breakAfter.takeIf { it > 0 }
+
+    /** True when [rounding] applies in [place] ("totals", "review" or "export"). */
+    fun roundsIn(place: String): Boolean = roundingScope == "all" || roundingScope == place
+
+    /** Every day off, ranges expanded. Unreadable entries are skipped. */
+    fun daysOffDates(): Set<LocalDate> = TimeShared.expandDaysOff(daysOff)
+
+    fun isDayOff(date: LocalDate): Boolean = daysOff.any { TimeShared.dayOffSpan(it)?.let { (a, b) -> !date.isBefore(a) && !date.isAfter(b) } == true }
+
+    /** For a "YYYY-MM-DD" date; also true for an entry written exactly as [date], even an odd one. */
+    fun isDayOff(date: String): Boolean = date in daysOff || (TimeDates.parseYmd(date)?.let { isDayOff(it) } == true)
+}
 
 /**
  * The shared settings file: the settings (front matter) and the path tree (a table). Both the phone and the
@@ -66,14 +143,36 @@ object TimeShared {
         "keyDepth" to "key-depth",
         "keys" to "keys",
         "rounding" to "rounding",
+        "roundingScope" to "rounding-scope",
+        "minEntry" to "min-entry",
         "listEntries" to "list-entries",
         "rating" to "rating",
         "ask" to "ask",
         "mode" to "mode",
         "awake" to "awake",
+        "weekStart" to "week-start",
+        "dayStarts" to "day-starts",
+        "breakAfter" to "break-after",
         "daysOff" to "days-off",
         "devices" to "devices",
     )
+
+    /**
+     * Weekday → its own awake key (`awake-mon` … `awake-sun`). Optional: a new file leaves them out, and an
+     * empty one is removed rather than written blank. Set them through setShared(l, "awakeDays", s).
+     */
+    val AWAKE_KEY_OF: Map<DayOfWeek, String> = linkedMapOf(
+        DayOfWeek.MONDAY to "awake-mon",
+        DayOfWeek.TUESDAY to "awake-tue",
+        DayOfWeek.WEDNESDAY to "awake-wed",
+        DayOfWeek.THURSDAY to "awake-thu",
+        DayOfWeek.FRIDAY to "awake-fri",
+        DayOfWeek.SATURDAY to "awake-sat",
+        DayOfWeek.SUNDAY to "awake-sun",
+    )
+
+    /** `week-start` values. */
+    val WEEK_START_OF: Map<String, DayOfWeek> = linkedMapOf("mon" to DayOfWeek.MONDAY, "sun" to DayOfWeek.SUNDAY, "sat" to DayOfWeek.SATURDAY)
 
     private fun str(v: Any?, d: String) = v as? String ?: d
     private val TRUE = Regex("^(true|yes|on)$", RegexOption.IGNORE_CASE)
@@ -92,6 +191,24 @@ object TimeShared {
     private fun pick(v: Any?, choices: List<String>, d: String) = if (v is String && v in choices) v else d
 
     private val ASK = Regex("^(every-stop|end-of-day|never|over-\\d+-min)$")
+    private val HHMM = Regex("^([01]?\\d|2[0-3]):[0-5]\\d$")
+    private val AWAKE = Regex("""^$WS*(\d{1,2}):(\d{2})$WS*-$WS*(\d{1,2}):(\d{2})$WS*$""")
+    private val BREAK_OFF = Regex("^(off|false|no|0)?$", RegexOption.IGNORE_CASE)
+
+    private fun breakAfterOf(v: Any?): Int {
+        val t = (v as? String)?.jsTrim() ?: return 0
+        if (BREAK_OFF.matches(t)) return 0
+        return num(t, 0) { it == 60.0 || it == 90.0 || it == 120.0 }
+    }
+
+    private fun awakeDaysOf(f: Map<String, Any>): Map<DayOfWeek, String> {
+        val out = LinkedHashMap<DayOfWeek, String>()
+        for ((day, key) in AWAKE_KEY_OF) {
+            val v = (f[key] as? String)?.jsTrim() ?: continue
+            if (AWAKE.matches(v)) out[day] = v
+        }
+        return out
+    }
 
     /** Reads the settings; anything missing or wrong falls back to its default. */
     @Suppress("UNCHECKED_CAST")
@@ -123,6 +240,12 @@ object TimeShared {
             awake = str(f["awake"], d.awake),
             daysOff = list(f["days-off"], emptyList()),
             devices = (f["devices"] as? Map<String, String>)?.let { LinkedHashMap(it) } ?: emptyMap(),
+            weekStart = (f["week-start"] as? String)?.let { WEEK_START_OF[it.jsTrim().lowercase()] } ?: d.weekStart,
+            dayStarts = str(f["day-starts"], "").jsTrim().takeIf { HHMM.matches(it) } ?: d.dayStarts,
+            awakeDays = awakeDaysOf(f),
+            minEntry = num(f["min-entry"], d.minEntry) { it == 1.0 || it == 2.0 || it == 5.0 },
+            roundingScope = pick(f["rounding-scope"], listOf("totals", "review", "export", "all"), d.roundingScope),
+            breakAfter = breakAfterOf(f["break-after"]),
         )
     }
 
@@ -130,6 +253,74 @@ object TimeShared {
         p.replace('\\', '/').split("/").map { it.jsTrim() }.filter { it.isNotEmpty() && it != "." && it != ".." }.joinToString("/")
 
     private val OVER = Regex("^over-(\\d+)-min$")
+
+    /** "06:30-22:30" as minutes (start, end); end below start runs past midnight. A bad value means all day. */
+    fun awakeMinutes(s: String): Pair<Int, Int> {
+        val p = s.split("-").map { it.jsTrim() }
+        val a = p.getOrNull(0)?.let { TimeDates.parseHhmm(it) }
+        val b = p.getOrNull(1)?.let { TimeDates.parseHhmm(it) }
+        return if (a == null || b == null) 0 to TimeDates.DAY else a to b
+    }
+
+    // ---------------------------------------------------------------- Days off
+
+    private const val RANGE = ".."
+
+    /**
+     * The first and last day of a `days-off` entry: "2026-12-25" is that one day, "2027-01-02..2027-01-09" is
+     * every day from the first to the last, both in. Null for an unreadable entry or one that ends before it starts.
+     */
+    fun dayOffSpan(entry: String): Pair<LocalDate, LocalDate>? {
+        val t = entry.jsTrim()
+        val i = t.indexOf(RANGE)
+        if (i < 0) return TimeDates.parseYmd(t)?.let { it to it }
+        val a = TimeDates.parseYmd(t.substring(0, i)) ?: return null
+        val b = TimeDates.parseYmd(t.substring(i + RANGE.length)) ?: return null
+        return if (b.isBefore(a)) null else a to b
+    }
+
+    /** Every day off in the entries, ranges expanded. */
+    fun expandDaysOff(entries: List<String>): Set<LocalDate> {
+        val out = LinkedHashSet<LocalDate>()
+        for (e in entries) {
+            val (a, b) = dayOffSpan(e) ?: continue
+            var d = a
+            while (!d.isAfter(b)) {
+                out += d
+                d = d.plusDays(1)
+            }
+        }
+        return out
+    }
+
+    private fun spanText(a: LocalDate, b: LocalDate) = if (a == b) TimeDates.ymd(a) else TimeDates.ymd(a) + RANGE + TimeDates.ymd(b)
+
+    /**
+     * The entries with [date] made a day off or a work day. Turning on adds the date (once). Turning off removes
+     * a single date, or splits a range around it ("2027-01-02..2027-01-09" without the 5th is
+     * "2027-01-02..2027-01-04" and "2027-01-06..2027-01-09"). Other entries stay as written, in their order;
+     * new single dates go last, sorted with the other plain dates when the list was sorted.
+     */
+    fun setDayOff(entries: List<String>, date: String, off: Boolean): List<String> {
+        val day = TimeDates.parseYmd(date)
+        if (off) {
+            if (entries.any { it.jsTrim() == date } || (day != null && expandDaysOff(entries).contains(day))) return entries
+            val out = entries + date
+            return if (entries == entries.sorted()) out.sorted() else out
+        }
+        val out = ArrayList<String>()
+        for (e in entries) {
+            if (e.jsTrim() == date) continue
+            val span = dayOffSpan(e)
+            if (day == null || span == null || day.isBefore(span.first) || day.isAfter(span.second)) {
+                out += e
+                continue
+            }
+            if (span.first.isBefore(day)) out += spanText(span.first, day.minusDays(1))
+            if (day.isBefore(span.second)) out += spanText(day.plusDays(1), span.second)
+        }
+        return out
+    }
 
     /**
      * Which device writes the day's totals (shared.ts totalsWriterOf): the named writer once it has been seen in
@@ -173,12 +364,32 @@ object TimeShared {
         "awake" -> s.awake
         "daysOff" -> s.daysOff
         "devices" -> s.devices
+        "weekStart" -> WEEK_START_OF.entries.firstOrNull { it.value == s.weekStart }?.key ?: "mon"
+        "dayStarts" -> s.dayStarts
+        "minEntry" -> s.minEntry
+        "roundingScope" -> s.roundingScope
+        "breakAfter" -> if (s.breakAfter > 0) s.breakAfter else "off"
         else -> throw IllegalArgumentException("No setting $field")
     }
 
-    /** Sets one setting by line, from a whole settings value. Returns true when the text changed. */
-    fun setShared(l: Lines, field: String, s: TimeSettings): Boolean =
-        TimeFrontmatter.setKey(l, KEY_OF[field] ?: throw IllegalArgumentException("No setting $field"), TimeFrontmatter.yamlText(valueOf(s, field)))
+    /**
+     * Sets one setting by line, from a whole settings value. Returns true when the text changed. "awakeDays" sets
+     * each `awake-xxx` key whose hours changed and removes the ones that now have none; a weekday that reads the
+     * same as before is left alone, so an unreadable value the user typed stays until they set that day.
+     */
+    fun setShared(l: Lines, field: String, s: TimeSettings): Boolean {
+        if (field == "awakeDays") {
+            val now = awakeDaysOf(TimeFrontmatter.read(l))
+            var changed = false
+            for ((day, key) in AWAKE_KEY_OF) {
+                val v = s.awakeDays[day]?.jsTrim().orEmpty()
+                if (v == now[day].orEmpty()) continue
+                changed = (if (v.isEmpty()) TimeFrontmatter.removeKey(l, key) else TimeFrontmatter.setKey(l, key, TimeFrontmatter.yamlText(v))) || changed
+            }
+            return changed
+        }
+        return TimeFrontmatter.setKey(l, KEY_OF[field] ?: throw IllegalArgumentException("No setting $field"), TimeFrontmatter.yamlText(valueOf(s, field)))
+    }
 
     /** A new settings file with every setting written out, so people can see and change them. */
     fun newSharedFile(s: TimeSettings = DEFAULT): String {
@@ -191,7 +402,7 @@ object TimeShared {
     // ---------------------------------------------------------------- The path table
 
     private val TABLE_HEAD = listOf("Path", "Colour", "Goal", "Keywords", "Old names")
-    private val COLS = mapOf("path" to "path", "colour" to "colour", "color" to "colour", "goal" to "goal", "keywords" to "keywords", "old names" to "aliases", "archived" to "archived")
+    private val COLS = mapOf("path" to "path", "colour" to "colour", "color" to "colour", "goal" to "goal", "keywords" to "keywords", "old names" to "aliases", "archived" to "archived", "alongside" to "alongside", "rate" to "rate")
 
     /** A table row's cells, trimmed, with "\\|" read as "|". Auto track's table reads its rows with it too. */
     internal fun cells(line: String): List<String> {
@@ -248,10 +459,24 @@ object TimeShared {
                 "keywords" -> r.copy(keywords = v.split(KEYWORD_SPLIT).filter { it.isNotEmpty() })
                 "aliases" -> r.copy(aliases = v.split(ALIAS_SPLIT).map { TimePaths.cleanPath(it) }.filter { it.isNotEmpty() })
                 "archived" -> r.copy(archived = ARCHIVED.matches(v))
+                "alongside" -> r.copy(alongside = ARCHIVED.matches(v))
+                "rate" -> r.copy(rate = rateOf(v))
                 else -> r
             }
         }
         return if (r.path.isNotEmpty()) r else null
+    }
+
+    /** A "Rate" cell: a number of zero or more ("25", "12.5", "12,5", "$25"); anything else is no rate. */
+    internal fun rateOf(v: String): Double? {
+        val n = v.jsTrim().removePrefix("$").replace(',', '.').jsTrim().toDoubleOrNull() ?: return null
+        return if (n.isFinite() && n >= 0) n else null
+    }
+
+    internal fun rateText(r: Double?): String = when {
+        r == null -> ""
+        r == Math.floor(r) -> r.toLong().toString()
+        else -> r.toString()
     }
 
     fun readRows(text: String): List<PathRow> = readRows(Lines(text))
@@ -278,6 +503,8 @@ object TimeShared {
                 "keywords" -> esc(r.keywords.joinToString(" "))
                 "aliases" -> esc(r.aliases.joinToString(", "))
                 "archived" -> if (r.archived) "yes" else ""
+                "alongside" -> if (r.alongside) "yes" else ""
+                "rate" -> rateText(r.rate)
                 else -> old.getOrElse(i) { "" }
             }
         }
@@ -286,9 +513,17 @@ object TimeShared {
 
     private val ROW_END = Regex("""$WS*\|?$WS*$""")
 
+    /** Adds a column at the end of the table: its head, its rule and an empty cell on every row. */
+    private fun addColumn(l: Lines, t: Table, name: String): Table {
+        l[t.head] = l[t.head].replaceFirst(ROW_END, "") + " | $name |"
+        l[t.head + 1] = l[t.head + 1].replaceFirst(ROW_END, "") + " | " + "-".repeat(maxOf(3, name.length)) + " |"
+        for (i in t.first..t.last) l[i] = l[i].replaceFirst(ROW_END, "") + " |  |"
+        return findTable(l)!!
+    }
+
     /**
      * Writes one row (matched by path, any case): replaces it or adds it at the end of the table. Adds the
-     * table when there is none, and an "Archived" column only when a row is archived.
+     * table when there is none, and an "Archived", "Alongside" or "Rate" column only when a row needs it.
      */
     fun setRow(l: Lines, row: PathRow) {
         var t = findTable(l)
@@ -302,12 +537,9 @@ object TimeShared {
             l.insert(n, add)
             t = findTable(l)!!
         }
-        if (row.archived && "archived" !in t.cols) {
-            l[t.head] = l[t.head].replaceFirst(ROW_END, "") + " | Archived |"
-            l[t.head + 1] = l[t.head + 1].replaceFirst(ROW_END, "") + " | -------- |"
-            for (i in t.first..t.last) l[i] = l[i].replaceFirst(ROW_END, "") + " |  |"
-            t = findTable(l)!!
-        }
+        if (row.archived && "archived" !in t.cols) t = addColumn(l, t, "Archived")
+        if (row.alongside && "alongside" !in t.cols) t = addColumn(l, t, "Alongside")
+        if (row.rate != null && "rate" !in t.cols) t = addColumn(l, t, "Rate")
         for (i in t.first..t.last) {
             val r = rowOf(l[i], t.cols)
             if (r != null && TimePaths.keyOf(r.path) == TimePaths.keyOf(row.path)) {

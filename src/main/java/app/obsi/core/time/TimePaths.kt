@@ -139,6 +139,10 @@ data class PathRow(
     /** Old names that now count as this path. */
     val aliases: List<String> = emptyList(),
     val archived: Boolean = false,
+    /** "Alongside" column: may run at the same time as another entry without counting as an overlap. */
+    val alongside: Boolean = false,
+    /** "Rate" column: money per hour, or null for none. */
+    val rate: Double? = null,
 ) {
     companion object {
         fun empty(path: String) = PathRow(TimePaths.cleanPath(path))

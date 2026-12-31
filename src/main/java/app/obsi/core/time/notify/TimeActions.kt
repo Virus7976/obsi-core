@@ -127,8 +127,8 @@ object TimeActions {
     ): String? = when {
         !nudgesOn -> "off"
         s.mode != "every-minute" -> "normal mode"
-        today in s.daysOff -> "day off"
-        !isAwake(minute, s.awake) -> "asleep"
+        s.isDayOff(today) -> "day off"
+        !s.isAwakeAt(today, minute) -> "asleep"
         doNotDisturb -> "do not disturb"
         somethingRuns -> "tracking"
         step >= NUDGE_STEPS.size -> "enough"
@@ -137,7 +137,7 @@ object TimeActions {
 
     /** True when the evening check should go out: on, not a day off, and more than 15 min untracked. */
     fun eveningDue(s: TimeSettings, today: String, untracked: Int, on: Boolean): Boolean =
-        on && today !in s.daysOff && untracked > 15
+        on && !s.isDayOff(today) && untracked > 15
 
     /** The two likeliest paths for the nudge's buttons: recents in order, never the same path twice. */
     fun nudgePaths(recents: List<String>): List<String> = recents.distinctBy { TimePaths.keyOf(it) }.take(2)

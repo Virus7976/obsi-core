@@ -986,11 +986,9 @@ class TimeStore(private val env: StoreEnv) {
         n
     }
 
-    /** Adds or removes a date in the shared days off. */
+    /** Adds or removes a date in the shared days off. Removing a day inside a range splits the range. */
     fun setDayOff(date: String, off: Boolean) {
-        val set = shared.daysOff.toMutableSet()
-        if (off) set += date else set -= date
-        setSetting("daysOff") { it.copy(daysOff = set.sorted()) }
+        setSetting("daysOff") { it.copy(daysOff = TimeShared.setDayOff(it.daysOff, date, off)) }
     }
 
     /** The Time section lines to add to a daily template, or null when it has them already. */

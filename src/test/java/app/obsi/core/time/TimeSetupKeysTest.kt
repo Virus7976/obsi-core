@@ -1,0 +1,282 @@
+package app.obsi.core.time
+
+import app.obsi.core.time.TimeShared.readRows
+import app.obsi.core.time.TimeShared.readShared
+import app.obsi.core.time.TimeShared.setRow
+import app.obsi.core.time.TimeShared.setShared
+import app.obsi.core.time.notify.TimeActions
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+
+/**
+ * The setup keys both apps read from the shared settings note: week-start, day-starts, awake-<day>, min-entry,
+ * rounding-scope, break-after, day-off ranges, and the Alongside and Rate path columns.
+ * Time zones are fixed offsets only: never a named zone's offset.
+ */
+class TimeSetupKeysTest {
+    private val all = """---
+storage: month # keep me
+week-start: sun
+day-starts: "04:00"
+awake: 07:00-23:00
+awake-fri: "08:00-01:30"
+awake-sat: 10:00-02:00
+awake-sun: soon
+min-entry: 5
+rounding-scope: export
+break-after: 90
+days-off: [2026-12-25, 2027-01-02..2027-01-09]
+my-own-key: hello   # mine
+devices: { phone: UTC }
+---
+Some words the user wrote.
+
+| Path | Colour | Goal | Rate | Notes | Alongside |
+| --- | --- | --- | --- | --- | --- |
+| Work | #112233 |  | 25 | client A |  |
+| Music |  |  |  | practice | yes |
+"""
+
+    private fun at(s: String) = LocalDateTime.parse(s)
+    private fun day(s: String) = LocalDate.parse(s)
+
+    @Test fun absentKeysChangeNothing() {
+        val s = readShared("")
+        assertEquals(DayOfWeek.MONDAY, s.weekStart)
+        assertEquals("00:00", s.dayStarts)
+        assertEquals(0, s.dayStartMinute)
+        assertEquals(emptyMap<DayOfWeek, String>(), s.awakeDays)
+        assertEquals(1, s.minEntry)
+        assertEquals("totals", s.roundingScope)
+        assertEquals(0, s.breakAfter)
+        assertNull(s.breakAfterMinutes())
+        assertEquals("no day boundary shift", day("2027-03-14"), s.logicalDate(at("2027-03-14T00:00")))
+        assertEquals(day("2027-03-13"), s.logicalDate(at("2027-03-13T23:59")))
+    }
+
+    @Test fun readsEveryKey() {
+        val s = readShared(all)
+        assertEquals(StorageMode.Month, s.storage)
+        assertEquals(DayOfWeek.SUNDAY, s.weekStart)
+        assertEquals("04:00", s.dayStarts)
+        assertEquals(240, s.dayStartMinute)
+        assertEquals("a bad weekday value is skipped", mapOf(DayOfWeek.FRIDAY to "08:00-01:30", DayOfWeek.SATURDAY to "10:00-02:00"), s.awakeDays)
+        assertEquals(5, s.minEntry)
+        assertEquals("export", s.roundingScope)
+        assertEquals(90, s.breakAfterMinutes())
+        assertEquals(listOf("2026-12-25", "2027-01-02..2027-01-09"), s.daysOff)
+    }
+
+    @Test fun wrongValuesFallBack() {
+        val s = readShared("---\nweek-start: tue\nday-starts: 25:00\nmin-entry: 3\nrounding-scope: never\nbreak-after: 45\nawake-mon: 9-5\n---\n")
+        assertEquals(DayOfWeek.MONDAY, s.weekStart)
+        assertEquals("00:00", s.dayStarts)
+        assertEquals(1, s.minEntry)
+        assertEquals("totals", s.roundingScope)
+        assertNull(s.breakAfterMinutes())
+        assertEquals(emptyMap<DayOfWeek, String>(), s.awakeDays)
+    }
+
+    @Test fun weekStartValues() {
+        assertEquals(DayOfWeek.SATURDAY, readShared("---\nweek-start: sat\n---\n").weekStart)
+        assertEquals(DayOfWeek.SUNDAY, readShared("---\nweek-start: SUN\n---\n").weekStart)
+        assertEquals(DayOfWeek.MONDAY, readShared("---\nweek-start: mon\n---\n").weekStart)
+    }
+
+    @Test fun minEntryRoundingScopeBreakAfter() {
+        assertEquals(2, readShared("---\nmin-entry: 2\n---\n").minEntry)
+        val allScope = readShared("---\nrounding-scope: all\n---\n")
+        assertTrue(allScope.roundsIn("totals") && allScope.roundsIn("review") && allScope.roundsIn("export"))
+        val d = TimeSettings()
+        assertTrue(d.roundsIn("totals"))
+        assertFalse(d.roundsIn("review"))
+        assertFalse(d.roundsIn("export"))
+        assertEquals(60, readShared("---\nbreak-after: 60\n---\n").breakAfterMinutes())
+        assertEquals(120, readShared("---\nbreak-after: 120\n---\n").breakAfterMinutes())
+        assertNull(readShared("---\nbreak-after: off\n---\n").breakAfterMinutes())
+        assertNull(readShared("---\nbreak-after: \"off\"\n---\n").breakAfterMinutes())
+    }
+
+    @Test fun logicalDateWithANightOwlBoundary() {
+        val s = TimeSettings(dayStarts = "4:00")
+        assertEquals(240, s.dayStartMinute)
+        assertEquals(day("2027-03-13"), s.logicalDate(at("2027-03-14T01:30")))
+        assertEquals(day("2027-03-13"), s.logicalDate(at("2027-03-14T03:59")))
+        assertEquals(day("2027-03-14"), s.logicalDate(at("2027-03-14T04:00")))
+        assertEquals(day("2027-03-14"), s.logicalDate(at("2027-03-14T23:59")))
+    }
+
+    @Test fun logicalDateAcrossDstUsesTheWallClock() {
+        val s = TimeSettings(dayStarts = "04:00")
+        val mst = ZoneOffset.ofHours(-7)
+        val mdt = ZoneOffset.ofHours(-6)
+        // Spring forward (02:00 → 03:00): 01:30 before the change, 03:30 just after, 04:30 a new day.
+        assertEquals(day("2027-03-13"), s.logicalDate(Instant.parse("2027-03-14T08:30:00Z"), mst))
+        assertEquals(day("2027-03-13"), s.logicalDate(Instant.parse("2027-03-14T09:30:00Z"), mdt))
+        assertEquals(day("2027-03-14"), s.logicalDate(Instant.parse("2027-03-14T10:30:00Z"), mdt))
+        // Fall back: 01:30 happens twice, both still the day before; 04:30 is the new day.
+        assertEquals(day("2027-11-06"), s.logicalDate(Instant.parse("2027-11-07T07:30:00Z"), mdt))
+        assertEquals(day("2027-11-06"), s.logicalDate(Instant.parse("2027-11-07T08:30:00Z"), mst))
+        assertEquals(day("2027-11-07"), s.logicalDate(Instant.parse("2027-11-07T11:30:00Z"), mst))
+    }
+
+    @Test fun awakeOnAWeekday() {
+        // 2027-01-01 is a Friday.
+        val s = TimeSettings(awake = "07:00-23:00", awakeDays = mapOf(DayOfWeek.FRIDAY to "08:00-01:30"))
+        assertEquals("08:00-01:30", s.awakeOn(day("2027-01-01")))
+        assertEquals("07:00-23:00", s.awakeOn(day("2027-01-02")))
+        assertEquals(480 to 90, s.awakeRange(day("2027-01-01")))
+        assertFalse("Thursday's range does not wrap", s.isAwake(at("2027-01-01T00:30")))
+        assertFalse(s.isAwake(at("2027-01-01T07:59")))
+        assertTrue(s.isAwake(at("2027-01-01T08:00")))
+        assertTrue(s.isAwake(at("2027-01-01T23:30")))
+        assertTrue("Friday's late hours reach into Saturday", s.isAwake(at("2027-01-02T01:00")))
+        assertFalse(s.isAwake(at("2027-01-02T01:30")))
+        assertFalse(s.isAwake(at("2027-01-02T06:59")))
+        assertTrue(s.isAwake(at("2027-01-02T07:00")))
+        assertFalse(s.isAwake(at("2027-01-02T23:00")))
+        assertTrue(s.isAwakeAt("2027-01-02", 60))
+        assertFalse(s.isAwakeAt("2027-01-02", 120))
+    }
+
+    @Test fun noWeekdayOverridesIsTheOldRule() {
+        for (awake in listOf("06:30-22:30", "22:00-06:00", "08:00-01:00", "nonsense", "00:00-00:00")) {
+            val s = TimeSettings(awake = awake)
+            for (m in 0 until TimeDates.DAY) {
+                val t = day("2027-01-01").atStartOfDay().plusMinutes(m.toLong())
+                assertEquals("$awake at $m", TimeActions.isAwake(m, awake), s.isAwake(t))
+                assertEquals("$awake at $m", TimeActions.isAwake(m, awake), s.isAwakeAt("2027-01-01", m))
+            }
+        }
+    }
+
+    @Test fun awakeAcrossDstUsesTheWallClock() {
+        val s = TimeSettings(awake = "22:00-06:00")
+        val t = LocalDateTime.ofInstant(Instant.parse("2027-03-14T10:30:00Z"), ZoneOffset.ofHours(-6))
+        assertEquals(at("2027-03-14T04:30"), t)
+        assertTrue(s.isAwake(t))
+    }
+
+    @Test fun daysOffRanges() {
+        assertEquals(day("2027-01-02") to day("2027-01-09"), TimeShared.dayOffSpan("2027-01-02..2027-01-09"))
+        assertEquals(day("2026-12-25") to day("2026-12-25"), TimeShared.dayOffSpan(" 2026-12-25 "))
+        assertNull(TimeShared.dayOffSpan("2027-01-09..2027-01-02"))
+        assertNull(TimeShared.dayOffSpan("someday"))
+        val s = TimeSettings(daysOff = listOf("2026-12-25", "2027-01-02..2027-01-04", "junk"))
+        assertEquals(setOf(day("2026-12-25"), day("2027-01-02"), day("2027-01-03"), day("2027-01-04")), s.daysOffDates())
+        assertTrue(s.isDayOff(day("2027-01-03")))
+        assertTrue(s.isDayOff("2027-01-04"))
+        assertTrue(s.isDayOff("2026-12-25"))
+        assertFalse(s.isDayOff("2027-01-05"))
+        assertFalse(s.isDayOff(day("2027-01-01")))
+    }
+
+    @Test fun settingADayOffSplitsRanges() {
+        val r = listOf("2027-01-02..2027-01-09")
+        assertEquals(listOf("2027-01-02..2027-01-04", "2027-01-06..2027-01-09"), TimeShared.setDayOff(r, "2027-01-05", false))
+        assertEquals(listOf("2027-01-03..2027-01-09"), TimeShared.setDayOff(r, "2027-01-02", false))
+        assertEquals(listOf("2027-01-02"), TimeShared.setDayOff(listOf("2027-01-02..2027-01-03"), "2027-01-03", false))
+        assertEquals("already off inside a range", r, TimeShared.setDayOff(r, "2027-01-03", true))
+        assertEquals(listOf("2026-12-24", "2026-12-25"), TimeShared.setDayOff(listOf("2026-12-25"), "2026-12-24", true))
+        assertEquals(listOf("2026-12-25"), TimeShared.setDayOff(listOf("2026-12-24", "2026-12-25"), "2026-12-24", false))
+        assertEquals(listOf("2026-12-25"), TimeShared.setDayOff(listOf("2026-12-25"), "2026-12-25", true))
+    }
+
+    @Test fun roundTripKeepsUnknownKeysOrderAndComments() {
+        val l = Lines(all)
+        val s = readShared(all)
+        val keysBefore = TimeFrontmatter.keysOf(l)
+        assertFalse(setShared(l, "weekStart", s))
+        assertFalse(setShared(l, "minEntry", s))
+        assertFalse(setShared(l, "roundingScope", s))
+        assertFalse(setShared(l, "breakAfter", s))
+        assertFalse(setShared(l, "daysOff", s))
+        assertEquals(all, l.toString())
+
+        val next = s.copy(
+            weekStart = DayOfWeek.SATURDAY,
+            breakAfter = 0,
+            minEntry = 2,
+            awakeDays = mapOf(DayOfWeek.MONDAY to "09:00-17:00", DayOfWeek.SATURDAY to "10:00-02:00"),
+            daysOff = listOf("2027-01-02..2027-01-09"),
+        )
+        for (f in listOf("weekStart", "breakAfter", "minEntry", "awakeDays", "daysOff")) setShared(l, f, next)
+        val out = l.toString()
+        assertTrue(out.contains("storage: month # keep me\n"))
+        assertTrue(out.contains("my-own-key: hello   # mine\n"))
+        assertTrue(out.contains("week-start: sat\n"))
+        assertTrue(out.contains("break-after: \"off\"\n"))
+        assertTrue(out.contains("min-entry: 2\n"))
+        assertTrue(out.contains("days-off: [2027-01-02..2027-01-09]\n"))
+        assertFalse("an emptied weekday is removed", out.contains("awake-fri"))
+        assertTrue(out.contains("awake-mon: 09:00-17:00\n"))
+        assertTrue("the body stays", out.contains("Some words the user wrote.\n"))
+        val keysAfter = TimeFrontmatter.keysOf(l)
+        assertEquals("existing keys keep their order", keysBefore.filter { it != "awake-fri" }, keysAfter.filter { it != "awake-mon" })
+        assertEquals("awake-mon", keysAfter.last())
+        assertEquals(next, readShared(out))
+    }
+
+    @Test fun newFileListsTheNewKeysButNoWeekdays() {
+        val text = TimeShared.newSharedFile()
+        assertTrue(text.contains("week-start: mon\n"))
+        assertTrue(text.contains("day-starts: 00:00\n"))
+        assertTrue(text.contains("min-entry: 1\n"))
+        assertTrue(text.contains("rounding-scope: totals\n"))
+        assertTrue(text.contains("break-after: \"off\"\n"))
+        assertFalse(text.contains("awake-"))
+        assertEquals(TimeShared.DEFAULT, readShared(text))
+    }
+
+    @Test fun rateAndAlongsideColumns() {
+        val l = Lines(all)
+        var rows = readRows(l)
+        assertEquals(25.0, rows[0].rate!!, 0.0)
+        assertFalse(rows[0].alongside)
+        assertNull(rows[1].rate)
+        assertTrue(rows[1].alongside)
+        setRow(l, rows[0].copy(rate = 30.5, alongside = true))
+        assertTrue("an unknown column's cell stays", l.toString().contains("| Work | #112233 |  | 30.5 | client A | yes |\n"))
+        setRow(l, rows[1].copy(rate = null, alongside = false))
+        assertTrue(l.toString().contains("| Music |  |  |  | practice |  |\n"))
+        rows = readRows(l)
+        assertEquals(30.5, rows[0].rate!!, 0.0)
+        assertTrue(rows[0].alongside)
+        assertEquals(null, rows[1].rate)
+    }
+
+    @Test fun rateCells() {
+        assertEquals(12.5, TimeShared.rateOf("12,5")!!, 0.0)
+        assertEquals(25.0, TimeShared.rateOf("$25")!!, 0.0)
+        assertEquals(0.0, TimeShared.rateOf("0")!!, 0.0)
+        assertNull(TimeShared.rateOf(""))
+        assertNull(TimeShared.rateOf("-3"))
+        assertNull(TimeShared.rateOf("lots"))
+        assertEquals("25", TimeShared.rateText(25.0))
+        assertEquals("12.5", TimeShared.rateText(12.5))
+        assertEquals("", TimeShared.rateText(null))
+    }
+
+    @Test fun columnsAreAddedOnlyWhenARowNeedsThem() {
+        val l = Lines(TimeSharedTest.DESIGN_SETTINGS)
+        setRow(l, readRows(l).first { it.path == "Body" }.copy(colour = "#000000"))
+        assertFalse(l.toString().contains("Alongside"))
+        assertFalse(l.toString().contains("Rate"))
+        setRow(l, readRows(l).first { it.path == "School" }.copy(alongside = true, rate = 12.5))
+        assertTrue(l.toString().contains("| Path | Colour | Goal | Keywords | Old names | Alongside | Rate |\n"))
+        val rows = readRows(l)
+        assertTrue(rows.first { it.path == "School" }.alongside)
+        assertEquals(12.5, rows.first { it.path == "School" }.rate!!, 0.0)
+        assertEquals("other rows stay as they were", "≥ 8h day", rows.first { it.path == "Body/Sleep" }.goal)
+        assertFalse(rows.first { it.path == "Body/Sleep" }.alongside)
+        assertNull(rows.first { it.path == "Body/Sleep" }.rate)
+    }
+}
