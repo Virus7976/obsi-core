@@ -302,3 +302,36 @@ object StepRules {
     /** Where a list at row [first] jumps before it glides to the top, or null when it is near enough to glide all the way. */
     fun glideJump(first: Int): Int? = if (first > GLIDE_ROWS) GLIDE_ROWS else null
 }
+
+/**
+ * A hold that acts when the finger lifts, not while it is still down. Give the result to combinedClickable's
+ * onLongClick, with the same [source]. A sheet or menu that opens under a finger still on the glass can lose the
+ * next taps on some phones (Samsung), so this waits for the lift. A hold with no finger (TalkBack) acts at once.
+ */
+@androidx.compose.runtime.Composable
+fun rememberHoldOnLift(source: androidx.compose.foundation.interaction.MutableInteractionSource, action: () -> Unit): () -> Unit {
+    val now by rememberUpdatedState(action)
+    val scope = rememberCoroutineScope()
+    var pressed by remember { mutableStateOf(false) }
+    var waiting by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(source) {
+        source.interactions.collect { i ->
+            when (i) {
+                is androidx.compose.foundation.interaction.PressInteraction.Press -> pressed = true
+                is androidx.compose.foundation.interaction.PressInteraction.Release,
+                is androidx.compose.foundation.interaction.PressInteraction.Cancel -> {
+                    pressed = false
+                    if (waiting) { waiting = false; now() }
+                }
+            }
+        }
+    }
+    return {
+        if (!pressed) now()
+        else {
+            waiting = true
+            // If the lift never comes (the row left the screen), act anyway.
+            scope.launch { kotlinx.coroutines.delay(3000); if (waiting) { waiting = false; now() } }
+        }
+    }
+}
