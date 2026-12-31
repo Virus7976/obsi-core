@@ -14,6 +14,14 @@ object ObsidianHtml {
         .filter { it.substringAfterLast('.', "").lowercase() in images }
         .distinct().toList()
 
+    /** The Excalidraw drawings a note puts in with ![[...]], like "Plan.excalidraw" or "Plan.excalidraw.md". */
+    fun drawings(src: String): List<String> = Regex("!\\[\\[([^\\]|#]+)(?:[#|][^\\]]*)?]]").findAll(src)
+        .map { it.groupValues[1].trim() }
+        .filter { isDrawing(it) }
+        .distinct().toList()
+
+    fun isDrawing(name: String): Boolean = name.lowercase().let { it.endsWith(".excalidraw") || it.endsWith(".excalidraw.md") }
+
     fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
     /** Takes the properties block off the top, when there is one. */
@@ -239,9 +247,11 @@ object ObsidianHtml {
         t = Regex("!\\[\\[([^\\]|#]+)(?:#[^\\]|]*)?(?:\\|([^\\]]*))?]]").replace(t) { m ->
             val name = m.groupValues[1].trim()
             val ext = name.substringAfterLast('.', "").lowercase()
-            val url = if (ext in images) picture(name.substringAfterLast('/')) else null
-            if (url != null) keep("<img alt=\"${esc(name.substringBeforeLast('.'))}\" src=\"${esc(url)}\">")
-            else keep("<i>" + esc(if (ext in images) name else m.groupValues[2].takeIf { it.isNotBlank() && it.toIntOrNull() == null } ?: name.substringAfterLast('/').removeSuffix(".md")) + "</i>")
+            val drawing = isDrawing(name)
+            val url = if (ext in images || drawing) picture(name.substringAfterLast('/')) else null
+            val alt = if (drawing) name.substringAfterLast('/').removeSuffix(".md").removeSuffix(".excalidraw") else name.substringBeforeLast('.')
+            if (url != null) keep("<img alt=\"${esc(alt)}\" src=\"${esc(url)}\">")
+            else keep("<i>" + esc(if (drawing) alt else if (ext in images) name else m.groupValues[2].takeIf { it.isNotBlank() && it.toIntOrNull() == null } ?: name.substringAfterLast('/').removeSuffix(".md")) + "</i>")
         }
         t = Regex("!\\[([^\\]]*)]\\(([^)\\s]+)[^)]*\\)").replace(t) { m ->
             val src = m.groupValues[2]

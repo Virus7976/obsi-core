@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import app.obsi.core.data.ArticleDoc
 import coil3.toBitmap
@@ -26,10 +27,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Composable
 fun rememberPicturesReady(built: ArticleDoc.Built?, imageWidth: Int, waitMs: Long = 900): Map<Int, Bitmap?>? {
     val ctx = LocalContext.current
-    var pictures by remember(built) {
+    // A drawing from the vault has a dark version: it shows on a dark page, so its lines stay readable.
+    val dark = androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f
+    var pictures by remember(built, dark) {
         mutableStateOf<Map<Int, Bitmap?>?>(if (built != null && built.images.isEmpty()) emptyMap() else null)
     }
-    LaunchedEffect(built) {
+    LaunchedEffect(built, dark) {
         val list = built?.images ?: return@LaunchedEffect
         if (list.isEmpty()) return@LaunchedEffect
         val loader = coil3.SingletonImageLoader.get(ctx)
@@ -41,7 +44,7 @@ fun rememberPicturesReady(built: ArticleDoc.Built?, imageWidth: Int, waitMs: Lon
                 launch(Dispatchers.IO) {
                     // A picture that cannot load, or is too big for the phone's memory, is left out. It never stops the app.
                     val bmp = try {
-                        val req = coil3.request.ImageRequest.Builder(ctx).data(url).size(imageWidth).allowHardware(false).build()
+                        val req = coil3.request.ImageRequest.Builder(ctx).data(app.obsi.core.obsidian.VaultFiles.themed(url, dark)).size(imageWidth).allowHardware(false).build()
                         (loader.execute(req) as? coil3.request.SuccessResult)?.image?.toBitmap()
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e

@@ -85,4 +85,14 @@ RV --> L((Lungs<br/>pick up O₂))
         assertEquals("<ul><li>one<ul><li>two</li></ul></li><li>three</li></ul><p>Use <code>a*b*c</code> here</p>", h)
         assertEquals("<ol><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ol>", ObsidianHtml.render("1. a\n  - b\n    - c"))
     }
+
+    @Test fun anExcalidrawDrawingIsAPictureNotItsName() {
+        val src = "Plan:\n\n![[Garden plan.excalidraw]]\n\n![[Shed.excalidraw.md|300]]\n\n![[Other note]]"
+        assertEquals(listOf("Garden plan.excalidraw", "Shed.excalidraw.md"), ObsidianHtml.drawings(src))
+        assertTrue(ObsidianHtml.embeds(src).isEmpty())
+        val html = ObsidianHtml.render(src) { if (it.lowercase() == "garden plan.excalidraw") "file:///p/garden.svg" else null }
+        assertTrue(html, html.contains("<img alt=\"Garden plan\" src=\"file:///p/garden.svg\">"))
+        // Not found in the vault: its name shows, without the file type.
+        assertTrue(html, html.contains("<i>Shed</i>"))
+    }
 }

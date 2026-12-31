@@ -1140,10 +1140,12 @@ class ReadAloud private constructor(private val app: Context) {
     /**
      * Makes and keeps every piece of [d] for the current voice, so it plays with no internet.
      * Phone voices that work offline need nothing kept. One document at a time, in the background.
+     * With [prune] (the text changed, as when its note was edited in the vault), a run on the old text stops, only
+     * the pieces that changed are made, and the audio of pieces no longer in the text is deleted at the end.
      */
-    fun keep(d: ListenDoc) {
+    fun keep(d: ListenDoc, prune: Boolean = false) {
         val v = keepVoice(d.locale, d.id) ?: return
-        if (keepJobs[d.id]?.isActive == true) return
+        if (keepJobs[d.id]?.isActive == true) { if (prune) keepJobs.remove(d.id)?.cancel() else return }
         prefs.queue(d.id, true)
         keepJobs[d.id] = io.launch {
             keepLock.withLock {
@@ -1202,6 +1204,10 @@ class ReadAloud private constructor(private val app: Context) {
                             val (src, _) = audio(d.id, t, v)
                             src.copyTo(File(dir, "$n.${src.extension}"), overwrite = true)
                         }
+                    }
+                    if (prune) {
+                        val keepNames = (pieces.map { it.text } + spokenTitle(d)).map { sha1("${v.id}|$it") }.toHashSet()
+                        dir.listFiles().orEmpty().filter { it.extension in setOf("m4a", "mp3", "wav", "json") && it.nameWithoutExtension !in keepNames }.forEach { it.delete() }
                     }
                     prefs.queue(d.id, false)
                     _keeps.update { it + (d.id to KeepState(d.id, v.id, done, pieces.size, running = false)) }
