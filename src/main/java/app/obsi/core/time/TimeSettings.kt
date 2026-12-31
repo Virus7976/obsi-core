@@ -66,7 +66,23 @@ data class TimeSettings(
      * or in the evening review. A path with "Ask" in the path table is asked at stop whatever this says.
      */
     val askDetails: String = "evening",
+    /**
+     * `learn-from`: "YYYY-MM-DD", blank = all history ("Fresh start"). Usual times, suggestions and learned
+     * setup ignore days before it. The time log itself is never touched.
+     */
+    val learnFrom: LocalDate? = null,
+    /** `declined-offers`: ids of learned-setup offers declined on any device, so no device shows them again. */
+    val declinedOffers: List<String> = emptyList(),
 ) {
+    /** True when learning may use [date]: no `learn-from`, or [date] on or after it. */
+    fun learnsFrom(date: LocalDate): Boolean = learnFrom == null || !date.isBefore(learnFrom)
+
+    /** For a "YYYY-MM-DD" date; an unreadable date is learned from only when there is no `learn-from`. */
+    fun learnsFrom(date: String): Boolean = TimeDates.parseYmd(date)?.let { learnsFrom(it) } ?: (learnFrom == null)
+
+    /** True when the offer [id] was declined on some device. Ids compare cleaned (see TimeShared.offerId). */
+    fun hasDeclined(id: String): Boolean = TimeShared.offerId(id).let { k -> k.isNotEmpty() && declinedOffers.any { TimeShared.offerId(it) == k } }
+
     /** [dayStarts] as minutes after midnight (240 for "04:00"); 0 when unreadable. */
     val dayStartMinute: Int get() = TimeDates.parseHhmm(dayStarts) ?: 0
 
@@ -156,6 +172,8 @@ object TimeShared {
         "askDetails" to "ask-details",
         "mode" to "mode",
         "awake" to "awake",
+        "learnFrom" to "learn-from",
+        "declinedOffers" to "declined-offers",
         "weekStart" to "week-start",
         "dayStarts" to "day-starts",
         "breakAfter" to "break-after",
@@ -253,6 +271,8 @@ object TimeShared {
             roundingScope = pick(f["rounding-scope"], listOf("totals", "review", "export", "all"), d.roundingScope),
             breakAfter = breakAfterOf(f["break-after"]),
             askDetails = pick(f["ask-details"], listOf("off", "stop", "evening"), d.askDetails),
+            learnFrom = (f["learn-from"] as? String)?.let { TimeDates.parseYmd(it) },
+            declinedOffers = list(f["declined-offers"], emptyList()),
         )
     }
 
@@ -267,6 +287,29 @@ object TimeShared {
         val a = p.getOrNull(0)?.let { TimeDates.parseHhmm(it) }
         val b = p.getOrNull(1)?.let { TimeDates.parseHhmm(it) }
         return if (a == null || b == null) 0 to TimeDates.DAY else a to b
+    }
+
+    // ---------------------------------------------------------------- Declined offers
+
+    private val OFFER_BAD = Regex("""[$WSC,\[\]\{\}#"']+""")
+
+    /**
+     * An offer id as stored in `declined-offers`: lower case, spaces and list characters turned into "-", so it
+     * fits a YAML flow list. "Off the clock:Body/Sleep" → "off-the-clock:body/sleep".
+     */
+    fun offerId(id: String): String = id.jsTrim().lowercase().replace(OFFER_BAD, "-").trim('-')
+
+    /** The list with [id] declined (added once, cleaned). Other entries stay as written, in order. */
+    fun declineOffer(entries: List<String>, id: String): List<String> {
+        val k = offerId(id)
+        if (k.isEmpty() || entries.any { offerId(it) == k }) return entries
+        return entries + k
+    }
+
+    /** The list without [id], so the offer may come again. */
+    fun undeclineOffer(entries: List<String>, id: String): List<String> {
+        val k = offerId(id)
+        return entries.filter { offerId(it) != k }
     }
 
     // ---------------------------------------------------------------- Days off
@@ -377,6 +420,8 @@ object TimeShared {
         "roundingScope" -> s.roundingScope
         "breakAfter" -> if (s.breakAfter > 0) s.breakAfter else "off"
         "askDetails" -> s.askDetails
+        "learnFrom" -> s.learnFrom?.let { TimeDates.ymd(it) } ?: ""
+        "declinedOffers" -> s.declinedOffers
         else -> throw IllegalArgumentException("No setting $field")
     }
 

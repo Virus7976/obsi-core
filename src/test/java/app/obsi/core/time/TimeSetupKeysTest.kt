@@ -34,6 +34,8 @@ min-entry: 5
 rounding-scope: export
 break-after: 90
 ask-details: stop
+learn-from: 2027-01-01 # fresh start
+declined-offers: [off-the-clock:body/sleep, goal:math]
 days-off: [2026-12-25, 2027-01-02..2027-01-09]
 my-own-key: hello   # mine
 devices: { phone: UTC }
@@ -60,6 +62,9 @@ Some words the user wrote.
         assertEquals(0, s.breakAfter)
         assertNull(s.breakAfterMinutes())
         assertEquals("evening", s.askDetails)
+        assertNull(s.learnFrom)
+        assertTrue(s.learnsFrom(day("1999-01-01")))
+        assertEquals(emptyList<String>(), s.declinedOffers)
         assertEquals("no day boundary shift", day("2027-03-14"), s.logicalDate(at("2027-03-14T00:00")))
         assertEquals(day("2027-03-13"), s.logicalDate(at("2027-03-13T23:59")))
     }
@@ -75,6 +80,8 @@ Some words the user wrote.
         assertEquals("export", s.roundingScope)
         assertEquals(90, s.breakAfterMinutes())
         assertEquals("stop", s.askDetails)
+        assertEquals(day("2027-01-01"), s.learnFrom)
+        assertEquals(listOf("off-the-clock:body/sleep", "goal:math"), s.declinedOffers)
         assertEquals(listOf("2026-12-25", "2027-01-02..2027-01-09"), s.daysOff)
     }
 
@@ -94,6 +101,46 @@ Some words the user wrote.
         assertEquals("stop", readShared("---\nask-details: stop\n---\n").askDetails)
         assertEquals("evening", readShared("---\nask-details: evening\n---\n").askDetails)
         assertEquals("the rating's ask key is separate", "evening", readShared("---\nask: every-stop\n---\n").askDetails)
+    }
+
+    @Test fun learnFromFreshStart() {
+        val s = readShared("---\nlearn-from: 2027-01-10\n---\n")
+        assertEquals(day("2027-01-10"), s.learnFrom)
+        assertFalse(s.learnsFrom(day("2027-01-09")))
+        assertTrue(s.learnsFrom(day("2027-01-10")))
+        assertTrue(s.learnsFrom("2027-02-01"))
+        assertFalse(s.learnsFrom("2026-12-31"))
+        assertFalse("an unreadable date is not learned from after a fresh start", s.learnsFrom("someday"))
+        assertTrue(TimeSettings().learnsFrom("someday"))
+        assertNull("blank = all history", readShared("---\nlearn-from:\n---\n").learnFrom)
+        assertNull(readShared("---\nlearn-from: \"\"\n---\n").learnFrom)
+        assertNull(readShared("---\nlearn-from: soon\n---\n").learnFrom)
+        val l = Lines("---\nlearn-from: 2027-01-10\n---\n")
+        setShared(l, "learnFrom", s.copy(learnFrom = null))
+        assertEquals("---\nlearn-from: \"\"\n---\n", l.toString())
+        assertNull(readShared(l.toString()).learnFrom)
+    }
+
+    @Test fun declinedOffers() {
+        assertEquals("off-the-clock:body/sleep", TimeShared.offerId(" Off the clock:Body/Sleep "))
+        assertEquals("a-b", TimeShared.offerId("a, [b]"))
+        var list = TimeShared.declineOffer(emptyList(), "Goal:Math")
+        assertEquals(listOf("goal:math"), list)
+        assertEquals("added once", list, TimeShared.declineOffer(list, "goal:MATH"))
+        list = TimeShared.declineOffer(list, "day-starts:04:00")
+        assertEquals(listOf("goal:math", "day-starts:04:00"), list)
+        assertEquals("", TimeShared.offerId("  "))
+        assertEquals("an empty id is never stored", list, TimeShared.declineOffer(list, " "))
+        val s = TimeSettings(declinedOffers = list)
+        assertTrue(s.hasDeclined("Goal:Math"))
+        assertFalse(s.hasDeclined("goal:reading"))
+        assertFalse(s.hasDeclined(""))
+        assertEquals(listOf("day-starts:04:00"), TimeShared.undeclineOffer(list, "goal:math"))
+        val l = Lines("---\nstorage: month\n---\n")
+        setShared(l, "declinedOffers", s)
+        assertEquals("---\nstorage: month\ndeclined-offers: [goal:math, day-starts:04:00]\n---\n", l.toString())
+        assertEquals(list, readShared(l.toString()).declinedOffers)
+        assertTrue("a block list reads too", readShared("---\ndeclined-offers:\n  - goal:math\n---\n").hasDeclined("goal:math"))
     }
 
     @Test fun weekStartValues() {
@@ -211,6 +258,8 @@ Some words the user wrote.
         assertFalse(setShared(l, "breakAfter", s))
         assertFalse(setShared(l, "daysOff", s))
         assertFalse(setShared(l, "askDetails", s))
+        assertFalse(setShared(l, "learnFrom", s))
+        assertFalse(setShared(l, "declinedOffers", s))
         assertEquals(all, l.toString())
 
         val next = s.copy(
@@ -220,8 +269,10 @@ Some words the user wrote.
             awakeDays = mapOf(DayOfWeek.MONDAY to "09:00-17:00", DayOfWeek.SATURDAY to "10:00-02:00"),
             daysOff = listOf("2027-01-02..2027-01-09"),
             askDetails = "off",
+            learnFrom = day("2027-02-01"),
+            declinedOffers = TimeShared.declineOffer(s.declinedOffers, "Alongside:Podcast"),
         )
-        for (f in listOf("weekStart", "breakAfter", "minEntry", "awakeDays", "daysOff", "askDetails")) setShared(l, f, next)
+        for (f in listOf("weekStart", "breakAfter", "minEntry", "awakeDays", "daysOff", "askDetails", "learnFrom", "declinedOffers")) setShared(l, f, next)
         val out = l.toString()
         assertTrue(out.contains("storage: month # keep me\n"))
         assertTrue(out.contains("my-own-key: hello   # mine\n"))
@@ -229,6 +280,8 @@ Some words the user wrote.
         assertTrue(out.contains("break-after: \"off\"\n"))
         assertTrue(out.contains("min-entry: 2\n"))
         assertTrue("off is quoted like any YAML word", out.contains("ask-details: \"off\"\n"))
+        assertTrue("the comment stays", out.contains("learn-from: 2027-02-01 # fresh start\n"))
+        assertTrue(out.contains("declined-offers: [off-the-clock:body/sleep, goal:math, alongside:podcast]\n"))
         assertTrue(out.contains("days-off: [2027-01-02..2027-01-09]\n"))
         assertFalse("an emptied weekday is removed", out.contains("awake-fri"))
         assertTrue(out.contains("awake-mon: 09:00-17:00\n"))
@@ -247,6 +300,8 @@ Some words the user wrote.
         assertTrue(text.contains("rounding-scope: totals\n"))
         assertTrue(text.contains("break-after: \"off\"\n"))
         assertTrue(text.contains("ask-details: evening\n"))
+        assertTrue(text.contains("learn-from: \"\"\n"))
+        assertTrue(text.contains("declined-offers: []\n"))
         assertFalse(text.contains("awake-"))
         assertEquals(TimeShared.DEFAULT, readShared(text))
     }
