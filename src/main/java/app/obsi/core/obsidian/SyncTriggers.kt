@@ -54,7 +54,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - **GitSync answered**: reads, in any app that is alive, whoever asked.
  * - **Unlock** (High priority only): a small foreground service ([SyncKeeper]) listens for the unlock, because
  *   Android sends it only to a running app. Screen on reads at once (no waiting for the network), unlock asks
- *   GitSync and reads again. The service's notification is quiet and can be swiped away; it keeps running.
+ *   GitSync and reads again. The service's notification is quiet and posted once per run; a tap opens Android's page to hide it, and it keeps running.
  * - **Every N minutes** (High only): an alarm that does not wake the phone; it asks only with the screen on.
  *
  * Starting this also takes "Sync when you open the app" over from [GitSync] for this app.
@@ -179,6 +179,8 @@ object SyncTriggers {
     }
 
     private fun startKeeper(c: Context) {
+        // Once per run: each start posts the notice again, so a notice the user swiped away would keep coming back.
+        if (SyncKeeper.running) return
         // Refused when the app is in the background (Android 12 and up); it starts the next time the app opens.
         runCatching { ContextCompat.startForegroundService(c, Intent(c, SyncKeeper::class.java)) }
             .onFailure { Log.i(TAG, "unlock listener not started now: ${it.javaClass.simpleName}") }
@@ -191,16 +193,19 @@ object SyncTriggers {
 
     internal fun keeperNotice(c: Context): android.app.Notification {
         ObsiNotify.ensure(c, CHANNEL, "Sync on unlock", NotificationManager.IMPORTANCE_MIN, "Lets the app sync your vault when you unlock the phone.")
-        val open = c.packageManager.getLaunchIntentForPackage(c.packageName)?.let {
-            PendingIntent.getActivity(c, 7492, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        }
+        // A tap opens Android's page for this notice, where it can be hidden for good. Unlock sync keeps working.
+        val hide = Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, c.packageName)
+            .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, CHANNEL)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val open = PendingIntent.getActivity(c, 7492, hide, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return ObsiNotify.builder(c, CHANNEL)
             .setContentTitle("Syncs your vault when you unlock")
-            .setContentText("Turn it off in Settings › Sync.")
+            .setContentText("Tap to hide this notice. Sync keeps working.")
             .setSilent(true).setShowWhen(false).setOngoing(false)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .apply { if (open != null) setContentIntent(open) }
+            .setContentIntent(open)
             .build()
     }
 
@@ -213,11 +218,19 @@ object SyncTriggers {
  */
 class SyncKeeper : Service() {
     private var receiver: BroadcastReceiver? = null
+    /** The notice is posted once per run, not on each start. */
+    private var posted = false
+
+    companion object {
+        /** True while the service runs, so [SyncTriggers.arm] does not start it again (and post the notice again). */
+        @Volatile var running = false
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        running = true
         val r = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
                 val app = c.applicationContext
@@ -247,16 +260,19 @@ class SyncKeeper : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (posted) return START_STICKY
         val n = SyncTriggers.keeperNotice(this)
         val ok = runCatching {
             if (Build.VERSION.SDK_INT >= 34) startForeground(NoticeIds.SYNC_KEEP, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(NoticeIds.SYNC_KEEP, n)
         }.onFailure { Log.i("ObsiSync", "unlock listener refused: ${it.javaClass.simpleName}") }.isSuccess
         if (!ok) { stopSelf(); return START_NOT_STICKY }
+        posted = true
         return START_STICKY
     }
 
     override fun onDestroy() {
+        running = false
         receiver?.let { runCatching { unregisterReceiver(it) } }
         receiver = null
         super.onDestroy()
