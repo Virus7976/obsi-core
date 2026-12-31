@@ -157,9 +157,46 @@ class SelfUpdate(private val context: Context, private val settings: SettingsSto
                 .apply { if (token.isNotBlank() && url.contains("api.github.com")) header("Authorization", "Bearer $token") }.build()
             client.newCall(req).execute().use { r ->
                 if (r.code == 404 && token.isBlank()) throw NotFound("Not found. If the repo is private, add an access token.")
+                // GitHub allows 60 API calls an hour per internet address with no token, shared by every phone and
+                // computer behind it. Past that it answers 403 or 429: read the public release page instead.
+                if ((r.code == 403 || r.code == 429) && token.isBlank()) {
+                    apiLatest.find(url)?.let { m -> return fetchFromPage(client, m.groupValues[1], m.groupValues[2]) }
+                }
                 if (!r.isSuccessful) error("Update source answered ${r.code}.")
                 return parse(json.parseToJsonElement(r.body!!.string()).jsonObject, token.isNotBlank())
             }
+        }
+
+        private val apiLatest = Regex("""api\.github\.com/repos/([^/]+)/([^/]+)/releases/latest""")
+        private val apkLink = Regex("""href="/[^"]+/releases/download/[^"/]+/([^"/]+\.apk)"""", RegexOption.IGNORE_CASE)
+
+        /**
+         * The same release read from github.com's public pages, which have no hourly limit: /releases/latest
+         * redirects to the newest tag, and that tag's asset list names the APKs. No notes or size come with it.
+         */
+        internal fun fetchFromPage(client: OkHttpClient, owner: String, repo: String, abis: List<String> = Build.SUPPORTED_ABIS.toList()): UpdateInfo? {
+            val base = "https://github.com/$owner/$repo"
+            val tag = client.newCall(Request.Builder().url("$base/releases/latest").build()).execute().use { r ->
+                if (!r.isSuccessful) error("Update source answered ${r.code}.")
+                tagFromUrl(r.request.url.toString()) ?: error("No release found.")
+            }
+            val html = client.newCall(Request.Builder().url("$base/releases/expanded_assets/$tag").build()).execute().use { r ->
+                if (!r.isSuccessful) error("Update source answered ${r.code}.")
+                r.body!!.string()
+            }
+            return fromAssetsPage(owner, repo, tag, html, abis)
+        }
+
+        /** "v2.0.1" from a github.com/…/releases/tag/v2.0.1 link; null when the link is not a tag page. */
+        fun tagFromUrl(url: String): String? = url.substringAfter("/releases/tag/", "").substringBefore('?').substringBefore('#')
+            .takeIf { it.isNotBlank() }?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+
+        /** The APK for this phone from a release's asset list page. */
+        fun fromAssetsPage(owner: String, repo: String, tag: String, html: String, abis: List<String>): UpdateInfo? {
+            val names = apkLink.findAll(html).map { it.groupValues[1] }.distinct().toList()
+            val name = pickAsset(names, abis) ?: return null
+            val url = "https://github.com/$owner/$repo/releases/download/$tag/$name"
+            return UpdateInfo(tag.removePrefix("v"), "", url, 0L, name, false)
         }
 
         /** Where an app looks for its update, first to last: the mirror, then the GitHub repo. */
