@@ -322,6 +322,12 @@ data class AppSettings(
     val syncOnLeave: Boolean = true,
     /** Settings › Sync: pull when the app comes to the front, if no Obsi app asked lately. */
     val syncOnOpen: Boolean = true,
+    /** Settings › Sync: the High priority app syncs when you unlock the phone (obsidian/SyncPlan.kt). */
+    val syncOnUnlock: Boolean = true,
+    /** Settings › Sync: minutes between timed syncs by the High priority app, while the screen is on; 0 for none. */
+    val syncEveryMin: Int = 15,
+    /** Settings › Sync: each app's sync priority by ObsiApp name: "high", "normal" or "off". Missing: SyncPlan.defaultPriority. */
+    val syncPriority: Map<String, String> = emptyMap(),
     /** Quick note (quick/QuickNote.kt): the heading in today's daily note it goes under; "" for the end of the note. */
     val quickNoteHeading: String = "Notes",
     /** Quick note: each note starts with the time, like "- 14:05 the idea". */

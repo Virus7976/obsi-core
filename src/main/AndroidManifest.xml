@@ -43,6 +43,8 @@
     <!-- Save and share: a long export (a video download) keeps going with the app out of sight, with a notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Sync on unlock: starts its listener again after the phone restarts. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- A buzz says a shake added time to the sleep timer. -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Settings › Private can open with the phone's fingerprint or face. -->
@@ -90,6 +92,32 @@
         <receiver
             android:name="app.obsi.core.obsidian.GitSyncReceiver"
             android:exported="false" />
+
+        <!-- Sync on unlock (obsidian/SyncTriggers.kt): the High priority app listens for the unlock while it is
+             on, because Android sends it only to a running app. Quiet notification. Not exported. -->
+        <service
+            android:name="app.obsi.core.obsidian.SyncKeeper"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Listens for the phone being unlocked, to sync the notes folder the user chose and update the widgets." />
+        </service>
+
+        <!-- Sync every few minutes (obsidian/SyncTriggers.kt): the timer. Not exported. -->
+        <receiver
+            android:name="app.obsi.core.obsidian.SyncTickReceiver"
+            android:exported="false" />
+
+        <!-- Sync on unlock: the listener again after a restart or an update, without opening the app. -->
+        <receiver
+            android:name="app.obsi.core.obsidian.SyncBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Sync with GitSync: the tap on "Not synced. Tap to sync" opens GitSync and asks again. Shows nothing. -->
         <activity

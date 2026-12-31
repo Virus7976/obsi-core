@@ -455,6 +455,13 @@ object GitSync {
         }
     }
 
+    /**
+     * The newest of this app's last ask and GitSync's last fetch, 0 for never. Any Obsi app's ask moves the fetch,
+     * so this is the clock for one ask at a time across the apps ([SyncPlan.GAP_MS]). Off the main thread: it
+     * lists the .git folder once.
+     */
+    fun lastAsked(c: Context): Long = maxOf(prefs(c).getLong(REQUEST, 0L), fetchHeadAt(c) ?: 0L)
+
     // ---------- pull before write ----------
 
     /** The newest request by any Obsi app. Asks the other apps only when this app's own request is old. */
@@ -464,8 +471,12 @@ object GitSync {
         return maxOf(mine, others(c).second)
     }
 
-    /** When the app comes to the front: pull, if nobody asked lately. Never waits. */
+    /**
+     * When the app comes to the front: pull, if nobody asked lately. Never waits. An app that runs [SyncTriggers]
+     * leaves this to it (its own rules for open, unlock and the timer).
+     */
     private fun pullNow(c: Context) {
+        if (SyncTriggers.started) return
         if (!enabled(c) || settings(c)?.syncOnOpen == false) return
         val now = System.currentTimeMillis()
         if (GitSyncPlan.pullDue(lastRequestAny(c, now), now)) request(c)

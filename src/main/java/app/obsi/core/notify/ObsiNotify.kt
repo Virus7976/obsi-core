@@ -175,6 +175,8 @@ object NoticeIds {
     const val SYNC = 7470
     /** Export (app.obsi.core.export): the running exports (one, untagged), and each finished one (tag "export:<key>"). */
     const val EXPORT = 7480
+    /** Sync on unlock (obsidian/SyncTriggers.kt): the quiet notice of the service that listens for the unlock. */
+    const val SYNC_KEEP = 7490
 }
 
 /** The rules behind the notifications, with no Android in them so they can be tested. */

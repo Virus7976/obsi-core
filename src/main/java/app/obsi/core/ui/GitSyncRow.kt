@@ -23,6 +23,9 @@ import androidx.compose.ui.platform.LocalContext
 import app.obsi.core.data.AppSettings
 import app.obsi.core.obsidian.GitSync
 import app.obsi.core.obsidian.GitSyncPlan
+import app.obsi.core.obsidian.SyncPlan
+import app.obsi.core.Brand
+import app.obsi.core.ObsiApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -55,6 +58,10 @@ fun GitSyncSection(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) 
     val i = rememberGitSyncInfo(s) ?: return
     var modeMenu by remember { mutableStateOf(false) }
     var pushMenu by remember { mutableStateOf(false) }
+    var everyMenu by remember { mutableStateOf(false) }
+    var priorityMenu by remember { mutableStateOf<ObsiApp?>(null) }
+    // The Obsi apps on this phone, this one first.
+    val apps = remember { listOf(Brand.app) + Brand.others.filter { it.installed(ctx) } }
     val syncNow: () -> Unit = { scope.launch { withContext(Dispatchers.IO) { GitSync.request(ctx, manual = true) } } }
     // Read again on each return to the page, so the row goes once GitSync's battery is set to Unrestricted.
     var resumed by remember { mutableIntStateOf(0) }
@@ -144,10 +151,48 @@ fun GitSyncSection(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) 
             trailing = { Switch(checked = s.syncOnLeave, onCheckedChange = { v -> set { it.copy(syncOnLeave = v) } }) },
         )
         ListRow(
-            "Sync when you open the app", "If no Obsi app synced in the last 10 min.",
+            "Sync when you open the app", "Each time, unless a sync ran in the last minute.",
             onClick = { set { it.copy(syncOnOpen = !it.syncOnOpen) } },
             trailing = { Switch(checked = s.syncOnOpen, onCheckedChange = { v -> set { it.copy(syncOnOpen = v) } }) },
         )
+        ListRow(
+            "Sync when you unlock the phone", "High priority apps only. A quiet notification lets Android allow it.",
+            onClick = { set { it.copy(syncOnUnlock = !it.syncOnUnlock) } },
+            trailing = { Switch(checked = s.syncOnUnlock, onCheckedChange = { v -> set { it.copy(syncOnUnlock = v) } }) },
+        )
+        Box {
+            ListRow(
+                "Sync every", "High priority apps only, while the screen is on.",
+                value = SyncPlan.everyLabel(s.syncEveryMin),
+                onClick = { everyMenu = true },
+            )
+            DrawerMenu(everyMenu, { everyMenu = false }) {
+                SyncPlan.EVERY.forEach { min ->
+                    MenuItem(text = { Text(SyncPlan.everyLabel(min)) }, selected = s.syncEveryMin == min, onClick = {
+                        everyMenu = false
+                        set { it.copy(syncEveryMin = min) }
+                    })
+                }
+            }
+        }
+    }
+
+    // One list for every Obsi app on the phone: the High one keeps the vault fresh, the rest wait to be opened.
+    Section("Priority", footer = "High syncs on unlock and on the timer, even when closed. Normal syncs when you open it. Off syncs only when you tap Sync now.") {
+        apps.forEach { a ->
+            val p = SyncPlan.priority(s, a)
+            Box {
+                ListRow(a.title, if (a == Brand.app) "This app" else null, value = p.label, onClick = { priorityMenu = a })
+                DrawerMenu(priorityMenu == a, { priorityMenu = null }) {
+                    SyncPlan.Priority.entries.forEach { choice ->
+                        MenuItem(text = { Text(choice.label) }, selected = p == choice, onClick = {
+                            priorityMenu = null
+                            set { SyncPlan.withPriority(it, a, choice) }
+                        })
+                    }
+                }
+            }
+        }
     }
 
     Section("Notifications") {
