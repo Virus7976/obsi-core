@@ -33,6 +33,7 @@ awake-sun: soon
 min-entry: 5
 rounding-scope: export
 break-after: 90
+ask-details: stop
 days-off: [2026-12-25, 2027-01-02..2027-01-09]
 my-own-key: hello   # mine
 devices: { phone: UTC }
@@ -58,6 +59,7 @@ Some words the user wrote.
         assertEquals("totals", s.roundingScope)
         assertEquals(0, s.breakAfter)
         assertNull(s.breakAfterMinutes())
+        assertEquals("evening", s.askDetails)
         assertEquals("no day boundary shift", day("2027-03-14"), s.logicalDate(at("2027-03-14T00:00")))
         assertEquals(day("2027-03-13"), s.logicalDate(at("2027-03-13T23:59")))
     }
@@ -72,17 +74,26 @@ Some words the user wrote.
         assertEquals(5, s.minEntry)
         assertEquals("export", s.roundingScope)
         assertEquals(90, s.breakAfterMinutes())
+        assertEquals("stop", s.askDetails)
         assertEquals(listOf("2026-12-25", "2027-01-02..2027-01-09"), s.daysOff)
     }
 
     @Test fun wrongValuesFallBack() {
-        val s = readShared("---\nweek-start: tue\nday-starts: 25:00\nmin-entry: 3\nrounding-scope: never\nbreak-after: 45\nawake-mon: 9-5\n---\n")
+        val s = readShared("---\nweek-start: tue\nday-starts: 25:00\nmin-entry: 3\nrounding-scope: never\nbreak-after: 45\nawake-mon: 9-5\nask-details: always\n---\n")
         assertEquals(DayOfWeek.MONDAY, s.weekStart)
         assertEquals("00:00", s.dayStarts)
         assertEquals(1, s.minEntry)
         assertEquals("totals", s.roundingScope)
         assertNull(s.breakAfterMinutes())
         assertEquals(emptyMap<DayOfWeek, String>(), s.awakeDays)
+        assertEquals("evening", s.askDetails)
+    }
+
+    @Test fun askDetailsValues() {
+        assertEquals("off", readShared("---\nask-details: off\n---\n").askDetails)
+        assertEquals("stop", readShared("---\nask-details: stop\n---\n").askDetails)
+        assertEquals("evening", readShared("---\nask-details: evening\n---\n").askDetails)
+        assertEquals("the rating's ask key is separate", "evening", readShared("---\nask: every-stop\n---\n").askDetails)
     }
 
     @Test fun weekStartValues() {
@@ -199,6 +210,7 @@ Some words the user wrote.
         assertFalse(setShared(l, "roundingScope", s))
         assertFalse(setShared(l, "breakAfter", s))
         assertFalse(setShared(l, "daysOff", s))
+        assertFalse(setShared(l, "askDetails", s))
         assertEquals(all, l.toString())
 
         val next = s.copy(
@@ -207,14 +219,16 @@ Some words the user wrote.
             minEntry = 2,
             awakeDays = mapOf(DayOfWeek.MONDAY to "09:00-17:00", DayOfWeek.SATURDAY to "10:00-02:00"),
             daysOff = listOf("2027-01-02..2027-01-09"),
+            askDetails = "off",
         )
-        for (f in listOf("weekStart", "breakAfter", "minEntry", "awakeDays", "daysOff")) setShared(l, f, next)
+        for (f in listOf("weekStart", "breakAfter", "minEntry", "awakeDays", "daysOff", "askDetails")) setShared(l, f, next)
         val out = l.toString()
         assertTrue(out.contains("storage: month # keep me\n"))
         assertTrue(out.contains("my-own-key: hello   # mine\n"))
         assertTrue(out.contains("week-start: sat\n"))
         assertTrue(out.contains("break-after: \"off\"\n"))
         assertTrue(out.contains("min-entry: 2\n"))
+        assertTrue("off is quoted like any YAML word", out.contains("ask-details: \"off\"\n"))
         assertTrue(out.contains("days-off: [2027-01-02..2027-01-09]\n"))
         assertFalse("an emptied weekday is removed", out.contains("awake-fri"))
         assertTrue(out.contains("awake-mon: 09:00-17:00\n"))
@@ -232,6 +246,7 @@ Some words the user wrote.
         assertTrue(text.contains("min-entry: 1\n"))
         assertTrue(text.contains("rounding-scope: totals\n"))
         assertTrue(text.contains("break-after: \"off\"\n"))
+        assertTrue(text.contains("ask-details: evening\n"))
         assertFalse(text.contains("awake-"))
         assertEquals(TimeShared.DEFAULT, readShared(text))
     }
@@ -270,6 +285,7 @@ Some words the user wrote.
         setRow(l, readRows(l).first { it.path == "Body" }.copy(colour = "#000000"))
         assertFalse(l.toString().contains("Alongside"))
         assertFalse(l.toString().contains("Rate"))
+        assertFalse(l.toString().contains("| Ask"))
         setRow(l, readRows(l).first { it.path == "School" }.copy(alongside = true, rate = 12.5))
         assertTrue(l.toString().contains("| Path | Colour | Goal | Keywords | Old names | Alongside | Rate |\n"))
         val rows = readRows(l)
@@ -278,5 +294,12 @@ Some words the user wrote.
         assertEquals("other rows stay as they were", "≥ 8h day", rows.first { it.path == "Body/Sleep" }.goal)
         assertFalse(rows.first { it.path == "Body/Sleep" }.alongside)
         assertNull(rows.first { it.path == "Body/Sleep" }.rate)
+        assertFalse(rows.first { it.path == "Body/Sleep" }.ask)
+        setRow(l, rows.first { it.path == "Phone" }.copy(ask = true))
+        assertTrue(l.toString().contains("| Path | Colour | Goal | Keywords | Old names | Alongside | Rate | Ask |\n"))
+        val after = readRows(l)
+        assertTrue(after.first { it.path == "Phone" }.ask)
+        assertFalse(after.first { it.path == "School" }.ask)
+        assertTrue("the earlier columns stay", after.first { it.path == "School" }.alongside)
     }
 }

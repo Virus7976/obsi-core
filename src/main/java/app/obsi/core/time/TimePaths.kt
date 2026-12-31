@@ -143,6 +143,8 @@ data class PathRow(
     val alongside: Boolean = false,
     /** "Rate" column: money per hour, or null for none. */
     val rate: Double? = null,
+    /** "Ask" column: always ask for this path's note and tags when it stops, whatever `ask-details` says. */
+    val ask: Boolean = false,
 ) {
     companion object {
         fun empty(path: String) = PathRow(TimePaths.cleanPath(path))

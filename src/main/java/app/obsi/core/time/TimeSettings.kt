@@ -61,6 +61,11 @@ data class TimeSettings(
     val roundingScope: String = "totals",
     /** `break-after`: off | 60 | 90 | 120. Minutes of tracking with no gap before a break reminder; 0 = off. */
     val breakAfter: Int = 0,
+    /**
+     * `ask-details`: off | stop | evening. When to ask for an entry's note and tags: never, right when it stops,
+     * or in the evening review. A path with "Ask" in the path table is asked at stop whatever this says.
+     */
+    val askDetails: String = "evening",
 ) {
     /** [dayStarts] as minutes after midnight (240 for "04:00"); 0 when unreadable. */
     val dayStartMinute: Int get() = TimeDates.parseHhmm(dayStarts) ?: 0
@@ -148,6 +153,7 @@ object TimeShared {
         "listEntries" to "list-entries",
         "rating" to "rating",
         "ask" to "ask",
+        "askDetails" to "ask-details",
         "mode" to "mode",
         "awake" to "awake",
         "weekStart" to "week-start",
@@ -246,6 +252,7 @@ object TimeShared {
             minEntry = num(f["min-entry"], d.minEntry) { it == 1.0 || it == 2.0 || it == 5.0 },
             roundingScope = pick(f["rounding-scope"], listOf("totals", "review", "export", "all"), d.roundingScope),
             breakAfter = breakAfterOf(f["break-after"]),
+            askDetails = pick(f["ask-details"], listOf("off", "stop", "evening"), d.askDetails),
         )
     }
 
@@ -369,6 +376,7 @@ object TimeShared {
         "minEntry" -> s.minEntry
         "roundingScope" -> s.roundingScope
         "breakAfter" -> if (s.breakAfter > 0) s.breakAfter else "off"
+        "askDetails" -> s.askDetails
         else -> throw IllegalArgumentException("No setting $field")
     }
 
@@ -402,7 +410,7 @@ object TimeShared {
     // ---------------------------------------------------------------- The path table
 
     private val TABLE_HEAD = listOf("Path", "Colour", "Goal", "Keywords", "Old names")
-    private val COLS = mapOf("path" to "path", "colour" to "colour", "color" to "colour", "goal" to "goal", "keywords" to "keywords", "old names" to "aliases", "archived" to "archived", "alongside" to "alongside", "rate" to "rate")
+    private val COLS = mapOf("path" to "path", "colour" to "colour", "color" to "colour", "goal" to "goal", "keywords" to "keywords", "old names" to "aliases", "archived" to "archived", "alongside" to "alongside", "rate" to "rate", "ask" to "ask")
 
     /** A table row's cells, trimmed, with "\\|" read as "|". Auto track's table reads its rows with it too. */
     internal fun cells(line: String): List<String> {
@@ -461,6 +469,7 @@ object TimeShared {
                 "archived" -> r.copy(archived = ARCHIVED.matches(v))
                 "alongside" -> r.copy(alongside = ARCHIVED.matches(v))
                 "rate" -> r.copy(rate = rateOf(v))
+                "ask" -> r.copy(ask = ARCHIVED.matches(v))
                 else -> r
             }
         }
@@ -505,6 +514,7 @@ object TimeShared {
                 "archived" -> if (r.archived) "yes" else ""
                 "alongside" -> if (r.alongside) "yes" else ""
                 "rate" -> rateText(r.rate)
+                "ask" -> if (r.ask) "yes" else ""
                 else -> old.getOrElse(i) { "" }
             }
         }
@@ -523,7 +533,7 @@ object TimeShared {
 
     /**
      * Writes one row (matched by path, any case): replaces it or adds it at the end of the table. Adds the
-     * table when there is none, and an "Archived", "Alongside" or "Rate" column only when a row needs it.
+     * table when there is none, and an "Archived", "Alongside", "Rate" or "Ask" column only when a row needs it.
      */
     fun setRow(l: Lines, row: PathRow) {
         var t = findTable(l)
@@ -540,6 +550,7 @@ object TimeShared {
         if (row.archived && "archived" !in t.cols) t = addColumn(l, t, "Archived")
         if (row.alongside && "alongside" !in t.cols) t = addColumn(l, t, "Alongside")
         if (row.rate != null && "rate" !in t.cols) t = addColumn(l, t, "Rate")
+        if (row.ask && "ask" !in t.cols) t = addColumn(l, t, "Ask")
         for (i in t.first..t.last) {
             val r = rowOf(l[i], t.cols)
             if (r != null && TimePaths.keyOf(r.path) == TimePaths.keyOf(row.path)) {
