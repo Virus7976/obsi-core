@@ -612,7 +612,8 @@ object Analysis {
      * `[m:ss]` mark before it; a quote not found is dropped.
      */
     fun parse(reply: String, source: String? = null): Result? {
-        val o = Ai.jsonObject(reply) ?: repairJson(reply)?.let { Ai.jsonObject(it) } ?: return null
+        val o = Ai.jsonObject(reply) ?: repairJson(reply)?.let { Ai.jsonObject(it) }
+            ?: escapeStrayQuotes(reply).let { fixed -> Ai.jsonObject(fixed) ?: repairJson(fixed)?.let { Ai.jsonObject(it) } } ?: return null
         fun quote(text: String, at: String = "", why: String = ""): Quote? {
             val t = text.trim().trim('"', '“', '”').trim()
             if (t.isEmpty()) return null
@@ -758,6 +759,31 @@ object Analysis {
             return a.range.first..(a.range.last + 1 + b.last)
         }
         return null
+    }
+
+    /**
+     * Quote marks the model left bare inside a string (`the "daddy" t-shirt`) escaped, so the answer reads. A quote
+     * inside a string ends it only when what follows is a comma, colon or closing bracket; any other is part of the text.
+     * One such slip used to lose a whole part of a long talk.
+     */
+    internal fun escapeStrayQuotes(s: String): String {
+        val out = StringBuilder(s.length + 16)
+        var inString = false; var escaped = false
+        for (i in s.indices) {
+            val c = s[i]
+            if (!inString) { out.append(c); if (c == '"') inString = true; continue }
+            when {
+                escaped -> { escaped = false; out.append(c) }
+                c == '\\' -> { escaped = true; out.append(c) }
+                c == '"' -> {
+                    var j = i + 1
+                    while (j < s.length && s[j].isWhitespace()) j++
+                    if (j >= s.length || s[j] in ",:}]") { inString = false; out.append(c) } else out.append("\\\"")
+                }
+                else -> out.append(c)
+            }
+        }
+        return out.toString()
     }
 
     /**
@@ -1173,9 +1199,14 @@ object Analysis {
             try {
                 ask(AnalysisAsk(s, u, 8000, true, null, think = false)).also { spent?.add(it.usage) }.result
             } catch (e: AiFiltered) {
-                // The service's filter stopped the whole book, most often over politics: once more without that
-                // part, so one touchy chapter is lost, not every chapter.
-                ask(AnalysisAsk(s + "\n" + AnalysisPrompts.FILTERED_AGAIN, u, 8000, true, null, think = false)).also { spent?.add(it.usage) }.result
+                // The service's filter stopped the whole book, most often over politics. First the same notes as a
+                // neutral record, which keeps every chapter (telling it to drop politics cut a 3-hour political
+                // interview to 3 chapters); only if that is stopped too, without the touchy part.
+                try {
+                    ask(AnalysisAsk(s + "\n" + AnalysisPrompts.FILTERED_NEUTRAL, u, 8000, true, null, think = false)).also { spent?.add(it.usage) }.result
+                } catch (e2: AiFiltered) {
+                    ask(AnalysisAsk(s + "\n" + AnalysisPrompts.FILTERED_AGAIN, u, 8000, true, null, think = false)).also { spent?.add(it.usage) }.result
+                }
             }
         } catch (e: AiException) { merge(level).copy(topics = emptyList(), shape = "") }
         val shape = if (compiled) top.shape.ifBlank { shapeFor(doc.kind) } else ""

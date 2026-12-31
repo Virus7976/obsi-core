@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.obsi.core.Jobs
+import app.obsi.core.R
 import app.obsi.core.notify.NoticeIds
 import app.obsi.core.notify.NoticeKit
 import app.obsi.core.notify.NoticeRules
@@ -194,6 +195,8 @@ object ExportJobs {
                     where == Where.Share && uri != null && here -> withContext(Dispatchers.Main) { ExportSave.share(app, uri, option.mime, fileName) }
                     // A partial save always gets the notification: it has Retry, and it is worth knowing.
                     uri != null && (!here || took > SHOW_AFTER_MS || partly != null) -> doneNotice(app, key, fileName, msg, uri, option.mime, retry != null && where != Where.Share)
+                    // An analysis that ends out of sight says so: it has no file to open, so a tap opens the app.
+                    where == Where.Action && !here -> actionDoneNotice(app, key, run, msg)
                     msg.isNotBlank() -> toast(app, if (where == Where.Downloads) "$fileName saved to ${ExportSave.shownFolder()}" else msg)
                 }
             } catch (e: CancellationException) {
@@ -204,7 +207,8 @@ object ExportJobs {
                 val why = ExportErrors.plain(e)
                 _runs.update { m -> m + (key to run.copy(state = State.Failed, message = why)) }
                 Jobs.put(tag, fileName, why, 0, 0, Jobs.State.Failed)
-                if (inFront()) toast(app, "Could not save ${run.label}. $why") else failedNotice(app, key, fileName, why)
+                val head = if (where == Where.Action) "${run.label} stopped" else "Could not save ${run.label}"
+                if (inFront()) toast(app, "$head. $why") else failedNotice(app, key, if (where == Where.Action) head else "Could not save $fileName", why)
             } finally {
                 jobs.remove(key)
                 ExportService.refresh(app)
@@ -225,6 +229,29 @@ object ExportJobs {
     }
 
     private fun tag(key: String) = "export:$key"
+
+    /** What an action works on: an analysis key is "<title>|analyze-deep". Null when the key has no title. */
+    private fun what(run: Run): String? = run.key.substringBefore('|', "").trim().takeIf { it.isNotEmpty() }
+
+    private fun actionDoneNotice(context: Context, key: String, run: Run, msg: String) {
+        val nm = ObsiNotify.manager(context, ObsiNotify.Channel.Work) ?: return
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+        val open = PendingIntent.getActivity(
+            context, NoticeRules.requestCode(CODE_OPEN, key), launch,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val text = listOfNotNull(what(run), msg.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { "Done" }
+        val b = ObsiNotify.builder(context, ObsiNotify.Channel.Work.id, R.drawable.obsi_ic_model)
+            .setContentTitle("${run.label} done")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setTimeoutAfter(NoticeRules.DONE_TIMEOUT_MS)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+        ObsiNotify.lockScreenSafe(context, b, ObsiNotify.Channel.Work.id, "Done")
+        runCatching { nm.notify(tag(key), NoticeIds.EXPORT, b.build()) }
+    }
 
     private fun inFront(): Boolean = runCatching {
         ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
@@ -247,21 +274,29 @@ object ExportJobs {
         val first = live.firstOrNull()
         val ch = ObsiNotify.Channel.Work
         ObsiNotify.ensure(context, ch.id, ch.label, ch.importance, ch.about)
-        val b = ObsiNotify.builder(context, ch.id, android.R.drawable.stat_sys_download)
+        // AI work (an analysis) wears the AI mark and names what it reads; a file being saved keeps the arrow.
+        val acting = first?.where == Where.Action
+        val b = ObsiNotify.builder(context, ch.id, if (acting) R.drawable.obsi_ic_model else android.R.drawable.stat_sys_download)
             .setSilent(true)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
         if (first == null) return b.setContentTitle("Saving").build()
         val pct = first.progress?.let { (it * 100).toInt() }
-        b.setContentTitle(if (live.size > 1) "Saving ${live.size} files" else "${step(first)}")
-            .setContentText(first.name + (pct?.let { " · $it%" } ?: ""))
+        val text = (if (acting) what(first) ?: "" else first.name) + (pct?.let { (if (acting && what(first) == null) "" else " · ") + "$it%" } ?: "")
+        b.setContentTitle(
+            when {
+                live.size == 1 -> step(first)
+                live.any { it.where == Where.Action } -> "${live.size} jobs running"
+                else -> "Saving ${live.size} files"
+            },
+        ).setContentText(text)
             .setProgress(100, pct ?: 0, pct == null)
         val cancel = NoticeKit.broadcast(context, ExportReceiver::class.java, CODE_CANCEL, ExportReceiver.ACTION_CANCEL) {
             if (live.size == 1) putString(ExportReceiver.EXTRA_KEY, first.key)
         }
         b.addAction(0, if (live.size > 1) "Cancel all" else "Cancel", cancel)
         if (pct != null && NoticeRules.promotable(Build.VERSION.SDK_INT, ongoing = true, title = first.name, wanted = true)) ObsiNotify.promote(b, "$pct%")
-        return ObsiNotify.lockScreenSafe(context, b, ch.id, "Saving", pct?.let { "$it%" } ?: "").build()
+        return ObsiNotify.lockScreenSafe(context, b, ch.id, if (acting) "Working" else "Saving", pct?.let { "$it%" } ?: "").build()
     }
 
     private fun doneNotice(context: Context, key: String, name: String, text: String, uri: Uri, mime: String, canRetry: Boolean = false) {
@@ -298,11 +333,11 @@ object ExportJobs {
     private fun failedNotice(context: Context, key: String, name: String, why: String) {
         val nm = ObsiNotify.manager(context, ObsiNotify.Channel.Work) ?: return
         val b = ObsiNotify.builder(context, ObsiNotify.Channel.Work.id, android.R.drawable.stat_notify_error)
-            .setContentTitle("Could not save $name")
+            .setContentTitle(name)
             .setContentText(why)
             .setStyle(NotificationCompat.BigTextStyle().bigText(why))
             .setAutoCancel(true)
-        ObsiNotify.lockScreenSafe(context, b, ObsiNotify.Channel.Work.id, "Not saved")
+        ObsiNotify.lockScreenSafe(context, b, ObsiNotify.Channel.Work.id, "Stopped")
         runCatching { nm.notify(tag(key), NoticeIds.EXPORT, b.build()) }
     }
 }

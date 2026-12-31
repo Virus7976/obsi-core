@@ -510,7 +510,9 @@ class AnalysisTopicsTest {
         assertTrue(note, note.contains("#### Things to do\n\n- Hold some cash.\n"))
         assertFalse(note, note.contains("Things to remember"))
         assertTrue(note, note.contains("## Things to watch out for\n\n- The only support is anonymous insiders.\n"))
-        assertTrue(note, note.contains("## Where it is said\n\n- 1.1 When it comes: [10:00](https://y.example/v?t=600) [20:00](https://y.example/v?t=1200)\n"))
+        // One line per chapter, starting with the first place of its first section; never a line per section.
+        assertTrue(note, note.contains("## Where it is said\n\n- The 2027 crash: [10:00](https://y.example/v?t=600) [20:00](https://y.example/v?t=1200) [30:00](https://y.example/v?t=1800)\n"))
+        assertFalse(note, note.contains("- 1.1 When it comes:"))
         assertTrue(note, note.indexOf("## Where it is said") > note.indexOf("## 2. Copper"))
         // A small idea is one paragraph: no sections and no empty lists.
         assertTrue(note, note.contains("## 2. Copper\n\nCopper beats gold within 10 years.\n"))
@@ -532,9 +534,9 @@ class AnalysisTopicsTest {
     }
 
     @Test fun withNoMapWrittenTheNoteDoesNotLinkToIt() {
-        val text = "---\ntitle: \"X (analysis)\"\nmap: \"[[X (map)]]\"\nmade-by: AI\n---\n\n# X\n\n*Deep analysis of [[X]] · Map: [[X (map)]]*\n\nBody\n"
+        val text = "---\ntitle: \"X (analysis)\"\nmap: \"[[X (map)]]\"\nmade-by: AI\n---\n\n# X\n\nFrom [[X]] · Map: [[X (map)]]\n\nBody\n"
         val out = AnalysisPlan.withoutMap(text, "X (map)")
         assertFalse(out, out.contains("(map)"))
-        assertTrue(out, out.startsWith("---\ntitle: \"X (analysis)\"\nmade-by: AI\n---\n\n# X\n\n*Deep analysis of [[X]]*\n\nBody\n"))
+        assertTrue(out, out.startsWith("---\ntitle: \"X (analysis)\"\nmade-by: AI\n---\n\n# X\n\nFrom [[X]]\n\nBody\n"))
     }
 }

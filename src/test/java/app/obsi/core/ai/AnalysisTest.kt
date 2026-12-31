@@ -430,4 +430,12 @@ class AnalysisTest {
         assertFalse(kept.any { it.topic == "C0" })
         assertEquals(kept, kept.sortedBy { t -> (ch.map { it.topic } + "Views as stated").indexOf(t.topic) })
     }
+
+    @Test fun bareQuotesInsideATextDoNotLoseThePart() {
+        val reply = "{\"summary\": \"A talk.\", \"points\": [{\"point\": \"He wore the \"daddy\" t-shirt to court.\", \"topic\": \"Court\", \"type\": \"fact\"}]}"
+        assertEquals("{\"a\": \"x \\\"y\\\" z\"}", Analysis.escapeStrayQuotes("{\"a\": \"x \"y\" z\"}"))
+        val r = Analysis.parse(reply)
+        assertNotNull(r)
+        assertEquals("A talk.", r!!.summary)
+    }
 }

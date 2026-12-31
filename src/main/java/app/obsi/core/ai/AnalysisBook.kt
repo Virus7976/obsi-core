@@ -19,6 +19,8 @@ import java.util.zip.ZipFile
  * book with the same identifier ([identifier]), so a reader replaces the earlier one.
  */
 object AnalysisBook {
+    /** The names chapter lists at most this many: a long talk names eighty, and a list that long is skipped. */
+    const val MAX_NAMES = 20
     @Serializable
     data class Link(val label: String, val url: String)
 
@@ -93,6 +95,8 @@ object AnalysisBook {
                     n++
                     val bits = ArrayList<Bit>()
                     if (t.gist.isNotBlank()) bits += Bit("p", t.gist.trim())
+                    // The places go to the last chapter, one line per chapter, so nothing is read out between the paragraphs.
+                    if (t.chapter) links(AnalysisPlan.firstPlaces(t)).takeIf { it.isNotEmpty() }?.let { wheres += Bit("li", t.topic.replace(Regex("\\s+"), " ").trim(), it) }
                     if (!t.chapter) t.lines.forEach { bits += line(it) }
                     else t.lines.forEachIndexed { j, l ->
                         val num = "$n.${j + 1}"
@@ -102,9 +106,6 @@ object AnalysisBook {
                         l.items.forEach { bits += Bit("li", sentence(it)) }
                         // A table read as lines: each row's cells named by their column.
                         l.table?.let { tb -> tb.rows.forEach { r -> bits += Bit("li", tb.columns.zip(r).filter { it.second.isNotBlank() }.joinToString("; ") { (c, v) -> "$c: $v" }) } }
-                        // The places go to the last chapter, so nothing is read out between the paragraphs.
-                        val ls = links(l.places)
-                        if (ls.isNotEmpty()) wheres += Bit("li", if (l.lead.isNotBlank()) "$num ${l.lead.trim().trimEnd('.')}" else "$n. ${t.topic.trim()}", ls)
                     }
                     if (t.todo.isNotEmpty()) {
                         bits += Bit("h", "Things to do")
@@ -149,7 +150,10 @@ object AnalysisBook {
                 r.numbers.map { f -> Bit("li", f.value.trim() + if (f.meaning.isNotBlank()) ": ${sentence(f.meaning)}" else "", at(f.at)) } +
                     r.dates.map { d -> Bit("li", d.date.trim() + if (d.event.isNotBlank()) ": ${sentence(d.event)}" else "") })
         }
-        val named = r.entities.filter { it.name.isNotBlank() }
+        // The people and things that matter, not every name said once: the most quoted first few, in their own order.
+        val named = r.entities.filter { it.name.isNotBlank() }.let { all ->
+            if (all.size <= MAX_NAMES) all else { val keep = all.sortedByDescending { it.quotes.size }.take(MAX_NAMES).toSet(); all.filter { it in keep } }
+        }
         if (named.isNotEmpty()) {
             chapters += Chapter(spec.names, named.map { e ->
                 val times = e.quotes.mapNotNull { it.at }.distinct().sorted()

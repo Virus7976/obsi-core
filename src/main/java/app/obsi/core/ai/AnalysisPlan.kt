@@ -557,7 +557,8 @@ object AnalysisPlan {
         append("---\n\n")
 
         append("# ").append(ExportDoc.mdInline(analysisName)).append("\n\n")
-        append('*').append(input.mode.title).append(" of ").append(from(input, linker)).append(" · Map: [[").append(mapName).append("]]*\n\n")
+        // One plain line: where it comes from. No "Deep analysis of" (the title says it) and no italics round a title that is italic itself.
+        append("From ").append(from(input, linker)).append(" · Map: [[").append(mapName).append("]]\n\n")
         if (input.missed > 0) append("> [!warning] Not complete\n> ").append(input.missed).append(if (input.missed == 1) " part" else " parts")
             .append(" of the text could not be read by AI and are not covered here.\n\n")
 
@@ -769,8 +770,17 @@ object AnalysisPlan {
      */
     const val SHORT_WORDS = 2000
     const val SHORT_CHAPTERS = 3
-    /** The end list gives each section its first few places, not every one: it is a way back in, not an index. */
-    const val PLACES_PER_LINE = 3
+    /** The end list gives each chapter a few places, not every one: it is a way back in, not an index. */
+    const val PLACES_PER_LINE = 4
+
+    /** A chapter's places for the end list: the first place of each section, then more of the first ones, at most [PLACES_PER_LINE]. */
+    internal fun firstPlaces(t: TopicView): List<Place> {
+        val firsts = t.lines.mapNotNull { it.places.firstOrNull() }
+        val rest = t.lines.flatMap { it.places.drop(1) }
+        return (firsts + rest).distinctBy { it.label + it.url + it.quote }.take(PLACES_PER_LINE).sortedBy { Analysis.seconds(it.label) ?: Double.MAX_VALUE }
+    }
+
+    private fun chapterPlaces(t: TopicView): String? = firstPlaces(t).takeIf { it.isNotEmpty() }?.let { placesMd(it, 0).trim() }?.takeIf { it.isNotEmpty() }
 
     private val SENTENCE_END = Regex("(?<=[.!?])\\s+(?=[A-Z\"\u201c(])")
     private fun sentences(s: String): List<String> = s.trim().split(SENTENCE_END).map { it.trim() }.filter { it.isNotEmpty() }
@@ -827,6 +837,9 @@ object AnalysisPlan {
                 append("## ").append(n).append(". ").append(title(t)).append("\n\n")
                 if (t.gist.isNotBlank() && seen.add(paraKey(t.gist))) fresh(t.gist).takeIf { it.isNotBlank() }?.let { append(md(it)).append("\n\n") }
                 if (!t.chapter) { t.lines.forEach { l -> bullet(l, md) }; if (t.lines.isNotEmpty()) append('\n'); return@forEach }
+                // One line per chapter in the end list: the first place of each section, a few in all. A line per section
+                // ran to dozens of times on a long talk, a wall a reader skips.
+                chapterPlaces(t)?.let { places += title(t) to it }
                 t.lines.forEachIndexed { j, l ->
                     val num = "$n.${j + 1}"
                     if (l.lead.isNotBlank() && !short) append("### ").append(num).append(' ').append(ExportDoc.mdInline(l.lead.trim().trimEnd('.'))).append("\n\n")
@@ -836,8 +849,6 @@ object AnalysisPlan {
                     if (l.quote.isNotBlank() && seen.add(paraKey(l.quote)) && !repeats(contentWords(l.quote), listOf(contentWords(l.text)))) append("> ").append(ExportDoc.mdInline(l.quote.trim().trim('"', '\u201c', '\u201d'))).append("\n\n")
                     if (l.items.isNotEmpty()) { l.items.forEach { append("- ").append(md(sentence(it))).append('\n') }; append('\n') }
                     l.table?.let { tb -> table(tb, md) }
-                    // The places are kept for the end, so the text reads clean.
-                    placesMd(l.copy(places = l.places.take(PLACES_PER_LINE), more = 0)).trim().takeIf { it.isNotEmpty() }?.let { places += (if (l.lead.isNotBlank()) "$num ${l.lead.trim().trimEnd('.')}" else "${n}. ${title(t)}") to it }
                 }
                 if (t.todo.isNotEmpty()) {
                     append("#### Things to do\n\n")
@@ -1006,7 +1017,7 @@ object AnalysisPlan {
         tags(listOf("ai-made", "analysis-map") + r.tags.take(5))
         append("---\n\n")
         append("# ").append(ExportDoc.mdInline(mapName)).append("\n\n")
-        append("*Everything from the analysis of ").append(from(input, linker)).append(", in one place.*\n\n")
+        append("Everything from the analysis of ").append(from(input, linker)).append(", in one place.\n\n")
         append("## Notes\n\n")
         append("- [[").append(analysisName).append("]]: the full analysis\n")
         input.itemNote?.let { append("- [[").append(Analysis.cleanName(it)).append("]]: your note, with your highlights\n") }
