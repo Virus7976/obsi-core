@@ -394,6 +394,12 @@ data class AppSettings(
     val syncSkip: List<String> = emptyList(),
     /** Settings › Notifications › Wording: "varied" says reminders a different way each time, "plain" always the same. Shared by every Obsi app. */
     val noticeWording: String = "varied",
+    /**
+     * When each Obsi app last had its daily Review reminder armed, by ObsiApp name: the day (epoch day) it was armed,
+     * or minus the day it was turned off. Shared, so the apps agree which one posts (ReviewText.poster). Written
+     * without a settings stamp, and joined key by key (ReviewArmed.union), so it never overrides a real setting.
+     */
+    val reviewArmed: Map<String, Long> = emptyMap(),
 ) {
     /**
      * The vault name that has a folder behind it. A template may say "Liam's Git Vault" while the folder

@@ -50,8 +50,17 @@ object SharedSettings {
     fun merge(mine: AppSettings, theirs: JsonObject, at: Long): AppSettings {
         val own = storeJson.encodeToJsonElement(AppSettings.serializer(), mine).jsonObject
         val out = JsonObject(own + theirs.filterKeys { it !in ownKeys && it in own })
-        return runCatching { storeJson.decodeFromJsonElement(AppSettings.serializer(), out) }.getOrDefault(mine).copy(settingsAt = at)
+        val taken = runCatching { storeJson.decodeFromJsonElement(AppSettings.serializer(), out) }.getOrDefault(mine)
+        // The heartbeats are joined, never replaced: each app's own entry stays its own.
+        return taken.copy(settingsAt = at, reviewArmed = app.obsi.core.ReviewArmed.union(mine.reviewArmed, armed(theirs), Brand.app.name))
     }
+
+    /** The Review heartbeats in another app's shared settings. */
+    internal fun armed(json: JsonObject): Map<String, Long> = runCatching {
+        (json["reviewArmed"] as? JsonObject).orEmpty().mapNotNull { (k, v) ->
+            (v as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull()?.let { k to it }
+        }.toMap()
+    }.getOrDefault(emptyMap())
 
     /** Does this app share with [other]? */
     fun sharesWith(s: AppSettings, other: ObsiApp) = s.syncSettings && other.name !in s.syncSkip
@@ -60,7 +69,8 @@ object SharedSettings {
     internal fun cursor(caller: String?): Cursor = MatrixCursor(arrayOf("at", "json"), 1).apply {
         val s = runCatching { source?.invoke() }.getOrNull() ?: return@apply
         val from = caller?.let { ObsiApp.ofPackage(it) } ?: return@apply
-        if (!sharesWith(s, from) || s.settingsAt <= 0L) return@apply
+        // Sent even with no stamp yet: the Review heartbeats travel on their own ([pull]); a 0 stamp never merges.
+        if (!sharesWith(s, from)) return@apply
         addRow(arrayOf<Any>(s.settingsAt, shared(s).toString()))
     }
 
@@ -74,8 +84,11 @@ object SharedSettings {
     suspend fun pull(context: Context, settings: SettingsStore): Boolean = withContext(Dispatchers.IO) {
         val s = settings.value
         if (!s.syncSettings) return@withContext false
-        val newest = Brand.others.filter { sharesWith(s, it) && it.installed(context) }
-            .mapNotNull { read(context, it) }.maxByOrNull { it.first } ?: return@withContext false
+        val all = Brand.others.filter { sharesWith(s, it) && it.installed(context) }.mapNotNull { read(context, it) }
+        // The Review heartbeats travel whatever the stamps say: they are facts about each app, not choices.
+        val beats = all.fold(s.reviewArmed) { acc, other -> app.obsi.core.ReviewArmed.union(acc, armed(other.second), Brand.app.name) }
+        if (beats != settings.value.reviewArmed) settings.syncStyle { it.copy(reviewArmed = app.obsi.core.ReviewArmed.union(it.reviewArmed, beats, Brand.app.name)) }
+        val newest = all.maxByOrNull { it.first } ?: return@withContext false
         if (newest.first <= settings.value.settingsAt) return@withContext false
         val before = settings.value
         settings.syncStyle { merge(it, newest.second, newest.first) }

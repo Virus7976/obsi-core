@@ -152,18 +152,53 @@ class NoticeWordsSharedTest {
 
     // ------------------------------------------------------------ One Review nudge across the apps
 
-    @Test fun onlyOneAppPostsTheReviewNudge() {
+    private val today = 20_000L
+    private fun armed(vararg apps: ObsiApp, day: Long = today) = apps.associate { it.name to day }
+
+    @Test fun onlyTheFirstArmedAppPostsTheReviewNudge() {
         val all = setOf(ObsiApp.Tube, ObsiApp.Read, ObsiApp.Learn)
         val shares = { _: ObsiApp -> true }
-        assertEquals(ObsiApp.Tube, ReviewText.poster(ObsiApp.Tube, all - ObsiApp.Tube, shares))
-        assertEquals(ObsiApp.Tube, ReviewText.poster(ObsiApp.Read, all - ObsiApp.Read, shares))
-        assertEquals(ObsiApp.Tube, ReviewText.poster(ObsiApp.Learn, all - ObsiApp.Learn, shares))
-        // Without ObsiTube, ObsiRead posts.
-        assertEquals(ObsiApp.Read, ReviewText.poster(ObsiApp.Learn, setOf(ObsiApp.Read), shares))
+        val beats = armed(ObsiApp.Tube, ObsiApp.Read, ObsiApp.Learn)
+        assertEquals(ObsiApp.Tube, ReviewText.poster(ObsiApp.Tube, all - ObsiApp.Tube, beats, today, shares))
+        assertEquals(ObsiApp.Tube, ReviewText.poster(ObsiApp.Read, all - ObsiApp.Read, beats, today, shares))
+        assertEquals(ObsiApp.Tube, ReviewText.poster(ObsiApp.Learn, all - ObsiApp.Learn, beats, today, shares))
+        // Two armed apps: only the first posts.
+        val two = armed(ObsiApp.Read, ObsiApp.Learn)
+        assertEquals(ObsiApp.Read, ReviewText.poster(ObsiApp.Read, all - ObsiApp.Read, two, today, shares))
+        assertEquals(ObsiApp.Read, ReviewText.poster(ObsiApp.Learn, all - ObsiApp.Learn, two, today, shares))
         // Alone on the phone: it posts.
-        assertEquals(ObsiApp.Learn, ReviewText.poster(ObsiApp.Learn, emptySet(), shares))
-        // Not sharing settings with ObsiTube (its reminder may be off): this app posts its own.
-        assertEquals(ObsiApp.Read, ReviewText.poster(ObsiApp.Read, setOf(ObsiApp.Tube), { it != ObsiApp.Tube }))
+        assertEquals(ObsiApp.Learn, ReviewText.poster(ObsiApp.Learn, emptySet(), emptyMap(), today, shares))
+        // Not sharing settings with ObsiTube: this app posts its own.
+        assertEquals(ObsiApp.Read, ReviewText.poster(ObsiApp.Read, setOf(ObsiApp.Tube), beats, today, { it != ObsiApp.Tube }))
+    }
+
+    @Test fun aNeverOpenedObsiTubeDoesNotBlockTheOthers() {
+        val installed = setOf(ObsiApp.Tube, ObsiApp.Learn)
+        // ObsiTube is installed but never armed its alarm: no heartbeat.
+        assertEquals(ObsiApp.Read, ReviewText.poster(ObsiApp.Read, installed, armed(ObsiApp.Learn), today) { true })
+        // Its heartbeat is three days old (stopped or uninstalled alarms): the next app takes over.
+        assertEquals(ObsiApp.Read, ReviewText.poster(ObsiApp.Read, installed, armed(ObsiApp.Tube, day = today - 3), today) { true })
+        assertEquals(ObsiApp.Tube, ReviewText.poster(ObsiApp.Read, installed, armed(ObsiApp.Tube, day = today - 2), today) { true })
+        // Turned off in ObsiTube: the others post.
+        assertEquals(ObsiApp.Read, ReviewText.poster(ObsiApp.Read, installed, mapOf(ObsiApp.Tube.name to -today), today) { true })
+    }
+
+    @Test fun heartbeatsJoinKeyByKeyAndEachAppOwnsItsOwn() {
+        val mine = mapOf("Tube" to 10L, "Read" to 12L)
+        val theirs = mapOf("Tube" to 11L, "Read" to 99L, "Learn" to 9L)
+        // Newer wins for the others; this app (Read) keeps its own entry.
+        assertEquals(mapOf("Tube" to 11L, "Read" to 12L, "Learn" to 9L), app.obsi.core.ReviewArmed.union(mine, theirs, "Read"))
+        // Turned off later wins over armed earlier.
+        assertEquals(-14L, app.obsi.core.ReviewArmed.union(mapOf("Tube" to 13L), mapOf("Tube" to -14L), "Read")["Tube"])
+        assertEquals(today, app.obsi.core.ReviewArmed.mark(true, today))
+        assertEquals(-today, app.obsi.core.ReviewArmed.mark(false, today))
+    }
+
+    @Test fun mergingSettingsNeverDropsAHeartbeat() {
+        val mine = app.obsi.core.data.AppSettings(reviewArmed = mapOf(app.obsi.core.Brand.app.name to today, "X" to 5L))
+        val theirs = app.obsi.core.data.AppSettings(reviewArmed = mapOf("Y" to 7L))
+        val out = app.obsi.core.share.SharedSettings.merge(mine, app.obsi.core.share.SharedSettings.shared(theirs), 9L)
+        assertEquals(mapOf(app.obsi.core.Brand.app.name to today, "X" to 5L, "Y" to 7L), out.reviewArmed)
     }
 
     // ------------------------------------------------------------ Notice ids
