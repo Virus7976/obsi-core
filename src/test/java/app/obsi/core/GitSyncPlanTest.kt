@@ -216,4 +216,30 @@ class GitSyncPlanTest {
     @Test fun syncingNoticeOutlivesTheLongWait() {
         assertTrue(GitSyncPlan.SYNCING_TIMEOUT_MS > GitSyncPlan.BUSY_ANSWER_MS)
     }
+
+    @Test fun aSyncYouStartedAlwaysSaysItFailed() {
+        assertTrue(GitSyncPlan.failNotice(manual = true, lastFailNoticeAt = t0 - min, now = t0))
+        assertTrue(GitSyncPlan.failNotice(manual = true, lastFailNoticeAt = t0, now = t0))
+    }
+
+    @Test fun aBackgroundFailureShowsAtMostOncePerFewHours() {
+        val h = 60 * min
+        // Never told: tell.
+        assertTrue(GitSyncPlan.failNotice(false, 0L, t0))
+        // Ten unlocks in an hour with GitSync asleep: only the first one pops up.
+        assertFalse(GitSyncPlan.failNotice(false, t0 - 10 * min, t0))
+        assertFalse(GitSyncPlan.failNotice(false, t0 - 3 * h, t0))
+        assertTrue(GitSyncPlan.failNotice(false, t0 - 4 * h, t0))
+        assertTrue(GitSyncPlan.failNotice(false, t0 - GitSyncPlan.FAIL_GAP_MS, t0))
+        // A clock set back never silences failures for good.
+        assertTrue(GitSyncPlan.failNotice(false, t0 + h, t0))
+    }
+
+    @Test fun backgroundSyncsShowNoSyncingOrSynced() {
+        // The words exist only for a sync you started: request() posts Waiting and Synced only when manual,
+        // and the notice is off entirely with the setting off.
+        assertEquals(null, GitSyncPlan.notice(false, GitSyncPlan.Answer.Synced))
+        assertEquals(null, GitSyncPlan.notice(false, GitSyncPlan.Answer.NoAnswer))
+        assertEquals(GitSyncPlan.Notice.NotSynced, GitSyncPlan.notice(true, GitSyncPlan.Answer.NoAnswer))
+    }
 }

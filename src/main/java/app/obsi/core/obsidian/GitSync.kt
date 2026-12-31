@@ -52,8 +52,10 @@ import kotlinx.coroutines.launch
  * GitSyncService, which wakes GitSync with this app's standing, then starts it. Otherwise the request goes the
  * way GitSync's own "Sync now" shortcut and widget go, a broadcast to its widget receiver.
  *
- * Every request is then watched in the repo (.git/FETCH_HEAD) and shown: a quiet notification "Syncing with
- * GitSync…", then "Synced" or "Not synced. Tap to sync" (Settings › Sync › Show sync in notifications).
+ * Every request is then watched in the repo (.git/FETCH_HEAD). A sync you started (Sync now, a tap on "Not
+ * synced") shows a quiet "Syncing with GitSync…", then "Synced" or "Not synced. Tap to sync". The syncs that run
+ * by themselves (on open, unlock, the timer, around saves) show nothing unless they fail, and a failure at most once
+ * per [GitSyncPlan.FAIL_GAP_MS] ([GitSyncPlan.failNotice]). Settings › Sync › Show sync in notifications turns all of it off.
  * The four apps share that notice: one posting it tells the others to take theirs away ([GitSyncPlan.tellOthers]),
  * so the phone shows one at most.
  */
@@ -75,6 +77,8 @@ object GitSync {
     private const val REQUEST = "request"
     private const val PROBLEM = "problem"
     private const val PROBLEM_TOLD = "problemTold"
+    /** When a background sync last showed "Not synced", so it shows at most once per [GitSyncPlan.FAIL_GAP_MS]. */
+    private const val FAIL_TOLD = "failTold"
 
     /** The notification channel for sync, quiet: no sound, no badge. */
     private const val CHANNEL = "sync"
@@ -209,8 +213,11 @@ object GitSync {
         if (problem != null) {
             unbind(ctx)
             // Not installed or turned off: the Sync page says so. A GitSync that would not start: tap to wake it.
-            val shown = pkg != null && !off && showNotice(ctx, GitSyncPlan.Answer.NoAnswer)
-            if (!shown) tell(ctx, problem, now)
+            // A background sync says so at most once per few hours; the Sync page's line says it every time.
+            if (failAllowed(ctx, manual, now)) {
+                val shown = pkg != null && !off && showFailure(ctx, manual, now)
+                if (!shown) tell(ctx, problem, now)
+            }
         } else {
             if (!retry && manual) showNotice(ctx, GitSyncPlan.Answer.Waiting, now)
             Thread { runCatching { watch(ctx, now, retry, manual) } }.start()
@@ -253,7 +260,10 @@ object GitSync {
                         GitSyncPlan.Missed.Retry -> { request(c, retry = true, manual = manual); return }
                         GitSyncPlan.Missed.Notify -> {
                             p.edit().putString(PROBLEM, GitSyncPlan.NO_ANSWER).apply()
-                            if (!showNotice(c, GitSyncPlan.Answer.NoAnswer, requestedAt)) tell(c, GitSyncPlan.NO_ANSWER, System.currentTimeMillis())
+                            val at = System.currentTimeMillis()
+                            // A background sync's failure pops up at most once per few hours; the sync line always says it.
+                            if (!failAllowed(c, manual, at)) cancelNotice(c)
+                            else if (!showFailure(c, manual, at, requestedAt)) tell(c, GitSyncPlan.NO_ANSWER, at)
                             bump()
                             return
                         }
@@ -312,6 +322,17 @@ object GitSync {
         return posted
     }
 
+    /** Whether a failure may show now: always for a sync you started, else once per [GitSyncPlan.FAIL_GAP_MS]. */
+    private fun failAllowed(c: Context, manual: Boolean, now: Long): Boolean =
+        GitSyncPlan.failNotice(manual, prefs(c).getLong(FAIL_TOLD, 0L), now)
+
+    /** Shows "Not synced" and, for a background sync, notes when, so the next one waits its turn. */
+    private fun showFailure(c: Context, manual: Boolean, now: Long, requestedAt: Long = 0L): Boolean {
+        val posted = showNotice(c, GitSyncPlan.Answer.NoAnswer, requestedAt)
+        if (posted && !manual) prefs(c).edit().putLong(FAIL_TOLD, now).apply()
+        return posted
+    }
+
     /** Tells each other Obsi app on the phone to take its sync notice away. Off the main thread; only "cancel" is sent. */
     private fun cancelOthers(c: Context) {
         val ctx = c.applicationContext
@@ -335,7 +356,7 @@ object GitSync {
         // Turned off: also take away a notice from a sync that started while it was on.
         val n = GitSyncPlan.notice(show, answer) ?: run { cancelNotice(c); return false }
         if (!ObsiNotify.canPost(c)) return false
-        val nm = ObsiNotify.ensure(c, CHANNEL, "Sync", NotificationManager.IMPORTANCE_LOW, "While GitSync syncs your vault, then whether it worked.")
+        val nm = ObsiNotify.ensure(c, CHANNEL, "Sync", NotificationManager.IMPORTANCE_LOW, "A sync you started, while it runs and how it went. Other syncs show only when they fail.")
             ?: return false
         val b = ObsiNotify.builder(c, CHANNEL).setContentTitle(n.text).setSilent(true).setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_STATUS)

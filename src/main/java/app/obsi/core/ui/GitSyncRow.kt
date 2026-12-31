@@ -156,7 +156,7 @@ fun GitSyncSection(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) 
             trailing = { Switch(checked = s.syncOnOpen, onCheckedChange = { v -> set { it.copy(syncOnOpen = v) } }) },
         )
         ListRow(
-            "Sync when you unlock the phone", "High priority apps only. A quiet notification lets Android allow it.",
+            "Sync when you unlock the phone", "High priority apps only. A quiet notification lets Android allow it; swipe it away and it stays away.",
             onClick = { set { it.copy(syncOnUnlock = !it.syncOnUnlock) } },
             trailing = { Switch(checked = s.syncOnUnlock, onCheckedChange = { v -> set { it.copy(syncOnUnlock = v) } }) },
         )
@@ -197,7 +197,7 @@ fun GitSyncSection(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) 
 
     Section("Notifications") {
         ListRow(
-            "Show sync in notifications", "Syncing, then Synced or Not synced.",
+            "Show sync in notifications", "When you tap Sync now: Syncing, then Synced. Syncs that run by themselves show only a failure, at most every few hours.",
             onClick = { set { it.copy(syncNotice = !it.syncNotice) } },
             trailing = { Switch(checked = s.syncNotice, onCheckedChange = { v -> set { it.copy(syncNotice = v) } }) },
         )

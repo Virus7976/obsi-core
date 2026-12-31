@@ -122,6 +122,13 @@ All in core, so ObsiTube, ObsiRead, ObsiLearn and ObsiTime share it.
   (channel "Sync", low importance) says "Syncing with GitSync…", then "Synced" (gone after 4 s) or "Not synced.
   Tap to sync". The tap opens `GitSyncOpenActivity` (invisible), which opens GitSync and asks again 2 s later,
   as the page's Open GitSync does. Off in Settings › Sync, or by the notification permission.
+  "Syncing…" and "Synced" show only for a sync you started (Sync now, the tap on "Not synced"). The syncs that run
+  by themselves (open, unlock, the timer, around saves) are silent unless they fail, and a failure pops up at most
+  once per 4 hours (`GitSyncPlan.failNotice`); the Sync page's line says "Not synced" every time.
+- **Sync on unlock's own notice:** the foreground service that keeps the unlock listener alive posts one quiet
+  notice per run. Swiped away (Android 14+), it is never posted again (`SyncPlan.Keeper.Quiet`): the service stops,
+  and the app listens for the unlock only while Android keeps it in memory. Turning unlock sync off and on shows it
+  once more.
 - **One sync notice across the apps:** an app that posts "Syncing…" (or an answer, when another app posted since)
   calls `syncNoticeCancel` on each other app's share door, which takes theirs away. "Synced" calls it even with
   notices off. A request whose "did not answer" comes after another app took over stays quiet: the newer request

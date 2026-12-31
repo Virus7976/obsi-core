@@ -114,7 +114,7 @@ class ModelBridgeService : Service() {
     companion object {
         const val IDLE_MS = 20 * 60 * 1000L
         private const val CHANNEL = "obsi_model_bridge"
-        private const val NOTE_ID = 47391
+        private const val NOTE_ID = app.obsi.core.notify.NoticeIds.AI_BRIDGE
         private const val ACTION_STOP = "app.obsi.core.STOP_MODEL_BRIDGE"
         private val _on = MutableStateFlow(false)
         /** The bridge is answering in this app. */

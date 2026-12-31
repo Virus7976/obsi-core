@@ -104,6 +104,11 @@
                 android:value="Listens for the phone being unlocked, to sync the notes folder the user chose and update the widgets." />
         </service>
 
+        <!-- Sync on unlock: its quiet notice was swiped away, so it is never posted again. Not exported. -->
+        <receiver
+            android:name="app.obsi.core.obsidian.SyncKeeperSwipedReceiver"
+            android:exported="false" />
+
         <!-- Sync every few minutes (obsidian/SyncTriggers.kt): the timer. Not exported. -->
         <receiver
             android:name="app.obsi.core.obsidian.SyncTickReceiver"

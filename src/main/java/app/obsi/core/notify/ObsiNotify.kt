@@ -49,10 +49,20 @@ object ObsiNotify {
     fun canPost(ctx: Context): Boolean = Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    /** Makes a channel once. Calling it again keeps what the person changed (sound, importance) as it is. */
+    /**
+     * Makes a channel once. Calling it again keeps what the person changed (sound, importance) as it is; a new
+     * [label] or [about] is applied, so the phone's settings page always says what the channel is for now.
+     */
     fun ensure(ctx: Context, id: String, label: String, importance: Int, about: String = "", badge: Boolean = false): NotificationManager? {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return null
-        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(id) == null) {
+        val old = if (Build.VERSION.SDK_INT >= 26) runCatching { nm.getNotificationChannel(id) }.getOrNull() else null
+        // Android updates only the name and the description of a channel that exists: the person's choices stay.
+        if (old != null && (old.name?.toString() != label || (about.isNotBlank() && old.description != about))) {
+            runCatching {
+                nm.createNotificationChannel(NotificationChannel(id, label, old.importance).apply { if (about.isNotBlank()) description = about })
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 26 && old == null) {
             runCatching {
                 nm.createNotificationChannel(NotificationChannel(id, label, importance).apply {
                     if (about.isNotBlank()) description = about
@@ -177,6 +187,21 @@ object NoticeIds {
     const val EXPORT = 7480
     /** Sync on unlock (obsidian/SyncTriggers.kt): the quiet notice of the service that listens for the unlock. */
     const val SYNC_KEEP = 7490
+    /** ObsiTube movie quotes: the scene capture while it listens (movie/SceneCapture.kt). */
+    const val SCENE = 7304
+    /** ObsiLearn: the daily new episodes notice. */
+    const val EPISODES = 7410
+    /** The summary over two or more reminders of one app ([ObsiReminders]). */
+    const val REMINDER_SUMMARY = 7360
+    /** The on-phone AI model while it runs (ai/ModelBridgeService.kt). */
+    const val AI_BRIDGE = 47391
+    /** Time tracking (time/notify/TimeNotifications.kt): the running timer, the nudge, the evening notice. */
+    const val TIME_RUNNING = 0x7100
+    const val TIME_NUDGE = 0x7101
+    const val TIME_EVENING = 0x7102
+
+    /** ObsiTime keeps its own notices in this block; nothing in core may use it. */
+    val OBSITIME_BLOCK = 7500..7599
 }
 
 /** The rules behind the notifications, with no Android in them so they can be tested. */

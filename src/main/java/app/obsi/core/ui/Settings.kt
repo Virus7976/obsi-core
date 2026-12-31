@@ -1,6 +1,9 @@
 package app.obsi.core.ui
 
 import app.obsi.core.data.AppSettings
+import app.obsi.core.notify.NoticePools
+import app.obsi.core.notify.VariedWords
+import app.obsi.core.notify.Wording
 import app.obsi.core.widget.ReviewWidget
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Nfc
@@ -232,6 +235,7 @@ fun SettingsScreen(
         SettingsEntry("backup", "Backup", "Save every Obsi app to one file", androidx.compose.material.icons.Icons.Rounded.Backup),
         SettingsEntry("private", "Private", "Things only you can open, with a PIN", Icons.Rounded.Lock),
         SettingsEntry("ai", "AI service", if (clips) "Optional. Tag ideas, fill in fields, word notes" else "Optional. Tag ideas", Icons.Rounded.Key),
+        SettingsEntry("notices", "Notifications", "Varied or plain wording, in every Obsi app", androidx.compose.material.icons.Icons.Rounded.Notifications),
         SettingsEntry("permissions", "Permissions", "What Android lets the app do", Icons.Rounded.Lock),
         SettingsEntry("nfc", "NFC tags", "Tap a sticker to start, play or open things", Icons.Rounded.Nfc),
         SettingsEntry("updates", "Updates", "Check for and install new versions", Icons.Rounded.SystemUpdate),
@@ -312,7 +316,7 @@ fun SettingsScreen(
                 if (page == null) SearchField(query, { query = it }, "Search settings")
                 if (query.isNotBlank() && !listOf(
                         SettingsKeys.look, SettingsKeys.updates, SettingsKeys.obsidian, SettingsKeys.sync, SettingsKeys.backup, SettingsKeys.ai,
-                        SettingsKeys.gitsync, SettingsKeys.obsiApps,
+                        SettingsKeys.gitsync, SettingsKeys.obsiApps, SettingsKeys.notices,
                         *(if (hasNfc) arrayOf(NFC_WORDS) else emptyArray()),
                         *(if (clips) arrayOf(SettingsKeys.reading, SettingsKeys.highlights, SettingsKeys.review, SettingsKeys.vocabulary, PRIVATE_WORDS) else emptyArray()),
                         *(if (isTube) arrayOf(SettingsKeys.lock, SettingsKeys.playback, *(if (isYouTube) arrayOf(SettingsKeys.advanced) else emptyArray())) else emptyArray()),
@@ -346,7 +350,7 @@ fun SettingsScreen(
                     "Your notes" to listOf("obsidian", "highlights", "vocabulary", "review", "weekly"),
                     "Look and reading" to listOf("look", "reading", "playback", "lock"),
                     "Your data" to listOf("gitsync", "sync", "backup", "private", "ai"),
-                    "App" to listOf("updates", "whatsnew", "permissions", "nfc", "advanced"),
+                    "App" to listOf("updates", "whatsnew", "notices", "permissions", "nfc", "advanced"),
                     "About" to listOf("obsiapps"),
                 ).map { (label, ids) -> label to ids.mapNotNull { byId[it] } }.filter { it.second.isNotEmpty() }
                 // Every entry shows once, in its group, or at the end if no group names it.
@@ -959,6 +963,33 @@ fun SettingsScreen(
                 )
             } }
 
+            // ---------- notifications ----------
+            if (show("notices", SettingsKeys.notices)) item { Group("Notifications") {
+                val wording = Wording.of(s.noticeWording)
+                Label("Wording")
+                Choices(Wording.CHOICES, wording.key) { v -> set { it.copy(noticeWording = v) } }
+                // One real example, so the choice is clear before a notice ever comes.
+                val example = if (wording == Wording.PLAIN) ReviewText.title(12)
+                    else VariedWords.fill(NoticePools.review[8], ReviewText.vars(12, 9)).title
+                Text(
+                    (if (wording == Wording.PLAIN) "Reminders say the same thing the same way each time. " else "Reminders say things a new way each time, so they catch your eye. ") +
+                        "Every Obsi app follows this. For example: " + example,
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ListRow(
+                    "Phone settings", "Sound, and which kinds of notice show.",
+                    onClick = {
+                        runCatching {
+                            ctx.startActivity(
+                                android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
+                )
+            } }
+
             // ---------- permissions ----------
             if (show("permissions", "permissions permission notifications background battery install updates overlay lock screen allow remind reminder ask")) item { Section("Permissions", footer = "Only what a feature you use needs is asked for, at most once a week.") {
                 PermissionList()
@@ -1073,6 +1104,7 @@ private object SettingsKeys {
     const val advanced = "advanced client version android ios vr youtube innertube"
     const val gitsync = "sync synced syncing git gitsync github push pull merge conflict now notification notifications leave open saving computer desktop repo"
     const val obsiApps = "obsi apps app plugins plugin hours clips reel spaced writing obsitube obsiread obsilearn obsitime switch other install get"
+    const val notices = "notifications notification notice notices wording words varied plain same different reminder reminders sound channel"
 }
 
 // ---------- sync settings ----------

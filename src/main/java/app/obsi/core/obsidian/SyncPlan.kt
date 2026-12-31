@@ -74,6 +74,19 @@ object SyncPlan {
     fun listenForUnlock(s: AppSettings, p: Priority, gitSyncOn: Boolean): Boolean =
         gitSyncOn && p == Priority.High && s.syncOnUnlock
 
+    /**
+     * How the unlock listener runs. [Keeper.Service]: a foreground service with its quiet notice, so Android keeps
+     * it. [Keeper.Quiet]: you swiped that notice away ([hidden]), so it never comes back: the app listens only while
+     * Android keeps it in memory (the timer and opening the app catch up the rest). [Keeper.None]: not listening.
+     */
+    enum class Keeper { None, Service, Quiet }
+
+    fun keeper(listen: Boolean, hidden: Boolean): Keeper = when {
+        !listen -> Keeper.None
+        hidden -> Keeper.Quiet
+        else -> Keeper.Service
+    }
+
     /** When the next timed sync is due, or null for none. */
     fun nextTick(s: AppSettings, p: Priority, gitSyncOn: Boolean, now: Long): Long? =
         if (gitSyncOn && allowed(Trigger.Tick, p, s)) now + s.syncEveryMin * 60_000L else null

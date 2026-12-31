@@ -71,4 +71,12 @@ class SyncPlanTest {
         assertFalse(SyncPlan.tickAsks(screenOn = false))
         assertEquals(listOf("Off", "5 min", "15 min", "30 min", "1 hour"), SyncPlan.EVERY.map(SyncPlan::everyLabel))
     }
+
+    @Test fun aSwipedAwayUnlockNoticeNeverComesBack() {
+        assertEquals(SyncPlan.Keeper.Service, SyncPlan.keeper(listen = true, hidden = false))
+        // Swiped away: no service, so no notice on the next restart; the app still listens while it is alive.
+        assertEquals(SyncPlan.Keeper.Quiet, SyncPlan.keeper(listen = true, hidden = true))
+        assertEquals(SyncPlan.Keeper.None, SyncPlan.keeper(listen = false, hidden = true))
+        assertEquals(SyncPlan.Keeper.None, SyncPlan.keeper(listen = false, hidden = false))
+    }
 }

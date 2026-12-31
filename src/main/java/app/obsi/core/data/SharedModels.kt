@@ -392,6 +392,8 @@ data class AppSettings(
     val syncSettings: Boolean = true,
     /** Apps left out of sharing, by [app.obsi.core.ObsiApp] name. */
     val syncSkip: List<String> = emptyList(),
+    /** Settings › Notifications › Wording: "varied" says reminders a different way each time, "plain" always the same. Shared by every Obsi app. */
+    val noticeWording: String = "varied",
 ) {
     /**
      * The vault name that has a folder behind it. A template may say "Liam's Git Vault" while the folder

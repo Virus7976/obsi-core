@@ -179,6 +179,17 @@ object GitSyncPlan {
         else -> Missed.Quiet
     }
 
+    /** A sync that ran by itself (open, unlock, timer, saves) shows "Not synced" at most this often. */
+    const val FAIL_GAP_MS = 4L * 60L * 60_000L
+
+    /**
+     * Whether a failed sync may show "Not synced" now. [manual]: you started it, so it always says how it went.
+     * Else at most once per [gapMs] since [lastFailNoticeAt] (0 for never): unlocking the phone ten times with
+     * GitSync asleep makes one notice, not ten. A clock set back counts as long ago.
+     */
+    fun failNotice(manual: Boolean, lastFailNoticeAt: Long, now: Long, gapMs: Long = FAIL_GAP_MS): Boolean =
+        manual || lastFailNoticeAt <= 0L || now < lastFailNoticeAt || now - lastFailNoticeAt >= gapMs
+
     fun notice(show: Boolean, answer: Answer): Notice? = if (!show) null else when (answer) {
         Answer.Waiting -> Notice.Syncing
         Answer.Synced -> Notice.Synced

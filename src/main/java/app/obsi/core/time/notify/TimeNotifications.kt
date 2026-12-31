@@ -65,9 +65,9 @@ data class RunningCard(
  * custom layouts (a Live Update rule), no foreground service: the chronometer ticks by itself and the app sleeps.
  */
 object TimeNotifications {
-    const val RUNNING_ID = 0x7100
-    const val NUDGE_ID = 0x7101
-    const val EVENING_ID = 0x7102
+    const val RUNNING_ID = app.obsi.core.notify.NoticeIds.TIME_RUNNING
+    const val NUDGE_ID = app.obsi.core.notify.NoticeIds.TIME_NUDGE
+    const val EVENING_ID = app.obsi.core.notify.NoticeIds.TIME_EVENING
     private const val REFLECT_TIMEOUT = 10 * 60_000L
     private const val NOTE_TIMEOUT = 2 * 60_000L
     private const val NUDGE_TIMEOUT = 30 * 60_000L

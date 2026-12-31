@@ -44,7 +44,7 @@ object TimeChannels {
                 ch(RUNNING, "Running", "What you are tracking now, with Stop, Switch and Note.", NotificationManager.IMPORTANCE_LOW, true),
                 ch(REFLECT, "How was it", "After you stop: Bad, OK or Good, then a note.", NotificationManager.IMPORTANCE_DEFAULT, true),
                 ch(NUDGE, "Not tracking", "When nothing has been tracked for a while.", NotificationManager.IMPORTANCE_DEFAULT, false),
-                ch(EVENING, "Evening check", "Once a day, when part of the day is not tracked.", NotificationManager.IMPORTANCE_DEFAULT, false),
+                ch(EVENING, "Evening check", "One notice in the evening: how the day went and what is next.", NotificationManager.IMPORTANCE_DEFAULT, false),
             ),
         )
     }

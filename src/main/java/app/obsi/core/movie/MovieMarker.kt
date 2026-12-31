@@ -46,9 +46,9 @@ import kotlinx.coroutines.sync.withLock
  * Quick Settings tile, or the movie screen. Also starts and ends movies and keeps the notification.
  */
 object MovieMarker {
-    const val NOTE_ID = 7301
-    private const val ASK_ID = 7302
-    private const val RATE_ID = 7303
+    const val NOTE_ID = app.obsi.core.notify.NoticeIds.MOVIE
+    private const val ASK_ID = app.obsi.core.notify.NoticeIds.MOVIE_ASK
+    private const val RATE_ID = app.obsi.core.notify.NoticeIds.MOVIE_RATE
     // A quiet channel: the ongoing movie notification never makes a sound or lights the screen.
     private const val CHANNEL = "obsi-movie-quiet"
     private const val OLD_CHANNEL = "obsi-movie"

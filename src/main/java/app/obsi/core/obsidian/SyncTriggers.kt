@@ -52,9 +52,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - **Open**: reads at once, then asks GitSync (if [SyncPlan] says so) and reads again when the pull lands.
  * - **While on screen**: reads every [WATCH_MS], so a change synced in shows without leaving the app.
  * - **GitSync answered**: reads, in any app that is alive, whoever asked.
- * - **Unlock** (High priority only): a small foreground service ([SyncKeeper]) listens for the unlock, because
- *   Android sends it only to a running app. Screen on reads at once (no waiting for the network), unlock asks
- *   GitSync and reads again. The service's notification is quiet and posted once per run; a tap opens Android's page to hide it, and it keeps running.
+ * - **Unlock** (High priority only): the app listens for the unlock while it runs, and a small foreground service
+ *   ([SyncKeeper]) keeps it running, because Android sends the unlock only to a running app. Screen on reads at once
+ *   (no waiting for the network), unlock asks GitSync and reads again, silently. The service's notification is quiet
+ *   and posted once per run; a tap opens Android's page to hide it. Swiped away, it never comes back: the service
+ *   stops for good ([SyncPlan.Keeper.Quiet]) and the app listens only while Android keeps it in memory.
  * - **Every N minutes** (High only): an alarm that does not wake the phone; it asks only with the screen on.
  *
  * Starting this also takes "Sync when you open the app" over from [GitSync] for this app.
@@ -87,6 +89,18 @@ object SyncTriggers {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val reading = Mutex()
     private val asking = Mutex()
+    /** The one unlock listener of this process, while [SyncPlan.listenForUnlock] says so. */
+    private var unlock: BroadcastReceiver? = null
+    private const val PREFS = "obsi-sync-keeper"
+    private const val HIDDEN = "hidden"
+
+    /** True once you swiped the unlock notice away: it is not posted again until unlock sync is turned off and on. */
+    internal fun hidden(c: Context): Boolean = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(HIDDEN, false)
+
+    internal fun setHidden(c: Context, on: Boolean) {
+        val p = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (p.getBoolean(HIDDEN, false) != on) p.edit().putBoolean(HIDDEN, on).apply()
+    }
 
     private fun settings(c: Context): AppSettings? = runCatching { (c.applicationContext as? ObsiHost)?.settings?.value }.getOrNull()
 
@@ -170,12 +184,61 @@ object SyncTriggers {
         val s = settings(ctx) ?: return
         val p = SyncPlan.priority(s, Brand.app)
         val on = runCatching { GitSync.enabled(ctx) }.getOrDefault(false)
-        Log.i(TAG, "arm: priority=$p unlock=${s.syncOnUnlock} every=${s.syncEveryMin} gitSync=$on")
-        if (SyncPlan.listenForUnlock(s, p, on)) startKeeper(ctx) else ctx.stopService(Intent(ctx, SyncKeeper::class.java))
+        val wants = SyncPlan.listenForUnlock(s, p, on)
+        // You turned unlock sync off (or gave High to another app): turning it on again shows the notice once more,
+        // which says what it is for. GitSync briefly off or unreadable does not count, so a hidden notice stays hidden.
+        if (!(p == SyncPlan.Priority.High && s.syncOnUnlock)) setHidden(ctx, false)
+        val keeper = SyncPlan.keeper(wants, hidden(ctx))
+        Log.i(TAG, "arm: priority=$p unlock=${s.syncOnUnlock} every=${s.syncEveryMin} gitSync=$on keeper=$keeper")
+        if (keeper == SyncPlan.Keeper.None) unlisten(ctx) else listen(ctx)
+        if (keeper == SyncPlan.Keeper.Service) startKeeper(ctx) else ctx.stopService(Intent(ctx, SyncKeeper::class.java))
         val am = ctx.getSystemService(AlarmManager::class.java) ?: return
         val at = SyncPlan.nextTick(s, p, on, System.currentTimeMillis())
         // RTC, not RTC_WAKEUP: it never wakes a sleeping phone; it comes when the phone is next awake.
         if (at != null) runCatching { am.set(AlarmManager.RTC, at, tickIntent(ctx)) } else am.cancel(tickIntent(ctx))
+    }
+
+    /** Starts this process's unlock listener, once. Android sends these two only to a receiver registered while running. */
+    @Synchronized internal fun listen(c: Context) {
+        if (unlock != null) return
+        val app = c.applicationContext
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                Log.i(TAG, "phone: ${i.action?.substringAfterLast('.')}")
+                scope.launch {
+                    when (i.action) {
+                        // At once, before any network: what is already in the folder shows as the screen comes on.
+                        Intent.ACTION_SCREEN_ON -> {
+                            read(Why.Screen)
+                            // No lock screen (or Smart Lock): Android may not send the unlock, so the screen on counts.
+                            val locked = app.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked ?: true
+                            if (!locked) sync(app, SyncPlan.Trigger.Unlock)
+                        }
+                        Intent.ACTION_USER_PRESENT -> {
+                            read(Why.Unlock)
+                            sync(app, SyncPlan.Trigger.Unlock)
+                        }
+                    }
+                }
+            }
+        }
+        val f = IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) }
+        // Exported: only the system can send these two (protected broadcasts), and some phones hold back the unlock
+        // from a receiver marked not exported.
+        if (runCatching { ContextCompat.registerReceiver(app, r, f, ContextCompat.RECEIVER_EXPORTED) }.isSuccess) unlock = r
+    }
+
+    @Synchronized private fun unlisten(c: Context) {
+        unlock?.let { runCatching { c.applicationContext.unregisterReceiver(it) } }
+        unlock = null
+    }
+
+    /** You swiped the unlock notice away: it stays away, and the service that needed it stops. */
+    internal fun noticeSwiped(c: Context) {
+        val ctx = c.applicationContext
+        setHidden(ctx, true)
+        runCatching { ctx.stopService(Intent(ctx, SyncKeeper::class.java)) }
+        Log.i(TAG, "unlock notice swiped away: listening while the app is in memory only")
     }
 
     private fun startKeeper(c: Context) {
@@ -206,6 +269,13 @@ object SyncTriggers {
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(open)
+            // Swiped away (Android 14 and up allows it): never posted again, see [noticeSwiped].
+            .setDeleteIntent(
+                PendingIntent.getBroadcast(
+                    c, 7493, Intent(c, SyncKeeperSwipedReceiver::class.java),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
             .build()
     }
 
@@ -217,7 +287,6 @@ object SyncTriggers {
  * foreground service, so Android keeps it; started and stopped by [SyncTriggers.arm].
  */
 class SyncKeeper : Service() {
-    private var receiver: BroadcastReceiver? = null
     /** The notice is posted once per run, not on each start. */
     private var posted = false
 
@@ -231,32 +300,8 @@ class SyncKeeper : Service() {
     override fun onCreate() {
         super.onCreate()
         running = true
-        val r = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) {
-                val app = c.applicationContext
-                Log.i("ObsiSync", "phone: ${i.action?.substringAfterLast('.')}")
-                SyncTriggers.keeperScope.launch {
-                    when (i.action) {
-                        // At once, before any network: what is already in the folder shows as the screen comes on.
-                        Intent.ACTION_SCREEN_ON -> {
-                            SyncTriggers.read(SyncTriggers.Why.Screen)
-                            // No lock screen (or Smart Lock): Android may not send the unlock, so the screen on counts.
-                            val locked = app.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked ?: true
-                            if (!locked) SyncTriggers.sync(app, SyncPlan.Trigger.Unlock)
-                        }
-                        Intent.ACTION_USER_PRESENT -> {
-                            SyncTriggers.read(SyncTriggers.Why.Unlock)
-                            SyncTriggers.sync(app, SyncPlan.Trigger.Unlock)
-                        }
-                    }
-                }
-            }
-        }
-        val f = IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) }
-        // Exported: only the system can send these two (protected broadcasts), and some phones hold back the unlock
-        // from a receiver marked not exported.
-        runCatching { ContextCompat.registerReceiver(this, r, f, ContextCompat.RECEIVER_EXPORTED) }
-        receiver = r
+        // The listener lives in the process ([SyncTriggers.listen]); this service only keeps the process alive.
+        SyncTriggers.listen(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -267,16 +312,25 @@ class SyncKeeper : Service() {
             else startForeground(NoticeIds.SYNC_KEEP, n)
         }.onFailure { Log.i("ObsiSync", "unlock listener refused: ${it.javaClass.simpleName}") }.isSuccess
         if (!ok) { stopSelf(); return START_NOT_STICKY }
+        // Swiped away before this start landed: Android still needed the notice above, so take it straight down.
+        if (SyncTriggers.hidden(this)) {
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            stopSelf()
+            return START_NOT_STICKY
+        }
         posted = true
         return START_STICKY
     }
 
     override fun onDestroy() {
         running = false
-        receiver?.let { runCatching { unregisterReceiver(it) } }
-        receiver = null
         super.onDestroy()
     }
+}
+
+/** The unlock notice was swiped away ([SyncTriggers.noticeSwiped]). Not exported: only this app's notice sends it. */
+class SyncKeeperSwipedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) = SyncTriggers.noticeSwiped(context)
 }
 
 /** The "Sync every" timer. Sets the next one, then syncs if the screen is on. Not exported. */

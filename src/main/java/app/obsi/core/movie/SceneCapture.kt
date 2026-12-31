@@ -136,7 +136,7 @@ class SceneCaptureService : Service() {
         const val EXTRA_TOKEN = "app.obsi.scene.TOKEN"
         const val EXTRA_CODE = "app.obsi.scene.CODE"
         const val EXTRA_DATA = "app.obsi.scene.DATA"
-        private const val NOTE_ID = 7304
+        private const val NOTE_ID = app.obsi.core.notify.NoticeIds.SCENE
         /** Time for Android's question and this app to leave the screen before the picture. */
         private const val SETTLE_MS = 650L
     }
