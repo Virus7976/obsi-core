@@ -41,6 +41,18 @@ object TimePaths {
         return a == b || a.startsWith("$b/")
     }
 
+    /**
+     * True when time on [entryPath] fills a plan block on [blockPath]: the same path, a path under it, or a path
+     * whose row (or a parent's row) lists the block in "Counts for". A listed path X covers block B when B is X
+     * or under X: "Cleaning" counting for "Daily tasks" fills a "Daily tasks/Morning" block too. [rows] is keyed
+     * by [keyOf] of each row's path, like [TimeShared.readRows] turned into a map.
+     */
+    fun fillsBlock(entryPath: String, blockPath: String, rows: Map<String, PathRow>): Boolean {
+        if (keyOf(blockPath).isEmpty() || keyOf(entryPath).isEmpty()) return false
+        if (isUnder(entryPath, blockPath)) return true
+        return ancestors(entryPath).any { a -> rows[keyOf(a)]?.countsFor?.any { x -> keyOf(x).isNotEmpty() && isUnder(blockPath, x) } == true }
+    }
+
     private val MARKS = Regex("[\\u0300-\\u036f]")
     private val NOT_WORD = Regex("""[^\p{L}\p{N}]+""")
     private val EDGE_DASH = Regex("^-+|-+$")
@@ -145,6 +157,8 @@ data class PathRow(
     val rate: Double? = null,
     /** "Ask" column: always ask for this path's note and tags when it stops, whatever `ask-details` says. */
     val ask: Boolean = false,
+    /** "Counts for" column: plan blocks this path also fills ("Cleaning" → "Daily tasks"). Its children too. */
+    val countsFor: List<String> = emptyList(),
 ) {
     companion object {
         fun empty(path: String) = PathRow(TimePaths.cleanPath(path))

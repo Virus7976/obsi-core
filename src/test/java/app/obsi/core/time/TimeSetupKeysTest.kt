@@ -268,6 +268,53 @@ Some words the user wrote.
         assertEquals(null, rows[1].rate)
     }
 
+    @Test fun countsForColumn() {
+        val text = "| Path | Counts for | Notes |\n| --- | --- | --- |\n| Cleaning | Daily tasks, Home/Chores | mine |\n| Music |  | keep |\n"
+        val l = Lines(text)
+        var rows = readRows(l)
+        assertEquals(listOf("Daily tasks", "Home/Chores"), rows[0].countsFor)
+        assertEquals(emptyList<String>(), rows[1].countsFor)
+        setRow(l, rows[1].copy(countsFor = listOf("Fun")))
+        assertTrue("an unknown column's cell stays", l.toString().contains("| Music | Fun | keep |\n"))
+        rows = readRows(l)
+        assertEquals(listOf("Fun"), rows[1].countsFor)
+        assertEquals("the other row is untouched", "| Cleaning | Daily tasks, Home/Chores | mine |", l.lines[2])
+    }
+
+    @Test fun countsForColumnIsAddedOnlyWhenNeeded() {
+        val l = Lines(TimeSharedTest.DESIGN_SETTINGS)
+        setRow(l, readRows(l).first { it.path == "Phone" }.copy(goal = "≤ 2h day"))
+        assertFalse(l.toString().contains("Counts for"))
+        setRow(l, PathRow.empty("Cleaning").copy(countsFor = listOf("Daily tasks")))
+        assertTrue(l.toString().contains("| Path | Colour | Goal | Keywords | Old names | Counts for |\n"))
+        assertTrue(l.toString().contains("| ---- | ------ | ---- | -------- | --------- | ---------- |\n"))
+        val rows = readRows(l)
+        assertEquals(listOf("Daily tasks"), rows.first { it.path == "Cleaning" }.countsFor)
+        assertEquals(emptyList<String>(), rows.first { it.path == "School" }.countsFor)
+        assertEquals("other cells stay", "≥ 4h day Mon-Fri", rows.first { it.path == "School" }.goal)
+    }
+
+    @Test fun fillsBlock() {
+        val rows = listOf(
+            PathRow("Cleaning", countsFor = listOf("Daily tasks")),
+            PathRow("Home", countsFor = listOf("Chores", "Daily tasks/Evening")),
+            PathRow("Music"),
+        ).associateBy { TimePaths.keyOf(it.path) }
+        assertTrue("same path", TimePaths.fillsBlock("Daily tasks", "daily tasks", rows))
+        assertTrue("under the block", TimePaths.fillsBlock("Daily tasks/Dishes", "Daily tasks", rows))
+        assertFalse("a parent does not fill a child block", TimePaths.fillsBlock("Daily tasks", "Daily tasks/Dishes", rows))
+        assertTrue("listed in Counts for", TimePaths.fillsBlock("Cleaning", "Daily tasks", rows))
+        assertTrue("a child of a listed path", TimePaths.fillsBlock("Cleaning/Kitchen", "Daily tasks", rows))
+        assertTrue("the listed path covers blocks under it", TimePaths.fillsBlock("Cleaning", "Daily tasks/Morning", rows))
+        assertFalse("not a parent of the listed path", TimePaths.fillsBlock("Home", "Daily tasks", rows))
+        assertTrue(TimePaths.fillsBlock("Home/Laundry", "Daily tasks/Evening", rows))
+        assertTrue(TimePaths.fillsBlock("Home", "Chores", rows))
+        assertFalse(TimePaths.fillsBlock("Music", "Daily tasks", rows))
+        assertFalse("no row for the path", TimePaths.fillsBlock("Gym", "Daily tasks", rows))
+        assertFalse("an empty block", TimePaths.fillsBlock("Cleaning", "", rows))
+        assertFalse("with no rows only the path rule", TimePaths.fillsBlock("Cleaning", "Daily tasks", emptyMap()))
+    }
+
     @Test fun rateCells() {
         assertEquals(12.5, TimeShared.rateOf("12,5")!!, 0.0)
         assertEquals(25.0, TimeShared.rateOf("$25")!!, 0.0)

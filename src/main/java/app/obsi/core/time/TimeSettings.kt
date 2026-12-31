@@ -410,7 +410,7 @@ object TimeShared {
     // ---------------------------------------------------------------- The path table
 
     private val TABLE_HEAD = listOf("Path", "Colour", "Goal", "Keywords", "Old names")
-    private val COLS = mapOf("path" to "path", "colour" to "colour", "color" to "colour", "goal" to "goal", "keywords" to "keywords", "old names" to "aliases", "archived" to "archived", "alongside" to "alongside", "rate" to "rate", "ask" to "ask")
+    private val COLS = mapOf("path" to "path", "colour" to "colour", "color" to "colour", "goal" to "goal", "keywords" to "keywords", "old names" to "aliases", "archived" to "archived", "alongside" to "alongside", "rate" to "rate", "ask" to "ask", "counts for" to "countsFor")
 
     /** A table row's cells, trimmed, with "\\|" read as "|". Auto track's table reads its rows with it too. */
     internal fun cells(line: String): List<String> {
@@ -470,6 +470,7 @@ object TimeShared {
                 "alongside" -> r.copy(alongside = ARCHIVED.matches(v))
                 "rate" -> r.copy(rate = rateOf(v))
                 "ask" -> r.copy(ask = ARCHIVED.matches(v))
+                "countsFor" -> r.copy(countsFor = v.split(ALIAS_SPLIT).map { TimePaths.cleanPath(it) }.filter { it.isNotEmpty() })
                 else -> r
             }
         }
@@ -515,6 +516,7 @@ object TimeShared {
                 "alongside" -> if (r.alongside) "yes" else ""
                 "rate" -> rateText(r.rate)
                 "ask" -> if (r.ask) "yes" else ""
+                "countsFor" -> esc(r.countsFor.joinToString(", "))
                 else -> old.getOrElse(i) { "" }
             }
         }
@@ -533,7 +535,7 @@ object TimeShared {
 
     /**
      * Writes one row (matched by path, any case): replaces it or adds it at the end of the table. Adds the
-     * table when there is none, and an "Archived", "Alongside", "Rate" or "Ask" column only when a row needs it.
+     * table when there is none, and an "Archived", "Alongside", "Rate", "Ask" or "Counts for" column only when a row needs it.
      */
     fun setRow(l: Lines, row: PathRow) {
         var t = findTable(l)
@@ -551,6 +553,7 @@ object TimeShared {
         if (row.alongside && "alongside" !in t.cols) t = addColumn(l, t, "Alongside")
         if (row.rate != null && "rate" !in t.cols) t = addColumn(l, t, "Rate")
         if (row.ask && "ask" !in t.cols) t = addColumn(l, t, "Ask")
+        if (row.countsFor.isNotEmpty() && "countsFor" !in t.cols) t = addColumn(l, t, "Counts for")
         for (i in t.first..t.last) {
             val r = rowOf(l[i], t.cols)
             if (r != null && TimePaths.keyOf(r.path) == TimePaths.keyOf(row.path)) {
