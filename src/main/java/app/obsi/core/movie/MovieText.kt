@@ -470,7 +470,7 @@ object MovieNote {
      * the movie no longer has is taken out of it (a rating taken off, a watch taken back).
      */
     internal val OWN_KEYS = listOf(
-        "season", "episode", "episode_title", "year", "tmdb_id", "tmdb_tv_id", "imdb_id", "rated", "runtime",
+        "season", "episode", "episode_title", "year", "tmdb_id", "tmdb_tv_id", "imdb_id", "rated", "runtime", "genres", "parents_guide",
         "watched", "watches", "rating", "liked", "where", "subtitles", "quotes",
     )
 
@@ -493,6 +493,9 @@ object MovieNote {
         m.film?.let { f ->
             if (f.cert.isNotBlank()) add(own("rated", f.cert, "text"))
             if (f.runtime > 0) add(own("runtime", f.runtime.toString(), "number"))
+            if (f.genres.isNotEmpty()) add(own("genres", f.genres.joinToString(","), "multitext"))
+            // IMDb's parents guide, one line per topic ("Violence: Severe"): Reel filters on it, and so can Bases.
+            ParentsGuide.frontmatter(f.guide).takeIf { it.isNotEmpty() }?.let { add(own("parents_guide", it.joinToString(","), "multitext")) }
         }
         // Only a real viewing gives Reel a day to log. A few minutes in is no watch, and never a rewatch.
         if (m.counted) add(own("watched", watched, "date"))

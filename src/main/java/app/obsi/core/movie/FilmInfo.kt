@@ -150,6 +150,16 @@ object ParentsGuide {
 
     private fun cap(s: String) = s.lowercase().replaceFirstChar { it.uppercase() }
 
+    /** The guide as note lines, "Violence: Severe", in IMDb's order. Topics not rated are left out. */
+    fun frontmatter(guide: List<GuideTopic>): List<String> =
+        guide.filter { it.rank >= 0 }.map { "${it.short}: ${it.level.trim().lowercase().replaceFirstChar { c -> c.uppercase() }}" }
+
+    /** Note lines back into a guide: what [frontmatter] wrote, or Reel's own copy. */
+    fun fromFrontmatter(lines: List<String>): List<GuideTopic> = lines.mapNotNull { l ->
+        val (t, v) = l.split(':', limit = 2).map { it.trim() }.takeIf { it.size == 2 } ?: return@mapNotNull null
+        GuideTopic(t, v).takeIf { it.rank >= 0 }
+    }
+
     fun rank(level: String): Int = when (level.trim().lowercase()) {
         "none" -> 0; "mild" -> 1; "moderate" -> 2; "severe" -> 3; else -> -1
     }

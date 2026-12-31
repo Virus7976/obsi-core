@@ -695,14 +695,17 @@ fun AllQuotesList(
     modifier: Modifier = Modifier,
     top: @Composable () -> Unit = {},
     showPrivate: Boolean = false,
+    /** The Movies filter: only the quotes of films it keeps. */
+    keepMovie: ((app.obsi.core.movie.Movie) -> Boolean)? = null,
     onOpenMovie: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
     val movies by Movies.store(ctx).movies.collectAsState()
     // One entry per film: its watches' quotes with the watch that holds each.
-    val films = remember(movies, showPrivate) {
+    val films = remember(movies, showPrivate, keepMovie) {
         MovieNote.films(movies)
             .filter { w -> showPrivate || w.none { PrivateMovies.isPrivate(it) } }
+            .filter { w -> keepMovie == null || w.any(keepMovie) }
             .map { w -> w to w.flatMap { m -> m.quotes.filter { it.text.isNotBlank() || it.note.isNotBlank() }.map { m to it } }.distinctBy { it.second.id } }
             .filter { it.second.isNotEmpty() }
             .sortedByDescending { (w, _) -> w.maxOf { it.startedAt } }

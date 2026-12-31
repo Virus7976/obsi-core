@@ -340,8 +340,15 @@ internal fun MoreLikeThis(
     onPick: (FilmInfo) -> Unit, onHold: (MovieShelf.Item) -> Unit, onNearEnd: () -> Unit,
 ) {
     if (like.done && like.films.isEmpty()) return
-    val films = like.films.filter { f -> ImdbFloor.keeps(ratingNow(f.imdb, f.id, f.tv, f.title, f.year)) }
-    val floor = ImdbFloor.min.doubleValue
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    remember { app.obsi.core.movie.MovieFilters.load(ctx) }
+    val filter by app.obsi.core.movie.MovieFilters.current.collectAsState()
+    val guidesRead by app.obsi.core.movie.ReelLibrary.guidesRead.collectAsState()
+    val ratings = ImdbSnap.ratings.value
+    // The Movies filter, the same one the lists use.
+    val films = remember(like.films, filter, ratings, guidesRead) {
+        if (filter.isEmpty) like.films else like.films.filter { f -> filter.keeps(filterFacts(ctx, f.imdb, f.id, f.tv, f.title, f.year)) }
+    }
     if (like.done && films.isEmpty()) return
     // The filter hid most of a page: ask for more until there is enough to scroll.
     LaunchedEffect(films.size, like.films.size, like.done) { if (films.size < FILL && !like.done && like.films.size < FILL_MAX) onNearEnd() }
@@ -351,7 +358,7 @@ internal fun MoreLikeThis(
     }
     LaunchedEffect(near, films.size) { if (near && !like.done) onNearEnd() }
     Column(Modifier.padding(vertical = Space.s)) {
-        GroupLabel("More like this", Modifier.padding(horizontal = Space.gutter), trailing = if (floor > 0) ImdbFloor.label(floor) else null)
+        GroupLabel("More like this", Modifier.padding(horizontal = Space.gutter), trailing = if (!filter.isEmpty) "Filtered" else null)
         if (films.isEmpty()) Row(Modifier.padding(horizontal = Space.gutter), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
             repeat(4) { Box(Modifier.width(96.dp)) { PosterWaiting() } }
         } else LazyRow(state = state, contentPadding = PaddingValues(horizontal = Space.gutter), horizontalArrangement = Arrangement.spacedBy(Space.m)) {

@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -104,11 +105,13 @@ internal fun PersonPage(
     var topRated by rememberSaveable(ref.key) { mutableStateOf(false) }
     var byImdb by rememberSaveable { mutableStateOf(false) }
     var down by rememberSaveable { mutableStateOf(true) }
-    remember { ImdbFloor.load(ctx) }
+    remember { app.obsi.core.movie.MovieFilters.load(ctx) }
+    val filter by app.obsi.core.movie.MovieFilters.current.collectAsState()
+    @Suppress("UNUSED_VARIABLE") val guidesRead by app.obsi.core.movie.ReelLibrary.guidesRead.collectAsState()
 
     // Worked out in composition, not remembered: the films sort and filter again as ratings come in.
     val shown = groups.map { g ->
-        val kept = g.credits.filter { c -> ImdbFloor.keeps(ratingNow(c.imdbId, c.tmdbId, c.tv, c.title, c.year)) }
+        val kept = if (filter.isEmpty) g.credits else g.credits.filter { c -> filter.keeps(filterFacts(ctx, c.imdbId, c.tmdbId, c.tv, c.title, c.year)) }
         g to if (byImdb) {
             val (rated, none) = kept.partition { c -> ratingNow(c.imdbId, c.tmdbId, c.tv, c.title, c.year) != null }
             rated.sortedBy { c -> ratingNow(c.imdbId, c.tmdbId, c.tv, c.title, c.year)?.score ?: 0.0 }.let { if (down) it.reversed() else it } + none
@@ -175,7 +178,7 @@ internal fun PersonPage(
                         listOf(SortChoice("year", "Newest", true), SortChoice("imdb", "IMDb rating", true)), if (byImdb) "imdb" else "year", down,
                         { s, d -> byImdb = s == "imdb"; down = d },
                     )
-                    ImdbFloorChip()
+                    MovieFilterChip(FilterOptions(mine = false))
                 }
             }
             shown.forEach { (g, ordered) ->

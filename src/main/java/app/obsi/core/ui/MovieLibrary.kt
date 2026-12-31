@@ -184,18 +184,42 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
     var openQuote by rememberSaveable { mutableStateOf<String?>(null) }
     val quoteHandlers = rememberQuoteHandlers(notices, onOpen = { w, h -> openQuote = quoteKey(w.id, h.id) })
     val q = query.trim()
-    remember { ImdbFloor.load(ctx) }
-    // Sorted by IMDb rating, the order follows ratings as they come in.
-    val imdbNow = if (sort == MovieShelf.Sort.IMDB.id) ImdbSnap.ratings.value else null
-    val shown = remember(shelf, tab, sort, down, q, imdbNow) {
-        if (q.isNotEmpty()) shelf.mapNotNull { i -> Omni.fuzzy(i.title, q)?.let { i to it.score } }.sortedByDescending { it.second }.map { it.first }
-        else MovieShelf.sort(shelf.filter { it.on(tab) }, MovieShelf.Sort.of(sort), down, ::imdbScoreNow)
+    // The one filter every view shares: Watched, Watchlist, Series, search, Quotes, Diary, Stats and Discover.
+    remember { app.obsi.core.movie.MovieFilters.load(ctx) }
+    val filter by app.obsi.core.movie.MovieFilters.current.collectAsState()
+    val guidesRead by ReelLibrary.guidesRead.collectAsState()
+    // Sorted or filtered by IMDb rating, the list follows ratings as they come in.
+    val imdbNow = if (sort == MovieShelf.Sort.IMDB.id || filter.imdbMin > 0) ImdbSnap.ratings.value else null
+    val kept = remember(shelf, filter, imdbNow, guidesRead) {
+        if (filter.isEmpty) shelf else shelf.filter { filter.keeps(filterFacts(ctx, it)) }
     }
+    val shown = remember(kept, tab, sort, down, q, imdbNow) {
+        if (q.isNotEmpty()) kept.mapNotNull { i -> Omni.fuzzy(i.title, q)?.let { i to it.score } }.sortedByDescending { it.second }.map { it.first }
+        else MovieShelf.sort(kept.filter { it.on(tab) }, MovieShelf.Sort.of(sort), down, ::imdbScoreNow)
+    }
+    // A parents guide filter: the guides of the films in view are read, nearest the top first, and the list narrows as they come.
+    LaunchedEffect(filter.usesGuide, tab, q, shelf.size) {
+        if (!filter.usesGuide) return@LaunchedEffect
+        val pool = if (q.isNotEmpty()) shelf else shelf.filter { it.on(tab) }
+        ReelLibrary.fillGuides(ctx, pool.map(::imdbIdOf))
+    }
+    val filterOptions = remember(shelf, tab) {
+        FilterOptions.of(if (tab == MovieShelf.Tab.DISCOVER) shelf else shelf.filter { it.on(tab) }, tv = tab == MovieShelf.Tab.SERIES,
+            mine = tab != MovieShelf.Tab.DISCOVER, statuses = tab == MovieShelf.Tab.SERIES)
+            // TMDB's picks come without genres or services: those filters could not narrow them.
+            .let { if (tab == MovieShelf.Tab.DISCOVER) it.copy(genres = emptyList(), providers = emptyList(), lists = emptyList()) else it }
+    }
+    val keptMovies = remember(kept, filter) { if (filter.isEmpty) null else kept.flatMap { i -> i.movies.map { it.id } }.toSet() }
+    val keepMovie: ((app.obsi.core.movie.Movie) -> Boolean)? = remember(keptMovies) { keptMovies?.let { ids -> { m: app.obsi.core.movie.Movie -> m.id in ids } } }
     // The ratings of the whole list, asked for once here: no card asks for its own as it scrolls past.
     LaunchedEffect(shown) { ImdbRatings.ask(ctx, shown.filter { it.rating <= 0.0 }.map(::askOf)) }
     // Films not on your shelf yet, as you type: from TMDB with a key, from IMDb without one.
     var onlineAll by remember { mutableStateOf<List<app.obsi.core.movie.Tmdb.Film>>(emptyList()) }
-    val online = remember(onlineAll, hiddenMarks) { PrivateMovies.shownFilms(onlineAll, hiddenMarks) }
+    val online = remember(onlineAll, hiddenMarks, filter, imdbNow, guidesRead) {
+        PrivateMovies.shownFilms(onlineAll, hiddenMarks).let { all ->
+            if (filter.isEmpty) all else all.filter { f -> filter.keeps(filterFacts(ctx, f.imdb, f.id, f.tv, f.title, f.year)) }
+        }
+    }
     LaunchedEffect(q, hasKey) {
         if (q.length < 2) { onlineAll = emptyList(); return@LaunchedEffect }
         kotlinx.coroutines.delay(400)
@@ -214,6 +238,7 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
             onlineAll = got
         }
     }
+    LaunchedEffect(filter.usesGuide, onlineAll) { if (filter.usesGuide) ReelLibrary.fillGuides(ctx, onlineAll.map { it.imdb }, most = 12) }
     val watching = movies.firstOrNull { it.active }
     val posters = layout == "posters"
     // Each view keeps its own scroll place, so switching Watched → Discover → Watched lands where you were.
@@ -239,7 +264,7 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
                 },
             )
             SearchField(query, { query = it }, if (quotesView) "Find a quote" else "Find a film", Modifier.padding(horizontal = Space.gutter, vertical = Space.xs))
-            if (q.isEmpty()) LazyRow(
+            LazyRow(
                 Modifier.padding(top = Space.s, bottom = Space.xs), contentPadding = PaddingValues(horizontal = Space.gutter),
                 horizontalArrangement = Arrangement.spacedBy(Space.s),
             ) {
@@ -260,7 +285,8 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
                         view, { view = it; prefs.view = it },
                     )
                 }
-                if (!discover && !diary && !stats && !quotesView) {
+                item("filter") { MovieFilterChip(filterOptions) }
+                if (!discover && !diary && !stats && !quotesView && q.isEmpty()) {
                     item("sort") {
                         SortChip(
                             MovieShelf.Sort.entries.map { SortChoice(it.id, it.label, it.firstDown) }, sort, down,
@@ -271,7 +297,6 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
                         MenuChip(listOf(MenuChoice("posters", "Posters"), MenuChoice("rows", "Rows")), layout, { layout = it; prefs.layout = it })
                     }
                 }
-                if (discover && q.isEmpty()) item("imdb") { ImdbFloorChip() }
             }
             if (busy && shelf.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Space.gutter))
 
@@ -286,6 +311,10 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
             }
             @Composable fun Empty() {
                 when {
+                    !filter.isEmpty && shelf.any { it.on(tab) || q.isNotEmpty() } && (q.isEmpty() || online.isEmpty()) -> EmptyState(
+                        Icons.Rounded.Search, "Nothing fits the filter", "Change the filter to see more.",
+                        action = "Clear filter", onAction = { app.obsi.core.movie.MovieFilters.set(ctx, app.obsi.core.movie.MovieFilter()) },
+                    )
                     q.isNotEmpty() && online.isEmpty() -> EmptyState(Icons.Rounded.Search, "Nothing called that", "Try another name.")
                     q.isEmpty() && busy -> EmptyState(Icons.Rounded.Movie, "Reading your Reel library", "This takes a few seconds the first time.")
                     q.isEmpty() && tab == MovieShelf.Tab.WATCHLIST -> EmptyState(Icons.Rounded.BookmarkBorder, "Nothing to watch yet", "Add films from Discover or search.")
@@ -297,7 +326,7 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
             places.SaveableStateProvider(place) {
                 when {
                     quotesView -> AllQuotesList(
-                        q, quoteHandlers, top = { Column(Modifier.padding(horizontal = Space.gutter)) { Top() } }, onOpenMovie = onOpen,
+                        q, quoteHandlers, top = { Column(Modifier.padding(horizontal = Space.gutter)) { Top() } }, keepMovie = keepMovie, onOpenMovie = onOpen,
                     )
                     q.isEmpty() && discover -> DiscoverFeed(
                         allShelf, hasKey, itemOf,
@@ -309,11 +338,11 @@ fun MoviesScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onStart: () -> Un
                         contentPadding = PaddingValues(start = Space.gutter, end = Space.gutter, top = Space.xs, bottom = Space.xxl),
                     ) {
                         if (diary) item("diary") {
-                            val entries = remember(shelf) { app.obsi.core.movie.MovieStats.diary(shelf) }
+                            val entries = remember(kept) { app.obsi.core.movie.MovieStats.diary(kept) }
                             if (entries.isEmpty()) EmptyState(Icons.Rounded.EventAvailable, "No viewings yet", "Log a watch on any film, or mark quotes in one.")
                             else DiaryList(entries, onOpen = { openKey = it.key }, onHold = { holding = it })
                         }
-                        if (stats) item("stats") { StatsPanel(shelf) }
+                        if (stats) item("stats") { StatsPanel(kept) }
                     }
                     posters -> LazyVerticalGrid(
                         GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), state = androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
@@ -508,8 +537,14 @@ private fun DiscoverRowView(
     LaunchedEffect(row.films.size) { prefetchPosters(ctx, row.films.drop(4).takeLast(20).map { it.poster }) }
     val hiddenMarks by PrivateMarks.inLists.collectAsState()
     val all = remember(row.films, hiddenMarks) { PrivateMovies.shownFilms(row.films, hiddenMarks) }
-    // The IMDb floor, read here so the row filters again as ratings come in.
-    val films = all.filter { f -> ImdbFloor.keeps(ratingNow(f.imdb, f.id, f.tv, f.title, f.year)) }
+    // The Movies filter, read here so the row filters again as ratings and guides come in.
+    val filter by app.obsi.core.movie.MovieFilters.current.collectAsState()
+    val guidesRead by ReelLibrary.guidesRead.collectAsState()
+    val ratings = ImdbSnap.ratings.value
+    val films = remember(all, filter, ratings, guidesRead) {
+        if (filter.isEmpty) all else all.filter { f -> filter.keeps(filterFacts(ctx, f.imdb, f.id, f.tv, f.title, f.year)) }
+    }
+    LaunchedEffect(filter.usesGuide, all.size) { if (filter.usesGuide) ReelLibrary.fillGuides(ctx, all.map { it.imdb }, most = 20) }
     // Near the end of what is SHOWN: with the IMDb filter hiding films, the row's full count is never reached.
     val nearEnd by remember(films.size) {
         androidx.compose.runtime.derivedStateOf { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= films.size - 6 }

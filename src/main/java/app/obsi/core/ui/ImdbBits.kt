@@ -79,7 +79,7 @@ internal fun imdbFor(imdbId: String, tmdbId: Int, tv: Boolean, fallback: Double 
 internal fun askOf(i: MovieShelf.Item): ImdbRatings.Ask =
     ImdbRatings.Ask(imdbIdOf(i), i.tmdbId, i.isTv, i.title, i.year)
 
-private fun imdbIdOf(i: MovieShelf.Item): String =
+internal fun imdbIdOf(i: MovieShelf.Item): String =
     i.reel?.imdbId?.ifBlank { null } ?: i.movies.firstNotNullOfOrNull { it.film?.imdbId?.ifBlank { null } } ?: i.found?.imdbId.orEmpty()
 
 /** A card's rating. It never asks on its own: the screen asked for the whole list at once. */

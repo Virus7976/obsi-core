@@ -64,6 +64,8 @@ data class ReelTitle(
     val lists: List<String> = emptyList(),
     /** What viewers reported, from DoesTheDogDie. */
     val topics: List<String> = emptyList(),
+    /** IMDb's parents guide as the note keeps it: "Violence: Severe" lines. */
+    val guide: List<String> = emptyList(),
     val wouldRewatch: Boolean = false,
     /** Series only. */
     val seasons: List<SeasonInfo> = emptyList(),
@@ -181,20 +183,44 @@ object ReelLibrary {
     private data class Guides(val byImdb: Map<String, List<GuideTopic>> = emptyMap())
     private var guides: MutableMap<String, List<GuideTopic>>? = null
 
+    private fun guidesFile(context: Context) = File(File(context.applicationContext.filesDir, "movies").apply { mkdirs() }, "guides.json")
+    private fun guideMap(context: Context): MutableMap<String, List<GuideTopic>> = guides
+        ?: runCatching { Movies.json.decodeFromString(Guides.serializer(), guidesFile(context).readText()).byImdb.toMutableMap() }
+            .getOrDefault(HashMap()).also { guides = it }
+
+    /** Bumped each time a guide is read, so a filtered list looks again. */
+    val guidesRead = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+    /** The parents guide already read for an IMDb title, or null. Never asks IMDb: for filtering a list. */
+    fun guideKnown(context: Context, imdbId: String): List<GuideTopic>? =
+        if (imdbId.isBlank()) null else synchronized(this) { guideMap(context)[imdbId] }
+
     /** The parents guide for an IMDb title, kept once read, so it opens at once next time and offline. */
     suspend fun guide(context: Context, imdbId: String): List<GuideTopic> = withContext(Dispatchers.IO) {
         if (imdbId.isBlank()) return@withContext emptyList()
-        val f = File(File(context.applicationContext.filesDir, "movies").apply { mkdirs() }, "guides.json")
-        val map = guides ?: runCatching { Movies.json.decodeFromString(Guides.serializer(), f.readText()).byImdb.toMutableMap() }
-            .getOrDefault(HashMap()).also { guides = it }
-        map[imdbId]?.let { return@withContext it }
+        synchronized(this@ReelLibrary) { guideMap(context)[imdbId] }?.let { return@withContext it }
         val got = ParentsGuide.fetch(imdbId)
-        if (got.isNotEmpty()) {
+        if (got.isNotEmpty()) synchronized(this@ReelLibrary) {
+            val map = guideMap(context)
             map[imdbId] = got
-            runCatching { f.writeText(Movies.json.encodeToString(Guides.serializer(), Guides(map))) }
+            runCatching { guidesFile(context).writeText(Movies.json.encodeToString(Guides.serializer(), Guides(map))) }
+            guidesRead.value++
         }
         got
     }
+
+    /**
+     * Reads the parents guides a filter needs and does not have yet, a few at a time, nearest the top first. A
+     * film that has none on IMDb is remembered too (as empty), so it is not asked again this run.
+     */
+    suspend fun fillGuides(context: Context, imdbIds: List<String>, most: Int = 60) {
+        val asked = askedGuides
+        for (id in imdbIds.distinct().filter { it.isNotBlank() && guideKnown(context, it) == null && it !in asked }.take(most)) {
+            asked += id
+            runCatching { guide(context, id) }
+        }
+    }
+    private val askedGuides = java.util.Collections.synchronizedSet(HashSet<String>())
 
     /** The one Reel note for this TMDB number, if Reel has it. */
     fun byTmdb(tmdbId: Int): ReelTitle? = if (tmdbId <= 0) null else _titles.value.firstOrNull { it.tmdbId == tmdbId && !it.isTv }
@@ -261,7 +287,7 @@ object ReelLibrary {
             imdbRating = fm.str("imdb_rating").toDoubleOrNull() ?: 0.0, imdbVotes = fm.str("imdb_votes"),
             metacritic = fm.str("metacritic").toIntOrNull() ?: 0, tomatoes = fm.str("rotten_tomatoes").trimEnd('%').toIntOrNull() ?: 0,
             collection = fm.str("collection"), studios = fm.list("production_companies"), trailer = fm.str("trailer"),
-            releaseDate = fm.str("release_date"), lists = fm.list("lists"), topics = fm.list("content_topics"),
+            releaseDate = fm.str("release_date"), lists = fm.list("lists"), topics = fm.list("content_topics"), guide = fm.list("parents_guide"),
             wouldRewatch = fm.str("would_rewatch") == "true",
             seasons = fm.maps("seasons").mapNotNull { m ->
                 val n = m["n"]?.toIntOrNull() ?: return@mapNotNull null
