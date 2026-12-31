@@ -299,4 +299,62 @@ class ExcalidrawTest {
         assertTrue(vb[1] <= -40) // frame label above the frame
         assertTrue(vb[0] + vb[2] >= 150)
     }
+
+    // A drawing note as the Obsidian plugin writes it, with a pasted vault picture and one kept inline.
+    private val pictureNote = """---
+excalidraw-plugin: parsed
+---
+# Excalidraw Data
+
+## Text Elements
+%%
+## Embedded Files
+a1b2c3d4e5f6a7b8c9d0: [[Attachments/cat photo.png|300]]
+
+ffeeddccbbaa99887766: data:image/png;base64,iVBORw0KGgo=
+
+%%
+## Drawing
+```json
+{"type":"excalidraw","elements":[
+ {"type":"image","x":10,"y":20,"width":200,"height":100,"fileId":"a1b2c3d4e5f6a7b8c9d0","scale":[1,1]},
+ {"type":"image","x":300,"y":20,"width":50,"height":50,"fileId":"ffeeddccbbaa99887766","scale":[-1,1]},
+ {"type":"image","x":400,"y":20,"width":50,"height":50,"fileId":"missing00000000000000"}
+],"files":{}}
+```
+%%"""
+
+    @Test fun embeddedFilesReadsTheList() {
+        val files = Excalidraw.embeddedFiles(pictureNote)
+        assertEquals("[[Attachments/cat photo.png]]", files["a1b2c3d4e5f6a7b8c9d0"])
+        assertTrue(files["ffeeddccbbaa99887766"]!!.startsWith("data:image/png"))
+        assertEquals(listOf("Attachments/cat photo.png"), Excalidraw.pictureNames(pictureNote))
+    }
+
+    @Test fun picturesAreDrawnFromTheVaultAndInline() {
+        val asked = ArrayList<String>()
+        val svg = Excalidraw.svgFor(pictureNote) { asked += it; "data:image/webp;base64,AAAA" }!!
+        assertEquals(listOf("Attachments/cat photo.png"), asked)
+        assertTrue(svg.contains("xlink:href=\"data:image/webp;base64,AAAA\""))
+        assertTrue(svg.contains("href=\"data:image/png;base64,iVBORw0KGgo=\""))
+        // The flipped one is mirrored; the one with no picture stays a dashed box.
+        assertTrue(svg.contains("scale(-1 1)"))
+        assertTrue(svg.contains("stroke-dasharray=\"6 6\""))
+        assertEquals(2, Regex("<image ").findAll(svg).count())
+    }
+
+    @Test fun noVaultPictureKeepsTheBox() {
+        val svg = Excalidraw.svgFor(pictureNote)!!
+        assertEquals(1, Regex("<image ").findAll(svg).count())
+    }
+
+    @Test fun rawFileKeepsItsOwnPicturesAndCrop() {
+        val json = """{"elements":[{"type":"image","x":0,"y":0,"width":100,"height":50,"fileId":"f1",
+            "crop":{"x":10,"y":5,"width":80,"height":40,"naturalWidth":400,"naturalHeight":200}}],
+            "files":{"f1":{"mimeType":"image/jpeg","dataURL":"data:image/jpeg;base64,/9j/"}}}"""
+        val svg = Excalidraw.toSvg(json)!!
+        assertTrue(svg.contains("href=\"data:image/jpeg;base64,/9j/\""))
+        assertTrue(svg.contains("viewBox=\"10 5 80 40\""))
+        assertTrue(svg.contains("width=\"400\" height=\"200\""))
+    }
 }

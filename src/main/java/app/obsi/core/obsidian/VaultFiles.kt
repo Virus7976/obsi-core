@@ -1,7 +1,10 @@
 package app.obsi.core.obsidian
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import android.provider.DocumentsContract
 import app.obsi.core.data.AppSettings
 import java.io.File
@@ -90,12 +93,16 @@ object VaultFiles {
                 val b = drawingBase(name)
                 val uri = found["$b.excalidraw.md".lowercase()] ?: found["$b.excalidraw".lowercase()] ?: continue
                 val text = readText(context, uri) ?: continue
-                val light = Excalidraw.svgFor(text, dark = false) ?: continue
+                // The pictures pasted into the drawing are vault files too: found once, put inside the drawing.
+                val pics = Excalidraw.pictureNames(text).let { if (it.isEmpty()) emptyMap() else find(context, s, it) }
+                val made = HashMap<String, String?>()
+                val picture = { n: String -> made.getOrPut(key(n)) { pics[key(n)]?.let { dataAddress(context, it, n) } } }
+                val light = Excalidraw.svgFor(text, dark = false, picture) ?: continue
                 dir.mkdirs()
                 val out = drawingFile(dir, name)
                 runCatching {
                     out.writeText(light)
-                    Excalidraw.svgFor(text, dark = true)?.let { darkTwin(out).writeText(it) }
+                    Excalidraw.svgFor(text, dark = true, picture)?.let { darkTwin(out).writeText(it) }
                 }.onSuccess { local[key(name)] = address(out); seen += Triple(key(name), uri, mtime(context, uri) ?: 0L) }
             }
             if (seen.isNotEmpty()) writeSources(dir, readSources(dir) + seen.associate { it.first to (it.second.toString() to it.third) })
@@ -152,12 +159,38 @@ object VaultFiles {
         }
     }.getOrNull()
 
+    /**
+     * A vault picture as a `data:` address, to put inside a drawing. A big one (a phone photo) is made smaller
+     * first, so a drawing with photos still opens fast and does not run the phone out of memory.
+     */
+    private fun dataAddress(context: Context, uri: Uri, name: String): String? = runCatching {
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+        if (bytes.size > 30_000_000) return null
+        val mime = when (name.substringAfterLast('.').lowercase()) {
+            "png" -> "image/png"; "jpg", "jpeg" -> "image/jpeg"; "gif" -> "image/gif"; "webp" -> "image/webp"; else -> null
+        }
+        if (mime != null && bytes.size <= 600_000) return "data:$mime;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1600) sample *= 2
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+        val out = java.io.ByteArrayOutputStream()
+        // WebP keeps see-through parts, as a PNG does, at a photo's size.
+        @Suppress("DEPRECATION")
+        bmp.compress(Bitmap.CompressFormat.WEBP, 85, out)
+        bmp.recycle()
+        "data:image/webp;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }.getOrNull()
+
     private fun key(name: String) = name.substringAfterLast('/').lowercase()
     private fun drawingBase(name: String): String {
         val n = name.substringAfterLast('/').let { if (it.lowercase().endsWith(".md")) it.dropLast(3) else it }
         return if (n.lowercase().endsWith(".excalidraw")) n.dropLast(".excalidraw".length) else n
     }
-    private fun drawingFile(dir: File, name: String) = File(dir, "vault-" + safe(drawingBase(name)) + ".excalidraw.svg")
+    // ".p" since drawings carry their pictures: a drawing made before is drawn again.
+    private fun drawingFile(dir: File, name: String) = File(dir, "vault-" + safe(drawingBase(name)) + ".p.excalidraw.svg")
 
     private const val SOURCES = "vault-sources.tsv"
 

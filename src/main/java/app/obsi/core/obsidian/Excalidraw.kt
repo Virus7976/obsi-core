@@ -78,11 +78,49 @@ object Excalidraw {
         }
     }
 
-    /** [sceneJson] then [toSvg]. */
-    fun svgFor(fileText: String, dark: Boolean = false): String? {
+    /**
+     * [sceneJson] then [toSvg]. Pictures in the drawing come from the scene's own `files` (a raw `.excalidraw`),
+     * or from the note's "Embedded Files" list: a `data:` address as it is, and a vault picture (`[[cat.png]]`)
+     * from [vaultPicture], which gives the picture's address (a `data:` address) for its name, or null.
+     */
+    fun svgFor(fileText: String, dark: Boolean = false, vaultPicture: (String) -> String? = { null }): String? {
         val json = sceneJson(fileText) ?: return null
-        return toSvg(json, dark)
+        val hrefs = HashMap<String, String>()
+        for ((id, ref) in embeddedFiles(fileText)) {
+            when {
+                ref.startsWith("data:image/") && !ref.startsWith("data:image/svg") -> hrefs[id] = ref
+                ref.startsWith("[[") -> runCatching { vaultPicture(ref.removePrefix("[[").removeSuffix("]]")) }.getOrNull()?.let { hrefs[id] = it }
+            }
+        }
+        return toSvg(json, dark, hrefs)
     }
+
+    private val EMBEDDED_HEAD = Regex("(?im)^#{1,6}[ \\t]*Embedded files[ \\t]*$")
+    private val EMBEDDED_LINE = Regex("(?m)^([0-9A-Za-z_-]{8,}):[ \\t]*(.+?)[ \\t]*$")
+
+    /**
+     * The "Embedded Files" list of an `.excalidraw.md` note: file id to where the picture is, as `[[name]]` (a vault
+     * file, its `|size` and `#part` dropped, the `!` dropped too), a `data:` address or a web address.
+     */
+    fun embeddedFiles(fileText: String): Map<String, String> = runCatching {
+        val t = fileText.replace("\r\n", "\n")
+        val head = EMBEDDED_HEAD.find(t) ?: return emptyMap()
+        var section = t.substring(head.range.last + 1)
+        // Up to the next heading, or the drawing itself.
+        Regex("(?m)^(#{1,6}[ \\t]|%%|```)").find(section)?.let { section = section.substring(0, it.range.first) }
+        val out = LinkedHashMap<String, String>()
+        for (m in EMBEDDED_LINE.findAll(section)) {
+            var ref = m.groupValues[2].removePrefix("!")
+            val link = Regex("^\\[\\[([^\\]|#]+)[^\\]]*\\]\\]").find(ref)
+            if (link != null) ref = "[[" + link.groupValues[1].trim() + "]]"
+            out[m.groupValues[1]] = ref
+        }
+        out
+    }.getOrDefault(emptyMap())
+
+    /** The vault pictures a drawing note needs, by name (`cat.png`). */
+    fun pictureNames(fileText: String): List<String> =
+        embeddedFiles(fileText).values.filter { it.startsWith("[[") }.map { it.removePrefix("[[").removeSuffix("]]") }.distinct()
 
     // ---------------------------------------------------------------- LZ-String
 
@@ -186,9 +224,9 @@ object Excalidraw {
     private const val FONT_MONO = "Cascadia Code, Consolas, Roboto Mono, monospace"
 
     /** Renders a scene to a standalone SVG fitted to its content, or null for an empty scene or bad JSON. */
-    fun toSvg(sceneJson: String, dark: Boolean = false): String? {
+    fun toSvg(sceneJson: String, dark: Boolean = false, hrefs: Map<String, String> = emptyMap()): String? {
         return try {
-            render(sceneJson, dark)
+            render(sceneJson, dark, hrefs)
         } catch (e: Throwable) {
             null
         }
@@ -211,8 +249,15 @@ object Excalidraw {
         val empty: Boolean get() = minX > maxX || minY > maxY
     }
 
-    private fun render(sceneJson: String, dark: Boolean): String? {
+    private fun render(sceneJson: String, dark: Boolean, given: Map<String, String>): String? {
         val root = Json.parseToJsonElement(sceneJson)
+        // A raw .excalidraw keeps its pictures in "files": id to { mimeType, dataURL }.
+        val hrefs = HashMap<String, String>()
+        ((root as? JsonObject)?.get("files") as? JsonObject)?.forEach { (id, v) ->
+            val url = ((v as? JsonObject)?.get("dataURL") as? JsonPrimitive)?.contentOrNull
+            if (url != null && url.startsWith("data:image/") && !url.startsWith("data:image/svg")) hrefs[id] = url
+        }
+        hrefs.putAll(given)
         val elements: JsonArray = when (root) {
             is JsonObject -> root["elements"] as? JsonArray ?: return null
             is JsonArray -> root
@@ -223,7 +268,7 @@ object Excalidraw {
         for (el in elements) {
             val o = el as? JsonObject ?: continue
             if (bool(o, "isDeleted")) continue
-            drawElement(o, dark, body, box)
+            drawElement(o, dark, body, box, hrefs)
         }
         if (box.empty) return null
         val vx = box.minX - PAD
@@ -231,7 +276,7 @@ object Excalidraw {
         val vw = (box.maxX - box.minX) + 2 * PAD
         val vh = (box.maxY - box.minY) + 2 * PAD
         val sb = StringBuilder()
-        sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"")
+        sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"")
             .append(f(vx)).append(' ').append(f(vy)).append(' ').append(f(vw)).append(' ').append(f(vh))
             .append("\" width=\"").append(f(vw)).append("\" height=\"").append(f(vh)).append("\">\n")
         sb.append("<g stroke-linecap=\"round\" stroke-linejoin=\"round\">\n")
@@ -240,7 +285,7 @@ object Excalidraw {
         return sb.toString()
     }
 
-    private fun drawElement(o: JsonObject, dark: Boolean, out: StringBuilder, box: Box) {
+    private fun drawElement(o: JsonObject, dark: Boolean, out: StringBuilder, box: Box, hrefs: Map<String, String> = emptyMap()) {
         val type = str(o, "type") ?: return
         val rawX = num(o, "x")
         val rawY = num(o, "y")
@@ -383,12 +428,35 @@ object Excalidraw {
                 extra = 2.0
             }
             "image", "embeddable", "iframe" -> {
-                val pf = if (dark) "#2a2a2e" else "#f1f3f5"
-                val ps = if (dark) "#4a4a50" else "#ced4da"
-                shape.append("<rect x=\"${f(x)}\" y=\"${f(y)}\" width=\"${f(w)}\" height=\"${f(h)}\" rx=\"4\" ry=\"4\"")
-                    .append(" fill=\"$pf\" stroke=\"$ps\" stroke-width=\"1\" stroke-dasharray=\"6 6\"/>")
-                local.add(x, y); local.add(x + w, y + h)
-                extra = 1.0
+                val picture = if (type == "image") hrefs[str(o, "fileId")] else null
+                if (picture != null) {
+                    val href = esc(picture)
+                    val link = "href=\"$href\" xlink:href=\"$href\""
+                    // Flipped pictures carry a scale of -1.
+                    val sc = o["scale"] as? JsonArray
+                    val sx = (sc?.getOrNull(0) as? JsonPrimitive)?.doubleOrNull ?: 1.0
+                    val sy = (sc?.getOrNull(1) as? JsonPrimitive)?.doubleOrNull ?: 1.0
+                    val flip = if (sx < 0 || sy < 0) " transform=\"translate(${f(x + w / 2)} ${f(y + h / 2)}) scale(${f(if (sx < 0) -1.0 else 1.0)} ${f(if (sy < 0) -1.0 else 1.0)}) translate(${f(-(x + w / 2))} ${f(-(y + h / 2))})\"" else ""
+                    val crop = o["crop"] as? JsonObject
+                    if (crop != null && num(crop, "width") > 0 && num(crop, "height") > 0 && num(crop, "naturalWidth") > 0) {
+                        // Only the cropped part shows, stretched to the element, as Excalidraw draws it.
+                        shape.append("<g$flip><svg x=\"${f(x)}\" y=\"${f(y)}\" width=\"${f(w)}\" height=\"${f(h)}\"")
+                            .append(" viewBox=\"${f(num(crop, "x"))} ${f(num(crop, "y"))} ${f(num(crop, "width"))} ${f(num(crop, "height"))}\" preserveAspectRatio=\"none\">")
+                            .append("<image x=\"0\" y=\"0\" width=\"${f(num(crop, "naturalWidth"))}\" height=\"${f(num(crop, "naturalHeight"))}\" preserveAspectRatio=\"none\" $link/>")
+                            .append("</svg></g>")
+                    } else {
+                        shape.append("<image x=\"${f(x)}\" y=\"${f(y)}\" width=\"${f(w)}\" height=\"${f(h)}\" preserveAspectRatio=\"none\" $link$flip/>")
+                    }
+                    local.add(x, y); local.add(x + w, y + h)
+                    extra = 0.0
+                } else {
+                    val pf = if (dark) "#2a2a2e" else "#f1f3f5"
+                    val ps = if (dark) "#4a4a50" else "#ced4da"
+                    shape.append("<rect x=\"${f(x)}\" y=\"${f(y)}\" width=\"${f(w)}\" height=\"${f(h)}\" rx=\"4\" ry=\"4\"")
+                        .append(" fill=\"$pf\" stroke=\"$ps\" stroke-width=\"1\" stroke-dasharray=\"6 6\"/>")
+                    local.add(x, y); local.add(x + w, y + h)
+                    extra = 1.0
+                }
             }
             "frame", "magicframe" -> {
                 val fsColour = if (dark) "#55555c" else "#bbbbbb"
