@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Test
 
 /**
@@ -14,6 +15,9 @@ import org.junit.Test
  * by YouTube's captions, in another translation, with subtitle markup, and lines that must NOT be found.
  */
 class ScreenFinderTest {
+    /** The vault name is shared by all tests: put it back, so no other test sees this one's. */
+    @After fun noVault() { SourceNotes.vault = "" }
+
     /** Subtitles, one cue every three seconds from [start]. */
     private fun subs(vararg lines: String, start: Double = 600.0) = lines.mapIndexed { i, t -> Cue(start + i * 3.0, 2.5, t) }
 
@@ -238,8 +242,8 @@ class ScreenFinderTest {
         assertTrue(src.screenWork)
         assertFalse(src.onScreen)
         val where = SourceNotes.whereLink(src)
-        assertTrue(where, where.contains("[▶ Scene, 0:12](https://www.youtube.com/watch?v=ROCKY000001&t=12s)"))
-        assertTrue(where, where.contains("[Wikiquote](https://en.wikiquote.org/wiki/Rocky_IV)"))
+        assertTrue(where, where.startsWith("[▶ 0:12](https://www.youtube.com/watch?v=ROCKY000001&t=12s) · [Reel]("))
+        assertTrue(SourceNotes.whereLink(src.copy(videoId = "")).startsWith("[Wikiquote](https://en.wikiquote.org/wiki/Rocky_IV) · [Reel]("))
         assertTrue(where, where.contains("obsidian://reel?vault=Vault&title=Rocky%20IV&tab=quotes"))
         // A person is not a film: no Reel link.
         assertFalse(SourceNotes.whereLink(QuoteSource("Mike Tyson", "person", 92, "wikiquote", wikiquote = "https://x")).contains("reel"))

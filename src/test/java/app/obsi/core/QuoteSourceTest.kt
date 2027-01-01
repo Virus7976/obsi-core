@@ -140,16 +140,17 @@ class QuoteSourceTest {
         Highlight("H1", 0.0, 1.0, text, note = note, tags = listOf("funny"), about = about, source = source)
 
     @Test fun theSourceGoesAfterTheNoteAndTags() {
+        SourceNotes.vault = ""
         val s = AppSettings(highlightFormat = "> {text} [↗]({link})")
         val x = h("Stupid sexy Flanders!", note = "My note.")
         assertEquals(
             "> ==\uD83D\uDFE1Stupid sexy Flanders!== [↗](app://x)\n\nMy note. #funny\n\n" +
-                "> [!context] Source\n> [[Obsi/Sources/The Simpsons|The Simpsons]] · [▶ 1:23](https://www.youtube.com/watch?v=abcdefghijk&t=83s)\n\n^hl-h1",
+                "> [!context] Source\n> [[Obsi/Sources/The Simpsons|The Simpsons]] · [▶ 1:23](https://www.youtube.com/watch?v=abcdefghijk&t=83s) · [Reel](obsidian://reel?title=The%20Simpsons&tab=quotes)\n\n^hl-h1",
             NoteKit.entry(x, listOf(x), s, "1:00", "app://x"),
         )
         // Line style, and context off: a context line, so Clips does not take it for your note.
         assertEquals(
-            "**Context:** Source: [[Obsi/Sources/The Simpsons|The Simpsons]] · [▶ 1:23](https://www.youtube.com/watch?v=abcdefghijk&t=83s) ^hl-h1",
+            "**Context:** Source: [[Obsi/Sources/The Simpsons|The Simpsons]] · [▶ 1:23](https://www.youtube.com/watch?v=abcdefghijk&t=83s) · [Reel](obsidian://reel?title=The%20Simpsons&tab=quotes) ^hl-h1",
             HighlightContext.markdown(x, listOf(x), "off"),
         )
         // With context, the source is inside it.
@@ -190,6 +191,7 @@ class QuoteSourceTest {
     private val entry = SourceNotes.Entry("q-h1", "Stupid sexy Flanders!", "", "hl-h1", "Best Homer moments")
 
     @Test fun aSourceNoteGetsEachQuoteOnce() {
+        SourceNotes.vault = ""
         val first = SourceNotes.add(null, simpsons, entry)!!
         assertTrue(first.startsWith("---\ntype: obsi-source\nkind: show\n"))
         assertTrue(first.contains("wikiquote: \"https://en.wikiquote.org/wiki/The_Simpsons/Season_11\""))
