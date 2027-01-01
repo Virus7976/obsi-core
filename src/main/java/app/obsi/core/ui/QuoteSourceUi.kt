@@ -58,9 +58,10 @@ fun QuoteSourceLine(h: Highlight, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     Column(modifier) {
         if (src != null) {
-            val canOpen = src.videoId.isNotBlank() || src.wikiquote.isNotBlank()
-            val label = (if (src.certain) "\u2014 " else "Maybe: ") + src.name +
-                (if (src.videoId.isNotBlank() && src.at >= 0) " · " + Sources.time(src.at) else "")
+            val canOpen = src.videoId.isNotBlank() || src.wikiquote.isNotBlank() || src.onScreen
+            // A film or show gives its place in it ("Invincible · S4 E7 · 31:12"); a tap plays the scene, or opens Reel.
+            val place = if (src.onScreen) src.screenPlace else if (src.videoId.isNotBlank() && src.at >= 0) Sources.time(src.at) else ""
+            val label = (if (src.certain) "\u2014 " else "Maybe: ") + src.name + (if (place.isNotEmpty()) " · $place" else "")
             Text(
                 label,
                 Modifier.then(if (canOpen) Modifier.clickable(onClickLabel = "Open the source") { SourceFinder.open(ctx, src) } else Modifier)
@@ -99,11 +100,16 @@ internal fun sourceAbout(src: QuoteSource): String = listOfNotNull(
         "wikiquote" -> "Found on Wikiquote"
         "youtube" -> "Heard in a video"
         "words" -> "Named in the words"
+        "subtitles" -> "Found in its subtitles"
         "ai" -> "A guess"
         "you" -> "You picked it"
         else -> null
     },
-    if (src.videoId.isNotBlank() && src.at >= 0) "Said at " + Sources.time(src.at) else null,
+    if (src.onScreen) listOf(
+        if (src.season > 0) "Season ${src.season}, episode ${src.episode}" + (if (src.episodeName.isNotBlank()) " \u201C${src.episodeName}\u201D" else "") else null,
+        if (src.sceneAt >= 0) "at " + Sources.time(src.sceneAt) else null,
+    ).filterNotNull().joinToString(" ").ifBlank { null }
+    else if (src.videoId.isNotBlank() && src.at >= 0) "Said at " + Sources.time(src.at) else null,
 ).joinToString(" · ")
 
 /**
@@ -142,7 +148,7 @@ fun FindSourceSheet(itemId: String, h: Highlight, onDismiss: () -> Unit) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        if (Brand.app == ObsiApp.Tube) "Looking on Wikiquote and YouTube…" else "Looking on Wikiquote…",
+                        if (Brand.app == ObsiApp.Tube) "Looking on Wikiquote, in films and shows, and on YouTube…" else "Looking on Wikiquote…",
                         style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
                     )
                 }
@@ -154,19 +160,39 @@ fun FindSourceSheet(itemId: String, h: Highlight, onDismiss: () -> Unit) {
                     TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Close") }
                 }
                 else -> {
-                    val canOpen = r.videoId.isNotBlank() || r.wikiquote.isNotBlank()
+                    val canOpen = r.videoId.isNotBlank() || r.wikiquote.isNotBlank() || r.onScreen
                     GroupCard {
                         ListRow(
-                            title = (if (r.certain) "" else "Maybe: ") + r.name,
+                            title = (if (r.certain) "" else "Maybe: ") + r.name + (if (r.onScreen && r.year > 0) " (${r.year})" else ""),
                             subtitle = sourceAbout(r).ifBlank { null },
                             icon = when {
                                 r.videoId.isNotBlank() -> Icons.Rounded.PlayCircleOutline
-                                r.wikiquote.isNotBlank() -> Icons.AutoMirrored.Rounded.OpenInNew
+                                r.wikiquote.isNotBlank() || r.onScreen -> Icons.AutoMirrored.Rounded.OpenInNew
                                 else -> Icons.Rounded.FormatQuote
                             },
                             onClick = if (canOpen) ({ SourceFinder.open(ctx, r) }) else null,
                         )
+                        // A film or show: the scene on YouTube when one was found, and the film in Reel.
+                        if (r.onScreen && r.videoId.isNotBlank()) ListRow(
+                            title = "Watch the scene",
+                            subtitle = r.videoTitle.ifBlank { null },
+                            icon = Icons.Rounded.PlayCircleOutline,
+                            onClick = { SourceFinder.open(ctx, r) },
+                        )
+                        if (r.onScreen) ListRow(
+                            title = "Open in Reel",
+                            subtitle = "Its quotes in Obsidian",
+                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                            onClick = { SourceFinder.openInReel(ctx, r) },
+                        )
                     }
+                    // The lines around it, from the subtitles, so you know the moment.
+                    if (r.around.isNotEmpty()) Text(
+                        r.around.joinToString("\n"),
+                        Modifier.padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         OutlinedButton(onClick = { SourceFinder.reject(ctx, itemId, h, r); round++ }, modifier = Modifier.weight(1f)) { Text("Not right") }
                         Button(onClick = { SourceFinder.use(ctx, itemId, h, r); onDismiss() }, modifier = Modifier.weight(1f)) { Text("Use this") }

@@ -33,9 +33,24 @@ object SourceNotes {
 
     /** Where it can be heard or read: the original video at the second, else the Wikiquote page. "" for none. */
     fun whereLink(src: QuoteSource): String = when {
+        // A film or show: "S4 E7 · 31:12 · [▶ Scene](…) · [Reel](obsidian://reel?…)".
+        src.onScreen -> listOfNotNull(
+            src.screenPlace.ifBlank { null },
+            if (src.videoId.isNotBlank()) "[▶ Scene](" + src.videoUrl + ")" else null,
+            "[Reel](" + app.obsi.core.link.ReelLink.build(vault = vault, tmdbId = src.tmdbId, tv = src.tv, title = src.name, year = src.year, tab = app.obsi.core.link.ReelLink.TAB_QUOTES) + ")",
+        ).joinToString(" · ")
         src.videoId.isNotBlank() -> "[▶ " + (if (src.at >= 0) Sources.time(src.at) else "Watch") + "](" + src.videoUrl + ")"
         src.wikiquote.isNotBlank() -> "[Wikiquote](" + src.wikiquote + ")"
         else -> ""
+    }
+
+    /** The vault's name, for Reel links. Set by the app with the folder. */
+    @Volatile var vault: String = ""
+
+    /** The lines said around a film's or show's line, as they go under its source in a note: "*…line…*". "" for none. */
+    fun aroundLines(h: Highlight): String {
+        val src = h.source?.takeIf { it.certain && it.onScreen && it.around.isNotEmpty() } ?: return ""
+        return src.around.joinToString(" / ") { it.replace("*", "").replace("|", "/").trim() }.let { "*$it*" }
     }
 
     /**

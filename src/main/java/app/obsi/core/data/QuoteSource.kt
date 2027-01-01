@@ -26,12 +26,36 @@ data class QuoteSource(
     val videoTitle: String = "",
     /** The Wikiquote page the quote is on. */
     val wikiquote: String = "",
+    /** The film or show on TMDB, when the words were found in its subtitles. 0 when not. */
+    val tmdbId: Int = 0,
+    /** True when [tmdbId] is a TV show, not a film. */
+    val tv: Boolean = false,
+    val year: Int = 0,
+    /** The episode of a show the words are in: season and number. 0 for a film or when not known. */
+    val season: Int = 0,
+    val episode: Int = 0,
+    val episodeName: String = "",
+    /** The second in the film or episode where the words are said. -1 when not known. */
+    val sceneAt: Double = -1.0,
+    /** The lines said just before and after, from the subtitles, for context. */
+    val around: List<String> = emptyList(),
 ) {
     /** Sure enough to be shown and written as fact. */
     val certain: Boolean get() = sure >= SURE
 
     /** The original video's address, at the second, or "". */
     val videoUrl: String get() = if (videoId.isBlank()) "" else "https://www.youtube.com/watch?v=$videoId" + (if (at >= 1) "&t=${at.toLong()}s" else "")
+
+    /** True when the words were found in a film's or show's own subtitles. */
+    val onScreen: Boolean get() = tmdbId > 0
+
+    /** Where in the film or show: "S4 E7 · 31:12", "1:02:14" for a film, or "". */
+    val screenPlace: String get() {
+        if (!onScreen) return ""
+        val ep = if (season > 0 && episode > 0) "S$season E$episode" else ""
+        val t = if (sceneAt >= 0) app.obsi.core.link.Sources.time(sceneAt) else ""
+        return listOf(ep, t).filter { it.isNotEmpty() }.joinToString(" · ")
+    }
 
     companion object {
         const val SURE = 70

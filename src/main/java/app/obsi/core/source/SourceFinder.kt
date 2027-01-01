@@ -143,14 +143,17 @@ object SourceFinder {
 
     /** True when a highlight in [item] is worth a look by itself. */
     internal fun wanted(item: Item, h: Highlight, mixed: Boolean): Boolean =
-        h.source == null && h.text.isNotBlank() && !h.picture && (mixed || SourceRules.looksQuoted(h.text, h.note))
+        h.source == null && h.text.isNotBlank() && !h.picture &&
+            // In a video every highlight is tried: a song or a plain clip can hold a line from a film, a speech or an
+            // interview. Elsewhere only lines set out as quotes.
+            (mixed || item.kind == "video" || item.kind == "lesson" || SourceRules.looksQuoted(h.text, h.note))
 
     private fun mixed(item: Item) = (item.kind == "video" || item.kind == "lesson") && SourceRules.looksMixed(item.title, item.channel, item.description)
 
     /** Looks up a few new quotes, then brings the source notes in the vault up to date. */
     private suspend fun sweep(c: Context) {
         val h = host ?: return
-        settingsOf(c)?.let { SourceNotes.folder = ObsiFolder.shared(it, "Sources") }
+        settingsOf(c)?.let { SourceNotes.folder = ObsiFolder.shared(it, "Sources"); SourceNotes.vault = VaultNotes.vaultName(it) }
         val p = prefs(c)
         val now = System.currentTimeMillis()
         // Only highlights from the last month before this came, so a big library is not looked up all at once.
@@ -158,16 +161,27 @@ object SourceFinder {
         if (online(c)) {
             var budget = PER_SWEEP
             loop@ for (item in h.items()) {
-                val mix = mixed(item)
+                var mix = mixed(item)
+                var screenChecked = false
                 for (x in item.highlights) {
                     if (budget <= 0) break@loop
-                    if (x.createdAt < since || !wanted(item, x, mix)) continue
+                    if (x.createdAt < since) continue
+                    // A clip from a film or show ("Thragg vs Mark | Invincible") holds lines worth finding, like a mix.
+                    // Asked once per clip, and only when it has a highlight still to look up.
+                    if (!mix && !screenChecked && x.source == null && x.text.isNotBlank() && !x.picture && (item.kind == "video" || item.kind == "lesson")) {
+                        screenChecked = true
+                        mix = runCatching { ScreenFinder.workOf(c, item.id, item.title, item.description) }.getOrNull() != null
+                    }
+                    if (!wanted(item, x, mix)) continue
                     val key = "tried:" + x.id
                     if (p.getLong(key, 0L) > now - 30 * DAY) continue
                     p.edit().putLong(key, now).apply()
                     budget--
                     val found = runCatching { find(c, item, x, manual = false) }.getOrNull() ?: continue
-                    if (found.sure >= KEEP) h.save(item.id, x.id, found)
+                    // A mix or a quote keeps a good guess ("Maybe"). A plain video keeps only what is sure, so an
+                    // ordinary talk does not fill with guesses.
+                    val keepAt = if (mix || SourceRules.looksQuoted(x.text, x.note)) KEEP else QuoteSource.SURE
+                    if (found.sure >= keepAt) h.save(item.id, x.id, found)
                 }
             }
         }
@@ -202,6 +216,8 @@ object SourceFinder {
     private suspend fun look(c: Context, item: Item, h: Highlight, quote: String, rejected: Set<String>): QuoteSource? {
         val hint = SourceRules.attribution(h.text, h.note)?.takeIf { n -> rejected.none { RealAuthor.same(it, n) } }
         val named = runCatching { wikiquote(quote, hint, rejected) }.getOrNull()
+        // A line from a film or show: the episode and minute from its own subtitles, the scene on YouTube, Reel.
+        runCatching { screen(c, item, h, quote, named, rejected) }.getOrNull()?.let { return it }
         var found = named
         val searcher = c as? ObsiHost
         if (searcher != null) {
@@ -214,7 +230,63 @@ object SourceFinder {
         }
         if (found == null && hint != null) found = QuoteSource(hint, "", 62, "words")
         if (found == null && Ai.readyNow) found = runCatching { ai(c, quote, item) }.getOrNull()?.takeIf { s -> rejected.none { RealAuthor.same(it, s.name) } }
+        // The guess named a film or show: its subtitles can make the guess a fact, with the minute.
+        val guessed = found
+        if (guessed != null && guessed.from == "ai" && (guessed.kind == "show" || guessed.kind == "film"))
+            runCatching { screen(c, item, h, quote, guessed, rejected) }.getOrNull()?.let { return it }
         return found
+    }
+
+    /**
+     * The film or show [quote] is from, found in its subtitles (see [ScreenFinder]): the one [named] gives when it is a
+     * show or film, else the one the clip's title names. Null when there is none or the words are not in it.
+     */
+    private suspend fun screen(c: Context, item: Item, h: Highlight, quote: String, named: QuoteSource?, rejected: Set<String>): QuoteSource? {
+        if (!ScreenFinder.ready(c)) return null
+        val tried = HashSet<Int>()
+        val hintText = item.title + "\n" + item.description
+        val searcher = c as? ObsiHost
+        // Each film or show is only believed when its own subtitles hold the words.
+        suspend fun check(w: ScreenFinder.Work?): QuoteSource? {
+            if (w == null || tried.size >= ScreenFinder.MAX_WORKS || !tried.add(w.id) || rejected.any { RealAuthor.same(it, w.title) }) return null
+            val hit = ScreenFinder.find(c, w, quote, hintText) ?: return null
+            val scene = searcher?.let { host -> runCatching { ScreenFinder.scene(c, host, hit, quote, item.videoId, rejectedVideos(c, h.id)) }.getOrNull() }
+            return ScreenFinder.source(hit, scene)
+        }
+        val video = item.kind == "video" || item.kind == "lesson"
+        // 1. The film or show Wikiquote (or a guess) named.
+        named?.takeIf { it.kind == "show" || it.kind == "film" }?.let { check(ScreenFinder.workNamed(c, it.name, it.kind == "show")) }?.let { return it }
+        // 2. The one the clip's title names ("Thragg vs Mark | Invincible").
+        if (video) check(ScreenFinder.workOf(c, item.id, item.title, item.description))?.let { return it }
+        // A compilation of many films names none in its title. Its words point to the film instead.
+        if (!video || !(mixed(item) || SourceRules.looksMixed(item.title, item.channel, item.description) || named != null || SourceRules.looksQuoted(h.text, h.note))) return null
+        // 3. Films and shows Wikiquote has for these words, searched loosely: a caption heard a little wrong still finds them.
+        for ((name, kind) in runCatching { wikiquoteWorks(quote) }.getOrDefault(emptyList()).take(3))
+            check(ScreenFinder.workNamed(c, name, kind == "show"))?.let { return it }
+        // 4. Scenes on YouTube with these words, whose titles name the film ("Scarface (1983) - The World Is Yours").
+        if (searcher != null) for (v in runCatching { ScreenFinder.sceneHits(searcher, quote, item.videoId) }.getOrDefault(emptyList()))
+            check(ScreenFinder.workOf(c, "v:" + v.id, v.title, "", quote))?.let { return it }
+        // 5. Films the compilation names in its hashtags (#fightclub, #kungfupanda).
+        for (tag in ScreenFinder.tagParts(item.description)) check(ScreenFinder.workNamed(c, tag, null, loose = true))?.let { return it }
+        return null
+    }
+
+    /**
+     * Films and shows whose Wikiquote pages may hold [quote], found by its rarest words, not the exact phrase, so a
+     * word heard wrong still finds them. Only names to check in their subtitles: never a source by themselves.
+     */
+    private fun wikiquoteWorks(quote: String): List<Pair<String, String>> {
+        val rare = SourceRules.rareWords(quote, 7)
+        if (rare.size < 3) return emptyList()
+        val hits = get(API + "action=query&list=search&srprop=snippet&srlimit=8&format=json&srsearch=" + enc(rare.joinToString(" ")))
+            ?.let(SourceRules::parseSearch).orEmpty()
+        if (hits.isEmpty()) return emptyList()
+        val cats = get(API + "action=query&prop=categories&cllimit=max&clshow=!hidden&format=json&formatversion=2&titles=" + enc(hits.joinToString("|") { it.title }))
+            ?.let(SourceRules::parseCategories).orEmpty()
+        return hits.mapNotNull { p ->
+            val kind = SourceRules.kindOf(p.title, cats[p.title].orEmpty())
+            if (kind == "film" || kind == "show") SourceRules.nameOf(p.title) to kind else null
+        }
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
@@ -378,7 +450,22 @@ object SourceFinder {
             view(context, src.videoUrl)
             return
         }
+        if (src.onScreen) { openInReel(context, src); return }
         if (src.wikiquote.isNotBlank()) view(context, src.wikiquote)
+    }
+
+    /** The Reel link for a film or show source, on its quotes tab, or "" when it is not one. */
+    fun reelLink(context: Context, src: QuoteSource): String {
+        if (!src.onScreen) return ""
+        val vault = runCatching { (context.applicationContext as? ObsiHost)?.settings?.value?.let { VaultNotes.vaultName(it) } }.getOrNull().orEmpty()
+        return app.obsi.core.link.ReelLink.build(vault = vault, tmdbId = src.tmdbId, tv = src.tv, title = src.name, year = src.year, tab = app.obsi.core.link.ReelLink.TAB_QUOTES)
+    }
+
+    /** Opens a film or show source in Reel, the Obsidian plugin. Says so when Obsidian is not on the phone. */
+    fun openInReel(context: Context, src: QuoteSource) {
+        val link = reelLink(context, src).ifBlank { return }
+        if (!app.obsi.core.link.ReelLink.open(context, link))
+            android.widget.Toast.makeText(context, "Obsidian is not installed.", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun view(context: Context, url: String) {
@@ -395,7 +482,7 @@ object SourceFinder {
     private fun syncNotes(c: Context, items: List<Item>) {
         val s = settingsOf(c) ?: return
         if (!VaultNotes.hasVault(s)) return
-        SourceNotes.folder = ObsiFolder.shared(s, "Sources")
+        SourceNotes.folder = ObsiFolder.shared(s, "Sources"); SourceNotes.vault = VaultNotes.vaultName(s)
         val p = prefs(c)
         val done = p.getStringSet("notes", emptySet()).orEmpty().toMutableSet()
         var writes = 0

@@ -617,7 +617,11 @@ object HighlightContext {
      */
     fun markdown(h: Highlight, all: List<Highlight>, style: String = "box"): String {
         // Who first said it (see app.obsi.core.source.SourceFinder): a fact, so it is written even with context off.
-        val src = app.obsi.core.source.SourceNotes.inContext(h)
+        val src = app.obsi.core.source.SourceNotes.inContext(h).let { s ->
+            // A film's or show's line: the lines around it follow, so the note holds the moment.
+            val around = app.obsi.core.source.SourceNotes.aroundLines(h)
+            if (s.isEmpty() || around.isEmpty()) s else "$s · Around it: $around"
+        }
         // The full video a clip was cut from (see app.obsi.core.source.SourceMapper), and the clip it was heard in.
         val full = app.obsi.core.source.SourceNotes.fullVideo(h)
         val via = app.obsi.core.source.SourceNotes.via(h)

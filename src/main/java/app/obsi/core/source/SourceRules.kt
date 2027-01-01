@@ -33,6 +33,18 @@ object SourceRules {
 
     fun tokens(s: String): List<String> = norm(s).split(' ').filter { it.isNotEmpty() }
 
+    /** Words too common to tell one line from another in a loose search. */
+    private val plainWords = setOf(
+        "the", "and", "but", "for", "with", "from", "are", "was", "were", "been", "this", "that", "these", "those", "you", "she", "they",
+        "them", "your", "his", "her", "our", "their", "youre", "dont", "not", "then", "than", "does", "did", "have", "has", "had", "will",
+        "would", "can", "could", "just", "what", "who", "all", "any", "one", "yeah", "hey", "got", "gonna", "get", "like", "its", "thats",
+        "there", "here", "know", "want", "going", "make", "really", "because", "cause", "cuz", "about", "when", "where", "how", "why",
+    )
+
+    /** The rarest [n] words of [quote], longest first, for a loose search that survives a word heard wrong. */
+    fun rareWords(quote: String, n: Int): List<String> =
+        tokens(quote).filter { it.length > 2 && it !in plainWords && !it.all(Char::isDigit) }.distinct().sortedWith(compareBy({ -it.length }, { it })).take(n)
+
     /** How much of a quote was found ([score], 0 to 1), and where: the word number in the text it starts at. */
     data class Match(val score: Double, val at: Int)
 
