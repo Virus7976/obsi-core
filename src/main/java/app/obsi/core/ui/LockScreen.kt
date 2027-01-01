@@ -50,6 +50,10 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import app.obsi.core.player.PlayerHost
+import app.obsi.core.player.TrackSteps
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -149,6 +153,8 @@ interface LockScreenHost {
     fun formatTime(sec: Double): String = Transcripts.formatTime(sec)
     /** Changes whenever the transcript of [id] changes, so a laid-out copy can be kept. Below 0 means never keep one. */
     fun transcriptStamp(id: String): Long = -1L
+    /** The player behind this screen, for Previous and Next between songs in a queue. Null (the default): none. */
+    val queuePlayer: PlayerHost? get() = null
 }
 
 private fun argb(c: Color, alpha: Float = c.alpha): Int =
@@ -237,6 +243,12 @@ private fun OpenLockScreen(host: LockScreenHost, onUnlock: () -> Unit, touches: 
     val accent = if (s.lockAccent == "white") Color.White else MaterialTheme.colorScheme.primary
     val id = ps.itemId
     val video = remember(lib, id) { id?.let { host.item(it) } }
+    // A song in a queue: Previous and Next take the 10 second skips' places, the same as on the media card.
+    val qp = host.queuePlayer
+    val noSteps = remember { kotlinx.coroutines.flow.MutableStateFlow(PlayerHost.Steps()) }
+    val steps by (qp?.steps ?: noSteps).collectAsState()
+    val song = remember(id, qp) { id != null && qp != null && runCatching { qp.soundOnly?.invoke(id) == true }.getOrDefault(false) }
+    val tracks = qp != null && TrackSteps.cardButtons(steps.queue, steps.previous, steps.next, song)
     // The layout can be flipped from the lock screen itself without changing the setting.
     var layout by remember(s.lockStyle) { mutableStateOf(s.lockStyle) }
     val showText = layout != "minimal"
@@ -369,13 +381,15 @@ private fun OpenLockScreen(host: LockScreenHost, onUnlock: () -> Unit, touches: 
                 // Like a music app's lock screen: the title in the middle, with skip buttons on both sides.
                 Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { host.skip(-10.0) }) { Icon(Icons.Rounded.Replay10, "Back 10 seconds", Modifier.size(30.dp), tint = muted) }
+                        if (tracks) IconButton(onClick = { qp?.skipToPrevious() }) { Icon(Icons.Rounded.SkipPrevious, "Previous", Modifier.size(30.dp), tint = muted) }
+                        else IconButton(onClick = { host.skip(-10.0) }) { Icon(Icons.Rounded.Replay10, "Back 10 seconds", Modifier.size(30.dp), tint = muted) }
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(video?.title ?: ps.title, color = textColor, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             Spacer(Modifier.height(6.dp))
                             Text(video?.author ?: ps.author, color = muted, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
                         }
-                        IconButton(onClick = { host.skip(10.0) }) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds", Modifier.size(30.dp), tint = muted) }
+                        if (tracks) IconButton(onClick = { qp?.skipToNext() }, enabled = steps.next) { Icon(Icons.Rounded.SkipNext, "Next", Modifier.size(30.dp), tint = if (steps.next) muted else muted.copy(alpha = 0.38f)) }
+                        else IconButton(onClick = { host.skip(10.0) }) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds", Modifier.size(30.dp), tint = muted) }
                     }
                     Spacer(Modifier.height(12.dp))
                 }
@@ -476,9 +490,11 @@ private fun OpenLockScreen(host: LockScreenHost, onUnlock: () -> Unit, touches: 
                             haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                             host.setLocked(true)
                         }, Modifier.size(48.dp)) { Icon(Icons.Rounded.Lock, "Lock the controls", tint = muted) }
-                        IconButton(onClick = { host.skip(-10.0) }, Modifier.size(48.dp)) { Icon(Icons.Rounded.Replay10, "Back 10 seconds", Modifier.size(32.dp), tint = textColor) }
+                        if (tracks) IconButton(onClick = { qp?.skipToPrevious() }, Modifier.size(48.dp)) { Icon(Icons.Rounded.SkipPrevious, "Previous", Modifier.size(32.dp), tint = textColor) }
+                        else IconButton(onClick = { host.skip(-10.0) }, Modifier.size(48.dp)) { Icon(Icons.Rounded.Replay10, "Back 10 seconds", Modifier.size(32.dp), tint = textColor) }
                         MorphingPlayButton(playing = ps.playing, onClick = { host.toggle() }, size = 64.dp, container = accent, content = if (s.lockAccent == "white") Color.Black else MaterialTheme.colorScheme.onPrimary)
-                        IconButton(onClick = { host.skip(10.0) }, Modifier.size(48.dp)) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds", Modifier.size(32.dp), tint = textColor) }
+                        if (tracks) IconButton(onClick = { qp?.skipToNext() }, Modifier.size(48.dp), enabled = steps.next) { Icon(Icons.Rounded.SkipNext, "Next", Modifier.size(32.dp), tint = if (steps.next) textColor else textColor.copy(alpha = 0.38f)) }
+                        else IconButton(onClick = { host.skip(10.0) }, Modifier.size(48.dp)) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds", Modifier.size(32.dp), tint = textColor) }
                         if (s.lockHighlight) {
                             IconButton(onClick = {
                                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)

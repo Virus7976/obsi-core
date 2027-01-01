@@ -32,6 +32,7 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.flow.update
@@ -262,9 +263,82 @@ class PlayerHost(
         val cur = _state.value.videoId ?: return false
         val n = upNext?.invoke(cur) ?: return false
         dropAhead()
-        begin(n.id, n.title, n.author, n.startSec, true)
+        queueStep = true
+        try { begin(n.id, n.title, n.author, n.startSec, true) } finally { queueStep = false }
         main.post { onSkipped?.invoke(cur, n.id) }
         return true
+    }
+
+    // ---------- previous ----------
+
+    /** What played before, newest on top: the queue moved on (by itself, or with Next) from each of them. */
+    private val played = StepHistory<Upcoming>(50) { it.id }
+    /** The next [begin] is the queue moving on, so the one leaving goes into [played]. */
+    private var queueStep = false
+    /** The next [begin] is Previous, so nothing goes into [played]. */
+    private var goingBack = false
+
+    /** Called when Previous went back to [started] from [left], so the app can put [left] back at the front of its queue. */
+    var onWentBack: ((left: String, started: String) -> Unit)? = null
+
+    /** Whether the player has a queue, and what Previous and Next can do now. For the buttons. */
+    data class Steps(val queue: Boolean = false, val previous: Boolean = false, val next: Boolean = false)
+    private val _steps = MutableStateFlow(Steps())
+    val steps: StateFlow<Steps> = _steps.asStateFlow()
+
+    /** Works out [steps] again. Called when what plays or the queue changes. */
+    private fun refreshSteps() {
+        val cur = _state.value.videoId
+        _steps.value = Steps(
+            queue = upNext != null,
+            previous = cur != null && played.peek() != null,
+            next = cur != null && runCatching { upNext?.invoke(cur) != null }.getOrDefault(false),
+        )
+    }
+
+    /**
+     * Previous, like a music player: in the first 3 seconds it goes back to the one that played before (also
+     * when the queue went on by itself), later it starts this one again. False: nothing plays.
+     */
+    fun skipToPrevious(): Boolean {
+        val cur = _state.value.videoId ?: return false
+        val at = if (_state.value.loading) 0.0 else exo.currentPosition / 1000.0
+        val prev = played.peek()
+        when (TrackSteps.back(at, prev != null)) {
+            TrackSteps.Back.RESTART -> {
+                seekTo(0.0)
+                if (_state.value.ended) exo.play()
+            }
+            TrackSteps.Back.PREVIOUS -> {
+                played.pop()
+                dropAhead()
+                goingBack = true
+                // From the start, like a music player's Previous.
+                try { begin(prev!!.id, prev.title, prev.author, 0.0, true) } finally { goingBack = false }
+                main.post { onWentBack?.invoke(cur, prev.id) }
+            }
+        }
+        refreshSteps()
+        return true
+    }
+
+    // ---------- holding while you work on the text ----------
+
+    /** Keeps the queue from going on while text is picked (see [ReadingHold]). */
+    private val gate = AdvanceGate()
+
+    init {
+        // The first value is skipped: it is not a change, and the rest of the player is not made yet.
+        scope.launch {
+            ReadingHold.held.drop(1).collect { held ->
+                if (held) dropAhead()
+                else {
+                    // Let go: it goes on if it ended meanwhile, else the next one is looked up again.
+                    if (gate.release(_state.value.ended)) main.post { onEnded?.invoke() }
+                    else armMarks()
+                }
+            }
+        }
     }
 
     /** Called when the player went on to the next one by itself: the one that ended, the one that started. */
@@ -398,7 +472,8 @@ class PlayerHost(
                 val r = abLoop.value
                 if (r != null) { exo.seekTo((r.start * 1000).toLong()); exo.play(); return }
                 _state.value.videoId?.let { readAt(it, 1.0) }
-                main.post { onEnded?.invoke() }
+                // Text is picked or a highlight is open: it waits here, on the last one, until you let go.
+                if (gate.ended(ReadingHold.held.value)) main.post { onEnded?.invoke() }
             }
             if (playbackState == Player.STATE_READY) {
                 val id = _state.value.videoId
@@ -480,6 +555,8 @@ class PlayerHost(
             if (mediaItem?.mediaId != a.next.id) return
             val ended = _state.value.videoId ?: return
             readAt(ended, 1.0)
+            // Previous takes you back to it, like undoing the queue going on.
+            _state.value.let { played.push(Upcoming(ended, it.title, it.author)) }
             ahead = null
             aheadKey = null
             // Only the playing one stays in the list. The next one is added near its end.
@@ -500,6 +577,7 @@ class PlayerHost(
             setWakeFor(a.streams)
             loadSkips(a.next.id)
             armMarks()
+            refreshSteps()
             main.post { onAdvanced?.invoke(ended, a.next.id) }
         }
 
@@ -749,6 +827,13 @@ class PlayerHost(
     private fun begin(id: String, title: String, author: String, startSec: Double, autoplay: Boolean) {
         val sameVideo = _state.value.videoId == id
         if (!sameVideo) freshTried = false
+        // The queue moving on (Next, or the app playing what comes after one that ended) keeps the one leaving
+        // for Previous. Opening something yourself and Previous itself do not.
+        val leaving = _state.value
+        if (!sameVideo && !goingBack && leaving.videoId != null && (queueStep || leaving.ended)) {
+            played.push(Upcoming(leaving.videoId, leaving.title, leaving.author))
+        }
+        gate.reset()
         savePosition()
         job?.cancel()
         queue?.cancel()
@@ -764,6 +849,7 @@ class PlayerHost(
         // A loop belongs to the one it was set on.
         if (!sameVideo) loopOff()
         loadSkips(id)
+        refreshSteps()
 
         val local = source.local(id)
         if (local != null) {
@@ -861,6 +947,8 @@ class PlayerHost(
     private fun loadAhead() {
         if (ahead != null || aheadJob?.isActive == true) return
         if (!PlayerRules.mayQueueAhead(looping, sleepAt.value) || exo.mediaItemCount != 1) return
+        // Text is picked: nothing waits in the player's list, so it cannot go on by itself under your finger.
+        if (ReadingHold.held.value) return
         val cur = _state.value.videoId ?: return
         val n = upNext?.invoke(cur) ?: return
         val key = "$cur>${n.id}"
@@ -871,7 +959,7 @@ class PlayerHost(
                 ?: runCatching { source.candidates(n.id).firstOrNull() }.getOrNull()
                 ?: return@launch
             // The one playing or the list changed while it was looked up.
-            if (_state.value.videoId != cur || exo.mediaItemCount != 1 || looping) return@launch
+            if (_state.value.videoId != cur || exo.mediaItemCount != 1 || looping || ReadingHold.held.value) return@launch
             val useVideo = _state.value.videoOn && s.hasPicture && soundOnly?.invoke(n.id) != true
             exo.addMediaSource(sourceFor(s, n.id, n.title, n.author, useVideo))
             ahead = Ahead(n, s, useVideo)
@@ -894,6 +982,7 @@ class PlayerHost(
         val cur = _state.value.videoId
         val nextId = cur?.let { upNext?.invoke(it)?.id }
         if (ahead?.next?.id != nextId || (ahead == null && aheadKey != null)) dropAhead()
+        refreshSteps()
         // Near the end already: the right one is looked up now, not at the next planned place.
         armMarks()
     }
@@ -1087,6 +1176,10 @@ class PlayerHost(
         dropMarks()
         _state.value = PlayerState(speed = _state.value.speed)
         _locked.value = false
+        // Stopped: a later Previous does not reach back into what played before.
+        played.clear()
+        gate.reset()
+        refreshSteps()
     }
 
     companion object {

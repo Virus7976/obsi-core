@@ -25,6 +25,14 @@ class PlayerKeysTest {
         assertEquals(3, PlayerKeys.decide(KeyEvent.KEYCODE_3, false, false, false, false)?.tenth)
     }
 
+    @Test fun shiftPAndShiftNStepThroughTheQueue() {
+        assertEquals(Action.PREVIOUS_VIDEO, d(KeyEvent.KEYCODE_P, shift = true))
+        assertEquals(Action.NEXT_VIDEO, d(KeyEvent.KEYCODE_N, shift = true))
+        assertNull(d(KeyEvent.KEYCODE_P))
+        // Held, it steps once, not through the whole queue.
+        assertNull(d(KeyEvent.KEYCODE_P, shift = true, repeat = 1))
+    }
+
     @Test fun typingLetsEverythingThroughButEscape() {
         assertNull(d(KeyEvent.KEYCODE_SPACE, typing = true))
         assertNull(d(KeyEvent.KEYCODE_J, typing = true))

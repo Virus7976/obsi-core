@@ -53,6 +53,7 @@ import android.view.View
 import android.widget.ScrollView
 import android.widget.TextView
 import app.obsi.core.data.HighlightColors
+import app.obsi.core.player.ReadingHold
 import app.obsi.core.data.HighlightRun
 import app.obsi.core.data.Highlights
 import app.obsi.core.data.TranscriptDoc
@@ -502,6 +503,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         if (dragging != 0) endDrag()
         pinned = id
         pinWords = words
+        noteBusy()
         if (!isVisible(words.first)) scrollToWord(words.first)
         drawRuns()
     }
@@ -512,6 +514,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         if (pinned == null) return
         pinned = null
         pinWords = null
+        noteBusy()
         drawRuns()
         tv.setPins(-1, -1, 0)
     }
@@ -699,6 +702,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
         tv.customSelectionActionModeCallback = selectionCallback()
         // A handle is being dragged: like Android's own menu, ours fades, then comes back by the new pick.
         tv.onPickChanged = {
+            noteBusy()
             val m = selMenu
             if (liveMode != null && m != null && m.showing) {
                 m.hide()
@@ -819,6 +823,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
 
     override fun onDetachedFromWindow() {
         onScreen = false
+        // A page that left the screen holds nothing up.
+        ReadingHold.set(this, false)
         cancelHold()
         stopAutoScroll()
         stopFollow()
@@ -1388,6 +1394,20 @@ class TranscriptView(context: Context) : ScrollView(context) {
 
     /** True while words are picked or a highlight has its handles out: the reader is working on the page. */
     val busy: Boolean get() = tv.hasSelection() || pinned != null
+
+    /** Tells the player whether you are working on this page, so the queue waits for you (see ReadingHold). */
+    private fun noteBusy() {
+        ReadingHold.set(this, onScreen && windowVisibility == VISIBLE && busy)
+    }
+
+    /**
+     * The screen went off or the app went to the back: the hold goes, so a song in a pocket never waits forever on a
+     * highlight left open. Back on screen with text still picked, it holds again.
+     */
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        noteBusy()
+    }
 
     /** True while follow-along is paused because the reader scrolled away. */
     var paused = false

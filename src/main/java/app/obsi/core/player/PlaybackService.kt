@@ -70,25 +70,40 @@ class PlaybackService : MediaSessionService() {
         val actionFwd10 = "$packageName.FWD10"
         val actionLock = "$packageName.LOCK"
         val actionLike = "$packageName.LIKE"
+        val actionPrevious = "$packageName.PREVIOUS"
+        val actionNext = "$packageName.NEXT"
         val highlight = SessionCommand(actionHighlight, Bundle.EMPTY)
         val back10 = SessionCommand(actionBack10, Bundle.EMPTY)
         val fwd10 = SessionCommand(actionFwd10, Bundle.EMPTY)
         val lock = SessionCommand(actionLock, Bundle.EMPTY)
         val like = SessionCommand(actionLike, Bundle.EMPTY)
+        val previous = SessionCommand(actionPrevious, Bundle.EMPTY)
+        val next = SessionCommand(actionNext, Bundle.EMPTY)
         val likes = h.likeButton
 
         // Back 10 and forward 10 take the back and forward slots, where "previous" and "next" would be.
+        // [tracks]: a song in a queue takes Previous and Next there instead, like a music player.
         // Highlight goes in the extra slot. Play, pause and the seek bar are drawn by Android itself.
         // [liked]: null leaves Like off (the app has none, or nothing plays); else the thumb is full when liked.
-        fun buttons(locked: Boolean, showLock: Boolean, liked: Boolean? = null) = ImmutableList.builder<CommandButton>().add(
+        fun buttons(locked: Boolean, showLock: Boolean, liked: Boolean? = null, tracks: Boolean = false) = ImmutableList.builder<CommandButton>().add(
             // These are custom actions, the same kind as Highlight. Phone makers draw custom actions
             // on their media card, but they often skip the standard seek buttons.
-            CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
+            if (tracks) CommandButton.Builder(CommandButton.ICON_PREVIOUS)
+                .setDisplayName("Previous")
+                .setSessionCommand(previous)
+                .setSlots(CommandButton.SLOT_BACK)
+                .build()
+            else CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
                 .setDisplayName("Back 10 seconds")
                 .setSessionCommand(back10)
                 .setSlots(CommandButton.SLOT_BACK)
                 .build(),
-            CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_10)
+            if (tracks) CommandButton.Builder(CommandButton.ICON_NEXT)
+                .setDisplayName("Next")
+                .setSessionCommand(next)
+                .setSlots(CommandButton.SLOT_FORWARD)
+                .build()
+            else CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_10)
                 .setDisplayName("Forward 10 seconds")
                 .setSessionCommand(fwd10)
                 .setSlots(CommandButton.SLOT_FORWARD)
@@ -135,15 +150,33 @@ class PlaybackService : MediaSessionService() {
         var shown = lockKey(player.locked.value, player.phoneLocked.value, h.settings.value.lockScreen)
         fun likedNow(): Boolean? = likes?.let { l -> player.state.value.videoId?.takeIf { !player.privateItem(it) }?.let { l.liked(it) } }
         var shownLike = likedNow()
-        session = MediaSession.Builder(this, SkipPlayer(player.exo) { player.locked.value })
+        // A song with something before or after it in the queue: the card shows Previous and Next.
+        fun tracksNow(): Boolean {
+            val id = player.state.value.videoId ?: return false
+            val st = player.steps.value
+            return TrackSteps.cardButtons(st.queue, st.previous, st.next, runCatching { player.soundOnly?.invoke(id) == true }.getOrDefault(false))
+        }
+        var shownTracks = tracksNow()
+        val skipPlayer = SkipPlayer(
+            player.exo, { player.locked.value },
+            // Headphones, a car and Bluetooth send previous and next: they move through the queue.
+            previous = { player.skipToPrevious() },
+            next = { player.skipToNext() },
+        )
+        session = MediaSession.Builder(this, skipPlayer)
             .setSessionActivity(open)
-            .setMediaButtonPreferences(buttons(shown.second, shown.first, shownLike))
+            .setMediaButtonPreferences(buttons(shown.second, shown.first, shownLike, shownTracks))
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-                    val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(highlight).add(back10).add(fwd10).add(lock).add(like).build()
-                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(highlight).add(back10).add(fwd10).add(lock).add(like).add(previous).add(next).build()
+                    val result = MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailableSessionCommands(commands)
-                        .build()
+                    // The notification and Android's media card get no standard previous and next, so the back and
+                    // forward slots keep the buttons set above. Android's card follows this controller's commands.
+                    if (session.isMediaNotificationController(controller)) result.setAvailablePlayerCommands(
+                        MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon().removeAll(*SkipPlayer.TRACK_COMMANDS).build(),
+                    )
+                    return result.build()
                 }
 
                 // Android closed the app, and the media card or a headset asks to go on: play the last
@@ -182,6 +215,8 @@ class PlaybackService : MediaSessionService() {
                         actionBack10 -> player.skip(-10.0)
                         actionFwd10 -> player.skip(10.0)
                         actionLike -> player.state.value.videoId?.let { id -> likes?.toggle(id) }
+                        actionPrevious -> player.skipToPrevious()
+                        actionNext -> player.skipToNext()
                     }
                     if (customCommand.customAction == actionHighlight) {
                         // The clock may be stopped (screen off), so the place comes from the player first.
@@ -211,7 +246,7 @@ class PlaybackService : MediaSessionService() {
                 .collect { key ->
                     if (key == shown) return@collect
                     shown = key
-                    session?.setMediaButtonPreferences(buttons(key.second, key.first, shownLike))
+                    session?.setMediaButtonPreferences(buttons(key.second, key.first, shownLike, shownTracks))
                 }
         }
         // The thumb follows what plays and every like made anywhere (the player, a list, youtube.com).
@@ -221,7 +256,17 @@ class PlaybackService : MediaSessionService() {
                 .collect { now ->
                     if (now == shownLike) return@collect
                     shownLike = now
-                    session?.setMediaButtonPreferences(buttons(shown.second, shown.first, now))
+                    session?.setMediaButtonPreferences(buttons(shown.second, shown.first, now, shownTracks))
+                }
+        }
+        // Previous and Next come and go with the queue and with what plays.
+        scope.launch {
+            kotlinx.coroutines.flow.combine(player.steps, player.state.map { it.videoId }.distinctUntilChanged()) { _, _ -> tracksNow() }
+                .distinctUntilChanged()
+                .collect { now ->
+                    if (now == shownTracks) return@collect
+                    shownTracks = now
+                    session?.setMediaButtonPreferences(buttons(shown.second, shown.first, shownLike, now))
                 }
         }
         // The "Now playing" widget follows play, pause and the title from now on.
@@ -266,16 +311,27 @@ class PlaybackService : MediaSessionService() {
     }
 }
 
-/** Shows back 10 and forward 10 where Android would show previous and next. */
-private class SkipPlayer(player: Player, private val locked: () -> Boolean) : androidx.media3.common.ForwardingPlayer(player) {
-    private val removed = listOf(
-        Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_NEXT,
-        Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-    )
+/**
+ * The player as the outside sees it. Previous and next (headphones, a car, Bluetooth) move through the app's queue,
+ * since the player itself only ever holds the one playing. The notification does not get them (see onConnect), so it
+ * shows back 10 and forward 10 where Android would show previous and next.
+ */
+private class SkipPlayer(
+    player: Player,
+    private val locked: () -> Boolean,
+    private val previous: () -> Unit,
+    private val next: () -> Unit,
+) : androidx.media3.common.ForwardingPlayer(player) {
+    companion object {
+        val TRACK_COMMANDS = intArrayOf(
+            Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_NEXT,
+            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+        )
+    }
 
     override fun getAvailableCommands(): Player.Commands {
         val b = super.getAvailableCommands().buildUpon()
-        removed.forEach { b.remove(it) }
+        TRACK_COMMANDS.forEach { b.add(it) }
         return b.add(Player.COMMAND_SEEK_BACK).add(Player.COMMAND_SEEK_FORWARD).build()
     }
 
@@ -293,8 +349,8 @@ private class SkipPlayer(player: Player, private val locked: () -> Boolean) : an
     override fun stop() { if (!locked()) super.stop() }
     override fun setPlaybackSpeed(speed: Float) { if (!locked()) super.setPlaybackSpeed(speed) }
 
-    override fun seekToPrevious() = seekBack()
-    override fun seekToNext() = seekForward()
-    override fun seekToPreviousMediaItem() = seekBack()
-    override fun seekToNextMediaItem() = seekForward()
+    override fun seekToPrevious() { if (!locked()) previous() }
+    override fun seekToNext() { if (!locked()) next() }
+    override fun seekToPreviousMediaItem() = seekToPrevious()
+    override fun seekToNextMediaItem() = seekToNext()
 }

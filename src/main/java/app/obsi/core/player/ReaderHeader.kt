@@ -42,6 +42,8 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.ScreenRotation
@@ -630,10 +632,15 @@ private fun PictureCentre(
     backTo: BackTo? = null, speedOpen: Boolean = false, onSpeed: (Boolean) -> Unit = {},
 ) {
     Box(Modifier.fillMaxSize()) {
-        Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
+        // With a queue, Previous and Next sit outside the skips, like any video player. Closer together then, so
+        // the five fit a narrow phone.
+        val queue = host.steps.collectAsState().value.queue
+        Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(if (queue) 16.dp else 28.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (queue) TrackStep(-1, ps, host, onPoke, tint = Color.White, iconSize = 28.dp)
             HoldSkip(-1, ps, host, chapters, onJump, onPoke, tint = Color.White, iconSize = 32.dp)
             SpeedPlay(ps, host, 56.dp, open = speedOpen, onOpen = onSpeed, onTap = onPoke)
             HoldSkip(1, ps, host, chapters, onJump, onPoke, tint = Color.White, iconSize = 32.dp)
+            if (queue) TrackStep(1, ps, host, onPoke, tint = Color.White, iconSize = 28.dp)
         }
         Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
@@ -715,11 +722,17 @@ private fun PlayerControls(
 ) {
     val scheme = MaterialTheme.colorScheme
     var showLeft by rememberSaveable { mutableStateOf(false) }
-    SlimSeekBar(
-        ps.value.positionSec, ps.value.durationSec, onSeek = { onJump(it); onPoke() },
-        modifier = Modifier.padding(horizontal = 4.dp), loading = ps.value.waiting, chapters = chapters, onTouch = onPoke,
-        skips = host.skips.collectAsState().value,
-    )
+    // With a queue, Previous and Next sit at the two ends of the seek bar: the row below has no room for them.
+    val queue = host.steps.collectAsState().value.queue
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (queue) TrackStep(-1, ps, host, onPoke, tint = scheme.onSurfaceVariant, iconSize = 22.dp, touch = 32.dp)
+        SlimSeekBar(
+            ps.value.positionSec, ps.value.durationSec, onSeek = { onJump(it); onPoke() },
+            modifier = Modifier.weight(1f).padding(horizontal = 4.dp), loading = ps.value.waiting, chapters = chapters, onTouch = onPoke,
+            skips = host.skips.collectAsState().value,
+        )
+        if (queue) TrackStep(1, ps, host, onPoke, tint = scheme.onSurfaceVariant, iconSize = 22.dp, touch = 32.dp)
+    }
     BoxWithConstraints(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp)) {
         // "Back to 12:34" is wider than the time it replaces: it keeps to the room left of the skip buttons and
         // shortens there, so it never sits on (or takes taps from) Back 10 seconds.
@@ -814,6 +827,37 @@ private fun HoldSkip(
             if (back) Icons.Rounded.Replay10 else Icons.Rounded.Forward10,
             if (back) "Back 10 seconds" else "Forward 10 seconds",
             Modifier.size(iconSize), tint = tint,
+        )
+    }
+}
+
+/**
+ * Previous ([dir] -1) or Next (+1) in the queue. Previous early in a track goes to the one before, later it starts this
+ * one again (see [TrackSteps]), so it is live whenever something plays past its start. Next is dimmed with nothing after.
+ */
+@Composable
+private fun TrackStep(
+    dir: Int, ps: State<PlayerState>, host: PlayerHost, onPoke: () -> Unit,
+    tint: Color = LocalContentColor.current, iconSize: Dp = 24.dp, touch: Dp = 48.dp,
+) {
+    val steps by host.steps.collectAsState()
+    val back = dir < 0
+    val pastStart by remember { derivedStateOf { ps.value.positionSec > TrackSteps.RESTART_AFTER_SEC } }
+    val enabled = if (back) steps.previous || pastStart else steps.next
+    // A plain box, not an IconButton: that grows to 48 dp tall and would push the row under the seek bar down.
+    Box(
+        Modifier.size(width = maxOf(touch, 40.dp), height = touch).clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = ripple(bounded = false, radius = 20.dp),
+            enabled = enabled,
+            role = Role.Button,
+        ) { if (back) host.skipToPrevious() else host.skipToNext(); onPoke() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            if (back) Icons.Rounded.SkipPrevious else Icons.Rounded.SkipNext,
+            if (back) "Previous" else "Next",
+            Modifier.size(iconSize), tint = if (enabled) tint else tint.copy(alpha = 0.38f),
         )
     }
 }

@@ -13,7 +13,7 @@ object PlayerKeys {
     enum class Action {
         PLAY_PAUSE, BACK_10, FORWARD_10, BACK_5, FORWARD_5, SLOWER, FASTER,
         FULL_SCREEN, MUTE, FIND, TO_START, TO_END, PREVIOUS_HIGHLIGHT, NEXT_HIGHLIGHT,
-        PREVIOUS_CHAPTER, NEXT_CHAPTER, HIGHLIGHT_NOW, NEXT_VIDEO, BACK_TO_NOW, SHOW_KEYS, ESCAPE,
+        PREVIOUS_CHAPTER, NEXT_CHAPTER, HIGHLIGHT_NOW, NEXT_VIDEO, PREVIOUS_VIDEO, BACK_TO_NOW, SHOW_KEYS, ESCAPE,
     }
 
     /** A key that seeks to a tenth of the way: 0 is the start, 9 is nine tenths. */
@@ -48,6 +48,7 @@ object PlayerKeys {
             code == KeyEvent.KEYCODE_M -> Decided(Action.MUTE)
             code == KeyEvent.KEYCODE_H -> Decided(Action.HIGHLIGHT_NOW)
             code == KeyEvent.KEYCODE_N && shift -> Decided(Action.NEXT_VIDEO)
+            code == KeyEvent.KEYCODE_P && shift -> Decided(Action.PREVIOUS_VIDEO)
             code == KeyEvent.KEYCODE_LEFT_BRACKET -> Decided(Action.PREVIOUS_HIGHLIGHT)
             code == KeyEvent.KEYCODE_RIGHT_BRACKET -> Decided(Action.NEXT_HIGHLIGHT)
             code == KeyEvent.KEYCODE_PERIOD -> Decided(Action.BACK_TO_NOW)
@@ -86,7 +87,7 @@ object PlayerKeys {
             Help("Home  /  End", "Start or end"),
             Help("<  /  >", "Slower or faster"),
             Help("M", "Mute"),
-            Help("Shift + N", "Next in the queue"),
+            Help("Shift + P  /  N", "Previous or next in the queue"),
         ),
         "Reading" to listOf(
             Help("H", "Highlight the sentence being said"),

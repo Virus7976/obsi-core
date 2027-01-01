@@ -36,6 +36,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -51,6 +52,9 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import app.obsi.core.data.TimeCount
 import app.obsi.core.lock.PrivateRules
+import app.obsi.core.player.AdvanceGate
+import app.obsi.core.player.ReadingHold
+import app.obsi.core.player.StepHistory
 
 /** Something to read out loud: an article, a note. [paras] are the paragraphs as the page shows them. */
 data class ListenDoc(
@@ -724,6 +728,10 @@ class ReadAloud private constructor(private val app: Context) {
         lineStarts = IntArray(1)
         _ui.update { ListenUi(speed = it.speed, voice = it.voice) }
         _follow.value = ListenWord()
+        // Stopped: a later Previous does not reach back into what was read before, and nothing waits to go on.
+        readBefore.clear()
+        heldDoc = null
+        gate.reset()
     }
 
     /** Next sentence. */
@@ -735,11 +743,42 @@ class ReadAloud private constructor(private val app: Context) {
         else doc?.let { advance(it, skipped = true) }
     }
 
-    /** Back a sentence. Late in a sentence, back to its start first, like a music player. */
+    /**
+     * Back a sentence. Late in a sentence, back to its start first, like a music player. At the start of the first
+     * sentence, back to the document the queue went on from (see [reopen]).
+     */
     fun previous() {
         if (!_ui.value.active) return
         val i = cur
+        val d = doc
+        if (i <= 0 && player.currentPosition <= 2500 && d != null && readBefore.peek() != null && reopen != null) { backToBefore(d); return }
         if (player.currentPosition > 2500 || i <= 0) seekLine(i.coerceAtLeast(0)) else seekLine(i - 1)
+    }
+
+    /** The documents the queue went on from, newest on top, for Previous at the very start. */
+    private val readBefore = StepHistory<String>(50) { it }
+
+    /**
+     * Set by an app with a queue: opens [id] again to read aloud, with the paragraph to start at. Null: Previous
+     * never leaves the document.
+     */
+    var reopen: (suspend (id: String) -> Pair<ListenDoc, Int>?)? = null
+
+    /** Called when Previous went back to [started] from [left], so the app can put [left] back at the front of its queue. */
+    var onWentBack: ((left: String, started: String) -> Unit)? = null
+
+    private fun backToBefore(d: ListenDoc) {
+        val id = readBefore.pop() ?: return
+        val open = reopen ?: return
+        main.launch {
+            val found = withContext(Dispatchers.IO) { runCatching { open(id) }.getOrNull() } ?: return@launch
+            // Something else started while it loaded.
+            if (doc?.id != d.id) return@launch
+            val v = pickVoice(found.first.locale, found.first.id) ?: return@launch
+            // From the start, like a music player's Previous.
+            start(found.first, 0, v, play = true, announce = prefs.sayTitle)
+            runCatching { onWentBack?.invoke(d.id, found.first.id) }
+        }
     }
 
     fun seekToPara(p: Int) {
@@ -888,7 +927,27 @@ class ReadAloud private constructor(private val app: Context) {
         _ui.update { it.copy(playing = false, ended = true, minutesLeft = 0, sleepMinutes = if (stopHere) 0 else it.sleepMinutes) }
         val d = doc ?: return
         if (stopHere) { runCatching { onStoppedAtEnd?.invoke(d.id, true) }; return }
+        // Text is picked or a highlight is open: the next one waits until you let go.
+        if (!gate.ended(ReadingHold.held.value)) { heldDoc = d; return }
         advance(d, skipped = false)
+    }
+
+    /** Keeps the queue from going on while text is picked (see [ReadingHold]). */
+    private val gate = AdvanceGate()
+    /** The one that ended while held, to go on from once you let go. */
+    private var heldDoc: ListenDoc? = null
+
+    init {
+        // The first value is skipped: it is not a change.
+        main.launch {
+            ReadingHold.held.drop(1).collect { held ->
+                if (held) return@collect
+                val d = heldDoc
+                heldDoc = null
+                // Still on that one, at its end: you did not start something else meanwhile.
+                if (gate.release(d != null && doc?.id == d.id && _ui.value.ended) && d != null) advance(d, skipped = false)
+            }
+        }
     }
 
     /** Goes on to what the app's queue has next. [skipped]: Next was pressed on the last sentence. */
@@ -905,6 +964,8 @@ class ReadAloud private constructor(private val app: Context) {
             // Something else may have started while the next one loaded.
             if (doc?.id != d.id || (!skipped && player.playbackState != Player.STATE_ENDED)) return@launch
             val v = pickVoice(n.locale, n.id) ?: return@launch
+            // Previous at the very start comes back here.
+            readBefore.push(d.id)
             start(n, para, v, play = true, announce = prefs.sayTitle)
         }
     }
