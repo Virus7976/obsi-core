@@ -449,6 +449,25 @@ fun SettingsScreen(
                     if (clips) {
                         Label("Library layout")
                         Choices(LibraryLayouts, s.libraryLayout) { v -> set { it.copy(libraryLayout = v) } }
+                    }
+                    // Covers to hide in the library, by kind. A hidden one shows its letter or the book's name.
+                    if (Brand.app == ObsiApp.Read) {
+                        Label("Hide covers")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Covers.KINDS.forEach { (id, label) ->
+                                FilterChip(
+                                    selected = Covers.picked(s.hideCovers, id),
+                                    onClick = { set { it.copy(hideCovers = Covers.toggle(it.hideCovers, id)) } },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                        Text(
+                            "A hidden cover shows a letter or the book's name instead, and is not downloaded.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (clips) {
                         Label("Pull to refresh")
                         Choices(PixelChars, s.pixelChar) { v -> set { it.copy(pixelChar = v) } }
                     }
@@ -479,6 +498,13 @@ fun SettingsScreen(
                 SliderRow("Text size", s.readerFontSize, 14f..30f, "${s.readerFontSize.toInt()} sp") { v -> set { it.copy(readerFontSize = v) } }
                 SliderRow("Line height", s.lineHeight, 1.2f..2.2f, "%.2f".format(s.lineHeight)) { v -> set { it.copy(lineHeight = v) } }
                 SliderRow("Reading width", s.maxWidth, 24f..60f, "${s.maxWidth.toInt()}") { v -> set { it.copy(maxWidth = v) } }
+                // What new pages open with. One page's own choice, from its ⋮ menu, is kept for that page.
+                if (Brand.app == ObsiApp.Read) SwitchRow(
+                    "Pictures in articles",
+                    if (s.showPictures) "On: pages open with their pictures. Turn them off for one page from its ⋮ menu."
+                    else "Off: pages open without pictures and none are downloaded. Turn them on for one page from its ⋮ menu.",
+                    s.showPictures,
+                ) { v -> set { it.copy(showPictures = v) } }
                 if (isTube) {
                 Label("Line length")
                 Choices(listOf("0" to "Short", "1" to "Medium", "2" to "Long"), s.lineLength.toString()) { v -> set { it.copy(lineLength = v.toInt()) } }
@@ -1090,8 +1116,8 @@ class SettingsEntry(val id: String, val title: String, val hint: String, val ico
 /** Every setting name in each section, so the search box can find a section by what is inside it. */
 private object SettingsKeys {
     const val vocabulary = "vocabulary words word dictionary look up lookup meaning define definition learn learning known practise practice"
-    const val look = "look app icon logo purple amethyst ruby sapphire emerald amber classic theme palette palettes make colour color appearance auto light dusk dark oled accent home tabs add library layout list grid compact pull refresh pixel ghost heart star invader motion calm lively playful corner roundness timer obsitime pill tracking"
-    const val reading = "reading font serif sans system custom own text size line height width length short medium long pin player mark current line follow along scroll timestamps speaker speakers voice dialogue who picture pictures image images photo look up lookup dictionary"
+    const val look = "look app icon logo purple amethyst ruby sapphire emerald amber classic theme palette palettes make colour color appearance auto light dusk dark oled accent home tabs add library layout list grid compact covers cover hide private books files wikipedia thumbnails pull refresh pixel ghost heart star invader motion calm lively playful corner roundness timer obsitime pill tracking"
+    const val reading = "reading font serif sans system custom own text size line height width length short medium long pin player mark current line follow along scroll timestamps speaker speakers voice dialogue who picture pictures image images photo look up lookup dictionary articles web pages wikipedia data"
     const val highlights = "highlights highlight highlighter always show replace content holding word selects sentence paragraph in the note obsidian plain text syntax layout each quote callout bullet inline"
     const val updates = "updates update version install installer android shizuku wireless adb pair pairing code port check on its own sources github repo token mirror skip release"
     const val obsidian = "obsidian obsi folder root where when i tap clip open save file copy share vaults vault folder reindex index tags notes search fill prefill existing already saved always every automatic auto properties property templates template new import export presets clipper settings reset quick note idea capture daily heading time"

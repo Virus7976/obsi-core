@@ -210,6 +210,8 @@ data class AppSettings(
     val fullScreenReading: Boolean = true,
     /** Pictures in articles. Off hides them all, for pages you would rather not see. */
     val showPictures: Boolean = true,
+    /** Library covers to hide, by kind ([Covers]). A hidden cover shows the made tile instead. Empty hides none. */
+    val hideCovers: List<String> = emptyList(),
     /** PDF pages shown dark. Null follows the app's own light or dark look. */
     val darkPdf: Boolean? = null,
     /** The quick buttons at the top of the reading screen's ⋮ menu, by key, in order. Null is the app's own pick. */
