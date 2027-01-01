@@ -1,0 +1,205 @@
+{
+  "about": "Shared test vectors for daily tasks, the obsi-tasks block and aims. obsi-core (DailyTasksVectorsTest) and Hours run this same file. Dates are plain YYYY-MM-DD; 2026-12-31 is a Thursday.",
+  "parse": [
+    {"line": "- Make bed", "name": "Make bed", "path": "", "repeat": "every day", "minutes": 0, "paused": false, "was": [], "start": null, "extra": []},
+    {"line": "- Read **School/English** 🔁 every weekday ⏱ 20m", "name": "Read", "path": "School/English", "repeat": "every weekday", "minutes": 20, "paused": false, "was": [], "start": null, "extra": []},
+    {"line": "- Gym 🔁 Every Week On monday, wednesday,friday", "name": "Gym", "path": "", "repeat": "every week on Monday, Wednesday, Friday", "minutes": 0, "paused": false, "was": [], "start": null, "extra": []},
+    {"line": "- Water plants 🔁 every 3 days ➕ 2026-12-01", "name": "Water plants", "path": "", "repeat": "every 3 days", "minutes": 0, "paused": false, "was": [], "start": "2026-12-01", "extra": []},
+    {"line": "- Journal ⏸ (was Diary)", "name": "Journal", "path": "", "repeat": "every day", "minutes": 0, "paused": true, "was": ["Diary"], "start": null, "extra": []},
+    {"line": "- Stretch [repeat:: every 2 days] [path:: Body] [created:: 2026-12-30]", "name": "Stretch", "path": "Body", "repeat": "every 2 days", "minutes": 0, "paused": false, "was": [], "start": "2026-12-30", "extra": []},
+    {"line": "* Floss 🔁 every weekday when done", "name": "Floss", "path": "", "repeat": "every weekday", "minutes": 0, "paused": false, "was": [], "start": null, "extra": []},
+    {"line": "- Call mum 🔁 every month", "name": "Call mum", "path": "", "repeat": "every month", "minutes": 0, "paused": false, "was": [], "start": null, "extra": []},
+    {"line": "- Walk 🔁 every week on Mon and Thu #health ⏱ 1h 30m", "name": "Walk #health", "path": "", "repeat": "every week on Monday, Thursday", "minutes": 90, "paused": false, "was": [], "start": null, "extra": []},
+    {"line": "- Piano 📅 2027-01-05 ⏫ ^p1", "name": "Piano", "path": "", "repeat": "every day", "minutes": 0, "paused": false, "was": [], "start": null, "extra": ["📅 2027-01-05", "⏫", "^p1"]},
+    {"line": "- Reading ⏱️ 45 min", "name": "Reading", "path": "", "repeat": "every day", "minutes": 45, "paused": false, "was": [], "start": null, "extra": []},
+    {"line": "- [ ] Make tea", "name": "Make tea", "path": "", "repeat": "every day", "minutes": 0, "paused": false, "was": [], "start": null, "extra": []},
+    {"line": "- Cook 🔁 every 1 day (was Dinner) (was Supper)", "name": "Cook", "path": "", "repeat": "every day", "minutes": 0, "paused": false, "was": ["Dinner", "Supper"], "start": null, "extra": []}
+  ],
+  "notTasks": ["Just text", "- ", "- ⏸", "## Heading", "| Path | Goal |", ""],
+  "due": [
+    {"line": "- Gym 🔁 every week on Monday, Wednesday, Friday", "daysOff": [], "due": ["2026-12-28", "2026-12-30", "2027-01-01"], "notDue": ["2026-12-29", "2026-12-31", "2027-01-02", "2027-01-03"]},
+    {"line": "- Floss 🔁 every weekday", "daysOff": [], "due": ["2026-12-31", "2027-01-01", "2027-01-04"], "notDue": ["2027-01-02", "2027-01-03"]},
+    {"line": "- Water plants 🔁 every 3 days ➕ 2026-12-01", "daysOff": [], "due": ["2026-12-01", "2026-12-04", "2026-12-28", "2026-12-31"], "notDue": ["2026-11-30", "2026-12-02", "2026-12-29"]},
+    {"line": "- Journal ⏸", "daysOff": [], "due": [], "notDue": ["2026-12-31"]},
+    {"line": "- Make bed", "daysOff": ["2026-12-25"], "due": ["2026-12-24", "2026-12-26"], "notDue": ["2026-12-25"]},
+    {"line": "- Call mum 🔁 every month", "daysOff": [], "due": [], "notDue": ["2026-12-31", "2027-01-01"]},
+    {"line": "- Run ➕ 2027-01-01", "daysOff": [], "due": ["2027-01-01", "2027-01-02"], "notDue": ["2026-12-31"]},
+    {"line": "- Walk 🔁 every 2 days ➕ 2027-03-13", "daysOff": [], "due": ["2027-03-13", "2027-03-15", "2027-03-17", "2027-11-08"], "notDue": ["2027-03-14", "2027-03-16", "2027-11-07"]},
+    {"line": "- Leap 🔁 every 2 days ➕ 2028-02-27", "daysOff": [], "due": ["2028-02-27", "2028-02-29", "2028-03-02"], "notDue": ["2028-02-28", "2028-03-01"]}
+  ],
+  "lineEdits": [
+    {"line": "- [ ] Make bed ⏳ 2026-12-31", "op": "tick", "date": "2026-12-31", "format": "emoji", "expect": "- [x] Make bed ⏳ 2026-12-31 ✅ 2026-12-31"},
+    {"line": "- [ ] Call bank 📅 2027-01-04 ⏫ #admin [owner:: me] ^call1", "op": "tick", "date": "2026-12-31", "format": "emoji", "expect": "- [x] Call bank 📅 2027-01-04 ⏫ #admin [owner:: me] ✅ 2026-12-31 ^call1"},
+    {"line": "- [x] Make bed ⏳ 2026-12-31 ✅ 2026-12-31", "op": "untick", "date": "2026-12-31", "format": "emoji", "expect": "- [ ] Make bed ⏳ 2026-12-31"},
+    {"line": "- [x] Call bank ✅ 2026-12-31 ^call1", "op": "untick", "date": "2026-12-31", "format": "emoji", "expect": "- [ ] Call bank ^call1"},
+    {"line": "- [ ] Gym ⏳ 2026-12-31", "op": "skip", "date": "2026-12-31", "format": "emoji", "expect": "- [-] Gym ⏳ 2026-12-31 ❌ 2026-12-31"},
+    {"line": "- [x] Gym ⏳ 2026-12-31 ✅ 2026-12-31", "op": "skip", "date": "2026-12-31", "format": "emoji", "expect": "- [-] Gym ⏳ 2026-12-31 ❌ 2026-12-31"},
+    {"line": "- [-] Gym ⏳ 2026-12-31 ❌ 2026-12-31", "op": "tick", "date": "2026-12-31", "format": "emoji", "expect": "- [x] Gym ⏳ 2026-12-31 ✅ 2026-12-31"},
+    {"line": "- [x] Gym ✅ 2026-12-30", "op": "tick", "date": "2026-12-31", "format": "emoji", "expect": "- [x] Gym ✅ 2026-12-30"},
+    {"line": "- [X] Gym", "op": "tick", "date": "2026-12-31", "format": "emoji", "expect": "- [X] Gym"},
+    {"line": "- [X] Gym", "op": "untick", "date": "2026-12-31", "format": "emoji", "expect": "- [ ] Gym"},
+    {"line": "- [ ] Read [scheduled:: 2026-12-31]", "op": "tick", "date": "2026-12-31", "format": "dataview", "expect": "- [x] Read [scheduled:: 2026-12-31] [completion:: 2026-12-31]"},
+    {"line": "- [x] Read [scheduled:: 2026-12-31] [completion:: 2026-12-31]", "op": "untick", "date": "2026-12-31", "format": "dataview", "expect": "- [ ] Read [scheduled:: 2026-12-31]"},
+    {"line": "- [ ] Read ^r", "op": "tick", "date": "2026-12-31", "format": "dataview", "expect": "- [x] Read [completion:: 2026-12-31] ^r"},
+    {"line": "- [ ] Read", "op": "skip", "date": "2026-12-31", "format": "dataview", "expect": "- [-] Read [cancelled:: 2026-12-31]"},
+    {"line": "- [ ] Tea  ", "op": "tick", "date": "2026-12-31", "format": "emoji", "expect": "- [x] Tea ✅ 2026-12-31  "},
+    {"line": "- [x] Tea ✅ 2026-12-31  ", "op": "untick", "date": "2026-12-31", "format": "emoji", "expect": "- [ ] Tea  "},
+    {"line": "> - [ ] Plan week", "op": "tick", "date": "2026-12-31", "format": "emoji", "expect": "> - [x] Plan week ✅ 2026-12-31"},
+    {"line": "    * [ ] Sub step", "op": "tick", "date": "2026-12-31", "format": "emoji", "expect": "    * [x] Sub step ✅ 2026-12-31"},
+    {"line": "1. [ ] Pack", "op": "tick", "date": "2026-12-31", "format": "emoji", "expect": "1. [x] Pack ✅ 2026-12-31"},
+    {"line": "Just text", "op": "tick", "date": "2026-12-31", "format": "emoji", "expect": "Just text"},
+    {"line": "- [ ] Leap day", "op": "tick", "date": "2028-02-29", "format": "emoji", "expect": "- [x] Leap day ✅ 2028-02-29"}
+  ],
+  "notes": [
+    {
+      "about": "first tick makes the block with the other due tasks open, at the end after a blank line",
+      "note": "---\ntags: [daily]\n---\n# Thursday\nWrote some stuff.\n",
+      "tasks": ["- Make bed", "- Read **School**"], "due": ["Make bed", "Read"],
+      "op": "tick", "task": "Make bed", "date": "2026-12-31", "format": "emoji", "filter": "",
+      "expect": "---\ntags: [daily]\n---\n# Thursday\nWrote some stuff.\n\n%% obsi-tasks %%\n- [x] Make bed ⏳ 2026-12-31 ✅ 2026-12-31\n- [ ] Read **School** ⏳ 2026-12-31\n%% /obsi-tasks %%\n"
+    },
+    {
+      "about": "a tick in the block is one line",
+      "note": "# Thursday\n\n%% obsi-tasks %%\n- [x] Make bed ⏳ 2026-12-31 ✅ 2026-12-31\n- [ ] Read **School** ⏳ 2026-12-31\n%% /obsi-tasks %%\n",
+      "tasks": ["- Make bed", "- Read **School**"], "due": ["Make bed", "Read"],
+      "op": "tick", "task": "Read", "date": "2026-12-31", "format": "emoji", "filter": "",
+      "expect": "# Thursday\n\n%% obsi-tasks %%\n- [x] Make bed ⏳ 2026-12-31 ✅ 2026-12-31\n- [x] Read **School** ⏳ 2026-12-31 ✅ 2026-12-31\n%% /obsi-tasks %%\n"
+    },
+    {
+      "about": "skip in the block",
+      "note": "%% obsi-tasks %%\n- [ ] Read **School** ⏳ 2026-12-31\n%% /obsi-tasks %%\n",
+      "tasks": ["- Read **School**"], "due": ["Read"],
+      "op": "skip", "task": "Read", "date": "2026-12-31", "format": "emoji", "filter": "",
+      "expect": "%% obsi-tasks %%\n- [-] Read **School** ⏳ 2026-12-31 ❌ 2026-12-31\n%% /obsi-tasks %%\n"
+    },
+    {
+      "about": "the user's own line elsewhere is ticked where it is: box and date only",
+      "note": "# Day\n- [ ] Make bed 📅 2026-12-31 #home ^mb\nMore text\n",
+      "tasks": ["- Make bed"], "due": ["Make bed"],
+      "op": "tick", "task": "Make bed", "date": "2026-12-31", "format": "emoji", "filter": "",
+      "expect": "# Day\n- [x] Make bed 📅 2026-12-31 #home ✅ 2026-12-31 ^mb\nMore text\n"
+    },
+    {
+      "about": "with a global filter, a line without it is not a task; the block line carries the filter",
+      "note": "- [ ] Make bed\n",
+      "tasks": ["- Make bed"], "due": ["Make bed"],
+      "op": "tick", "task": "Make bed", "date": "2026-12-31", "format": "emoji", "filter": "#task",
+      "expect": "- [ ] Make bed\n\n%% obsi-tasks %%\n- [x] #task Make bed ⏳ 2026-12-31 ✅ 2026-12-31\n%% /obsi-tasks %%\n"
+    },
+    {
+      "about": "with a global filter, the user's line holding it is ticked in place",
+      "note": "- [ ] #task Make bed\n",
+      "tasks": ["- Make bed"], "due": ["Make bed"],
+      "op": "tick", "task": "Make bed", "date": "2026-12-31", "format": "emoji", "filter": "#task",
+      "expect": "- [x] #task Make bed ✅ 2026-12-31\n"
+    },
+    {
+      "about": "Dataview format; the block goes right after the plan",
+      "note": "## Plan\n%% hours-plan %%\n- [ ] 09:00 – 10:00 **School**\n%% /hours-plan %%\n\n## Notes\n",
+      "tasks": ["- Read **School**"], "due": ["Read"],
+      "op": "tick", "task": "Read", "date": "2026-12-31", "format": "dataview", "filter": "",
+      "expect": "## Plan\n%% hours-plan %%\n- [ ] 09:00 – 10:00 **School**\n%% /hours-plan %%\n%% obsi-tasks %%\n- [x] Read **School** [scheduled:: 2026-12-31] [completion:: 2026-12-31]\n%% /obsi-tasks %%\n\n## Notes\n"
+    },
+    {
+      "about": "under a Tasks heading when there is no plan",
+      "note": "# Day\n## Tasks\n\n## Notes\n",
+      "tasks": ["- Make bed"], "due": ["Make bed"],
+      "op": "tick", "task": "Make bed", "date": "2026-12-31", "format": "emoji", "filter": "",
+      "expect": "# Day\n## Tasks\n%% obsi-tasks %%\n- [x] Make bed ⏳ 2026-12-31 ✅ 2026-12-31\n%% /obsi-tasks %%\n\n## Notes\n"
+    },
+    {
+      "about": "untick with no line changes nothing",
+      "note": "# Day\n",
+      "tasks": ["- Make bed"], "due": ["Make bed"],
+      "op": "untick", "task": "Make bed", "date": "2026-12-31", "format": "emoji", "filter": "",
+      "expect": "# Day\n"
+    },
+    {
+      "about": "CRLF notes stay CRLF",
+      "note": "# Day\r\nText\r\n",
+      "tasks": ["- Make bed"], "due": ["Make bed"],
+      "op": "tick", "task": "Make bed", "date": "2026-12-31", "format": "emoji", "filter": "",
+      "expect": "# Day\r\nText\r\n\r\n%% obsi-tasks %%\r\n- [x] Make bed ⏳ 2026-12-31 ✅ 2026-12-31\r\n%% /obsi-tasks %%\r\n"
+    },
+    {
+      "about": "an old name in an older note still counts",
+      "note": "%% obsi-tasks %%\n- [ ] Diary ⏳ 2026-12-30\n%% /obsi-tasks %%\n",
+      "tasks": ["- Journal (was Diary)"], "due": ["Journal"],
+      "op": "tick", "task": "Journal", "date": "2026-12-30", "format": "emoji", "filter": "",
+      "expect": "%% obsi-tasks %%\n- [x] Diary ⏳ 2026-12-30 ✅ 2026-12-30\n%% /obsi-tasks %%\n"
+    },
+    {
+      "about": "task lines in a code block are not tasks",
+      "note": "```\n- [ ] Make bed\n```\n",
+      "tasks": ["- Make bed"], "due": ["Make bed"],
+      "op": "tick", "task": "Make bed", "date": "2026-12-31", "format": "emoji", "filter": "",
+      "expect": "```\n- [ ] Make bed\n```\n\n%% obsi-tasks %%\n- [x] Make bed ⏳ 2026-12-31 ✅ 2026-12-31\n%% /obsi-tasks %%\n"
+    },
+    {
+      "about": "a note that is only front matter gets the block right after it",
+      "note": "---\na: 1\n---\n",
+      "tasks": ["- Make bed"], "due": ["Make bed"],
+      "op": "tick", "task": "Make bed", "date": "2026-12-31", "format": "emoji", "filter": "",
+      "expect": "---\na: 1\n---\n%% obsi-tasks %%\n- [x] Make bed ⏳ 2026-12-31 ✅ 2026-12-31\n%% /obsi-tasks %%\n"
+    },
+    {
+      "about": "an empty note",
+      "note": "",
+      "tasks": ["- Make bed"], "due": ["Make bed"],
+      "op": "tick", "task": "Make bed", "date": "2026-12-31", "format": "emoji", "filter": "",
+      "expect": "%% obsi-tasks %%\n- [x] Make bed ⏳ 2026-12-31 ✅ 2026-12-31\n%% /obsi-tasks %%\n"
+    },
+    {
+      "about": "a note with no final line break keeps none",
+      "note": "Text",
+      "tasks": ["- Make bed"], "due": ["Make bed"],
+      "op": "tick", "task": "Make bed", "date": "2026-12-31", "format": "emoji", "filter": "",
+      "expect": "Text\n\n%% obsi-tasks %%\n- [x] Make bed ⏳ 2026-12-31 ✅ 2026-12-31\n%% /obsi-tasks %%"
+    },
+    {
+      "about": "ensure adds the missing due tasks, open, at the end of the block",
+      "note": "%% obsi-tasks %%\n- [x] Make bed ⏳ 2026-12-31 ✅ 2026-12-31\n%% /obsi-tasks %%\n",
+      "tasks": ["- Make bed", "- Read **School**"], "due": ["Make bed", "Read"],
+      "op": "ensure", "task": "", "date": "2026-12-31", "format": "emoji", "filter": "",
+      "expect": "%% obsi-tasks %%\n- [x] Make bed ⏳ 2026-12-31 ✅ 2026-12-31\n- [ ] Read **School** ⏳ 2026-12-31\n%% /obsi-tasks %%\n"
+    },
+    {
+      "about": "ensure leaves a note alone when every due task already has a line",
+      "note": "- [ ] Make bed\n",
+      "tasks": ["- Make bed"], "due": ["Make bed"],
+      "op": "ensure", "task": "", "date": "2026-12-31", "format": "emoji", "filter": "",
+      "expect": "- [ ] Make bed\n"
+    }
+  ],
+  "read": [
+    {
+      "note": "%% obsi-tasks %%\n- [x] Make bed ⏳ 2026-12-31 ✅ 2026-12-31\n- [-] Gym ⏳ 2026-12-31 ❌ 2026-12-31\n- [ ] Read **School** ⏳ 2026-12-31\n%% /obsi-tasks %%\n- [x] Floss\n- [ ] Stretch [completion:: 2026-12-31]\n",
+      "tasks": ["- Make bed", "- Gym", "- Read **School**", "- Floss", "- Stretch", "- Walk"], "filter": "",
+      "expect": {"make bed": ["done", "2026-12-31"], "gym": ["skipped", "2026-12-31"], "read": ["open", null], "floss": ["done", null], "stretch": ["done", "2026-12-31"]}
+    },
+    {
+      "note": "- [x] Make bed\n- [x] #task Floss\n",
+      "tasks": ["- Make bed", "- Floss"], "filter": "#task",
+      "expect": {"floss": ["done", null]}
+    }
+  ],
+  "settings": [
+    {
+      "about": "a whole settings note: every section reads, none swallows its neighbour, and writing it back unchanged gives the same bytes",
+      "text": "---\nstorage: daily-note\n---\n| Path | Colour | Goal | Keywords | Old names |\n| ---- | ------ | ---- | -------- | --------- |\n| School | #ff0000 |  |  |  |\n\n## Daily tasks\n- Make bed 🔁 every day\n-   Read  **School/English**   🔁 every weekday ⏱ 20m\n\n* Gym 🔁 every week on Mon, Wed, Fri\n- Piano 📅 2027-01-05 ⏫ ^p1\n\n## Day templates\n\n### School day\nDays: Mon, Tue\n- [ ] 08:30 – 15:00 **School** #critical\n\n## Aims\n\n### Engineering\nBy: 2027-09-01\nPaths: School/Math, School/Physics\nNote: [[Engineering]]\nBecoming: Someone who finishes\nWhy: because\nSteps:\n- [x] Math 30-1 ✅ 2026-11-02\n  - [ ] Apply 📅 2027-02-01\n\n### Fitness\nPaths: Body\n\nMy own closing text.\n",
+      "tasks": ["Make bed", "Read", "Gym", "Piano"],
+      "aims": [
+        {"name": "Engineering", "by": "2027-09-01", "paths": ["School/Math", "School/Physics"], "note": "[[Engineering]]", "becoming": "Someone who finishes", "extra": ["Why: because"], "steps": [["Math 30-1", true], ["Apply 📅 2027-02-01", false]]},
+        {"name": "Fitness", "by": "", "paths": ["Body"], "note": "", "becoming": "", "extra": [], "steps": []}
+      ]
+    },
+    {
+      "about": "Aims first, then daily tasks, then the path table and text",
+      "text": "## Aims\n### Run a 10k\nBy: 2027-06-01\n## Daily tasks\n- Run 🔁 every 2 days ➕ 2026-12-01\n| Path | Goal |\n| --- | --- |\n| Body | 30m |\nNotes after.\n",
+      "tasks": ["Run"],
+      "aims": [
+        {"name": "Run a 10k", "by": "2027-06-01", "paths": [], "note": "", "becoming": "", "extra": [], "steps": []}
+      ]
+    }
+  ]
+}
