@@ -57,6 +57,8 @@ data class RunningCard(
     val recents: List<String>,
     /** "#4c7bd9" or "" (the app's accent). */
     val colour: String,
+    /** How times read on the card; null = the phone's 12/24-hour setting. */
+    val clock: ((Int) -> String)? = null,
 )
 
 /**
@@ -129,7 +131,7 @@ object TimeNotifications {
         val switchWear = broadcast(context, t, 9104, TimeActions.SWITCH_TYPED, mutable = true)
         val b = base(context, t, TimeChannels.RUNNING)
             .setContentTitle(e.shown)
-            .setContentText(TimeActions.runningText(e, c.todayTotal))
+            .setContentText(TimeActions.runningText(e, c.todayTotal, c.clock ?: TimeActions.phoneClock(context)))
             .setSubText(null)
             .setWhen(c.startMs)
             .setShowWhen(true)

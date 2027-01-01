@@ -73,7 +73,21 @@ data class TimeSettings(
     val learnFrom: LocalDate? = null,
     /** `declined-offers`: ids of learned-setup offers declined on any device, so no device shows them again. */
     val declinedOffers: List<String> = emptyList(),
+    /**
+     * `offer-shown`: "YYYY-MM-DD" of the last day a learned-setup offer was shown on any device, blank = never. ObsiTime
+     * and Hours both read it, so the two show at most one offer a day between them.
+     */
+    val offerShown: LocalDate? = null,
 ) {
+    /** True when no learned offer has been shown on [today] yet (on any device). */
+    fun mayOffer(today: LocalDate): Boolean = offerShown != today
+
+    /** For a "YYYY-MM-DD" date; an unreadable date may always offer. */
+    fun mayOffer(today: String): Boolean = TimeDates.parseYmd(today)?.let { mayOffer(it) } ?: true
+
+    /** These settings with [date] as the day an offer was shown. Save with setShared(l, "offerShown", s). */
+    fun withOfferShown(date: LocalDate?): TimeSettings = copy(offerShown = date)
+
     /** True when learning may use [date]: no `learn-from`, or [date] on or after it. */
     fun learnsFrom(date: LocalDate): Boolean = learnFrom == null || !date.isBefore(learnFrom)
 
@@ -174,6 +188,7 @@ object TimeShared {
         "awake" to "awake",
         "learnFrom" to "learn-from",
         "declinedOffers" to "declined-offers",
+        "offerShown" to "offer-shown",
         "weekStart" to "week-start",
         "dayStarts" to "day-starts",
         "breakAfter" to "break-after",
@@ -273,6 +288,7 @@ object TimeShared {
             askDetails = pick(f["ask-details"], listOf("off", "stop", "evening"), d.askDetails),
             learnFrom = (f["learn-from"] as? String)?.let { TimeDates.parseYmd(it) },
             declinedOffers = list(f["declined-offers"], emptyList()),
+            offerShown = (f["offer-shown"] as? String)?.let { TimeDates.parseYmd(it) },
         )
     }
 
@@ -422,6 +438,7 @@ object TimeShared {
         "askDetails" -> s.askDetails
         "learnFrom" -> s.learnFrom?.let { TimeDates.ymd(it) } ?: ""
         "declinedOffers" -> s.declinedOffers
+        "offerShown" -> s.offerShown?.let { TimeDates.ymd(it) } ?: ""
         else -> throw IllegalArgumentException("No setting $field")
     }
 
@@ -455,7 +472,8 @@ object TimeShared {
     // ---------------------------------------------------------------- The path table
 
     private val TABLE_HEAD = listOf("Path", "Colour", "Goal", "Keywords", "Old names")
-    private val COLS = mapOf("path" to "path", "colour" to "colour", "color" to "colour", "goal" to "goal", "keywords" to "keywords", "old names" to "aliases", "archived" to "archived", "alongside" to "alongside", "rate" to "rate", "ask" to "ask", "counts for" to "countsFor")
+    private val COLS = mapOf("path" to "path", "colour" to "colour", "color" to "colour", "goal" to "goal", "keywords" to "keywords", "old names" to "aliases", "archived" to "archived", "alongside" to "alongside", "rate" to "rate", "ask" to "ask", "counts for" to "countsFor",
+        "off the clock" to "offClock", "off-the-clock" to "offClock", "off clock" to "offClock", "off-clock" to "offClock", "offclock" to "offClock")
 
     /** A table row's cells, trimmed, with "\\|" read as "|". Auto track's table reads its rows with it too. */
     internal fun cells(line: String): List<String> {
@@ -516,6 +534,7 @@ object TimeShared {
                 "rate" -> r.copy(rate = rateOf(v))
                 "ask" -> r.copy(ask = ARCHIVED.matches(v))
                 "countsFor" -> r.copy(countsFor = v.split(ALIAS_SPLIT).map { TimePaths.cleanPath(it) }.filter { it.isNotEmpty() })
+                "offClock" -> r.copy(offClock = TimeOffClock.cell(v))
                 else -> r
             }
         }
@@ -562,6 +581,7 @@ object TimeShared {
                 "rate" -> rateText(r.rate)
                 "ask" -> if (r.ask) "yes" else ""
                 "countsFor" -> esc(r.countsFor.joinToString(", "))
+                "offClock" -> TimeOffClock.cellText(r.offClock)
                 else -> old.getOrElse(i) { "" }
             }
         }
@@ -580,7 +600,8 @@ object TimeShared {
 
     /**
      * Writes one row (matched by path, any case): replaces it or adds it at the end of the table. Adds the
-     * table when there is none, and an "Archived", "Alongside", "Rate", "Ask" or "Counts for" column only when a row needs it.
+     * table when there is none, and an "Archived", "Alongside", "Rate", "Ask", "Counts for" or "Off the clock" column only
+     * when a row needs it.
      */
     fun setRow(l: Lines, row: PathRow) {
         var t = findTable(l)
@@ -599,6 +620,7 @@ object TimeShared {
         if (row.rate != null && "rate" !in t.cols) t = addColumn(l, t, "Rate")
         if (row.ask && "ask" !in t.cols) t = addColumn(l, t, "Ask")
         if (row.countsFor.isNotEmpty() && "countsFor" !in t.cols) t = addColumn(l, t, "Counts for")
+        if (row.offClock != null && "offClock" !in t.cols) t = addColumn(l, t, TimeOffClock.COLUMN)
         for (i in t.first..t.last) {
             val r = rowOf(l[i], t.cols)
             if (r != null && TimePaths.keyOf(r.path) == TimePaths.keyOf(row.path)) {

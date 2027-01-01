@@ -159,6 +159,11 @@ data class PathRow(
     val ask: Boolean = false,
     /** "Counts for" column: plan blocks this path also fills ("Cleaning" → "Daily tasks"). Its children too. */
     val countsFor: List<String> = emptyList(),
+    /**
+     * "Off the clock" column: true = off the clock (`yes`), false = counts (`no`), null = an empty cell, which
+     * follows the parent path, and Sleep or Nap default to off. See [TimeOffClock].
+     */
+    val offClock: Boolean? = null,
 ) {
     companion object {
         fun empty(path: String) = PathRow(TimePaths.cleanPath(path))

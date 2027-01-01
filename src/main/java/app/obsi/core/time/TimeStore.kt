@@ -672,11 +672,14 @@ class TimeStore(private val env: StoreEnv) {
         }
     }
 
-    /** Writes the end on a running entry. A run shorter than a minute is removed (a mis-tap). */
+    /**
+     * Writes the end on a running entry. A run shorter than `min-entry` minutes (at least one) is removed: a
+     * mis-tap, or a stretch too short to keep.
+     */
     private fun finish(run: DayEntry, at: Now): DayEntry? {
         val end = TimeDates.daysBetween(run.date, at.date) * DAY + at.minute
         val loc = locate(run.date, run.id) ?: return null
-        if (end <= run.start) {
+        if (end - run.start < minKeep()) {
             io.process(loc.src.path) { t ->
                 val l = Lines(t)
                 TimeDoc.removeEntry(l, run.id, run.device, run.date.takeIf { loc.src.dayHeadings })
@@ -692,6 +695,9 @@ class TimeStore(private val env: StoreEnv) {
         }
         return run.copy(entry = run.entry.copy(end = end), until = end, running = false, min = end - run.start)
     }
+
+    /** The fewest minutes a finished run must have to be kept: `min-entry`, never below 1. */
+    fun minKeep(): Int = maxOf(1, shared.minEntry)
 
     /** Stops what is running (on any device). Returns the ended entry, or null. */
     fun stop(at: LocalDateTime? = null): DayEntry? {
@@ -769,12 +775,25 @@ class TimeStore(private val env: StoreEnv) {
         for (d in dates.distinct()) writeTotals(d)
     }
 
-    /** Writes the day's totals into its daily note's front matter, by line. Only when values change. */
+    /** The "Off the clock" switches of the path table. */
+    fun offClock(): TimeOffClock.Clock = TimeOffClock.clockOf(rows)
+
+    /**
+     * The key options for front matter totals: [TimeSettings.rounding] only when `rounding-scope` covers totals,
+     * else exact minutes.
+     */
+    fun totalsKeyOptions(): KeyOptions =
+        KeyOptions(shared.keyPrefix, shared.keys, shared.keyDepth, if (shared.roundsIn("totals")) shared.rounding else 1)
+
+    /**
+     * Writes the day's totals into its daily note's front matter, by line. Only when values change. Off-the-clock
+     * time (Sleep, a nap, `#off`) is left out of them, except on the off paths' own keys.
+     */
     fun writeTotals(date: String): Boolean {
         val path = dailyPathFor(date)
         val text = io.read(path) ?: return false
-        val day = day(date)
-        val o = KeyOptions(shared.keyPrefix, shared.keys, shared.keyDepth, shared.rounding)
+        val day = TimeOffClock.count(day(date), offClock())
+        val o = totalsKeyOptions()
         val values = DayBuild.keyValues(day, o)
         val known = rows.map { it.path } + rows.flatMap { it.aliases } + seen.values + day.entries.map { it.path }
         var changed = false

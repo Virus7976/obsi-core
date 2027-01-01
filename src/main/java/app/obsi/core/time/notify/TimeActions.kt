@@ -153,10 +153,11 @@ object TimeActions {
 
     /**
      * The running card's text: the entry's note (its #tags included) when it has one, so what you wrote is in
-     * view; else "Since 14:10 · Today 3h 20m tracked".
+     * view; else "Since 14:10 · Today 3h 20m tracked". [clock] writes a minute of the day as the phone shows
+     * times (see [clockFor]); 24-hour by default.
      */
-    fun runningText(run: DayEntry, todayTotal: Int): String =
-        run.note.trim().replace(Regex("""\s+"""), " ").ifEmpty { runningLine(run, todayTotal) }
+    fun runningText(run: DayEntry, todayTotal: Int, clock: (Int) -> String = TimeDates::hhmm): String =
+        run.note.trim().replace(Regex("""\s+"""), " ").ifEmpty { runningLine(run, todayTotal, clock) }
 
     /**
      * A path on a notification button: the whole path when it is short ("School/Math"), else the last level,
@@ -180,11 +181,29 @@ object TimeActions {
         return ranked.filter { TimePaths.keyOf(it) != skip }.distinctBy { TimePaths.keyOf(it) }.take(n)
     }
 
-    /** "Since 14:10 · Today 3h 20m tracked". */
-    fun runningLine(run: DayEntry, todayTotal: Int): String {
-        val since = "Since ${TimeDates.hhmm(run.start)}"
+    /** "Since 14:10 · Today 3h 20m tracked" ("Since 2:10 PM" on a 12-hour phone, with [clock] from [clockFor]). */
+    fun runningLine(run: DayEntry, todayTotal: Int, clock: (Int) -> String = TimeDates::hhmm): String {
+        val since = "Since ${clock(run.start)}"
         return if (todayTotal > 0) "$since · Today ${TimeDates.duration(todayTotal)} tracked" else since
     }
+
+    /**
+     * A minute of the day as the phone shows times: "14:10" in 24-hour style, "2:10 PM" in 12-hour style. Values
+     * past a day wrap. For what the user sees on a notice; notes always stay 24-hour.
+     */
+    fun clockText(minute: Int, h24: Boolean): String {
+        if (h24) return TimeDates.hhmm(minute)
+        val m = ((minute % TimeDates.DAY) + TimeDates.DAY) % TimeDates.DAY
+        val h = m / 60
+        val h12 = if (h % 12 == 0) 12 else h % 12
+        return "$h12:${(m % 60).toString().padStart(2, '0')} ${if (h < 12) "AM" else "PM"}"
+    }
+
+    /** The formatter for [clockText] in one style. */
+    fun clockFor(h24: Boolean): (Int) -> String = { clockText(it, h24) }
+
+    /** The formatter for the phone's own 12/24-hour setting. */
+    fun phoneClock(context: android.content.Context): (Int) -> String = clockFor(android.text.format.DateFormat.is24HourFormat(context))
 
     /** "School/Math/Homework · 58 min". */
     fun reflectTitle(path: String, minutes: Int): String = "$path · ${TimeDates.duration(minutes)}"
