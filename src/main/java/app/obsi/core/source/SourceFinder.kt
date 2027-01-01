@@ -103,8 +103,9 @@ object SourceFinder {
     private val net = Semaphore(2)
     private var started = false
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
-    private fun prefs(c: Context) = c.getSharedPreferences("obsi_quote_sources1", Context.MODE_PRIVATE)
-    private fun cache(c: Context) = c.getSharedPreferences("obsi_quote_cache1", Context.MODE_PRIVATE)
+    // Version 2: every highlight gets a fresh look with the film and show finder, and none is left out for its age.
+    private fun prefs(c: Context) = c.getSharedPreferences("obsi_quote_sources2", Context.MODE_PRIVATE)
+    private fun cache(c: Context) = c.getSharedPreferences("obsi_quote_cache2", Context.MODE_PRIVATE)
     private val http by lazy {
         OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
     }
@@ -156,33 +157,39 @@ object SourceFinder {
         settingsOf(c)?.let { SourceNotes.folder = ObsiFolder.shared(it, "Sources"); SourceNotes.vault = VaultNotes.vaultName(it) }
         val p = prefs(c)
         val now = System.currentTimeMillis()
-        // Only highlights from the last month before this came, so a big library is not looked up all at once.
-        val since = p.getLong("since", now) - 30 * DAY
         if (online(c)) {
             var budget = PER_SWEEP
-            loop@ for (item in h.items()) {
-                var mix = mixed(item)
-                var screenChecked = false
-                for (x in item.highlights) {
+            // Newest highlights first, in every item: what you just made is looked up first, then the older ones.
+            val all = h.items()
+            val order = all.flatMap { item -> item.highlights.map { item to it } }.sortedByDescending { it.second.createdAt }
+            val mixOf = HashMap<String, Boolean>()
+            val screenAsked = HashSet<String>()
+            loop@ for ((item, x) in order) {
                     if (budget <= 0) break@loop
-                    if (x.createdAt < since) continue
+                    var mix = mixOf.getOrPut(item.id) { mixed(item) }
+                    val screenChecked = item.id in screenAsked
                     // A clip from a film or show ("Thragg vs Mark | Invincible") holds lines worth finding, like a mix.
                     // Asked once per clip, and only when it has a highlight still to look up.
                     if (!mix && !screenChecked && x.source == null && x.text.isNotBlank() && !x.picture && (item.kind == "video" || item.kind == "lesson")) {
-                        screenChecked = true
+                        screenAsked += item.id
                         mix = runCatching { ScreenFinder.workOf(c, item.id, item.title, item.description) }.getOrNull() != null
+                        mixOf[item.id] = mix
                     }
                     if (!wanted(item, x, mix)) continue
                     val key = "tried:" + x.id
                     if (p.getLong(key, 0L) > now - 30 * DAY) continue
-                    p.edit().putLong(key, now).apply()
+                    // A look the network broke is tried again after an hour, not after a month.
+                    if (p.getLong("retry:" + x.id, 0L) > now - 3_600_000L) continue
                     budget--
-                    val found = runCatching { find(c, item, x, manual = false) }.getOrNull() ?: continue
+                    val fails = netFails
+                    val found = runCatching { find(c, item, x, manual = false) }.getOrNull()
+                    if (netFails != fails && found == null) { p.edit().putLong("retry:" + x.id, now).apply(); continue }
+                    p.edit().putLong(key, now).remove("retry:" + x.id).apply()
+                    if (found == null) continue
                     // A mix or a quote keeps a good guess ("Maybe"). A plain video keeps only what is sure, so an
                     // ordinary talk does not fill with guesses.
                     val keepAt = if (mix || SourceRules.looksQuoted(x.text, x.note)) KEEP else QuoteSource.SURE
                     if (found.sure >= keepAt) h.save(item.id, x.id, found)
-                }
             }
         }
         runCatching { syncNotes(c, h.items()) }
@@ -205,8 +212,10 @@ object SourceFinder {
         }
         working.value = working.value + h.id
         try {
+            val fails = netFails
             val found = runCatching { net.withPermit { look(c, item, h, quote, rejected) } }.getOrNull()
-            keep(c, key, found)
+            // "Nothing found" is only kept when every ask was answered: a dropped network is not an answer.
+            if (found != null || netFails == fails) keep(c, key, found)
             found
         } finally {
             working.value = working.value - h.id
@@ -275,7 +284,7 @@ object SourceFinder {
      * Films and shows whose Wikiquote pages may hold [quote], found by its rarest words, not the exact phrase, so a
      * word heard wrong still finds them. Only names to check in their subtitles: never a source by themselves.
      */
-    private fun wikiquoteWorks(quote: String): List<Pair<String, String>> {
+    internal fun wikiquoteWorks(quote: String): List<Pair<String, String>> {
         val rare = SourceRules.rareWords(quote, 7)
         if (rare.size < 3) return emptyList()
         val hits = get(API + "action=query&list=search&srprop=snippet&srlimit=8&format=json&srsearch=" + enc(rare.joinToString(" ")))
@@ -292,16 +301,20 @@ object SourceFinder {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     /** A page's text, at most [max] bytes. Null when it fails or is too big. */
+    /** Network asks that failed (no answer, a timeout, "too many requests"), so a look that hit one is tried again soon. */
+    @Volatile private var netFails = 0
+
     private fun get(url: String, max: Long = 1_500_000): String? = runCatching {
         http.newCall(Request.Builder().url(url).header("User-Agent", "ObsiApps/1.0 (Android; quote source lookup)").build()).execute().use { r ->
             val body = r.body ?: return null
-            if (!r.isSuccessful || body.contentLength() > max) return null
+            if (!r.isSuccessful) { if (r.code == 429 || r.code >= 500) netFails++; return null }
+            if (body.contentLength() > max) return null
             val src = body.source()
             src.request(max + 1)
             if (src.buffer.size > max) return null
             src.buffer.readUtf8()
         }
-    }.getOrNull()
+    }.onFailure { netFails++ }.getOrNull()
 
     private fun search(phrase: String): List<SourceRules.Hit> =
         get(API + "action=query&list=search&srprop=snippet&srlimit=6&format=json&srsearch=" + enc("\"$phrase\""))?.let(SourceRules::parseSearch).orEmpty()
@@ -310,7 +323,7 @@ object SourceFinder {
         get(API + "action=parse&prop=wikitext&format=json&formatversion=2&redirects=1&page=" + enc(title))?.let(SourceRules::parseWikitext)
 
     /** The source Wikiquote gives: the page that has these words, or the name under them on a page of many quotes. */
-    private fun wikiquote(quote: String, hint: String?, rejected: Set<String>): QuoteSource? {
+    internal fun wikiquote(quote: String, hint: String?, rejected: Set<String>): QuoteSource? {
         var hits = search(SourceRules.phrase(quote, 10))
         if (hits.isEmpty() && SourceRules.tokens(quote).size >= 12) hits = search(SourceRules.phrase(quote, 8, fromEnd = true))
         if (hits.isEmpty()) return null
@@ -340,6 +353,16 @@ object SourceFinder {
                             sure = if (SourceRules.weak(section)) 72 else 92
                         }
                     }
+                    // Another person's page in the top hits may hold the same line as their own words: someone who
+                    // quoted it is often found first. The bigger page is the better known person, and most often the one.
+                    val rival = if (text == null || sure < 92) null else SourceRules.order(top, cats, hint, rejected).take(4)
+                        .filter { it.kind == "person" && it.title != page.title }.take(2).firstNotNullOfOrNull { other ->
+                            val t = wikitext(other.title) ?: return@firstNotNullOfOrNull null
+                            val ln = SourceRules.lineOf(t, quote)
+                            if (ln < 0 || SourceRules.notTheirs(SourceRules.sectionOf(t, ln)) || SourceRules.weak(SourceRules.sectionOf(t, ln))) null
+                            else other.takeIf { t.length > text.length * 2 }
+                        }
+                    if (rival != null) return QuoteSource(SourceRules.nameOf(rival.title), "person", 90, "wikiquote", wikiquote = SourceRules.pageUrl(rival.title))
                     return QuoteSource(SourceRules.nameOf(page.title), "person", sure, "wikiquote", wikiquote = url)
                 }
                 else -> return QuoteSource(SourceRules.nameOf(page.title), page.kind, 90, "wikiquote", wikiquote = url)
@@ -450,13 +473,13 @@ object SourceFinder {
             view(context, src.videoUrl)
             return
         }
-        if (src.onScreen) { openInReel(context, src); return }
+        if (src.screenWork) { openInReel(context, src); return }
         if (src.wikiquote.isNotBlank()) view(context, src.wikiquote)
     }
 
     /** The Reel link for a film or show source, on its quotes tab, or "" when it is not one. */
     fun reelLink(context: Context, src: QuoteSource): String {
-        if (!src.onScreen) return ""
+        if (!src.screenWork) return ""
         val vault = runCatching { (context.applicationContext as? ObsiHost)?.settings?.value?.let { VaultNotes.vaultName(it) } }.getOrNull().orEmpty()
         return app.obsi.core.link.ReelLink.build(vault = vault, tmdbId = src.tmdbId, tv = src.tv, title = src.name, year = src.year, tab = app.obsi.core.link.ReelLink.TAB_QUOTES)
     }

@@ -224,4 +224,24 @@ class ScreenFinderTest {
         assertEquals("", src.screenPlace)
         assertNotNull(src)
     }
+
+    @Test fun theLineUnderAHighlightReadsWell() {
+        assertEquals("\u2014 Rocky IV", QuoteSource("Rocky IV", "film", 90, "wikiquote").label)
+        assertEquals("Maybe: Steve Jobs", QuoteSource("Steve Jobs", "person", 60, "ai").label)
+        assertEquals("\u2014 Mike Tyson · 0:45", QuoteSource("Mike Tyson", "person", 92, "youtube", videoId = "TYSON000001", at = 45.0).label)
+        assertEquals("\u2014 Invincible · S4 E7 · 31:12", QuoteSource("Invincible", "show", 92, "subtitles", tmdbId = 95557, tv = true, season = 4, episode = 7, sceneAt = 1872.0).label)
+    }
+
+    @Test fun aFilmFoundWithoutKeysStillOpensInReel() {
+        SourceNotes.vault = "Vault"
+        val src = QuoteSource("Rocky IV", "film", 90, "wikiquote", videoId = "ROCKY000001", at = 12.0, wikiquote = "https://en.wikiquote.org/wiki/Rocky_IV")
+        assertTrue(src.screenWork)
+        assertFalse(src.onScreen)
+        val where = SourceNotes.whereLink(src)
+        assertTrue(where, where.contains("[▶ Scene, 0:12](https://www.youtube.com/watch?v=ROCKY000001&t=12s)"))
+        assertTrue(where, where.contains("[Wikiquote](https://en.wikiquote.org/wiki/Rocky_IV)"))
+        assertTrue(where, where.contains("obsidian://reel?vault=Vault&title=Rocky%20IV&tab=quotes"))
+        // A person is not a film: no Reel link.
+        assertFalse(SourceNotes.whereLink(QuoteSource("Mike Tyson", "person", 92, "wikiquote", wikiquote = "https://x")).contains("reel"))
+    }
 }

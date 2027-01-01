@@ -39,6 +39,12 @@ object SourceNotes {
             if (src.videoId.isNotBlank()) "[▶ Scene](" + src.videoUrl + ")" else null,
             "[Reel](" + app.obsi.core.link.ReelLink.build(vault = vault, tmdbId = src.tmdbId, tv = src.tv, title = src.name, year = src.year, tab = app.obsi.core.link.ReelLink.TAB_QUOTES) + ")",
         ).joinToString(" · ")
+        // A film or show Wikiquote named: its scene when found, its page, and Reel by name.
+        src.screenWork -> listOfNotNull(
+            if (src.videoId.isNotBlank()) "[▶ Scene" + (if (src.at >= 0) ", " + Sources.time(src.at) else "") + "](" + src.videoUrl + ")" else null,
+            if (src.wikiquote.isNotBlank()) "[Wikiquote](" + src.wikiquote + ")" else null,
+            "[Reel](" + app.obsi.core.link.ReelLink.build(vault = vault, title = src.name, year = src.year, tab = app.obsi.core.link.ReelLink.TAB_QUOTES) + ")",
+        ).joinToString(" · ")
         src.videoId.isNotBlank() -> "[▶ " + (if (src.at >= 0) Sources.time(src.at) else "Watch") + "](" + src.videoUrl + ")"
         src.wikiquote.isNotBlank() -> "[Wikiquote](" + src.wikiquote + ")"
         else -> ""

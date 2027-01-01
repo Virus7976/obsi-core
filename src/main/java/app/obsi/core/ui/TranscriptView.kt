@@ -130,6 +130,19 @@ internal class Waiting(val index: Int) : ReplacementSpan() {
 /** A run of text with a colour behind it. Search matches and highlights are both these. [kind]: 0 fill, 1 underline, 2 wavy underline. */
 private class Mark(val start: Int, val end: Int, val color: Int, val kind: Int = 0)
 
+/** Room under the line that holds char [at], for a highlight's source line drawn there. */
+internal class SourceRoom(val at: Int, val room: Int) : android.text.style.LineHeightSpan {
+    override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
+        if (at in start until end) { fm.descent += room; fm.bottom += room }
+    }
+}
+
+/**
+ * A highlight's source, shown as a small line under it in the text: "— Rocky IV", "Looking for the source…".
+ * [lastWord] is the highlight's last word; [strong] draws it in the accent colour; [id] is the highlight's.
+ */
+class SourceTag(val lastWord: Int, val text: String, val strong: Boolean, val id: String)
+
 /**
  * The text of the transcript. Marks are drawn here and not with text spans, for two reasons. A span fills the
  * full line height, so a highlight touches the line above it. And a span changes the text, which costs a
@@ -218,6 +231,15 @@ private class PageText(context: Context) : TextView(context) {
     /** Lines whose part of a clip has a full video: a thin tick in the left margin, hollow for a close match (kind 1). */
     var sourced: List<Mark> = emptyList()
         set(v) { if (field != v) { field = v; refresh() } }
+
+    /** Source lines under highlights: the char each sits under, its words, colour and highlight id. */
+    class Label(val at: Int, val text: String, val color: Int, val id: String)
+    var labels: List<Label> = emptyList()
+        set(v) { field = v; refresh() }
+    /** Where each source line was drawn, in this view's pixels, for taps. */
+    var labelSpots: List<Pair<android.graphics.RectF, Label>> = emptyList()
+        private set
+    val labelPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG)
     private var sourceTicks: List<Pair<android.graphics.RectF, Int>> = emptyList()
     private val hollow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
@@ -339,6 +361,17 @@ private class PageText(context: Context) : TextView(context) {
             val all = lineRects(l, m.start, m.end)
             if (all.isEmpty()) null else android.graphics.RectF(0f, all.first().top, 0f, all.last().bottom) to m.kind
         }
+        labelPaint.textSize = textSize * 0.78f
+        labelPaint.typeface = typeface
+        labelSpots = labels.mapNotNull { lb ->
+            val c = (lb.at - 1).coerceIn(0, maxOf(0, l.text.length - 1))
+            if (l.text.isEmpty()) return@mapNotNull null
+            val line = l.getLineForOffset(c)
+            val x = l.getLineLeft(line) + totalPaddingLeft
+            val base = l.getLineBottom(line) + totalPaddingTop - labelPaint.descent() - 2 * dp
+            val w = labelPaint.measureText(lb.text)
+            android.graphics.RectF(x, base + labelPaint.ascent() - 4 * dp, x + w + 8 * dp, base + labelPaint.descent() + 4 * dp) to lb
+        }
         spokenChars?.let { c -> spoken = lineRects(l, c.first, c.last + 1).firstOrNull() }
         lit = litChars?.let { c -> lineRects(l, c.first, c.last + 1) }.orEmpty()
         val sp = l.text as? Spanned
@@ -459,6 +492,11 @@ private class PageText(context: Context) : TextView(context) {
             }
             ink.style = Paint.Style.FILL
             canvas.restore()
+        }
+        // Each highlight's source, in the room left under its last line.
+        if (l != null) labelSpots.forEach { (box, lb) ->
+            labelPaint.color = lb.color
+            canvas.drawText(lb.text, box.left, box.bottom - labelPaint.descent() - 4 * dp, labelPaint)
         }
         // On top of the text, so the stem is never hidden by a letter.
         pins()?.let { (a, b) ->
@@ -1822,6 +1860,34 @@ class TranscriptView(context: Context) : ScrollView(context) {
         }
     }
 
+    /** Called with a highlight's id when its source line is tapped. True when it was handled. */
+    var onSourceTap: ((String) -> Boolean)? = null
+    private var sourceTags: List<SourceTag> = emptyList()
+
+    /**
+     * Shows each highlight's source as a small line under it ("— Rocky IV · 1:02"). The line gets its own room, so it
+     * never covers the next line. Empty takes them off. Only changed lines reflow.
+     */
+    fun applySourceTags(all: List<SourceTag>) {
+        val d = doc ?: return
+        val tags = all.filter { d.words.getOrNull(it.lastWord) != null }
+        val s = style ?: return
+        val text = tv.text as? Spannable ?: return
+        // Nothing changed, and the text still has its rooms (a new text from bind() has none): leave it.
+        val same = tags.map { Triple(it.lastWord, it.text, it.strong) } == sourceTags.map { Triple(it.lastWord, it.text, it.strong) }
+        if (same && text.getSpans(0, text.length, SourceRoom::class.java).size == tv.labels.size && tv.labels.size == tags.size) return
+        sourceTags = tags
+        text.getSpans(0, text.length, SourceRoom::class.java).forEach { text.removeSpan(it) }
+        val room = (tv.textSize * 0.95f).toInt()
+        val labels = tags.mapNotNull { t ->
+            val w = d.words.getOrNull(t.lastWord) ?: return@mapNotNull null
+            val at = w.charEnd.coerceIn(1, text.length)
+            text.setSpan(SourceRoom(at, room), at - 1, at, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            PageText.Label(at, t.text, if (t.strong) s.accent else s.mutedColor, t.id)
+        }
+        tv.labels = labels
+    }
+
     fun setActive(word: Int) {
         val d = doc ?: return
         val s = style ?: return
@@ -2025,6 +2091,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
                     if (open(at, span.url, box)) return false
                 }
             }
+            // A tap on a highlight's source line opens the source.
+            onSourceTap?.let { open -> tv.labelSpots.firstOrNull { it.first.contains(e.x, e.y) }?.let { if (open(it.second.id)) return false } }
             // A tap near the left or right edge turns a page, like a book. A highlight or a link there still opens.
             val onMark = w >= 0 && (colors.getOrNull(w) ?: -1) >= 0
             if ((tapEdges || paged) && !onMark && !onLink(off) && pinned == null && width > 0) {

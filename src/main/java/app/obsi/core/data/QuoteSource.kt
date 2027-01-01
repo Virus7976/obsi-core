@@ -46,6 +46,15 @@ data class QuoteSource(
     /** The original video's address, at the second, or "". */
     val videoUrl: String get() = if (videoId.isBlank()) "" else "https://www.youtube.com/watch?v=$videoId" + (if (at >= 1) "&t=${at.toLong()}s" else "")
 
+    /** How it reads under a highlight: "— Rocky IV · 1:02", "— Invincible · S4 E7 · 31:12", "Maybe: Steve Jobs". */
+    val label: String get() {
+        val place = if (onScreen) screenPlace else if (videoId.isNotBlank() && at >= 0) app.obsi.core.link.Sources.time(at) else ""
+        return (if (certain) "\u2014 " else "Maybe: ") + name + (if (place.isNotEmpty()) " · $place" else "")
+    }
+
+    /** A film or show, found in its subtitles or named by Wikiquote: it can open in Reel. */
+    val screenWork: Boolean get() = onScreen || kind == "film" || kind == "show"
+
     /** True when the words were found in a film's or show's own subtitles. */
     val onScreen: Boolean get() = tmdbId > 0
 

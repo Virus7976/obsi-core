@@ -58,10 +58,9 @@ fun QuoteSourceLine(h: Highlight, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     Column(modifier) {
         if (src != null) {
-            val canOpen = src.videoId.isNotBlank() || src.wikiquote.isNotBlank() || src.onScreen
+            val canOpen = src.videoId.isNotBlank() || src.wikiquote.isNotBlank() || src.screenWork
             // A film or show gives its place in it ("Invincible · S4 E7 · 31:12"); a tap plays the scene, or opens Reel.
-            val place = if (src.onScreen) src.screenPlace else if (src.videoId.isNotBlank() && src.at >= 0) Sources.time(src.at) else ""
-            val label = (if (src.certain) "\u2014 " else "Maybe: ") + src.name + (if (place.isNotEmpty()) " · $place" else "")
+            val label = src.label
             Text(
                 label,
                 Modifier.then(if (canOpen) Modifier.clickable(onClickLabel = "Open the source") { SourceFinder.open(ctx, src) } else Modifier)
@@ -160,7 +159,7 @@ fun FindSourceSheet(itemId: String, h: Highlight, onDismiss: () -> Unit) {
                     TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Close") }
                 }
                 else -> {
-                    val canOpen = r.videoId.isNotBlank() || r.wikiquote.isNotBlank() || r.onScreen
+                    val canOpen = r.videoId.isNotBlank() || r.wikiquote.isNotBlank() || r.screenWork
                     GroupCard {
                         ListRow(
                             title = (if (r.certain) "" else "Maybe: ") + r.name + (if (r.onScreen && r.year > 0) " (${r.year})" else ""),
@@ -179,7 +178,7 @@ fun FindSourceSheet(itemId: String, h: Highlight, onDismiss: () -> Unit) {
                             icon = Icons.Rounded.PlayCircleOutline,
                             onClick = { SourceFinder.open(ctx, r) },
                         )
-                        if (r.onScreen) ListRow(
+                        if (r.screenWork) ListRow(
                             title = "Open in Reel",
                             subtitle = "Its quotes in Obsidian",
                             icon = Icons.AutoMirrored.Rounded.OpenInNew,
