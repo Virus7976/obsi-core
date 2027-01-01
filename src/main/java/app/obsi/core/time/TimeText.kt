@@ -84,3 +84,14 @@ class Lines(text: String) {
 /** JavaScript's String.trim: Unicode whitespace and line ends at both ends. */
 internal fun String.jsTrim(): String = trim { it.isWhitespace() || it == '\ufeff' }
 internal fun String.jsTrimEnd(): String = trimEnd { it.isWhitespace() || it == '\ufeff' }
+
+private val CLOSED = Regex("""(^|[^\\])\|$""")
+
+/**
+ * A table line ready for one more cell: trailing spaces off and ending in its closing "|". Only the closing pipe's
+ * outside is trimmed, so an empty last cell keeps its usual "|  |" (cutting "  |" as well left "| |").
+ */
+internal fun openEnd(line: String): String {
+    val t = line.jsTrimEnd()
+    return if (CLOSED.containsMatchIn(t)) t else "$t |"
+}

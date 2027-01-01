@@ -18,7 +18,6 @@ object Funnel {
     private val EDGE_DASH = Regex("""^-+|-+$""")
     private val ROW_START = Regex("""^$WS*\|""")
     private val RULE = Regex("""^$WS*\|?$WS*:?-{2,}""")
-    private val ROW_END = Regex("""$WS*\|?$WS*$""")
 
     fun splitSteps(cell: String): List<String> =
         cell.split(STEP_SPLIT).map { it.replace(TaskText.SPACES, " ").jsTrim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
@@ -76,9 +75,9 @@ object Funnel {
         val value = formatSteps(steps)
         if (t.counts < 0) {
             if (steps.isEmpty()) return false
-            l[t.head] = l[t.head].replaceFirst(ROW_END, "") + " | Counts |"
-            l[t.head + 1] = l[t.head + 1].replaceFirst(ROW_END, "") + " | ------ |"
-            for (i in t.first..t.last) l[i] = l[i].replaceFirst(ROW_END, "") + " |  |"
+            l[t.head] = openEnd(l[t.head]) + " Counts |"
+            l[t.head + 1] = openEnd(l[t.head + 1]) + " ------ |"
+            for (i in t.first..t.last) l[i] = openEnd(l[i]) + "  |"
             t = table(l)!!
         }
         val cells = TimeShared.cells(l[row]).toMutableList()

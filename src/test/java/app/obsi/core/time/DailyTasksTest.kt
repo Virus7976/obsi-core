@@ -173,7 +173,7 @@ class DailyTasksTest {
 
         val l = Lines("| Path | Goal |\n| --- | --- |\n| Sales | 5 times a day |\n| Gym |  |\n")
         assertTrue(Funnel.setSteps(l, "sales", listOf("Calls", "Demos")))
-        assertEquals("| Path | Goal | Counts |\n| --- | --- | ------ |\n| Sales | 5 times a day | Calls › Demos |\n| Gym | |  |\n", l.toString())
+        assertEquals("| Path | Goal | Counts |\n| --- | --- | ------ |\n| Sales | 5 times a day | Calls › Demos |\n| Gym |  |  |\n", l.toString())
         assertFalse(Funnel.setSteps(l, "Sales", listOf("Calls", "Demos")))
         assertFalse(Funnel.setSteps(l, "Nope", listOf("Calls")))
         assertEquals(mapOf("sales" to listOf("Calls", "Demos")), Funnel.readSteps(l.toString()))

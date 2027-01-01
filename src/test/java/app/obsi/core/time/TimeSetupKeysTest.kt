@@ -323,6 +323,23 @@ Some words the user wrote.
         assertEquals(null, rows[1].rate)
     }
 
+    @Test fun newColumnKeepsEmptyCellsBeforeIt() {
+        val l = Lines("| Path | Colour | Goal | Keywords | Old names | Counts for |\n| ---- | ------ | ---- | -------- | --------- | ---------- |\n| Cleaning |  |  |  |  | Daily tasks |\n| Music |  |  |  |  |  |\n| Phone |  |  |  |  |  |\n")
+        setRow(l, readRows(l).first { it.path == "Phone" }.copy(ask = true))
+        val text = l.toString()
+        assertTrue(text, text.contains("| Path | Colour | Goal | Keywords | Old names | Counts for | Ask |\n"))
+        assertTrue(text, text.contains("| ---- | ------ | ---- | -------- | --------- | ---------- | --- |\n"))
+        assertTrue("an empty Counts for cell stays |  |: $text", text.contains("| Music |  |  |  |  |  |  |\n"))
+        assertTrue(text, text.contains("| Cleaning |  |  |  |  | Daily tasks |  |\n"))
+        assertTrue(text, text.contains("| Phone |  |  |  |  |  | yes |\n"))
+        assertFalse("no cell written as | |: $text", Regex("""\| \|""").containsMatchIn(text))
+        // A row with no closing pipe still gets one cell more.
+        val open = Lines("| Path | Counts for |\n| --- | --- |\n| Music |\n| Phone |  |\n")
+        setRow(open, readRows(open).first { it.path == "Phone" }.copy(ask = true))
+        assertTrue(open.toString(), open.toString().contains("| Music |  |\n"))
+        assertTrue(readRows(open).first { it.path == "Phone" }.ask)
+    }
+
     @Test fun countsForColumn() {
         val text = "| Path | Counts for | Notes |\n| --- | --- | --- |\n| Cleaning | Daily tasks, Home/Chores | mine |\n| Music |  | keep |\n"
         val l = Lines(text)

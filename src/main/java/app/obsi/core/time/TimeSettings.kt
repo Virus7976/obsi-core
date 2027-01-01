@@ -588,13 +588,11 @@ object TimeShared {
         return "| " + out.joinToString(" | ") + " |"
     }
 
-    private val ROW_END = Regex("""$WS*\|?$WS*$""")
-
     /** Adds a column at the end of the table: its head, its rule and an empty cell on every row. */
     private fun addColumn(l: Lines, t: Table, name: String): Table {
-        l[t.head] = l[t.head].replaceFirst(ROW_END, "") + " | $name |"
-        l[t.head + 1] = l[t.head + 1].replaceFirst(ROW_END, "") + " | " + "-".repeat(maxOf(3, name.length)) + " |"
-        for (i in t.first..t.last) l[i] = l[i].replaceFirst(ROW_END, "") + " |  |"
+        l[t.head] = openEnd(l[t.head]) + " $name |"
+        l[t.head + 1] = openEnd(l[t.head + 1]) + " " + "-".repeat(maxOf(3, name.length)) + " |"
+        for (i in t.first..t.last) l[i] = openEnd(l[i]) + "  |"
         return findTable(l)!!
     }
 
