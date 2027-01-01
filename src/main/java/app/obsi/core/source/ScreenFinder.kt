@@ -87,6 +87,10 @@ object ScreenFinder {
     fun named(work: String, text: String): Boolean {
         val w = norm(work).removePrefix("the ").trim()
         if (w.length < 3) return false
+        // A short one-word name ("Her", "Troy", "Cars") is an everyday word: it counts only as a whole part of the
+        // title on its own ("… | Her"), never inside a sentence.
+        if (' ' !in w && w.length < 5)
+            return text.split(Regex("""\s*(?:[|/•·–—:()\[\]{}«»"“”,#]|\s-\s)+\s*""")).any { norm(it).removePrefix("the ").trim() == w }
         return Regex("""(^| )${Regex.escape(w)}( |$)""").containsMatchIn(norm(text))
     }
 
@@ -163,7 +167,12 @@ object ScreenFinder {
             if (score >= 0.999) break
         }
         if (at < 0 || best < need) return null
-        return cueOf[t[at].index]
+        // The best stretch may start early, on a word that only looks like the first one ("life" for "like"): move
+        // its start on while the match stays as good, so it starts where the line does.
+        fun scoreAt(i: Int) = inOrder(q, tw.subList(i, minOf(tw.size, i + span))).toDouble() / q.size
+        var start = at
+        while (start + 1 < tw.size && start + 1 < at + span && scoreAt(start + 1) >= best - 1e-9) start++
+        return cueOf[t[start].index]
     }
 
     /** How many words of [q] are in [w] in the same order, allowing near words. */
