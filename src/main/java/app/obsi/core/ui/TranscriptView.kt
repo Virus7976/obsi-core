@@ -16,6 +16,7 @@ import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.FormatColorReset
+import androidx.compose.material.icons.rounded.OndemandVideo
 import app.obsi.core.data.*
 import app.obsi.core.obsidian.*
 import app.obsi.core.ui.*
@@ -214,6 +215,12 @@ private class PageText(context: Context) : TextView(context) {
     var noted: List<Mark> = emptyList()
         set(v) { field = v; refresh() }
 
+    /** Lines whose part of a clip has a full video: a thin tick in the left margin, hollow for a close match (kind 1). */
+    var sourced: List<Mark> = emptyList()
+        set(v) { if (field != v) { field = v; refresh() } }
+    private var sourceTicks: List<Pair<android.graphics.RectF, Int>> = emptyList()
+    private val hollow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
     /** Pictures inside a highlight, by their place in the text, with its colour. */
     var pictureMarks: List<Mark> = emptyList()
         set(v) { if (field != v) { field = v; refresh() } }
@@ -328,6 +335,10 @@ private class PageText(context: Context) : TextView(context) {
             val all = lineRects(l, m.start, m.end)
             if (all.isEmpty()) null else android.graphics.RectF(0f, all.first().top, 0f, all.last().bottom) to m.color
         }
+        sourceTicks = sourced.mapNotNull { m ->
+            val all = lineRects(l, m.start, m.end)
+            if (all.isEmpty()) null else android.graphics.RectF(0f, all.first().top, 0f, all.last().bottom) to m.kind
+        }
         spokenChars?.let { c -> spoken = lineRects(l, c.first, c.last + 1).firstOrNull() }
         lit = litChars?.let { c -> lineRects(l, c.first, c.last + 1) }.orEmpty()
         val sp = l.text as? Spanned
@@ -368,6 +379,21 @@ private class PageText(context: Context) : TextView(context) {
                 ink.color = color
                 val x = width - paddingRight + 7 * dp
                 canvas.drawRoundRect(x, t.top + top, x + 3 * dp, t.bottom + top, 1.5f * dp, 1.5f * dp, ink)
+            }
+            if (sourceTicks.isNotEmpty()) {
+                // Quiet: the text colour, faint. Filled for a full video found, hollow for a close match.
+                val tint = (currentTextColor and 0x00FFFFFF) or 0x59000000
+                val x = left - 9 * dp
+                sourceTicks.forEach { (t, kind) ->
+                    if (kind == 0) {
+                        ink.color = tint
+                        canvas.drawRoundRect(x, t.top + top, x + 2.5f * dp, t.bottom + top, 1.2f * dp, 1.2f * dp, ink)
+                    } else {
+                        hollow.color = tint
+                        hollow.strokeWidth = 1f * dp
+                        canvas.drawRoundRect(x + 0.5f * dp, t.top + top + 0.5f * dp, x + 2f * dp, t.bottom + top - 0.5f * dp, 1.2f * dp, 1.2f * dp, hollow)
+                    }
+                }
             }
             canvas.save()
             canvas.translate(left, top)
@@ -1457,6 +1483,13 @@ class TranscriptView(context: Context) : ScrollView(context) {
     /** Set to offer Look up (a dictionary) on picked words. Gets the words and the sentence they are in. */
     var onLookUp: ((String, String) -> Unit)? = null
 
+    /**
+     * The words for the full-video item on picked words [first]..[last] ("Full video", "Find full video"), or null to
+     * leave it out. Asked each time the menu opens. [onFullVideo] gets the first and last word when it is tapped.
+     */
+    var fullVideoLabel: ((Int, Int) -> String?)? = null
+    var onFullVideo: ((Int, Int) -> Unit)? = null
+
     /** Set to offer Search: find the picked words in the whole text. */
     var onFindText: ((String) -> Unit)? = null
 
@@ -1773,6 +1806,19 @@ class TranscriptView(context: Context) : ScrollView(context) {
             val a = d.words.getOrNull(w.first) ?: return@mapNotNull null
             val b = d.words.getOrNull(w.last) ?: return@mapNotNull null
             Mark(a.charStart, b.charEnd, HighlightColors[c.coerceIn(HighlightColors.indices)].ui.toInt())
+        }
+    }
+
+    /**
+     * Marks the parts of a clip whose full video was found: each entry is a run of words, and true when it is sure
+     * (a filled tick) or false for a close match (a hollow one). Empty takes the marks off.
+     */
+    fun applySources(runs: List<Pair<IntRange, Boolean>>) {
+        val d = doc ?: return
+        tv.sourced = runs.mapNotNull { (w, sure) ->
+            val a = d.words.getOrNull(w.first) ?: return@mapNotNull null
+            val b = d.words.getOrNull(w.last) ?: return@mapNotNull null
+            Mark(a.charStart, b.charEnd, 0, if (sure) 0 else 1)
         }
     }
 
@@ -2326,6 +2372,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
                 ID_PLACE -> i.BookmarkAdd
                 ID_COACH -> i.Palette
                 ID_FIND -> i.Search
+                ID_FULL_VIDEO -> i.OndemandVideo
                 ID_TRANSLATE -> i.Translate
                 ID_EDIT -> i.Edit
                 ID_BIBLE -> i.MenuBook
@@ -2356,6 +2403,8 @@ class TranscriptView(context: Context) : ScrollView(context) {
             if (playable) menu.add(Menu.NONE, ID_PLAY, 1, "Play here").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             menu.add(Menu.NONE, ID_COPY, 4, "Copy")
             if (onShareText != null) menu.add(Menu.NONE, ID_SHARE, 4, "Share")
+            if (onFullVideo != null) doc?.wordsInSelection(tv.selectionStart.coerceAtLeast(0), tv.selectionEnd.coerceAtLeast(0))
+                ?.let { r -> fullVideoLabel?.invoke(r.first, r.last) }?.let { menu.add(Menu.NONE, ID_FULL_VIDEO, 5, it) }
             if (onNote != null) menu.add(Menu.NONE, ID_NOTE, 1, "Note").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
             if (onLookUp != null) menu.add(Menu.NONE, ID_LOOKUP, 1, "Look up").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             if (onFindText != null) menu.add(Menu.NONE, ID_FIND, 6, "Search")
@@ -2409,6 +2458,7 @@ class TranscriptView(context: Context) : ScrollView(context) {
                     onLookUp?.invoke(words.trim(), sentenceAt(tv.selectionStart.coerceAtLeast(0)))
                 }
                 ID_FIND -> range?.let { onFindText?.invoke(d.plainText(it.first, it.last).trim()) }
+                ID_FULL_VIDEO -> range?.let { onFullVideo?.invoke(it.first, it.last) }
                 ID_TRANSLATE -> range?.let { onTranslate?.invoke(d.plainText(it.first, it.last).trim()) }
                 ID_COACH -> range?.let { r0 ->
                     // A colour is for a sentence or a part of one, not a lone word: one or two words grow to their sentence.
@@ -2508,9 +2558,10 @@ class TranscriptView(context: Context) : ScrollView(context) {
         const val ID_COACH = 212
         const val ID_PLAY = 213
         const val ID_SHARE = 214
+        const val ID_FULL_VIDEO = 215
 
         /** The order in the Obsi menu. The first four are the big buttons. */
-        val MENU_ORDER = listOf(ID_COLOR, ID_PLAY, ID_LISTEN, ID_NOTE, ID_LOOKUP, ID_COPY, ID_SHARE, ID_SENTENCE, ID_PARAGRAPH, ID_PLACE, ID_COACH, ID_FIND, ID_TRANSLATE, ID_EDIT, ID_BIBLE, ID_ERASE)
+        val MENU_ORDER = listOf(ID_COLOR, ID_PLAY, ID_LISTEN, ID_NOTE, ID_LOOKUP, ID_COPY, ID_SHARE, ID_FULL_VIDEO, ID_SENTENCE, ID_PARAGRAPH, ID_PLACE, ID_COACH, ID_FIND, ID_TRANSLATE, ID_EDIT, ID_BIBLE, ID_ERASE)
         /** One thread for Find in every page, so quick typing never starts many. */
         private val finder: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
             Thread(r, "obsi-find").apply { isDaemon = true }

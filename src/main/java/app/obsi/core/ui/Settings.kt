@@ -979,6 +979,14 @@ fun SettingsScreen(
                 SwitchRow("Pause while I type a note", "Playback waits while you write a note on a highlight, then carries on.", s.pauseWhileNoting) { v -> set { it.copy(pauseWhileNoting = v) } }
                 SwitchRow("Pause when muted", "Turn the volume to zero and it pauses. Turn it up and it plays again.", s.pauseOnMute) { v -> set { it.copy(pauseOnMute = v) } }
                 SwitchRow("Skip sponsors", "Jumps over paid ads, self-promos and subscribe reminders that viewers marked, with Undo. Uses SponsorBlock.", s.skipSponsors) { v -> set { it.copy(skipSponsors = v) } }
+                if (isYouTube) {
+                    Label("Find full videos in the background")
+                    Choices(listOf("on" to "On", "wifi" to "Wi-Fi only", "off" to "Off"), s.findFullVideos) { v -> set { it.copy(findFullVideos = v) } }
+                    Text(
+                        "For compilations and clips, finds the longer video each part was cut from; Off looks only when you tap Find full video.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 OutlinedTextField(
                     value = s.captionLang,
                     onValueChange = { v -> set { it.copy(captionLang = v.trim()) } },
@@ -1126,7 +1134,7 @@ private object SettingsKeys {
     const val backup = "backup restore save file new phone export import move automatic daily sync device tablet same library"
     const val ai = "ai what ai did history cost tokens spent analyses analysis ask answers service key model openrouter openai anthropic claude gemini groq mistral deepseek ollama grok transcript meaning find tags which colour color highlight helper coach learn fill fields big idea topics write automatic auto word notes vocab highlight context quote explain"
     const val review = "review round cards limit how many reminder daily notification highlight again remember spaced old quote remind morning evening time"
-    const val playback = "playback pause type typing note captions start playing open a video background audio screen off notification keep screen on skip sponsors sponsor ads ad sponsorblock self-promo subscribe reminder"
+    const val playback = "playback pause type typing note captions start playing open a video background audio screen off notification keep screen on skip sponsors sponsor ads ad sponsorblock self-promo subscribe reminder full video full videos compilation clip clips original source wi-fi wifi"
     const val advanced = "advanced client version android ios vr youtube innertube"
     const val gitsync = "sync synced syncing git gitsync github push pull merge conflict now notification notifications leave open saving computer desktop repo"
     const val obsiApps = "obsi apps app plugins plugin hours clips reel spaced writing obsitube obsiread obsilearn obsitime switch other install get"

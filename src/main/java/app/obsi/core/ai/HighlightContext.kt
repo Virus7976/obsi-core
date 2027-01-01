@@ -618,21 +618,33 @@ object HighlightContext {
     fun markdown(h: Highlight, all: List<Highlight>, style: String = "box"): String {
         // Who first said it (see app.obsi.core.source.SourceFinder): a fact, so it is written even with context off.
         val src = app.obsi.core.source.SourceNotes.inContext(h)
+        // The full video a clip was cut from (see app.obsi.core.source.SourceMapper), and the clip it was heard in.
+        val full = app.obsi.core.source.SourceNotes.fullVideo(h)
+        val via = app.obsi.core.source.SourceNotes.via(h)
+        val fullLabel = if (src.isEmpty()) "Source" else "Full video"
+        val fullItems = if (full.isEmpty()) emptyList() else listOfNotNull("$fullLabel: $full", via.takeIf { it.isNotEmpty() }?.let { "Via: $it" })
+        val fullBox = fullItems.joinToString("") { "\n> - $it" }
+        val fullLine = fullItems.joinToString(" · ")
         if (h.about.isBlank() || style == "off") {
-            if (src.isEmpty()) return ""
-            return if (style == "box") "> [!context] Source\n> $src\n\n^${blockId(h)}" else "$SOURCE_LINE$src ^${blockId(h)}"
+            if (src.isEmpty() && full.isEmpty()) return ""
+            if (full.isEmpty()) return if (style == "box") "> [!context] Source\n> $src\n\n^${blockId(h)}" else "$SOURCE_LINE$src ^${blockId(h)}"
+            return if (style == "box") "> [!context] Source" + (if (src.isNotEmpty()) "\n> $src" else "") + fullBox + "\n\n^${blockId(h)}"
+            // One line that starts like a source line, so a note with context off keeps it (see NoteMerge).
+            else if (src.isEmpty()) "**Context:** $fullLine ^${blockId(h)}" else "$SOURCE_LINE$src · $fullLine ^${blockId(h)}"
         }
         val (one, points) = splitPoints(h.about)
         val links = linkLine(h, all)
         val head = h.headline.replace(Regex("""\s+"""), " ").trim()
         return if (style == "text") {
             // One line, so a later update finds and replaces it whole: the points join it.
-            "**Context:** " + (if (head.isNotEmpty()) "**$head.** " else "") + one + points.joinToString("") { " · $it" } + (if (src.isNotEmpty()) " Source: $src" else "") + " ^${blockId(h)}" +
+            "**Context:** " + (if (head.isNotEmpty()) "**$head.** " else "") + one + points.joinToString("") { " · $it" } + (if (src.isNotEmpty()) " Source: $src" else "") +
+                (if (fullLine.isNotEmpty()) " $fullLine" else "") + " ^${blockId(h)}" +
                 (if (links.isNotBlank()) "\n\n**Linked:** $links" else "")
         } else {
             "> [!context] ${head.ifEmpty { "Context" }}\n> $one" +
                 (if (points.isNotEmpty()) "\n>\n" + points.joinToString("\n") { "> - $it" } else "") +
                 (if (src.isNotEmpty()) "\n>\n> Source: $src" else "") +
+                (if (fullBox.isNotEmpty()) "\n>$fullBox" else "") +
                 (if (links.isNotBlank()) "\n>\n> **Linked:** $links" else "") + "\n\n^${blockId(h)}"
         }
     }

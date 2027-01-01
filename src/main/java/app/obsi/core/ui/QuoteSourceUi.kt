@@ -39,30 +39,49 @@ import app.obsi.core.data.Highlight
 import app.obsi.core.data.QuoteSource
 import app.obsi.core.link.Sources
 import app.obsi.core.source.SourceFinder
+import app.obsi.core.source.SourceMapper
+import app.obsi.core.data.ClipOrigin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
  * Who first said a highlight, under its words: "— The Simpsons · 1:23". A tap opens the original video at
- * that second, or the Wikiquote page. A guess reads "Maybe: …". Nothing when the highlight has no source.
+ * that second, or the Wikiquote page. A guess reads "Maybe: …". Under it, the full video a clip was cut from
+ * ("Full video: Title · 1:02:14"), which a tap plays at the same words. Nothing when the highlight has neither.
  */
 @Composable
 fun QuoteSourceLine(h: Highlight, modifier: Modifier = Modifier) {
-    val src = h.source ?: return
-    if (src.name.isBlank()) return
+    val src = h.source?.takeIf { it.name.isNotBlank() }
+    val origin = h.origin?.takeIf { it.videoId.isNotBlank() && it.status != ClipOrigin.NONE }
+    if (src == null && origin == null) return
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    val canOpen = src.videoId.isNotBlank() || src.wikiquote.isNotBlank()
-    val label = (if (src.certain) "\u2014 " else "Maybe: ") + src.name +
-        (if (src.videoId.isNotBlank() && src.at >= 0) " · " + Sources.time(src.at) else "")
-    Text(
-        label,
-        modifier.then(if (canOpen) Modifier.clickable(onClickLabel = "Open the source") { SourceFinder.open(ctx, src) } else Modifier)
-            .padding(vertical = 2.dp),
-        style = MaterialTheme.typography.labelLarge,
-        color = if (src.certain) scheme.primary else scheme.onSurfaceVariant,
-        maxLines = 1, overflow = TextOverflow.Ellipsis,
-    )
+    Column(modifier) {
+        if (src != null) {
+            val canOpen = src.videoId.isNotBlank() || src.wikiquote.isNotBlank()
+            val label = (if (src.certain) "\u2014 " else "Maybe: ") + src.name +
+                (if (src.videoId.isNotBlank() && src.at >= 0) " · " + Sources.time(src.at) else "")
+            Text(
+                label,
+                Modifier.then(if (canOpen) Modifier.clickable(onClickLabel = "Open the source") { SourceFinder.open(ctx, src) } else Modifier)
+                    .padding(vertical = 2.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (src.certain) scheme.primary else scheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (origin != null) {
+            val label = "Full video" + (if (origin.confirmed) "" else " (close match)") +
+                (if (origin.title.isNotBlank()) ": " + origin.title else "") + " · " + Sources.time(origin.t)
+            Text(
+                label,
+                Modifier.clickable(onClickLabel = "Play the full video") { SourceMapper.openOrigin(ctx, origin, h.startSec) }.padding(vertical = 2.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (origin.confirmed) scheme.primary else scheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 /** What a found source is and how it was found, in one short line. */

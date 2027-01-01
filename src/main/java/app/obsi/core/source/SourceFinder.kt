@@ -10,6 +10,7 @@ import app.obsi.core.ObsiApp
 import app.obsi.core.ObsiHost
 import app.obsi.core.ai.Ai
 import app.obsi.core.ai.HighlightContext
+import app.obsi.core.data.ClipOrigin
 import app.obsi.core.data.Highlight
 import app.obsi.core.data.QuoteSource
 import app.obsi.core.data.RealAuthor
@@ -77,6 +78,12 @@ object SourceFinder {
         fun items(): List<Item>
         /** Sets (or with null, clears) one highlight's source. The app's note gets it with the next note update. */
         fun save(itemId: String, highlightId: String, source: QuoteSource?)
+
+        /**
+         * Sets one highlight's full video (see [SourceMapper]): the video a compilation or clip was cut from. The app's
+         * note gets it with the next note update. An app with no videos keeps the default, which does nothing.
+         */
+        fun saveOrigin(itemId: String, highlightId: String, origin: ClipOrigin?) {}
     }
 
     @Volatile var host: Host? = null
@@ -118,6 +125,8 @@ object SourceFinder {
         // Quotes whose look-up waited for the network get their turn when the app is next opened, every few
         // hours at most. It used to be a loop that woke the phone and the network each hour in the background.
         WhenOpened.every(app, "source-finder", SWEEP_GAP) { sweeping.withLock { runCatching { sweep(app) } } }
+        // The full videos of highlights made in compilations and clips (videos only: other apps have none).
+        SourceMapper.start(app, changes)
     }
 
     /** The least time between two looks that come from time passing, not from a change. */
@@ -390,8 +399,7 @@ object SourceFinder {
         val p = prefs(c)
         val done = p.getStringSet("notes", emptySet()).orEmpty().toMutableSet()
         var writes = 0
-        for (item in items) for (h in item.highlights) {
-            val src = h.source?.takeIf { it.certain && it.name.isNotBlank() } ?: continue
+        for (item in items) for (h in item.highlights) for (src in listOfNotNull(h.source?.takeIf { it.certain && it.name.isNotBlank() }, SourceNotes.originSource(h))) {
             if (writes >= 20) break
             val e = entry(item, h)
             val mark = listOf(e.marker, SourceNotes.fileName(src.name), e.notePath.isNotBlank(), src.videoId, src.at.toLong()).joinToString("|")

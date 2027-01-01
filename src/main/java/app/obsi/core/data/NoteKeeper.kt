@@ -157,10 +157,10 @@ object NoteKeeper {
                 var queued = 0
                 val s = settings()
                 for (a in list) {
-                    val sig = a.highlights.map { listOf(it.id, it.text, it.note, it.tags.joinToString(","), it.about, it.links.hashCode(), it.color, it.source) }.hashCode()
+                    val sig = a.highlights.map { listOf(it.id, it.text, it.note, it.tags.joinToString(","), it.about, it.links.hashCode(), it.color, it.source, it.origin) }.hashCode()
                     val before = seen.put(a.id, sig)
                     // The same highlights, only a note typed: wait longer, so a note is written once it is finished.
-                    val shape = a.highlights.map { listOf(it.id, it.text, it.tags.joinToString(","), it.about, it.links.hashCode(), it.color, it.source) }.hashCode()
+                    val shape = a.highlights.map { listOf(it.id, it.text, it.tags.joinToString(","), it.about, it.links.hashCode(), it.color, it.source, it.origin) }.hashCode()
                     val noteOnly = seenShape.put(a.id, shape) == shape && before != null && before != sig
                     when (plan(before, sig, a, s, catchUp, legacy) { DeviceSync.cameFromSync(it) }) {
                         Plan.Update -> {

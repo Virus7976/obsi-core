@@ -55,4 +55,17 @@ interface ObsiHost {
 
     /** The captions of a YouTube video, to check where a quote is said in it. Null when the app cannot get them. */
     suspend fun captionsOf(videoId: String): List<app.obsi.core.data.Cue>? = null
+
+    /**
+     * Title, channel, length, description, chapters and the videos YouTube links from a video (a Short's related
+     * video, the description's cards), for "Find full video". [full] false: title, channel and length are enough.
+     * Null when the app cannot get them. Called off the main thread.
+     */
+    suspend fun videoFacts(videoId: String, full: Boolean = true): app.obsi.core.data.VideoFacts? = null
+
+    /**
+     * Plays [videoId] from second [at] inside the app, with a way back to [fromId] at [fromAt] on the player.
+     * False when the app has no player of its own: then the caller opens the link elsewhere.
+     */
+    fun playVideoAt(context: Context, videoId: String, at: Double, fromId: String = "", fromAt: Double = -1.0): Boolean = false
 }

@@ -1,5 +1,6 @@
 package app.obsi.core.source
 
+import app.obsi.core.data.ClipOrigin
 import app.obsi.core.data.Highlight
 import app.obsi.core.data.NoteName
 import app.obsi.core.data.QuoteSource
@@ -45,6 +46,34 @@ object SourceNotes {
         val src = h.source?.takeIf { it.certain && it.name.isNotBlank() } ?: return ""
         val where = whereLink(src)
         return noteLink(src, folder) + if (where.isEmpty()) "" else " · $where"
+    }
+
+    /**
+     * The full video a highlight was cut from, as it goes into its note: "[Full interview, 1:02:14](https://youtu.be/ID?t=3734)
+     * · *Channel*", with "(close match)" when the words only nearly line up. "" when it has none.
+     */
+    fun fullVideo(h: Highlight): String {
+        val o = h.origin?.takeIf { it.videoId.isNotBlank() && it.status != ClipOrigin.NONE } ?: return ""
+        val title = alias(o.title.ifBlank { "Full video" }).let { if (it.length > 120) it.take(119).trimEnd() + "…" else it }
+        val channel = o.channel.replace("*", "").replace(Regex("""\s+"""), " ").trim()
+        return "[" + title + ", " + Sources.time(o.t) + "](" + o.url + ")" +
+            (if (channel.isNotEmpty()) " · *$channel*" else "") + (if (o.confirmed) "" else " (close match)")
+    }
+
+    /** The clip the highlight was made in, at its second: "[Compilation, 4:21](https://youtu.be/COMP?t=261)". "" when not known. */
+    fun via(h: Highlight): String {
+        val o = h.origin?.takeIf { it.viaId.isNotBlank() && it.videoId.isNotBlank() } ?: return ""
+        val title = alias(o.viaTitle.ifBlank { "Clip" }).let { if (it.length > 120) it.take(119).trimEnd() + "…" else it }
+        return "[" + title + ", " + Sources.time(h.startSec) + "](" + ClipOrigin.link(o.viaId, h.startSec) + ")"
+    }
+
+    /**
+     * A sure full video as a source of its own, so its note (Obsi/Sources/<its title>.md) lists the clips cut from it
+     * in every compilation, each linking back to the highlight. Null for a close match or one with no title yet.
+     */
+    fun originSource(h: Highlight): QuoteSource? {
+        val o = h.origin?.takeIf { it.confirmed && it.videoId.isNotBlank() && it.title.isNotBlank() } ?: return null
+        return QuoteSource(o.title, "video", 90, "full-video", o.videoId, o.t, o.title)
     }
 
     /** The mark that finds a highlight's line in a source note. */

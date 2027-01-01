@@ -72,6 +72,11 @@ data class Highlight(
     val colourWas: Int = -1,
     /** Who first said it, when it is a quote: a person, a show, a film. Null until found (see app.obsi.core.source.SourceFinder). */
     val source: QuoteSource? = null,
+    /**
+     * The full video this was cut from, when the highlight was made in a compilation or a clip. Null until found
+     * (see app.obsi.core.source.SourceMapper). The note links to it at the second, next to the clip's own link.
+     */
+    val origin: ClipOrigin? = null,
 )
 
 /** A link from one highlight to another in the same item: its [id], and one sentence on why they connect. */
@@ -359,6 +364,11 @@ data class AppSettings(
     val pauseOnMute: Boolean = true,
     /** Jump over parts of a video that viewers marked as a paid ad, a self-promo or a subscribe reminder (SponsorBlock). */
     val skipSponsors: Boolean = true,
+    /**
+     * Find the full video each part of a compilation or clip was cut from, by itself while the app is open:
+     * "on", "wifi" (only on Wi-Fi) or "off" (only when you tap Find full video). See app.obsi.core.source.SourceMapper.
+     */
+    val findFullVideos: String = "on",
     // lock screen
     val lockScreen: Boolean = false,
     val lockStyle: String = "page", // page | cover | minimal

@@ -47,6 +47,22 @@ class CaptionCache(private val dir: File, private val days: Int = 30) {
         return got
     }
 
+    /**
+     * Takes out the oldest kept captions until all of them fit in [maxBytes]. A full video's captions can be a few
+     * hundred KB, and the full-video finder reads many, so the folder is kept small.
+     */
+    fun trim(maxBytes: Long = MAX_BYTES) {
+        runCatching {
+            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.sortedBy { it.lastModified() } ?: return
+            var total = files.sumOf { it.length() }
+            for (f in files) {
+                if (total <= maxBytes) break
+                total -= f.length()
+                f.delete()
+            }
+        }
+    }
+
     /** Keeps [cues] for [videoId] (an empty list: it has none). */
     fun put(videoId: String, cues: List<Cue>) {
         runCatching {
@@ -54,5 +70,10 @@ class CaptionCache(private val dir: File, private val days: Int = 30) {
             val text = buildJsonArray { cues.forEach { c -> add(buildJsonObject { put("s", c.start); put("d", c.dur); put("t", c.text) }) } }.toString()
             file(videoId).writeText(text, Charsets.UTF_8)
         }
+    }
+
+    companion object {
+        /** The most the kept captions may take on the phone. */
+        const val MAX_BYTES = 50L * 1024 * 1024
     }
 }
