@@ -1055,9 +1055,9 @@ fun MovieSettingsPage(onBack: () -> Unit) {
                     "Films and subtitles",
                     footer = "Films are found without a key. Subtitles need one free key: Wyzie Subs is tried first, then OpenSubtitles. Without subtitles, the app listens instead.",
                 ) {
-                    ListRow("TMDB", "Posters, cast and search · " + keyState(Secrets.open(s.tmdbKey), "obsi_tmdb_key"), Icons.Rounded.Key, onClick = { keySheet = MovieKey.TMDB })
-                    ListRow("Wyzie Subs", "1,000 a day · " + keyState(Secrets.open(s.wyzieKey), "obsi_wyzie_key"), Icons.Rounded.Key, onClick = { keySheet = MovieKey.WYZIE })
-                    ListRow("OpenSubtitles", "5 a day, 20 signed in · " + keyState(Secrets.open(s.apiKey), "obsi_os_key"), Icons.Rounded.Key, onClick = { keySheet = MovieKey.OPEN })
+                    ListRow("TMDB", "API key for posters, cast and search · " + keyState(Secrets.open(s.tmdbKey), "obsi_tmdb_key"), Icons.Rounded.Key, onClick = { keySheet = MovieKey.TMDB })
+                    ListRow("Wyzie Subs", "API key, 1,000 a day · " + keyState(Secrets.open(s.wyzieKey), "obsi_wyzie_key"), Icons.Rounded.Key, onClick = { keySheet = MovieKey.WYZIE })
+                    ListRow("OpenSubtitles", "API key, 5 a day, 20 signed in · " + keyState(Secrets.open(s.apiKey), "obsi_os_key"), Icons.Rounded.Key, onClick = { keySheet = MovieKey.OPEN })
                     if (keys.open.isNotBlank()) ListRow("OpenSubtitles account", if (s.osUser.isBlank()) "Not signed in" else s.osUser, Icons.Rounded.Person, onClick = { account = true })
                     ListRow("Subtitle language", s.lang, Icons.Rounded.Language, onClick = { langDialog = true })
                 }

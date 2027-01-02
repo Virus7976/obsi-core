@@ -208,6 +208,7 @@ fun SettingsScreen(
     // every word typed must appear in the section's keyword list
     fun hit(words: String) = query.isBlank() ||
         query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }.all { words.contains(it) }
+    val appHits = if (query.isBlank() || page != null) emptyList() else appPages.filter { hit((it.title + " " + it.hint + " " + it.words).lowercase()) }
     // a screen shows when it is open, or, while searching, when it matches
     // Reading, highlights, words, review cards, a weekly note and private items belong to the apps that save clips.
     // ObsiTime keeps time entries, so its Settings leave them out (Brand.app.clips), in the menu and in search.
@@ -314,13 +315,17 @@ fun SettingsScreen(
             }
             item("search") {
                 if (page == null) SearchField(query, { query = it }, "Search settings")
+                // The app's own pages are found too ("api" finds Movie quotes, where the keys go).
+                if (appHits.isNotEmpty()) Section("Pages") {
+                    appHits.forEach { e -> ListRow(e.title, e.hint, icon = e.icon, onClick = { query = ""; onAppPage(e.id) }) }
+                }
                 if (query.isNotBlank() && !listOf(
                         SettingsKeys.look, SettingsKeys.updates, SettingsKeys.obsidian, SettingsKeys.sync, SettingsKeys.backup, SettingsKeys.ai,
                         SettingsKeys.gitsync, SettingsKeys.obsiApps, SettingsKeys.notices,
                         *(if (hasNfc) arrayOf(NFC_WORDS) else emptyArray()),
                         *(if (clips) arrayOf(SettingsKeys.reading, SettingsKeys.highlights, SettingsKeys.review, SettingsKeys.vocabulary, PRIVATE_WORDS) else emptyArray()),
                         *(if (isTube) arrayOf(SettingsKeys.lock, SettingsKeys.playback, *(if (isYouTube) arrayOf(SettingsKeys.advanced) else emptyArray())) else emptyArray()),
-                    ).any { hit(it) }
+                    ).any { hit(it) } && appHits.isEmpty()
                 ) {
                     Text("Nothing matches \"$query\"", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -1119,7 +1124,7 @@ private const val NFC_WORDS = "nfc tag tags sticker stickers card key fob tap ne
 private const val PRIVATE_WORDS = "private privacy hide hidden secret lock pin password fingerprint face biometric whole app"
 
 /** One row of the Settings menu. [value] is how it is set now, shown at the right ("Signed in", "3 courses"). */
-class SettingsEntry(val id: String, val title: String, val hint: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val value: String? = null)
+class SettingsEntry(val id: String, val title: String, val hint: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val value: String? = null, val words: String = "")
 
 /** Every setting name in each section, so the search box can find a section by what is inside it. */
 private object SettingsKeys {

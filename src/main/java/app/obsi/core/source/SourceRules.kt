@@ -191,6 +191,15 @@ object SourceRules {
     )
 
     /** False for a name that is only title filler, like "En Vivo" or "Official Video", or too short to mean anyone. */
+    /**
+     * True when a YouTube channel is a person's own ("Jordan Peterson", "David Goggins"), so its name can be the
+     * speaker. A channel that reposts speeches ("A5omic", "Motivation Hub", "Ben Lionel Scott Clips") never is.
+     */
+    fun personChannel(channel: String): Boolean {
+        val c = channel.trim().removeSuffix(" - Topic").removeSuffix(" Official").removeSuffix(" TV").trim()
+        return c.none { it.isDigit() } && !app.obsi.core.data.RealAuthor.soundsLikeReposts(c) && app.obsi.core.data.RealAuthor.looksLikeName(c)
+    }
+
     fun realName(name: String): Boolean {
         val n = name.trim().trim('(', ')', '[', ']', '-', '|', ' ')
         return n.length >= 2 && !notAName.matches(n) && n.any { it.isLetter() }

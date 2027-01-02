@@ -164,6 +164,14 @@ object SourceFinder {
             val order = all.flatMap { item -> item.highlights.map { item to it } }.sortedByDescending { it.second.createdAt }
             val mixOf = HashMap<String, Boolean>()
             val screenAsked = HashSet<String>()
+            // A guess from before this rule that named a repost channel ("Maybe: A5omic") is taken away and looked up again.
+            for ((item, x) in order) {
+                val old = x.source ?: continue
+                if (old.from == "youtube" && old.sure < 70 && !SourceRules.personChannel(old.name) && RealAuthor.fromTitle(old.videoTitle, "")?.name == null) {
+                    h.save(item.id, x.id, null)
+                    p.edit().remove("tried:" + x.id).apply()
+                }
+            }
             loop@ for ((item, x) in order) {
                     if (budget <= 0) break@loop
                     var mix = mixOf.getOrPut(item.id) { mixed(item) }
@@ -229,6 +237,15 @@ object SourceFinder {
         runCatching { screen(c, item, h, quote, named, rejected) }.getOrNull()?.let { return it }
         var found = named
         val searcher = c as? ObsiHost
+        // A film or show Wikiquote named, with no keys for its subtitles: the full scene on YouTube all the same,
+        // the longest video named for it whose captions hold the words.
+        if (searcher != null && named != null && (named.kind == "film" || named.kind == "show") && named.videoId.isBlank()) {
+            val work = ScreenFinder.Work(0, named.name, named.year, named.kind == "show", guessed = true)
+            val scene = runCatching {
+                ScreenFinder.scene(c, searcher, ScreenFinder.Hit(work, 0, 0, "", -1.0, emptyList()), quote, item.videoId, rejectedVideos(c, h.id))
+            }.getOrNull()
+            if (scene != null) return named.copy(videoId = scene.first, at = scene.second, videoTitle = scene.third, sure = minOf(98, named.sure + 4))
+        }
         if (searcher != null) {
             val who = named?.name ?: hint
             val noVideos = rejectedVideos(c, h.id)
@@ -393,7 +410,8 @@ object SourceFinder {
             val kind = if (Regex("""\b(speech|commencement|address|talk|sermon|lecture)\b""", RegexOption.IGNORE_CASE).containsMatchIn(v.title)) "speech" else ""
             if (name != null) return QuoteSource(name, kind, 76, "youtube", v.id, at, v.title)
             val titled = RealAuthor.fromTitle(v.title, v.channel)?.name?.takeIf { SourceRules.realName(it) }
-            val who = titled ?: v.channel.takeIf { SourceRules.realName(it) } ?: continue
+            // The channel is the speaker only when it is a person's own channel, never one that reposts speeches.
+            val who = titled ?: v.channel.takeIf { SourceRules.personChannel(it) } ?: continue
             if (rejected.any { RealAuthor.same(it, who) }) continue
             return QuoteSource(who, kind, if (titled != null) 72 else 64, "youtube", v.id, at, v.title)
         }
@@ -473,7 +491,8 @@ object SourceFinder {
             view(context, src.videoUrl)
             return
         }
-        if (src.screenWork) { openInReel(context, src); return }
+        // A film or show with no scene found: its Wikiquote page. Reel opens only from "Open in Reel", never from a tap,
+        // so reading a quote never sends you to Obsidian.
         if (src.wikiquote.isNotBlank()) view(context, src.wikiquote)
     }
 

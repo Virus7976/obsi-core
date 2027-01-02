@@ -248,4 +248,13 @@ class ScreenFinderTest {
         // A person is not a film: no Reel link.
         assertFalse(SourceNotes.whereLink(QuoteSource("Mike Tyson", "person", 92, "wikiquote", wikiquote = "https://x")).contains("reel"))
     }
+
+    @Test fun aRepostChannelIsNeverTheSpeaker() {
+        assertFalse(SourceRules.personChannel("A5omic"))
+        assertFalse(SourceRules.personChannel("Motivation Hub"))
+        assertFalse(SourceRules.personChannel("Ben Lionel Scott Clips"))
+        assertFalse(SourceRules.personChannel("Daily Wisdom"))
+        assertTrue(SourceRules.personChannel("Jordan Peterson"))
+        assertTrue(SourceRules.personChannel("David Goggins"))
+    }
 }

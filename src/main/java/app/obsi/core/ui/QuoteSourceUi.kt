@@ -58,7 +58,7 @@ fun QuoteSourceLine(h: Highlight, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     Column(modifier) {
         if (src != null) {
-            val canOpen = src.videoId.isNotBlank() || src.wikiquote.isNotBlank() || src.screenWork
+            val canOpen = src.videoId.isNotBlank() || src.wikiquote.isNotBlank()
             // A film or show gives its place in it ("Invincible · S4 E7 · 31:12"); a tap plays the scene, or opens Reel.
             val label = src.label
             Text(
@@ -159,7 +159,7 @@ fun FindSourceSheet(itemId: String, h: Highlight, onDismiss: () -> Unit) {
                     TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Close") }
                 }
                 else -> {
-                    val canOpen = r.videoId.isNotBlank() || r.wikiquote.isNotBlank() || r.screenWork
+                    val canOpen = r.videoId.isNotBlank() || r.wikiquote.isNotBlank()
                     GroupCard {
                         ListRow(
                             title = (if (r.certain) "" else "Maybe: ") + r.name + (if (r.onScreen && r.year > 0) " (${r.year})" else ""),
